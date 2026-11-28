@@ -1078,3 +1078,16 @@ hours at an unmeasured 1.0–1.6× 5090 speed-up, about $30–70 at $0.40–0.60
 
 First Astra review (2026-11-22): its four blockers (stage order, disk, resume, runbook) and
 should-fix items are fixed; details are in the commit history and the runbook above.
+
+Gate run (started 2026-11-28, authorized by the owner's "then run the release benchmarks"):
+`artifacts/benchmarks/release-gate-01/gate-run/`. Arms: target only, stock Baseline
+(`dflash-4b-q4km.gguf`, no shortlist), candidate (the 65,536-row shortlist-only release file) and the
+4-bit control (stage-99 export `acfb6351…` with the same `shortlist.i32` sidecar). Each arm runs at
+its own `calibrate-depth` recommendation (`calibrate.sh`, DEV panel workload; the calibration
+runs the control without the sidecar, because calibration has no shortlist field). `run_gate.sh`
+first runs the drift check: stock against itself on both general files, with target only for
+correctness and arms rotated per block. It then runs the eight gate-v2 workloads (sampled seeds
+9201–9203, Q4KM verifier-v10 qualification) and `gate-verdict` v2, with the drift rows merged
+into `drift-general.json`. Estimate from the qualification rates (target about 185 tok/s, drafters
+about 300): about 10–12 GPU-hours. It resumes after a crash by skipping completed workloads. The
+target's built-in draft head is still an optional descriptive arm.
