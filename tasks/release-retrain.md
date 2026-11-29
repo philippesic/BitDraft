@@ -1091,3 +1091,27 @@ correctness and arms rotated per block. It then runs the eight gate-v2 workloads
 into `drift-general.json`. Estimate from the qualification rates (target about 185 tok/s, drafters
 about 300): about 10–12 GPU-hours. It resumes after a crash by skipping completed workloads. The
 target's built-in draft head is still an optional descriptive arm.
+
+Gate result (2026-11-28, 11:05–19:24, about 8.3 GPU-hours): **passed**, with nothing listed as
+missing for release. Verdict `gate-run/verdict/verdict.json` (SHA256 prefix `8442f02fdf00addb`).
+Calibrated depths: 3 for every arm (gain over target only: stock 1.471, candidate 1.498, control
+1.358). The first stock and candidate calibrations overlapped a commit-gate CPU run; they are kept
+in `calibration-disturbed/`, and the clean reruns gave the same depths. Drift (stock against
+itself, 880 general prompts): 0.9996 (0.9991–1.0001), margin 0.0009. Speed ratios of the 1-bit
+release file, point (95% interval):
+
+| Scenario | vs stock Baseline | vs 4-bit control (same shortlist) |
+|---|---|---|
+| general (primary) | 1.058 (1.055–1.061) | 1.061 (1.059–1.062) |
+| thinking-on | 1.080 (1.077–1.082) | 1.072 (1.070–1.073) |
+| sampled | 1.042 (1.039–1.045) | 1.043 (1.041–1.044) |
+| long-input | 1.021 (1.017–1.026) | 1.031 (1.028–1.034) |
+| agentic replay | 1.083 (1.075–1.091) | 1.011 (1.006–1.017) |
+| tool calls | 1.271 (1.241–1.303) | 1.047 (1.043–1.051) |
+| held-out convention (reported) | 1.068 (1.052–1.079) | 1.053 (1.048–1.058) |
+
+Acceptance against stock: −3.4 to −5.1 points on SPEED-Bench scenarios, +23 to +25 on agentic and
+tool calls. Against the control: within ±1 point except agentic (+2.2). Attribution caveat: stock
+ran without a shortlist. The lead over the control, which had the same sidecar, isolates the
+one-bit format and training; the lead over stock also includes the shortlist and the new TRAIN.
+The Baseline-with-sidecar arm would split those. Next: close-results, FINDINGS, cards for owner review.
