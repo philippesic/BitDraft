@@ -10,6 +10,16 @@ See [closeout specification](docs/results.md).
 
 ## Current candidate and retained controls
 
+### F042: Does the retrained one-bit release beat Baseline on the frozen public gate?
+
+Yes. After 825,000 updates on 100,000 licence-audited prompts, the 279 MB file (65,536-row
+shortlist) ran 1.058× stock Baseline on the 880-prompt general scenario (95% 1.055–1.061) and
+1.061× a 4-bit control fine-tuned on the same data with the same shortlist. All five guardrails
+had lower bounds above 1.00 against both. Session drift was 0.9996. Against the control,
+acceptance is within about a point, so the one-bit lead comes from cheaper drafting. The lead
+over stock also includes the shortlist. RTX 5080, Qwen3.5-4B Q4_K_M, batch one only.
+[Result](results/release-retrain/result.md).
+
 ### F041: Which Stage 2 screens change the release recipe?
 
 Only data. Four times more distinct data at about one pass raised one-bit acceptance by 1.6 and

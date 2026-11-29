@@ -1,0 +1,123 @@
+---
+license: apache-2.0
+base_model: z-lab/Qwen3.5-4B-DFlash
+pipeline_tag: text-generation
+tags:
+- speculative-decoding
+- draft-model
+- dflash
+- gguf
+- llama.cpp
+- one-bit
+- qwen3.5
+---
+
+# BitDraft HE4 drafter for Qwen3.5-4B (Q4_K_M)
+
+A speculative-decoding draft model for **Qwen3.5-4B Q4_K_M** with **one-bit feed-forward
+weights**. It is 279 MB, against the released DFlash drafter's 381 MB. On a frozen public
+benchmark it generates **1.058× faster than the released DFlash drafter** on general requests,
+and faster in every tested scenario.
+
+The target checks every drafted token, so output does not change, only speed. Greedy output
+is identical to the target alone, and sampled output follows the target's own distribution.
+
+## Model
+
+- **Architecture:** HE4, a DFlash-style block drafter.
+  - Feed-forward weights are one-bit (sign plus per-row scale).
+  - Gate and up inputs are 4-bit, and down-projection inputs 8-bit.
+  - The output head is Q4_K, restricted to a 65,536-token vocabulary shortlist; requested
+    tokens are added at request time.
+  - Attention and the other parts keep higher precision.
+- **Origin:** converted from the released DFlash drafter
+  ([z-lab/Qwen3.5-4B-DFlash](https://huggingface.co/z-lab/Qwen3.5-4B-DFlash), Apache-2.0), then
+  trained for 825,000 updates on 100,000 licence-audited prompts. Every training response was
+  written by the target itself ([data card](DATA_CARD.md)). It was not trained from scratch.
+- **File:** `drafter-shortlist-only.gguf`, 279.4 MB, SHA256
+  `5d1f4e76c35db1643ad6b85d1f0a257b9e50af11f2de81aa550c5a5b5cad84f4`.
+- **Target:** Qwen3.5-4B Q4_K_M GGUF, SHA256 `3874209241c9a397…`
+  ([Qwen/Qwen3.5-4B](https://huggingface.co/Qwen/Qwen3.5-4B), Apache-2.0).
+
+## Use
+
+The file needs the BitDraft llama.cpp runtime (runtime v10). Its source is in `runtime/`: upstream
+llama.cpp (MIT) with BitDraft's DFlash, HE4 kernel and vocabulary-shortlist changes. Stock
+llama.cpp cannot load it. Build it for CUDA (tested: CUDA 13.1, `sm_120a`, RTX 5080), then run:
+
+```sh
+llama-server -m qwen35-4b-q4km.gguf -md drafter-shortlist-only.gguf \
+  --spec-type draft-dflash --spec-draft-n-max 3 --spec-draft-n-min 0 --spec-draft-p-min 0 \
+  -ngl 99 -ngld 99 -c 32768 -fa on --jinja
+```
+
+Depth 3 (`--spec-draft-n-max 3`) is this drafter's measured best on the RTX 5080. The gate also
+used `-np 1 --cache-ram 0`, exact decode consistency (`GGML_CUDA_DECODE_CONSISTENT=32`) and
+F16 KV caches.
+
+## Results: frozen release gate
+
+The gate was frozen before training and run once on the finalists (RTX 5080, batch one, context
+32,768, prompt cache off). Every arm ran at its own calibrated depth, which was 3 for all of
+them. Speed is generated tokens over summed request seconds, relative to the comparator, with
+paired bootstrap 95% intervals.
+
+| Scenario | Prompts | vs released DFlash | vs 4-bit fine-tuned control |
+| --- | ---: | --- | --- |
+| **General** (SPEED-Bench qualitative, primary) | 880 | **1.058 (1.055–1.061)** | **1.061 (1.059–1.062)** |
+| Thinking on (math, reasoning, coding, STEM) | 320 | 1.080 (1.077–1.082) | 1.072 (1.070–1.073) |
+| Sampled (T 0.7, top-p 0.9, 3 seeds) | 242 | 1.042 (1.039–1.045) | 1.043 (1.041–1.044) |
+| Long input (SPEED-Bench 8K/16K) | 180 | 1.021 (1.017–1.026) | 1.031 (1.028–1.034) |
+| Agentic replay (SWE-rebench, 60 repositories) | 60 | 1.083 (1.075–1.091) | 1.011 (1.006–1.017) |
+| Tool calls (BFCL, native template) | 120 | 1.271 (1.241–1.303) | 1.047 (1.043–1.051) |
+| Held-out ReAct tool convention (not in training) | 120 | 1.068 (1.052–1.079) | 1.053 (1.048–1.058) |
+
+- **Against the main model alone:** the drafter gives 1.50× by depth calibration on DEV
+  prompts; the released DFlash drafter gives 1.47×.
+- **Session drift:** the released drafter timed against itself gave 0.9996 (0.9991–1.0001).
+- **Acceptance:**
+  - On the SPEED-Bench scenarios this drafter accepts 3–5 points fewer drafts than the
+    released one, but each draft costs less, so it is faster overall.
+  - On agentic replay and tool calls it accepts 23–25 points more.
+- **By category:** general speed ranges from 1.041× (writing) to 1.133× (multilingual) against
+  the released drafter.
+
+**Comparators**
+
+- Target only.
+- The released DFlash Q4_K_M drafter as published
+  ([Anbeeld/Qwen3.5-4B-DFlash-GGUF](https://huggingface.co/Anbeeld/Qwen3.5-4B-DFlash-GGUF),
+  SHA256 `83586a63…`).
+- A 4-bit control: DFlash's architecture, the same start, the same training data and update
+  count, and the same shortlist.
+
+**What the comparisons show**
+
+- The lead over the control is what the one-bit format adds.
+- The lead over the released drafter also includes the shortlist and the new training data.
+  The released drafter was run as published, without a shortlist.
+- The control had not fully plateaued by its rule at 825,000 updates.
+
+## Limitations
+
+- Measured on one GPU model (RTX 5080), one target (Qwen3.5-4B Q4_K_M) and batch-one requests.
+  The NVFP4 target, concurrent serving and other GPUs are not measured. Other targets need
+  their own drafter.
+- The runtime is a fork; drafting needs its DFlash path and the shortlist support.
+- The vocabulary shortlist covers 98.85% of the target's training-time token choices. Tokens
+  outside it can still be emitted by the target; they just cannot be drafted unless they
+  appear in the request.
+- Output quality is the target's. The drafter changes speed only.
+
+## Reproducing
+
+The training recipe, benchmark harness, gate definition (`release-gate-v1.json`, SHA256
+`92eb558c…`) and the evidence for every number above are in the
+[BitDraft repository](https://github.com/philippesic/BitDraft) (`results/release-retrain/`). The
+benchmark prompts come from their public sources and are not redistributed. SPEED-Bench's
+licence allows evaluation and publishing results, but not redistribution.
+
+## Licence
+
+Apache-2.0, as for the DFlash drafter it was converted from and the Qwen3.5-4B target. Training
+data attributions are in the [data card](DATA_CARD.md) and `NOTICE`.
