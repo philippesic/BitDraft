@@ -53,13 +53,18 @@ F042, README status and the support boundary.
   A warm reboot once hung for 28 minutes. Proposed: an RTC-wake cold power-off watcher plus
   Wake-on-LAN (`enp9s0`, currently `Wake-on: d`). Waiting for the owner.
 
+Owner decision 2026-11-29: the release licence is Apache-2.0; push to a private Hugging Face
+repository first. Uploaded the same day to `philippesic/Qwen3.5-4B-BitDraft-HE4-GGUF`, private,
+commit `8b58e200`. All eight files match the staged hashes (the model file is `5d1f4e76…`); the
+card metadata reads `apache-2.0` with base model `z-lab/Qwen3.5-4B-DFlash`.
+
 ## Next
 
-The owner decides:
+The owner reviews the private Hugging Face repository and decides:
 
-1. the licence (Apache-2.0 recommended);
-2. the Hugging Face repository name;
-3. whether the copyright line in `NOTICE.md` should use another name;
-4. the go to upload and to make the GitHub repository public, if it is not public already.
+1. whether the copyright line in `NOTICE.md` should use another name;
+2. the go to make the repository public;
+3. whether the GitHub repository also takes Apache-2.0. `AGENTS.md` and the README still say
+   the licence is undecided.
 
-Then run `stage.sh` again, upload, verify the hashes and add `LICENSE` to the repository.
+After any card edit, run `stage.sh` again and upload again.
