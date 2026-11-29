@@ -36,13 +36,15 @@ F042, README status and the support boundary.
   (Hugging Face metadata, 2026-11-28). Training data duties are CC BY 4.0 and ODC-BY
   attribution, carried in `NOTICE`. SPEED-Bench prompts and outputs must not be
   redistributed.
-- **Not run.** These are optional:
-  - the Baseline-with-sidecar arm on general (about 1.5 GPU-hours), which would split the
-    lead over stock into shortlist and format;
-  - the NVFP4 secondary gate;
-  - the target's built-in draft head arm;
-  - the clean-install reproduction from an outside checkout, including a build against a stock
-    CUDA toolkit.
+- **Follow-ups done (2026-11-29, owner go):**
+  - attribution on general: stock with the shortlist 1.049×; release over it 1.009×;
+  - built-in head 0.947×;
+  - NVFP4 general 1.061×;
+  - clean install reproduced 120 tool-call outputs exactly;
+  - serving numbers.
+
+  All are in the result. Still unmeasured: stock with the shortlist on tool calls and agentic
+  replay, NVFP4 beyond general, and concurrency.
 - **Large stores, retained.**
   - `artifacts/rental/production-home` (84 GB) and `artifacts/rental/control-run` (69 GB).
   - The final export and state are also on `pstack-2080:~/bitdraft-release-backup-20261127/`.

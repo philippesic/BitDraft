@@ -1,4 +1,4 @@
-# The retrained one-bit release passes the frozen gate: 1.058× stock Baseline and 1.061× a same-data 4-bit control
+# The retrained one-bit release passes the frozen gate at 1.058× stock Baseline, but the shortlist gives Baseline 1.049× of that; it is 1.061× a same-data 4-bit control
 
 The release retrain trained the HE4 drafter for 825,000 updates on 100,000 licence-audited TRAIN
 prompts. It started from converted Baseline weights, and the target wrote every response. A 4-bit
@@ -14,6 +14,17 @@ public release gate (RTX 5080, Qwen3.5-4B Q4_K_M, batch one) it passed every rul
 Session drift, measured by running Baseline against itself, was 0.9996 (0.9991–1.0001), so the
 lead is real. Against the control, acceptance is within about one point, so the one-bit lead is
 cheaper drafting, not better guesses.
+
+Follow-up runs on the general scenario split the lead over stock:
+
+- **The shortlist alone:** Baseline served with the same shortlist is 1.049× stock.
+- **Against that shortlisted Baseline:** the release is only **1.009× (1.006–1.012)**. The new
+  TRAIN lowered acceptance on SPEED-Bench by about 5 points for both retrained drafters, which
+  cancels most of the one-bit format's cost saving there.
+- **Other comparisons:** the release is 1.118× the target's built-in draft head, and 1.061× stock
+  with the NVFP4 target.
+- **Clean install:** a fresh clone and a build from the published runtime source reproduced the
+  gate's tool-call outputs byte for byte, at the same speed.
 
 ## Outcome
 
@@ -54,6 +65,70 @@ every arm, 245 of 880 general requests reached the 1,024-token cap.
 
 Calibrated serving gain over target only: stock 1.471×, release 1.498×, control 1.358×.
 
+### Follow-up measurements (2026-11-29)
+
+Same runtime, GPU and protocol as the gate, depth 3 for every drafting arm, all outputs exact.
+
+**Attribution on general (880).** Five arms in one session: target only, stock, stock with the
+release's `shortlist.i32` sidecar, the release file, and the target's built-in draft head
+(`draft-mtp`, the target file named as drafter, no shortlist). Paired 95% intervals:
+
+| Comparison | Speed ratio | Acceptance difference (points) |
+| --- | --- | --- |
+| Stock with shortlist / stock | 1.049 (1.049–1.050) | −0.1 |
+| Release / stock (repeat of the gate) | 1.058 (1.056–1.062) | −5.1 |
+| **Release / stock with shortlist** | **1.009 (1.006–1.012)** | −4.9 |
+| Built-in head / stock | 0.947 (0.943–0.951) | +3.3 |
+| Release / built-in head | 1.118 (1.113–1.122) | −8.4 |
+
+Throughput (tokens/s) and acceptance:
+
+| Arm | Tokens/s | Acceptance |
+| --- | ---: | ---: |
+| Target only | 205.7 | — |
+| Stock | 322.1 | 57.2% |
+| Stock with shortlist | 338.0 | 57.1% |
+| Release | 341.0 | 52.1% |
+| Built-in head | 305.0 | 60.5% |
+
+The shortlist is a runtime feature any DFlash file can use. On general requests it supplies
+about 4.9 of the release's 5.8 points over stock; the remaining 0.9 is the one-bit file net of
+its lower acceptance. Attribution was measured on general only; on tool calls and agentic
+replay, where the new TRAIN raised acceptance by 23–25 points, stock with a shortlist was not run.
+
+**NVFP4 target, general (880).** Target only 214.7 tokens/s, stock 335.7 (57.3%), release 356.2
+(52.2%). Release / stock: **1.061 (1.058–1.065)**. Every output matched target only. The release
+file was trained on Q4_K_M features; this is the definition's secondary target, run on general
+only.
+
+**Clean install.** `artifacts/release/clean-install/build.sh`:
+
+1. Clones the public repository (commit `12624741`).
+2. Unpacks the staged runtime tarball (`3b01f1ab…`).
+3. Builds it with stock CUDA 13.1 and no extra include directory, following `release/RUNTIME.md`.
+   The build took 2.5 minutes.
+
+`artifacts/release/serving/measure.py replay` then served the gate's 120 tool-call requests
+again on the fresh binary:
+
+| Arm | Identical outputs | Tokens/s (gate: target 186, release 366) | Acceptance |
+| --- | --- | ---: | ---: |
+| Target only | 120 / 120 | 186.0 | — |
+| Release | 120 / 120 | 365.9 | 87.07% |
+
+**Serving (`measure.py serving`).** Gate server arguments, one slot, 20 general requests,
+streamed. These figures are descriptive:
+
+| Arm | Start, cold page cache | Start, warm | GPU memory after requests | Median time to first token | Tokens/s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Target only | 1.27 s | 0.57 s | 4,214 MiB | 26.6 ms | 208 |
+| Stock | 1.51 s | 0.83 s | 6,000 MiB | 28.0 ms | 406 |
+| Release | 1.51 s | 0.83 s | 5,936 MiB | 28.0 ms | 422 |
+
+The servers ran with `--no-warmup`. The streamed chunk gap is not a per-token latency for
+drafting arms, because each round's accepted tokens arrive together. Average time per token is
+4.8 ms (target), 2.46 ms (stock) and 2.37 ms (release).
+
 ### Training and selection screens
 
 DEV screens, candidate-only against saved runtime-v10 references. Acceptance in %: greedy
@@ -87,16 +162,16 @@ speed as the other sizes and is 26.7% smaller than Baseline.
 ## Scope and limitations
 
 - **Hardware and target.** The claims cover batch-one request workloads on one RTX 5080 with
-  Qwen3.5-4B Q4_K_M and runtime v10. The NVFP4 secondary gate, the target's built-in draft head
-  arm, concurrency and other GPUs were not run.
+  Qwen3.5-4B Q4_K_M and runtime v10. NVFP4 and the built-in draft head ran on general only, the
+  head at depth 3, which is not calibrated for it. Concurrency and other GPUs were not run.
 - **Attribution.**
   - The lead over the control isolates the one-bit format and its training. The control has
     Baseline's architecture, the same TRAIN streams, the same start and update count, and the
     same shortlist sidecar.
   - The lead over stock also includes the shortlist and the new TRAIN. Stock ran as released,
-    without a sidecar. On runtime v8, Baseline gained 4.4% from a shortlist
-    ([release candidate screen](../release-candidate-screen/result.md)). A Baseline-with-sidecar
-    arm was not run on the gate.
+    without a sidecar. On general, the shortlist alone gives stock 1.049×, and the release is
+    1.009× stock with the shortlist (follow-up above). Other scenarios have no shortlisted-stock
+    arm.
 - **Training mismatches.**
   - The control trained on the same token streams but replayed features on the 5080, while the
     candidate replayed on the rented 5090. Measured label differences were 1.67%, with no
@@ -117,12 +192,10 @@ speed as the other sizes and is 26.7% smaller than Baseline.
 ## Decision
 
 Retain: this is the release file. Decided by the frozen gate (owner-approved 2026-11-23);
-publication still waits on the owner's licence choice and go. Optional follow-ups, not run:
-
-- the Baseline-with-sidecar attribution arm on general;
-- the NVFP4 secondary gate;
-- the target's built-in draft head arm;
-- the clean-install reproduction from an outside checkout.
+publication still waits on the owner's licence choice and go. Claims against the released
+DFlash file must say that most of the general lead comes from the shortlist, which Baseline can
+also use. The same-data 4-bit control is the comparison that isolates one bit. The follow-ups ran
+on 2026-11-29; NVFP4 on the other gate scenarios remains unmeasured.
 
 ## Evidence and reproduction
 
@@ -148,6 +221,13 @@ publication still waits on the owner's licence choice and go. Optional follow-up
   `bash gate-run/run_gate.sh`, which runs `benchmarks compare` per workload, then
   `verdict_spec.py` and `benchmarks gate-verdict`. Calibrate first with `gate-run/calibrate.sh`
   (`benchmarks calibrate-depth`). Wall time was 8.3 hours on the RTX 5080.
+- **Follow-ups (same executed source `0758bc0a…`):** specs from `gate-run/build_followups.py`,
+  run by `gate-run/followups.sh`. Results: `runs/attribution-general-{0,1}/result.json`
+  (`bccaa931…`, `8c05dfb9…`) and `runs/nvfp4-general-{0,1}/result.json` (`8e758068…`,
+  `423692ed…`). Paired summary: `gate-run/followups-summary.txt`. Clean install and serving:
+  `artifacts/release/clean-install/build.sh` and `artifacts/release/serving/measure.py`, with
+  `replay/replay.json` (`ac86e741…`) and `serving/serving.json` (`fbf09444…`). NVFP4 target:
+  `qwen35-4b-nvfp4.gguf` `5447bdb8…`.
 - **Cost:** the rental spent about $49.4 against a $70 cap (Vast.ai RTX 5090, two hosts). The
   control trained locally.
 
@@ -155,8 +235,10 @@ publication still waits on the owner's licence choice and go. Optional follow-up
 
 Retained:
 
-- **Gate evidence (387 MB of runs and 7.5 MB of calibrations).** The per-request rows recompute
-  every interval.
+- **Gate and follow-up evidence (about 520 MB of runs and 7.5 MB of calibrations).** The
+  per-request rows recompute every interval.
+- **Clean-install checkout and build (449 MB).** Disposable; delete once the release is
+  published.
 - **Release file and sidecar.** These are what gets published.
 - **Final export and state.** Owner: release. Needed to rebuild the shortlist file or continue
   training, until a published copy and an outside backup exist. Backed up to

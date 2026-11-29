@@ -19,8 +19,9 @@ Current work focuses on HE4 drafters with one-bit feed-forward weights and Qwen3
 targets. Other model components retain higher precision. The retrained release drafter
 (279 MB, against the released DFlash drafter's 381 MB) passed the project's frozen public
 gate on an RTX 5080: 1.058× the released DFlash drafter on general requests and faster in
-every gated scenario, including 1.27× on tool calls. It is also 1.06× faster than a 4-bit
-drafter fine-tuned on the same data. See [findings](FINDINGS.md) for measured results and
+every gated scenario, including 1.27× on tool calls. Most of the general lead comes from a
+vocabulary shortlist that DFlash can also use (1.009× DFlash with the same shortlist). It is
+1.06× faster than a 4-bit drafter fine-tuned on the same data with the same shortlist. See [findings](FINDINGS.md) for measured results and
 [supported configurations](docs/support.md) for their limits.
 
 ## Requirements

@@ -17,6 +17,6 @@ cmake -S bitdraft-runtime-v10 -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
 cmake --build build --target llama-server llama-cli
 ```
 
-The tested build also put a CUDA toolkit header directory on the CUDA include path. Those
-headers are NVIDIA's and are not redistributed here. A build against a stock CUDA toolkit
-install, and GPUs other than the RTX 5080, have not been tested yet.
+This exact build, from a fresh unpack with a stock CUDA 13.1 install, took 2.5 minutes. It
+reproduced the release gate's tool-call outputs byte for byte (2026-11-29). GPUs other than the
+RTX 5080 have not been tested.

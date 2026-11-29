@@ -17,7 +17,10 @@ tags:
 A speculative-decoding draft model for **Qwen3.5-4B Q4_K_M** with **one-bit feed-forward
 weights**. It is 279 MB, against the released DFlash drafter's 381 MB. On a frozen public
 benchmark it generates **1.058× faster than the released DFlash drafter** on general requests,
-and faster in every tested scenario.
+and faster in every tested scenario. Most of that general lead comes from a vocabulary
+shortlist, which DFlash can use too: against DFlash with the same shortlist it is 1.009×.
+Against a 4-bit DFlash drafter fine-tuned on the same data with the same shortlist, it is
+**1.061×**.
 
 The target checks every drafted token, so output does not change, only speed. Greedy output
 is identical to the target alone, and sampled output follows the target's own distribution.
@@ -82,6 +85,31 @@ paired bootstrap 95% intervals.
 - **By category:** general speed ranges from 1.041× (writing) to 1.133× (multilingual) against
   the released drafter.
 
+### Where the lead comes from (general scenario, same session)
+
+| Arm | Tokens/s | Drafts accepted | Speed vs released DFlash |
+| --- | ---: | ---: | --- |
+| Target only | 205.7 | — | 0.64 |
+| Released DFlash | 322.1 | 57.2% | 1.000 |
+| Released DFlash + the same shortlist | 338.0 | 57.1% | 1.049 (1.049–1.050) |
+| Target's built-in draft head (depth 3) | 305.0 | 60.5% | 0.947 (0.943–0.951) |
+| **This drafter** | **341.0** | 52.1% | **1.058 (1.056–1.062)** |
+
+- **Against DFlash with the same shortlist:** this drafter is 1.009× (1.006–1.012). It
+  accepts fewer drafts on these prompts, and each draft costs less.
+- **Not yet measured:** on tool calls and agentic replay, DFlash with a shortlist has not been
+  measured.
+- **NVFP4 target, general scenario:** 1.061× (1.058–1.065) against the released DFlash
+  drafter. Outputs are exact.
+
+### Serving (RTX 5080, one slot, 20 general requests)
+
+| | Start-up (cold cache) | GPU memory | Time to first token | Time per token |
+| --- | ---: | ---: | ---: | ---: |
+| Target only | 1.27 s | 4,214 MiB | 26.6 ms | 4.8 ms |
+| Released DFlash | 1.51 s | 6,000 MiB | 28.0 ms | 2.46 ms |
+| This drafter | 1.51 s | 5,936 MiB | 28.0 ms | 2.37 ms |
+
 **Comparators**
 
 - Target only.
@@ -95,13 +123,19 @@ paired bootstrap 95% intervals.
 
 - The lead over the control is what the one-bit format adds.
 - The lead over the released drafter also includes the shortlist and the new training data.
-  The released drafter was run as published, without a shortlist.
+  The released drafter was run as published, without a shortlist. The table above separates
+  the shortlist's share on general requests.
 - The control had not fully plateaued by its rule at 825,000 updates.
 
 ## Limitations
 
 - Measured on one GPU model (RTX 5080), one target (Qwen3.5-4B Q4_K_M) and batch-one requests.
-  The NVFP4 target, concurrent serving and other GPUs are not measured. Other targets need
+  The NVFP4 target was measured on general requests only. Concurrent serving and other GPUs are
+  not measured.
+- The large tool-call gain (1.27×) comes mostly from fine-tuning on the target's native
+  tool-call format: the same-data 4-bit control reaches 1.21×. On a tool-call format absent from
+  training, this drafter accepts fewer drafts than the released one, and is faster only through
+  cheaper drafting. Other targets need
   their own drafter.
 - The runtime is a fork; drafting needs its DFlash path and the shortlist support.
 - The vocabulary shortlist covers 98.85% of the target's training-time token choices. Tokens
@@ -111,7 +145,8 @@ paired bootstrap 95% intervals.
 
 ## Reproducing
 
-The training recipe, benchmark harness, gate definition (`release-gate-v1.json`, SHA256
+A fresh clone with the runtime built from `runtime/` (stock CUDA 13.1) reproduced the gate's 120
+tool-call outputs byte for byte, at the same speed. The training recipe, benchmark harness, gate definition (`release-gate-v1.json`, SHA256
 `92eb558c…`) and the evidence for every number above are in the
 [BitDraft repository](https://github.com/philippesic/BitDraft) (`results/release-retrain/`). The
 benchmark prompts come from their public sources and are not redistributed. SPEED-Bench's
