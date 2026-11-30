@@ -2,55 +2,127 @@
 
 ![BitDraft](assets/bitdraft.svg)
 
-Experimental low-bit draft models for faster language-model generation.
+**A one-bit speculative-decoding drafter that makes Qwen3.5-4B generate faster than the released
+DFlash drafter, at 279 MB instead of 381 MB.**
 
-In speculative decoding, a small draft model proposes several tokens at once and a
-larger target model verifies them. BitDraft explores whether reducing the drafter's
-precision can make this process faster while preserving the target's output rules.
-A cheaper drafter helps only when enough of its proposals are accepted.
+[Model on Hugging Face](https://huggingface.co/philippesic/Qwen3.5-4B-BitDraft-HE4-GGUF) ·
+[Results](results/release-retrain/result.md) · [Findings](FINDINGS.md) · Apache-2.0
 
-## Status
+In speculative decoding, a small draft model guesses the next few tokens and the large target
+model checks them all in one pass. Output stays exactly what the target alone would produce;
+only speed changes. BitDraft asks whether the drafter can be cut to **one bit per feed-forward
+weight**, which makes each guess much cheaper, and still guess well enough to win.
 
-BitDraft is a research project under active development. It provides training data
-capture, drafter training, GGUF export and comparisons against released DFlash drafters,
-including checks during training and evaluations with workflows that use tools.
+## Results
 
-Current work focuses on HE4 drafters with one-bit feed-forward weights and Qwen3.5-4B
-targets. Other model components retain higher precision. The retrained release drafter
-(279 MB, against the released DFlash drafter's 381 MB) passed the project's frozen public
-gate on an RTX 5080: 1.058× the released DFlash drafter on general requests and faster in
-every gated scenario, including 1.27× on tool calls. Most of the general lead comes from a
-vocabulary shortlist that DFlash can also use (1.009× DFlash with the same shortlist). It is
-1.06× faster than a 4-bit drafter fine-tuned on the same data with the same shortlist. See [findings](FINDINGS.md) for measured results and
-[supported configurations](docs/support.md) for their limits.
+On a public benchmark frozen before training (1,922 prompts from SPEED-Bench, SWE-rebench and
+BFCL; RTX 5080, Qwen3.5-4B Q4_K_M, one request at a time), the release drafter is faster in
+every scenario. The table gives BitDraft's speed (generated tokens per second) divided by each
+comparator's, measured in the same session, with 95% confidence intervals:
 
-## Requirements
+| Scenario | Prompts | vs DFlash Q4_K_M (381 MB) | vs DFlash `IQ1_S` (145 MB) |
+| --- | ---: | --- | --- |
+| General requests | 880 | **1.058× (1.055–1.061)** | **1.201× (1.197–1.205)** |
+| Thinking on | 320 | **1.080× (1.077–1.082)** | **1.206× (1.202–1.209)** |
+| Sampled (temperature 0.7) | 242 × 3 | **1.042× (1.039–1.045)** | **1.138× (1.135–1.141)** |
+| Long inputs (8K–16K) | 180 | **1.021× (1.017–1.026)** | **1.159× (1.147–1.170)** |
+| Agentic coding replay | 60 | **1.083× (1.075–1.091)** | **1.164× (1.154–1.176)** |
+| Tool calls | 120 | **1.271× (1.241–1.303)** | **1.448× (1.402–1.495)** |
 
-- Linux x86-64, Python 3.11.15 and uv.
-- An RTX 5080 for the currently tested GPU configuration.
-- Compatible target/drafter weights and the project's pinned native runtime.
+- **DFlash Q4_K_M:** the released drafter as published. The target alone runs at 0.64× of it on
+  general requests.
+- **DFlash `IQ1_S`:** llama.cpp's standard 1-bit format applied to the released DFlash weights,
+  with an importance matrix from real training-data activations, at its own calibrated draft
+  depth. It is 1.38× faster than the target alone on general requests, but well behind
+  BitDraft. Plain 1-bit (`Q1_0`) and ternary (`TQ1_0`) versions were slower than no drafter at
+  all.
+- **Against a 4-bit control:** BitDraft is 1.06× faster on general requests than a 4-bit
+  DFlash drafter fine-tuned on exactly the same data for the same number of updates.
+- **Correctness:** every greedy output matched the target alone, byte for byte.
 
-Model weights, compiled runtimes and training datasets are not bundled with the source.
-Support for other GPUs, model families and precisions needs separate validation.
+The [result page](results/release-retrain/result.md) has the full tables, per-category numbers,
+the NVFP4 target, serving latency and memory, and every limitation.
 
-## Getting started
+## Quick start
 
-Follow the [setup instructions](docs/development.md#setup) to install the environment.
-The main workflows are:
+You need Linux, an NVIDIA GPU with CUDA 13 (tested: RTX 5080) and the BitDraft runtime, a fork
+of llama.cpp. Stock llama.cpp cannot load the drafter.
 
-- [Prepare training data](docs/data.md) from prompts and a target model.
-- [Train or continue a drafter](docs/execution.md) and export it as GGUF.
-- [Compare drafters](docs/benchmarks.md) by acceptance, request speed and tool workflows.
+1. Download `drafter-shortlist-only.gguf` and `runtime/bitdraft-runtime-v10-source.tar.gz` from
+   [Hugging Face](https://huggingface.co/philippesic/Qwen3.5-4B-BitDraft-HE4-GGUF), plus a
+   Qwen3.5-4B Q4_K_M GGUF.
+2. Build the runtime as described in its `runtime/README.md`. It is a standard CMake CUDA build
+   and took 2.5 minutes here.
+3. Serve:
 
-Model inputs and generated files live under `artifacts/`, which Git ignores. The
-[storage guide](docs/storage.md) explains the layout and what needs a separate backup.
+```sh
+llama-server -m qwen35-4b-q4km.gguf -md drafter-shortlist-only.gguf \
+  --spec-type draft-dflash --spec-draft-n-max 3 --spec-draft-n-min 0 --spec-draft-p-min 0 \
+  -ngl 99 -ngld 99 -c 32768 -fa on --jinja
+```
 
-## Development
+## How it works
 
-Build, validation and contribution guidance is in the [development guide](docs/development.md).
-The [architecture](docs/architecture.md) and [model description](docs/model.md) explain
-how the implementation works.
+- **Architecture.** HE4 is a DFlash-style block drafter.
+  - Its feed-forward weights are one bit (a sign plus a per-row scale).
+  - The inputs to those layers are rounded to 4 and 8 bits.
+  - Attention and the output head keep higher precision.
+  - Custom CUDA kernels in the runtime run the one-bit layers directly.
+- **Training.** The drafter starts from the released DFlash weights and trains through the
+  rounding: 825,000 updates on 100,000 licence-audited prompts. The target itself wrote every
+  training response ([data card](release/DATA_CARD.md)).
+- **Vocabulary shortlist.** The drafter scores only the 65,536 tokens that cover 98.85% of the
+  target's choices, plus tokens from the request. This is part of why the file is smaller.
+
+The [model description](docs/model.md) covers the details.
+
+## This repository
+
+The repository holds the full pipeline: training data capture, drafter training, GGUF export,
+the native runtime changes and the benchmark harness that produced every number above.
+
+| Task | Guide |
+| --- | --- |
+| Set up the environment (Linux x86-64, Python 3.11, uv) | [Development](docs/development.md#setup) |
+| Prepare training data from prompts and a target | [Data](docs/data.md) |
+| Train or continue a drafter, and export it as GGUF | [Execution](docs/execution.md) |
+| Benchmark drafters for acceptance, speed and tool workflows | [Benchmarks](docs/benchmarks.md) |
+| Understand the code layout | [Architecture](docs/architecture.md) |
+
+Model weights, compiled runtimes and datasets are not stored in Git. They live under `artifacts/`
+([storage guide](docs/storage.md)). Measured results and their limits are in [FINDINGS](FINDINGS.md)
+and [supported configurations](docs/support.md).
+
+## Status and limitations
+
+BitDraft is a research project.
+
+- **Measured scope.** The release is measured on one GPU model (RTX 5080), one target
+  (Qwen3.5-4B Q4_K_M; NVFP4 on general requests) and one request at a time.
+- **Not measured.** Other GPUs, concurrent serving and other targets. Each target needs its own
+  drafter.
+
+## Acknowledgements
+
+- [DFlash](https://z-lab.ai/projects/dflash/) and the released
+  [z-lab/Qwen3.5-4B-DFlash](https://huggingface.co/z-lab/Qwen3.5-4B-DFlash) drafter, which
+  BitDraft starts from.
+- [Qwen3.5-4B](https://huggingface.co/Qwen/Qwen3.5-4B).
+- [llama.cpp](https://github.com/ggml-org/llama.cpp).
+- The training and benchmark datasets credited in the [data card](release/DATA_CARD.md) and
+  [NOTICE](release/NOTICE.md).
+
+## Citation
+
+```text
+@software{pesic2026bitdraft,
+  author = {Pesic, Philip},
+  title  = {BitDraft: one-bit speculative-decoding drafters},
+  year   = {2026},
+  url    = {https://github.com/philippesic/BitDraft}
+}
+```
 
 ## License
 
-A license has not yet been selected.
+Apache License 2.0; see [LICENSE.txt](LICENSE.txt). Copyright 2026 Philip Pesic.

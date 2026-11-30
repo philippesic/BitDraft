@@ -58,13 +58,17 @@ repository first. Uploaded the same day to `philippesic/Qwen3.5-4B-BitDraft-HE4-
 commit `8b58e200`. All eight files match the staged hashes (the model file is `5d1f4e76…`); the
 card metadata reads `apache-2.0` with base model `z-lab/Qwen3.5-4B-DFlash`.
 
+Owner decisions 2026-11-29: the GitHub repository is also Apache-2.0 (`LICENSE.txt` added); the
+copyright name stays "Philip Pesic"; the owner reviews the READMEs and cards before anything is
+made public. The GitHub repository was deleted and recreated the same day to clear a stale
+`@cursoragent` contributor entry. All 62 refs were pushed again at unchanged commits, and the
+backup is in `artifacts/archive/github-mirror-20261129/` and on the 2080. The `IQ1_S` gate
+(Baseline BF16 quantized with real TRAIN activation statistics, calibrated depth 3) runs as job
+`iq1s-gate`.
+
 ## Next
 
-The owner reviews the private Hugging Face repository and decides:
-
-1. whether the copyright line in `NOTICE.md` should use another name;
-2. the go to make the repository public;
-3. whether the GitHub repository also takes Apache-2.0. `AGENTS.md` and the README still say
-   the licence is undecided.
-
-After any card edit, run `stage.sh` again and upload again.
+1. The owner reviews the GitHub README, `release/` cards and the result page.
+2. When `iq1s-gate` finishes, add its table to the result and the model card, then stage and
+   upload to the private Hugging Face repository again.
+3. On the owner's go, make the Hugging Face repository public.

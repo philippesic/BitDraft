@@ -17,10 +17,9 @@ tags:
 A speculative-decoding draft model for **Qwen3.5-4B Q4_K_M** with **one-bit feed-forward
 weights**. It is 279 MB, against the released DFlash drafter's 381 MB. On a frozen public
 benchmark it generates **1.058× faster than the released DFlash drafter** on general requests,
-and faster in every tested scenario. Most of that general lead comes from a vocabulary
-shortlist, which DFlash can use too: against DFlash with the same shortlist it is 1.009×.
-Against a 4-bit DFlash drafter fine-tuned on the same data with the same shortlist, it is
-**1.061×**.
+and faster in every tested scenario. Against llama.cpp's standard 1-bit quantization of the same
+DFlash drafter (`IQ1_S`) it is **1.201×** faster on general requests, and 1.14–1.45× across all
+scenarios. Against a 4-bit DFlash drafter fine-tuned on the same data, it is **1.061×**.
 
 The target checks every drafted token, so output does not change, only speed. Greedy output
 is identical to the target alone, and sampled output follows the target's own distribution.
@@ -84,6 +83,26 @@ paired bootstrap 95% intervals.
   - On agentic replay and tool calls it accepts 23–25 points more.
 - **By category:** general speed ranges from 1.041× (writing) to 1.133× (multilingual) against
   the released drafter.
+
+### Against standard 1-bit quantization
+
+The released DFlash drafter, quantized by llama.cpp to `IQ1_S` (145 MB) with an importance
+matrix from real activations on training data (the `fc` input layer, whose raw inputs were not
+kept, used uniform importance), served at its calibrated depth of 3. Same frozen gate and
+session:
+
+| Scenario | This drafter / `IQ1_S` | `IQ1_S` / target only | Drafts accepted (this / `IQ1_S`) |
+| --- | --- | --- | --- |
+| General | **1.201 (1.197–1.205)** | 1.383 | 52.1% / 47.0% |
+| Thinking on | **1.206 (1.202–1.209)** | 1.652 | 70.1% / 63.6% |
+| Sampled | **1.138 (1.135–1.141)** | 1.237 | 46.8% / 42.9% |
+| Long input | **1.159 (1.147–1.170)** | 1.152 | 49.5% / 38.2% |
+| Agentic replay | **1.164 (1.154–1.176)** | 1.028 | 76.3% / 34.7% |
+| Tool calls | **1.448 (1.402–1.495)** | 1.359 | 87.1% / 50.2% |
+| Held-out ReAct | **1.172 (1.155–1.185)** | 1.603 | 67.8% / 63.2% |
+
+Without real activation statistics, `IQ1_S` was slower than the target alone; plain 1-bit
+(`Q1_0`, 100 MB) and ternary (`TQ1_0`) quantizations of DFlash were slower still (DEV screen).
 
 ### Where the lead comes from (general scenario, same session)
 

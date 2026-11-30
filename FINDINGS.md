@@ -18,7 +18,8 @@ shortlist) ran 1.058× stock Baseline on the 880-prompt general scenario (95% 1.
 had lower bounds above 1.00 against both. Session drift was 0.9996. Against the control,
 acceptance is within about a point, so the one-bit lead comes from cheaper drafting. On general
 requests the shortlist gives stock 1.049×, so against shortlisted Baseline the release is only
-1.009×. The NVFP4 target gives 1.061× on general. A clean install reproduced the gate's tool-call
+1.009×. Against llama.cpp's `IQ1_S` of DFlash (real importance matrix, calibrated depth) it is
+1.14–1.45× faster in every scenario (general 1.201×). The NVFP4 target gives 1.061× on general. A clean install reproduced the gate's tool-call
 outputs exactly. RTX 5080, batch one only.
 [Result](results/release-retrain/result.md).
 

@@ -96,6 +96,45 @@ about 4.9 of the release's 5.8 points over stock; the remaining 0.9 is the one-b
 its lower acceptance. Attribution was measured on general only; on tool calls and agentic
 replay, where the new TRAIN raised acceptance by 23–25 points, stock with a shortlist was not run.
 
+**Standard 1-bit quantization (`IQ1_S`), full gate.** The released DFlash BF16 drafter was
+quantized by llama.cpp (`llama-quantize`, built from the release runtime source) to `IQ1_S`,
+145 MB: 31 tensors `IQ1_S`, 6 `IQ2_XXS` and 6 Q4_K. It used an importance matrix of mean squared
+inputs per column. Those came from 64 TRAIN sequences × 8 windows of `train-final-02-fused`
+(no DEV, gate or protected data), recorded through the plain Baseline model
+(`artifacts/release/onebit-compare/imatrix.py`). The `fc` input layer has no recorded inputs
+in fused data and used uniform importance. `calibrate-depth` chose depth 3 (gain 1.291 over
+target only). Three arms on all eight gate workloads (target, release, `IQ1_S`), 2026-11-29,
+all outputs exact:
+
+| Scenario | Release / `IQ1_S` (95%) | `IQ1_S` / target (95%) | Acceptance release / `IQ1_S` |
+| --- | --- | --- | --- |
+| General (880) | 1.201 (1.197–1.205) | 1.383 (1.368–1.399) | 52.1 / 47.0 |
+| Thinking-on (320) | 1.206 (1.202–1.209) | 1.652 (1.635–1.670) | 70.1 / 63.6 |
+| Sampled (242 × 3) | 1.138 (1.135–1.141) | 1.237 (1.219–1.257) | 46.8 / 42.9 |
+| Long input (180) | 1.159 (1.147–1.170) | 1.152 (1.132–1.172) | 49.5 / 38.2 |
+| Agentic replay (60) | 1.164 (1.154–1.176) | 1.028 (0.978–1.083) | 76.3 / 34.7 |
+| Tool calls (120) | 1.448 (1.402–1.495) | 1.359 (1.305–1.419) | 87.1 / 50.2 |
+| Held-out ReAct (120) | 1.172 (1.155–1.185) | 1.603 (1.577–1.626) | 67.8 / 63.2 |
+
+The release's own throughput repeated across sessions (general 341.0 tokens/s, as in the
+attribution run). DEV screen, uniform importance and depth 3, 96 requests (speed against stock
+Baseline):
+
+| File | Size | Speed | Acceptance |
+| --- | ---: | ---: | ---: |
+| `Q1_0` | 100 MB | 0.50 | 1.6% |
+| `TQ1_0` | 145 MB | 0.15 | 1.6% |
+| `IQ1_S` | 145 MB | 0.65 | 16.8% |
+| `IQ1_M` | 158 MB | 0.68 | 21.3% |
+| `IQ2_XXS` | 179 MB | 0.78 | 32.4% |
+| Q4_K_M with feed-forward `Q1_0` | 190 MB | 0.56 | 7.3% |
+| Q4_K_M with feed-forward `TQ1_0` | 220 MB | 0.32 | 10.9% |
+
+Target only ran at 0.72 and the release at 1.078 in the same screen. Real importance raised
+`IQ1_S` from 16.8% to 47.0% acceptance on general requests. This post-training quantization
+is not a trained one-bit drafter: the retained feature screen showed that `Q1_0`'s
+one-scale-per-128 layout, trained, gave no gain over row scales.
+
 **NVFP4 target, general (880).** Target only 214.7 tokens/s, stock 335.7 (57.3%), release 356.2
 (52.2%). Release / stock: **1.061 (1.058–1.065)**. Every output matched target only. The release
 file was trained on Q4_K_M features; this is the definition's secondary target, run on general
@@ -228,6 +267,12 @@ on 2026-11-29; NVFP4 on the other gate scenarios remains unmeasured.
   `artifacts/release/clean-install/build.sh` and `artifacts/release/serving/measure.py`, with
   `replay/replay.json` (`ac86e741…`) and `serving/serving.json` (`fbf09444…`). NVFP4 target:
   `qwen35-4b-nvfp4.gguf` `5447bdb8…`.
+- **`IQ1_S` comparison:** specs from `gate-run/build_iq1s.py`, runner `gate-run/run_iq1s.sh`.
+  Results are in `runs/iq1s-*/result.json`, the summary in `gate-run/iq1s-summary.txt`, and the
+  calibration in `calibration/iq1s/`. Files and importance matrix are in
+  `artifacts/release/onebit-compare/` (`train-final-02.imatrix` with its `.json` summary,
+  `models/`, the DEV screen in `screen/`). `IQ1_S` file `157f8a56…`, importance matrix
+  `67b9370e…`.
 - **Cost:** the rental spent about $49.4 against a $70 cap (Vast.ai RTX 5090, two hosts). The
   control trained locally.
 
