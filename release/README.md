@@ -104,6 +104,18 @@ session:
 Without real activation statistics, `IQ1_S` was slower than the target alone; plain 1-bit
 (`Q1_0`, 100 MB) and ternary (`TQ1_0`) quantizations of DFlash were slower still (DEV screen).
 
+**Size against `IQ1_S`.** This file is about twice the size of the `IQ1_S` file, but its
+one-bit layers are smaller. The difference is in the parts this drafter keeps at higher
+precision and in its own vocabulary head:
+
+| Part | This drafter (279 MB) | DFlash `IQ1_S` (145 MB) |
+| --- | --- | --- |
+| Feed-forward layers | **54 MB** (one bit plus row scales) | 83 MB (`IQ1_S`) |
+| Attention | 90 MB (Q4_K, Q6_K) | 40 MB (`IQ1_S`, `IQ2_XXS`, Q4_K) |
+| Input fusion layer (`fc`) | 30 MB (Q4_K) | 10 MB (`IQ1_S`) |
+| Vocabulary head | 94 MB (65,536-token shortlist, Q4_K) | none (uses the target's head) |
+| Tokenizer and metadata | 11 MB | 11 MB |
+
 ### Where the lead comes from (general scenario, same session)
 
 | Arm | Tokens/s | Drafts accepted | Speed vs released DFlash |

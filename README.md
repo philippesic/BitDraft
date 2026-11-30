@@ -27,7 +27,8 @@ comparator's, measured in the same session, with 95% confidence intervals:
 | Sampled (temperature 0.7) | 242 × 3 | **1.042× (1.039–1.045)** | **1.138× (1.135–1.141)** |
 | Long inputs (8K–16K) | 180 | **1.021× (1.017–1.026)** | **1.159× (1.147–1.170)** |
 | Agentic coding replay | 60 | **1.083× (1.075–1.091)** | **1.164× (1.154–1.176)** |
-| Tool calls | 120 | **1.271× (1.241–1.303)** | **1.448× (1.402–1.495)** |
+| Tool calls, native format | 120 | **1.271× (1.241–1.303)** | **1.448× (1.402–1.495)** |
+| Tool calls, format not in training | 120 | **1.068× (1.052–1.079)** | **1.172× (1.155–1.185)** |
 
 - **DFlash Q4_K_M:** the released drafter as published. The target alone runs at 0.64× of it on
   general requests.
@@ -38,6 +39,12 @@ comparator's, measured in the same session, with 95% confidence intervals:
   all.
 - **Against a 4-bit control:** BitDraft is 1.06× faster on general requests than a 4-bit
   DFlash drafter fine-tuned on exactly the same data for the same number of updates.
+- **Tool-call formats:** most of the native tool-call gain comes from training on the target's
+  own tool-call format. On a ReAct-style format that was kept out of training, the lead shrinks
+  to 1.07×.
+- **Size:** BitDraft's one-bit feed-forward layers take 54 MB, against 83 MB for the same layers
+  in `IQ1_S`. The whole file is larger (279 MB against 145 MB) because attention stays 4-bit and
+  the file carries its own 94 MB shortlist vocabulary head.
 - **Correctness:** every greedy output matched the target alone, byte for byte.
 
 The [result page](results/release-retrain/result.md) has the full tables, per-category numbers,
