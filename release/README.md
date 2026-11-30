@@ -36,7 +36,7 @@ is identical to the target alone, and sampled output follows the target's own di
   ([z-lab/Qwen3.5-4B-DFlash](https://huggingface.co/z-lab/Qwen3.5-4B-DFlash), Apache-2.0), then
   trained for 825,000 updates on 100,000 licence-audited prompts. Every training response was
   written by the target itself ([data card](DATA_CARD.md)). It was not trained from scratch.
-- **File:** `drafter-shortlist-only.gguf`, 279.4 MB, SHA256
+- **File:** `Qwen3.5-4B-BitDraft-W1_M.gguf`, 279.4 MB, SHA256
   `5d1f4e76c35db1643ad6b85d1f0a257b9e50af11f2de81aa550c5a5b5cad84f4`.
 - **Target:** Qwen3.5-4B Q4_K_M GGUF, SHA256 `3874209241c9a397…`
   ([Qwen/Qwen3.5-4B](https://huggingface.co/Qwen/Qwen3.5-4B), Apache-2.0).
@@ -48,7 +48,7 @@ llama.cpp (MIT) with BitDraft's DFlash, HE4 kernel and vocabulary-shortlist chan
 llama.cpp cannot load it. Build it for CUDA (tested: CUDA 13.1, `sm_120a`, RTX 5080), then run:
 
 ```sh
-llama-server -m qwen35-4b-q4km.gguf -md drafter-shortlist-only.gguf \
+llama-server -m qwen35-4b-q4km.gguf -md Qwen3.5-4B-BitDraft-W1_M.gguf \
   --spec-type draft-dflash --spec-draft-n-max 3 --spec-draft-n-min 0 --spec-draft-p-min 0 \
   -ngl 99 -ngld 99 -c 32768 -fa on --jinja
 ```

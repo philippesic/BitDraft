@@ -5,7 +5,7 @@
 **A one-bit speculative-decoding drafter that makes Qwen3.5-4B generate faster than the released
 DFlash drafter, at 279 MB instead of 381 MB.**
 
-[Model on Hugging Face](https://huggingface.co/philippesic/Qwen3.5-4B-BitDraft-HE4-GGUF) ·
+[Model on Hugging Face](https://huggingface.co/philippesic/Qwen3.5-4B-BitDraft-GGUF) ·
 [Results](results/release-retrain/result.md) · [Findings](FINDINGS.md) · Apache-2.0
 
 In speculative decoding, a small draft model guesses the next few tokens and the large target
@@ -55,15 +55,15 @@ the NVFP4 target, serving latency and memory, and every limitation.
 You need Linux, an NVIDIA GPU with CUDA 13 (tested: RTX 5080) and the BitDraft runtime, a fork
 of llama.cpp. Stock llama.cpp cannot load the drafter.
 
-1. Download `drafter-shortlist-only.gguf` and `runtime/bitdraft-runtime-v10-source.tar.gz` from
-   [Hugging Face](https://huggingface.co/philippesic/Qwen3.5-4B-BitDraft-HE4-GGUF), plus a
+1. Download `Qwen3.5-4B-BitDraft-W1_M.gguf` and `runtime/bitdraft-runtime-v10-source.tar.gz` from
+   [Hugging Face](https://huggingface.co/philippesic/Qwen3.5-4B-BitDraft-GGUF), plus a
    Qwen3.5-4B Q4_K_M GGUF.
 2. Build the runtime as described in its `runtime/README.md`. It is a standard CMake CUDA build
    and took 2.5 minutes here.
 3. Serve:
 
 ```sh
-llama-server -m qwen35-4b-q4km.gguf -md drafter-shortlist-only.gguf \
+llama-server -m qwen35-4b-q4km.gguf -md Qwen3.5-4B-BitDraft-W1_M.gguf \
   --spec-type draft-dflash --spec-draft-n-max 3 --spec-draft-n-min 0 --spec-draft-p-min 0 \
   -ngl 99 -ngld 99 -c 32768 -fa on --jinja
 ```

@@ -244,7 +244,8 @@ on 2026-11-29; NVFP4 on the other gate scenarios remains unmeasured.
 - **Target:** `qwen35-4b-q4km.gguf` `38742092…`. Stock Baseline: `dflash-4b-q4km.gguf`
   `83586a63…`, from `Anbeeld/Qwen3.5-4B-DFlash-GGUF`, a conversion of `z-lab/Qwen3.5-4B-DFlash`.
 - **Release file:** `artifacts/rental/shortlist/release-sweep/size-65536/drafter-shortlist-only.gguf`
-  `5d1f4e76c35db1643ad6b85d1f0a257b9e50af11f2de81aa550c5a5b5cad84f4` (279.4 MB). It was built from
+  `5d1f4e76c35db1643ad6b85d1f0a257b9e50af11f2de81aa550c5a5b5cad84f4` (279.4 MB), published as
+  `Qwen3.5-4B-BitDraft-W1_M.gguf`. It was built from
   the final export `53c55269…` with `vocabulary-variants`; the sidecar `shortlist.i32` is
   `578d3019…`.
 - **Training:** final state `c43b5477…` (`artifacts/rental/production-home/current`;

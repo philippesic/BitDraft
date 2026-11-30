@@ -55,7 +55,12 @@ F042, README status and the support boundary.
 
 Owner decision 2026-11-29: the release licence is Apache-2.0; push to a private Hugging Face
 repository first. Uploaded the same day to `philippesic/Qwen3.5-4B-BitDraft-HE4-GGUF`, private,
-commit `8b58e200`. All eight files match the staged hashes (the model file is `5d1f4e76…`); the
+commit `8b58e200`.
+
+Owner decision 2026-11-29: the release file is named `Qwen3.5-4B-BitDraft-W1_M.gguf` (W1_M: one-bit
+feed-forward weights, the rest mixed higher precision) and the Hugging Face repository is
+renamed to `philippesic/Qwen3.5-4B-BitDraft-GGUF`; the content and hash are unchanged. Re-uploaded
+private as commit `3a20adb0`; all files match `SHA256SUMS`. All eight files match the staged hashes (the model file is `5d1f4e76…`); the
 card metadata reads `apache-2.0` with base model `z-lab/Qwen3.5-4B-DFlash`.
 
 Owner decisions 2026-11-29: the GitHub repository is also Apache-2.0 (`LICENSE.txt` added); the
