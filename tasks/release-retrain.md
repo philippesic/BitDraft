@@ -35,7 +35,7 @@ Owner: release thread. Branch `main`.
 - **Runtime:** `philippesic/llama.cpp` branch and tag `bitdraft-runtime-v10` (commit
   `65053b3c5`): upstream `792fcf4e7` plus one commit of 32 files. Its tree matches
   `bitdraft-runtime-v10-source.tar.gz` (`3b01f1ab…`) file for file.
-- **Hugging Face** `philippesic/Qwen3.5-4B-BitDraft-GGUF`: private, commit `b8c9c2e1`
+- **Hugging Face** `philippesic/Qwen3.5-4B-BitDraft-GGUF`: private, commit `71241492`
   (2026-12-01); all eight files match the staged hashes. `artifacts/release/stage.sh`
   stages the `release/` cards, the model file (`5d1f4e76…`), the runtime tarball and
   `SHA256SUMS` into `artifacts/release/hf-staging/`.
