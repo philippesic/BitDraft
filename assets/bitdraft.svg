@@ -1,17 +1,17 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" role="img" aria-labelledby="title desc">
   <title id="title">BitDraft</title>
-  <desc id="desc">A folded mint-green arrow with a dark central seam, moving forward.</desc>
+  <desc id="desc">A mint-green arrow of two mirrored wings with a dark central seam, pointing up and to the right.</desc>
   <defs>
     <linearGradient id="tile" x1="8" y1="0" x2="56" y2="64" gradientUnits="userSpaceOnUse">
       <stop stop-color="#19221f"/>
       <stop offset="1" stop-color="#0d1513"/>
     </linearGradient>
-    <linearGradient id="wing" x1="16" y1="17" x2="48" y2="40" gradientUnits="userSpaceOnUse">
+    <linearGradient id="wing" x1="12.78" y1="27.18" x2="46.09" y2="16.64" gradientUnits="userSpaceOnUse">
       <stop stop-color="#c9f4d8"/>
       <stop offset="1" stop-color="#8bdbad"/>
     </linearGradient>
   </defs>
   <rect width="64" height="64" rx="16" fill="url(#tile)"/>
-  <path d="m13 23 36-9-20 18-16-9Z" fill="url(#wing)"/>
-  <path d="m49 17-9 33-9-15 18-18Z" fill="#65b78c"/>
+  <path d="M46.09 16.64 12.78 27.18 27.70 35.03Z" fill="url(#wing)"/>
+  <path d="M47.36 17.91 28.97 36.30 36.82 51.22Z" fill="#65b78c"/>
 </svg>
