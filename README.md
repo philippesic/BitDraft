@@ -1,20 +1,28 @@
+<div align="center">
+
+<img src="assets/bitdraft.svg" width="88" alt="BitDraft logo">
+
 # BitDraft
 
-![BitDraft](assets/bitdraft.svg)
+**One-bit speculative-decoding drafters for llama.cpp**
 
-**A one-bit speculative-decoding drafter that makes Qwen3.5-4B generate faster than the released
-DFlash drafter, at 279 MB instead of 381 MB.**
+[![Model](https://img.shields.io/badge/%F0%9F%A4%97%20Model-Qwen3.5--4B--BitDraft--W1__M-ffcc4d)](https://huggingface.co/philippesic/Qwen3.5-4B-BitDraft-GGUF)
+[![Runtime](https://img.shields.io/badge/runtime-llama.cpp%20fork-3a7bd5)](https://github.com/philippesic/llama.cpp/tree/bitdraft-runtime-v10)
+[![Release](https://img.shields.io/github/v/tag/philippesic/BitDraft?label=release&color=65b78c)](https://github.com/philippesic/BitDraft/tree/v1.0.0)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE.txt)
 
-[Model on Hugging Face](https://huggingface.co/philippesic/Qwen3.5-4B-BitDraft-GGUF) ·
-[Runtime](https://github.com/philippesic/llama.cpp/tree/bitdraft-runtime-v10) ·
-[Results](results/release-retrain/result.md) · [Findings](FINDINGS.md) · Apache-2.0
+[Results](#results) · [Architecture](#model-architecture) · [Kernel](#the-one-bit-kernel) · [Quick start](#quick-start) · [Repository](#this-repository)
 
-In speculative decoding, a small draft model guesses the next few tokens and the large target
-model checks them all in one pass. Output stays exactly what the target alone would produce;
-only speed changes. BitDraft asks whether the drafter can be cut to **one bit per feed-forward
-weight**, which makes each guess much cheaper, and still guess well enough to win. Its drafter
-format is called **W1_M**: one-bit (W1) feed-forward weights, with the rest at mixed (M) higher
-precision.
+</div>
+
+BitDraft trains DFlash-style block drafters whose feed-forward weights are a single bit, and runs
+them on INT8 tensor cores in a llama.cpp fork. The first release, **W1_M** for Qwen3.5-4B, is
+faster than the released DFlash drafter in every scenario of a frozen 1,922-prompt benchmark,
+in a smaller file, and never changes what the target generates.
+
+| Speed vs DFlash, general | Speed vs DFlash, tool calls | File size | Feed-forward weights | Greedy outputs |
+| :---: | :---: | :---: | :---: | :---: |
+| **1.058×** | **1.271×** | **279 MB** vs 381 MB | **1.03** bits per weight | **byte-identical** to the target |
 
 ## Results
 
