@@ -1,7 +1,8 @@
 # W1_M model and training
 
-W1_M is the current development candidate, a small drafter trained to predict the
-next tokens of a fixed target model. Its purpose and historical results are in
+W1_M is BitDraft's drafter family, a small drafter trained to predict the next tokens of
+a fixed target model. The released drafter is `Qwen3.5-4B-BitDraft-W1_M.gguf`
+([result](../results/release-retrain/result.md)). Its purpose and historical results are in
 [research context](research.md). Data and label identities are in [data](data.md);
 state and execution behavior are in [execution](execution.md).
 

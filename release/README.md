@@ -1,7 +1,23 @@
 ---
 license: apache-2.0
 base_model: z-lab/Qwen3.5-4B-DFlash
+base_model_relation: finetune
 pipeline_tag: text-generation
+datasets:
+- nvidia/Nemotron-Post-Training-Dataset-v2
+- allenai/WildChat-4.8M
+- bigcode/self-oss-instruct-sc2-exec-filter-50k
+- nebius/SWE-rebench-openhands-trajectories
+- allenai/qasper
+- OpenAssistant/oasst2
+- CohereLabs/aya_dataset
+- Team-ACE/ToolACE
+- glaiveai/glaive-function-calling-v2
+- NousResearch/hermes-function-calling-v1
+- emozilla/pg19
+- microsoft/orca-math-word-problems-200k
+- openai/gsm8k
+- ccdv/govreport-summarization
 tags:
 - speculative-decoding
 - draft-model
@@ -9,6 +25,7 @@ tags:
 - gguf
 - llama.cpp
 - one-bit
+- w1_m
 - qwen3.5
 ---
 
@@ -21,12 +38,19 @@ and faster in every tested scenario. Against llama.cpp's standard 1-bit quantiza
 DFlash drafter (`IQ1_S`) it is **1.201×** faster on general requests, and 1.14–1.45× across all
 scenarios. Against a 4-bit DFlash drafter fine-tuned on the same data, it is **1.061×**.
 
-The target checks every drafted token, so output does not change, only speed. Greedy output
-is identical to the target alone, and sampled output follows the target's own distribution.
+In speculative decoding, a small draft model guesses the next few tokens and the target model
+checks them all in one pass. The target checks every drafted token, so output does not change,
+only speed. Greedy output is identical to the target alone, and sampled output follows the
+target's own distribution.
+
+> **Needs the BitDraft runtime.** This file does not load in stock llama.cpp, Ollama, LM Studio
+> or other GGUF apps, and it is not a standalone language model: it only drafts for
+> Qwen3.5-4B. See [Use](#use).
 
 ## Model
 
-- **Architecture:** W1_M, a DFlash-style block drafter.
+- **Architecture:** W1_M, a DFlash-style block drafter. The name stands for one-bit (W1)
+  feed-forward weights with the rest at mixed (M) higher precision.
   - Feed-forward weights are one-bit (sign plus per-row scale).
   - Gate and up inputs are 4-bit, and down-projection inputs 8-bit.
   - The output head is Q4_K, restricted to a 65,536-token vocabulary shortlist; requested
@@ -38,17 +62,28 @@ is identical to the target alone, and sampled output follows the target's own di
   written by the target itself ([data card](DATA_CARD.md)). It was not trained from scratch.
 - **File:** `Qwen3.5-4B-BitDraft-W1_M.gguf`, 279.4 MB, SHA256
   `5d1f4e76c35db1643ad6b85d1f0a257b9e50af11f2de81aa550c5a5b5cad84f4`.
-- **Target:** Qwen3.5-4B Q4_K_M GGUF, SHA256 `3874209241c9a397…`
-  ([Qwen/Qwen3.5-4B](https://huggingface.co/Qwen/Qwen3.5-4B), Apache-2.0).
+- **Target:** Qwen3.5-4B Q4_K_M GGUF
+  ([Qwen/Qwen3.5-4B](https://huggingface.co/Qwen/Qwen3.5-4B), Apache-2.0). Measured with an
+  earlier Unsloth build, SHA256
+  `3874209241c9a397e2f62cd3f70f80fd2dfbf0dfccb6838416bdb48a714e8630`, that is no longer
+  published. Any Q4_K_M build of the same model keeps outputs exact; speed with other builds is
+  not measured.
 
 ## Use
 
-The file needs the BitDraft llama.cpp runtime (runtime v10). Its source is in `runtime/`: upstream
-llama.cpp (MIT) with BitDraft's DFlash, W1_M kernel and vocabulary-shortlist changes. Stock
-llama.cpp cannot load it. Build it for CUDA (tested: CUDA 13.1, `sm_120a`, RTX 5080), then run:
+The file needs the BitDraft llama.cpp runtime (runtime v10): upstream llama.cpp (MIT) at
+[`792fcf4e7`](https://github.com/ggml-org/llama.cpp/commit/792fcf4e7501972b595d3aeeb85153f9926f6aef)
+plus one commit with BitDraft's DFlash, W1_M kernel and vocabulary-shortlist changes. It is on
+GitHub as the
+[`bitdraft-runtime-v10`](https://github.com/philippesic/llama.cpp/tree/bitdraft-runtime-v10)
+branch, and the identical source tree is in this repository's `runtime/` folder. Build it for
+CUDA (tested: CUDA 13.1, `sm_120a`, RTX 5080) as described in
+[`runtime/README.md`](https://huggingface.co/philippesic/Qwen3.5-4B-BitDraft-GGUF/blob/main/runtime/README.md), with a Qwen3.5-4B Q4_K_M target such as
+[Unsloth's](https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/blob/main/Qwen3.5-4B-Q4_K_M.gguf),
+then run:
 
 ```sh
-llama-server -m qwen35-4b-q4km.gguf -md Qwen3.5-4B-BitDraft-W1_M.gguf \
+llama-server -m Qwen3.5-4B-Q4_K_M.gguf -md Qwen3.5-4B-BitDraft-W1_M.gguf \
   --spec-type draft-dflash --spec-draft-n-max 3 --spec-draft-n-min 0 --spec-draft-p-min 0 \
   -ngl 99 -ngld 99 -c 32768 -fa on --jinja
 ```
@@ -176,7 +211,7 @@ precision and in its own vocabulary head:
 
 ## Reproducing
 
-A fresh clone with the runtime built from `runtime/` (stock CUDA 13.1) reproduced the gate's 120
+A fresh clone with the runtime built from `runtime/` (stock CUDA 13.1) and the measured target reproduced the gate's 120
 tool-call outputs byte for byte, at the same speed. The training recipe, benchmark harness, gate definition (`release-gate-v1.json`, SHA256
 `92eb558c…`) and the evidence for every number above are in the
 [BitDraft repository](https://github.com/philippesic/BitDraft) (`results/release-retrain/`). The

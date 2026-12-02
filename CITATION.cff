@@ -1,0 +1,17 @@
+cff-version: 1.2.0
+message: If you use BitDraft, please cite it as below.
+title: "BitDraft: one-bit speculative-decoding drafters"
+type: software
+authors:
+  - family-names: Pesic
+    given-names: Philip
+license: Apache-2.0
+repository-code: https://github.com/philippesic/BitDraft
+url: https://huggingface.co/philippesic/Qwen3.5-4B-BitDraft-GGUF
+version: 1.0.0
+date-released: 2026-12-01
+keywords:
+  - speculative decoding
+  - one-bit quantization
+  - draft model
+  - llama.cpp

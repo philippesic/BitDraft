@@ -1,16 +1,18 @@
 # Research context
 
 The objective is faster complete requests with the target's verification semantics
-preserved. W1_M is the development candidate; external DFlash Q4_K_M remains the deployment
-reference. Csmallbroad is a compact fallback, not a promoted winner. Current model and
-execution behavior live in [model](model.md) and [execution](execution.md).
+preserved. The released W1_M drafter is faster than the released DFlash Q4_K_M drafter
+(Baseline) in every scenario of the frozen public gate
+([release result](../results/release-retrain/result.md)); Baseline stays the fixed reference
+for new work. Csmallbroad is a retained compact fallback, not a promoted winner. Current model
+and execution behavior live in [model](model.md) and [execution](execution.md).
 
 ## What prior work tells us
 
 | Question | Relevant knowledge |
 | --- | --- |
 | Why W1_M and a compact fallback? | [Retained precision, latency and memory tradeoffs](../results/retained-drafter-tradeoffs/result.md) |
-| Where does W1_M stand now? | [Final 220,095-update state on full DEV panels](../results/he4broad-final-standing/result.md) |
+| Where does W1_M stand now? | [Release drafter on the frozen public gate](../results/release-retrain/result.md); earlier: [final 220,095-update HE4broad state](../results/he4broad-final-standing/result.md) |
 | Did longer training help? | [Fixed-data W1_M failure](../results/he4-fixed-data-continuation/result.md), [forty-sequence HE4broad run](../results/he4broad-fresh-source-training/result.md), [final 15,647-capture state](../results/he4broad-final-standing/result.md), [inconclusive Csmallbroad continuation](../results/csmallbroad-continuation/result.md) |
 | Which activation choice has evidence? | [Activation family comparison](../results/activation-family-comparison/result.md), [fixed clipping control](../results/fixed-versus-learned-clipping/result.md) |
 | Can lower kernel cost compensate for quality? | [Binary execution screen](../results/binary-method-comparison/result.md), [complete execution costs](../results/execution-speed-and-model-quality/result.md) |

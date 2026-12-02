@@ -6,6 +6,7 @@
 DFlash drafter, at 279 MB instead of 381 MB.**
 
 [Model on Hugging Face](https://huggingface.co/philippesic/Qwen3.5-4B-BitDraft-GGUF) ·
+[Runtime](https://github.com/philippesic/llama.cpp/tree/bitdraft-runtime-v10) ·
 [Results](results/release-retrain/result.md) · [Findings](FINDINGS.md) · Apache-2.0
 
 In speculative decoding, a small draft model guesses the next few tokens and the large target
@@ -52,25 +53,44 @@ the NVFP4 target, serving latency and memory, and every limitation.
 
 ## Quick start
 
-You need Linux, an NVIDIA GPU with CUDA 13 (tested: RTX 5080) and the BitDraft runtime, a fork
-of llama.cpp. Stock llama.cpp cannot load the drafter.
+You need Linux, an NVIDIA GPU with CUDA 13 (tested: RTX 5080, CUDA 13.1) and the BitDraft
+runtime, a llama.cpp fork. Stock llama.cpp cannot load the drafter.
 
-1. Download `Qwen3.5-4B-BitDraft-W1_M.gguf` and `runtime/bitdraft-runtime-v10-source.tar.gz` from
-   [Hugging Face](https://huggingface.co/philippesic/Qwen3.5-4B-BitDraft-GGUF), plus a
-   Qwen3.5-4B Q4_K_M GGUF.
-2. Build the runtime as described in its `runtime/README.md`. It is a standard CMake CUDA build
-   and took 2.5 minutes here.
-3. Serve:
+1. Build the runtime. It is upstream llama.cpp
+   [`792fcf4e7`](https://github.com/ggml-org/llama.cpp/commit/792fcf4e7501972b595d3aeeb85153f9926f6aef)
+   plus [one commit](https://github.com/philippesic/llama.cpp/commits/bitdraft-runtime-v10)
+   with BitDraft's changes, and the build took 2.5 minutes here:
 
-```sh
-llama-server -m qwen35-4b-q4km.gguf -md Qwen3.5-4B-BitDraft-W1_M.gguf \
-  --spec-type draft-dflash --spec-draft-n-max 3 --spec-draft-n-min 0 --spec-draft-p-min 0 \
-  -ngl 99 -ngld 99 -c 32768 -fa on --jinja
-```
+   ```sh
+   git clone --depth 1 --branch bitdraft-runtime-v10 https://github.com/philippesic/llama.cpp bitdraft-runtime
+   cmake -S bitdraft-runtime -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+     -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=120a -DCMAKE_UNITY_BUILD=OFF \
+     -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=ON \
+     -DLLAMA_USE_PREBUILT_UI=OFF -DGGML_CUDA_FA_ALL_QUANTS=OFF \
+     -DGGML_CUDA_FA_QUANTS='q4_0-q4_0;q8_0-q8_0;f16-f16;bf16-bf16'
+   cmake --build build --target llama-server llama-cli
+   ```
+
+   Set `CMAKE_CUDA_ARCHITECTURES` for your GPU; only `120a` is tested. The same source is on
+   Hugging Face as `runtime/bitdraft-runtime-v10-source.tar.gz`.
+2. Download `Qwen3.5-4B-BitDraft-W1_M.gguf` from
+   [Hugging Face](https://huggingface.co/philippesic/Qwen3.5-4B-BitDraft-GGUF) and a Qwen3.5-4B
+   Q4_K_M target, for example
+   [Unsloth's](https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/blob/main/Qwen3.5-4B-Q4_K_M.gguf).
+   The measurements used an earlier Unsloth Q4_K_M build (SHA256 `3874209241c9a397…`) that is
+   no longer published; any Q4_K_M build keeps outputs exact, but its speed is not measured.
+3. Serve. This starts the usual OpenAI-compatible API on port 8080:
+
+   ```sh
+   build/bin/llama-server -m Qwen3.5-4B-Q4_K_M.gguf -md Qwen3.5-4B-BitDraft-W1_M.gguf \
+     --spec-type draft-dflash --spec-draft-n-max 3 --spec-draft-n-min 0 --spec-draft-p-min 0 \
+     -ngl 99 -ngld 99 -c 32768 -fa on --jinja
+   ```
 
 ## How it works
 
-- **Architecture.** W1_M is a DFlash-style block drafter.
+- **Architecture.** W1_M is a DFlash-style block drafter. The name stands for one-bit (W1)
+  feed-forward weights with the rest at mixed (M) higher precision.
   - Its feed-forward weights are one bit (a sign plus a per-row scale).
   - The inputs to those layers are rounded to 4 and 8 bits.
   - Attention and the output head keep higher precision.
@@ -86,7 +106,8 @@ The [model description](docs/model.md) covers the details.
 ## This repository
 
 The repository holds the full pipeline: training data capture, drafter training, GGUF export,
-the native runtime changes and the benchmark harness that produced every number above.
+the benchmark harness that produced every number above, and the evidence for each result.
+The runtime changes live in the [llama.cpp fork](https://github.com/philippesic/llama.cpp/tree/bitdraft-runtime-v10).
 
 | Task | Guide |
 | --- | --- |
@@ -95,10 +116,21 @@ the native runtime changes and the benchmark harness that produced every number 
 | Train or continue a drafter, and export it as GGUF | [Execution](docs/execution.md) |
 | Benchmark drafters for acceptance, speed and tool workflows | [Benchmarks](docs/benchmarks.md) |
 | Understand the code layout | [Architecture](docs/architecture.md) |
+| Look up a project term (Baseline, DEV, heldout24, …) | [Domain terms](docs/domain.md) |
 
-Model weights, compiled runtimes and datasets are not stored in Git. They live under `artifacts/`
-([storage guide](docs/storage.md)). Measured results and their limits are in [FINDINGS](FINDINGS.md)
-and [supported configurations](docs/support.md).
+Model weights, compiled runtimes and datasets are not stored in Git. They live under the ignored
+`artifacts/` folder ([storage guide](docs/storage.md)). Measured results and their limits are in
+[FINDINGS](FINDINGS.md) and [supported configurations](docs/support.md).
+
+**What you can reproduce from public material.** The runtime build, the served outputs and the
+benchmark harness: a fresh clone and runtime build, with the measured target, reproduced the
+release gate's 120 tool-call outputs byte for byte. The benchmark prompts come from their public sources and are not
+redistributed. Retraining needs the captured training data (about 100,000 target-written
+responses and their features), which is not published; the [data card](release/DATA_CARD.md)
+lists its sources and selection.
+
+The `results/` folder keeps the project's full research record, including negative results
+and older development states. Some older records still use the drafter's earlier name, HE4.
 
 ## Status and limitations
 

@@ -6,8 +6,10 @@ Each name below is a separate identity. Do not relabel one as another.
 
 | Name | Meaning |
 | --- | --- |
-| W1_M | Development drafter: one-bit FFN weights, four-bit gate/up inputs, eight-bit down inputs, Q4K head |
-| Baseline | Fixed external DFlash Q4KM drafter paired with the selected target |
+| W1_M | BitDraft's drafter family: one-bit feed-forward weights (sign and per-row scale), four-bit gate/up inputs, eight-bit down inputs, higher-precision attention and Q4_K vocabulary head. Called HE4 before 2026-12-01; older records, state names (HE4broad) and stored schema values (`he4fresh-index-v1`, `he4-initialization-v1`) keep that name |
+| Release drafter | `Qwen3.5-4B-BitDraft-W1_M.gguf`, the published W1_M drafter that passed the frozen release gate ([F042](../FINDINGS.md#f042-does-the-retrained-one-bit-release-beat-baseline-on-the-frozen-public-gate)) |
+| DFlash | The block-drafting method and released drafter (`z-lab/Qwen3.5-4B-DFlash`) that W1_M starts from |
+| Baseline | The released DFlash drafter as a fixed Q4_K_M GGUF, paired with the selected target |
 | Candidate | Specific experimental drafter recipe and checkpoint |
 | Incumbent | Best supported experimental candidate; does not replace Baseline |
 | Target-only | Selected target running without a drafter |
@@ -16,11 +18,12 @@ Each name below is a separate identity. Do not relabel one as another.
 | DSpark Q4KM | Historical DSpark-era baseline |
 | Csmallbroad, B0, foundation | Retained historical states with their own identities |
 
-The retained comparisons summarized here do not show W1_M beating Baseline. See [findings](../FINDINGS.md).
+The release drafter is faster than Baseline in every scenario of the frozen release gate; earlier
+development states were not. See [findings](../FINDINGS.md).
 
 ## Data roles
 
-Every prompt has one role: train, DEV, calibration or heldout. heldout24 and every
+Every prompt has one role: train, DEV (development selection), calibration or heldout. heldout24 and every
 alias of it are evaluation-only, permanently. They never enter training, calibration,
 selection, sampling or conversion. Consumed DEV is selection data, not fresh
 confirmation. A prompt with unknown prior training use cannot join a new protected

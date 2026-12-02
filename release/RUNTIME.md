@@ -1,14 +1,18 @@
 # BitDraft runtime v10
 
 `bitdraft-runtime-v10-source.tar.gz` holds the exact llama.cpp source tree that served every
-release-gate measurement. It is upstream llama.cpp (MIT, `LICENSE` inside) with BitDraft's
-changes: DFlash drafting, the W1_M one-bit kernels, the vocabulary shortlist
-(`vocabulary_shortlist_v1`, `vocabulary_shortlist_only_v1`) and the runtime repairs listed in the
-repository's `benchmarks/runtime_edits.py`.
+release-gate measurement. It is upstream llama.cpp (MIT, `LICENSE` inside) at
+[`792fcf4e7`](https://github.com/ggml-org/llama.cpp/commit/792fcf4e7501972b595d3aeeb85153f9926f6aef)
+with BitDraft's changes, published with the same content as one reviewable commit on the
+[`bitdraft-runtime-v10`](https://github.com/philippesic/llama.cpp/tree/bitdraft-runtime-v10)
+branch and tag of `philippesic/llama.cpp`. The changes: DFlash drafting, the W1_M one-bit
+kernels, the vocabulary shortlist (`vocabulary_shortlist_v1`, `vocabulary_shortlist_only_v1`)
+and the runtime repairs listed in the BitDraft repository's `benchmarks/runtime_edits.py`.
 
 Tested build (Linux x86-64, CUDA 13.1, RTX 5080):
 
 ```sh
+tar -xzf bitdraft-runtime-v10-source.tar.gz
 cmake -S bitdraft-runtime-v10 -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=120a -DCMAKE_UNITY_BUILD=OFF \
   -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=ON \

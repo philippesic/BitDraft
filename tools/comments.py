@@ -8,7 +8,7 @@ from pathlib import PurePosixPath
 from tools.contracts import Diagnostic, Record, record, sequence, string
 
 TEXT_SUFFIXES = {".md", ".json", ".lock", ".csv", ".txt", ".svg"}
-HASH_SUFFIXES = {".sh", ".bash", ".toml", ".yaml", ".yml", ".ini", ".cfg", ".cmake"}
+HASH_SUFFIXES = {".sh", ".bash", ".toml", ".yaml", ".yml", ".cff", ".ini", ".cfg", ".cmake"}
 NATIVE_SUFFIXES = {".c", ".cc", ".cpp", ".h", ".hpp", ".cu", ".cuh"}
 
 
@@ -44,7 +44,7 @@ def lexical_comments(text: str, native: bool = False, semicolon: bool = False) -
 
 
 def mask_data(text: str, suffix: str) -> str:
-    if suffix not in {".yaml", ".yml", ".sh", ".bash"}:
+    if suffix not in {".yaml", ".yml", ".cff", ".sh", ".bash"}:
         return text
     output: list[str] = []
     block_indent: int | None = None
@@ -233,6 +233,7 @@ def scan_file(path: str, text: str, exceptions: list[Record]) -> list[Diagnostic
             ".toml": "COMMENT_TOML",
             ".yaml": "COMMENT_YAML",
             ".yml": "COMMENT_YAML",
+            ".cff": "COMMENT_YAML",
         }.get(suffix, "COMMENT_OTHER")
         comments = lexical_comments(
             mask_data(text, suffix), semicolon=suffix in {".ini", ".cfg"} or name == ".editorconfig"

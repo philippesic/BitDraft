@@ -107,7 +107,7 @@ and runtime source-snapshot limits still apply.
 
 ## Comment ban
 
-Python, shell, TOML, YAML, C/C++/CUDA, Dockerfile and ignore-file comments and all
+Python, shell, TOML, YAML (including `CITATION.cff`), C/C++/CUDA, Dockerfile and ignore-file comments and all
 docstrings fail. Markdown prose is allowed; fenced code in Markdown is checked. Only
 a necessary shebang, a legally required license header or a genuine tool directive can
 have an exception, and each entry in `policy/exceptions.toml` names the exact path and

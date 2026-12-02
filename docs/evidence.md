@@ -4,6 +4,10 @@ Start with [FINDINGS](../FINDINGS.md), then the result's scope, decision and evi
 [Source catalog](../results/sources/catalog.json) maps imported files to their original
 revision, path, length and SHA-256. `.txt` reports are byte-identical archival documents,
 not current instructions: their old job ownership, commands and approvals are historical.
+They and some older result records keep their original absolute paths and the drafter's
+earlier name, HE4, because their SHA-256 identities are recorded elsewhere. The predecessor
+repository linked from [evidence policy](../policy/evidence.toml) is private; the copies here
+and the archive below are the readable record.
 A JSON source reference identifies a larger record or implementation in the ignored
 Git archive under `artifacts/archive/`; it is not a substitute for that record when recomputing a claim.
 
