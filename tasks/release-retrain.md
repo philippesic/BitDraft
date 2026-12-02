@@ -29,12 +29,14 @@ Not authorized: making the Hugging Face repository public, or retiring the train
 Owner: release thread. Branch `main`.
 
 - **GitHub** `philippesic/BitDraft`: public, Apache-2.0, all branches kept. Tag `v1.0.0`
-  marks the release commit. Repository description, topics and the GitHub Release page need
-  an API token; this host has neither `gh` nor a token.
+  marks the release commit (`f6b91338`). The Release page, description and topics are not set:
+  the token given on 2026-12-01 authenticates but lacks Contents and Administration write on
+  this repository (403). The release text is ready in the thread that made this change.
 - **Runtime:** `philippesic/llama.cpp` branch and tag `bitdraft-runtime-v10` (commit
   `65053b3c5`): upstream `792fcf4e7` plus one commit of 32 files. Its tree matches
   `bitdraft-runtime-v10-source.tar.gz` (`3b01f1ab…`) file for file.
-- **Hugging Face** `philippesic/Qwen3.5-4B-BitDraft-GGUF`: private. `artifacts/release/stage.sh`
+- **Hugging Face** `philippesic/Qwen3.5-4B-BitDraft-GGUF`: private, commit `b8c9c2e1`
+  (2026-12-01); all eight files match the staged hashes. `artifacts/release/stage.sh`
   stages the `release/` cards, the model file (`5d1f4e76…`), the runtime tarball and
   `SHA256SUMS` into `artifacts/release/hf-staging/`.
 - **Target file.** The measured target (`3874209241c9a397…`) is an earlier Unsloth Q4_K_M build
