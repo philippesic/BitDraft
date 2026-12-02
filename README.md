@@ -12,44 +12,89 @@ DFlash drafter, at 279 MB instead of 381 MB.**
 In speculative decoding, a small draft model guesses the next few tokens and the large target
 model checks them all in one pass. Output stays exactly what the target alone would produce;
 only speed changes. BitDraft asks whether the drafter can be cut to **one bit per feed-forward
-weight**, which makes each guess much cheaper, and still guess well enough to win.
+weight**, which makes each guess much cheaper, and still guess well enough to win. Its drafter
+format is called **W1_M**: one-bit (W1) feed-forward weights, with the rest at mixed (M) higher
+precision.
 
 ## Results
 
 On a public benchmark frozen before training (1,922 prompts from SPEED-Bench, SWE-rebench and
-BFCL; RTX 5080, Qwen3.5-4B Q4_K_M, one request at a time), the release drafter is faster in
-every scenario. The table gives BitDraft's speed (generated tokens per second) divided by each
-comparator's, measured in the same session, with 95% confidence intervals:
+BFCL; RTX 5080, Qwen3.5-4B Q4_K_M, one request at a time), BitDraft W1_M is faster than the
+released DFlash drafter in every scenario. Each cell is speed relative to the released DFlash
+Q4_K_M drafter, with the share of drafted tokens accepted in brackets. Speed is generated tokens
+over summed request seconds, and every drafter ran at its calibrated draft depth of 3.
 
-| Scenario | Prompts | vs DFlash Q4_K_M (381 MB) | vs DFlash `IQ1_S` (145 MB) |
-| --- | ---: | --- | --- |
-| General requests | 880 | **1.058× (1.055–1.061)** | **1.201× (1.197–1.205)** |
-| Thinking on | 320 | **1.080× (1.077–1.082)** | **1.206× (1.202–1.209)** |
-| Sampled (temperature 0.7) | 242 × 3 | **1.042× (1.039–1.045)** | **1.138× (1.135–1.141)** |
-| Long inputs (8K–16K) | 180 | **1.021× (1.017–1.026)** | **1.159× (1.147–1.170)** |
-| Agentic coding replay | 60 | **1.083× (1.075–1.091)** | **1.164× (1.154–1.176)** |
-| Tool calls, native format | 120 | **1.271× (1.241–1.303)** | **1.448× (1.402–1.495)** |
-| Tool calls, format not in training | 120 | **1.068× (1.052–1.079)** | **1.172× (1.155–1.185)** |
+| Drafter | File | General (880) | Thinking on (320) | Sampled (242 × 3) | Long input (180) | Agentic replay (60) | Tool calls (120) | Unseen tool format (120) |
+| --- | ---: | --- | --- | --- | --- | --- | --- | --- |
+| DFlash Q4_K_M (released) | 381 MB | 1.000× (57%) | 1.000× (74%) | 1.000× (52%) | 1.000× (53%) | 1.000× (51%) | 1.000× (64%) | 1.000× (72%) |
+| Target only | — | 0.638× | 0.542× | 0.740× | 0.767× | 0.906× | 0.648× | 0.568× |
+| DFlash Q4_K_M + shortlist | 381 MB | 1.049× (57%) | — | — | — | — | — | — |
+| DFlash `IQ1_S` | 145 MB | 0.881× (47%) | 0.896× (64%) | 0.915× (43%) | 0.881× (38%) | 0.930× (35%) | 0.878× (50%) | 0.911× (63%) |
+| Target's built-in draft head | none | 0.947× (60%) | — | — | — | — | — | — |
+| 4-bit control (same data) | 381 MB | 0.998× (52%) | 1.008× (69%) | 0.999× (47%) | 0.991× (49%) | 1.071× (74%) | 1.214× (87%) | 1.013× (68%) |
+| **BitDraft W1_M** | **279 MB** | **1.058× (52%)** | **1.080× (70%)** | **1.042× (47%)** | **1.021× (49%)** | **1.083× (76%)** | **1.271× (87%)** | **1.068× (68%)** |
 
-- **DFlash Q4_K_M:** the released drafter as published. The target alone runs at 0.64× of it on
-  general requests.
-- **DFlash `IQ1_S`:** llama.cpp's standard 1-bit format applied to the released DFlash weights,
-  with an importance matrix from real training-data activations, at its own calibrated draft
-  depth. It is 1.38× faster than the target alone on general requests, but well behind
-  BitDraft. Plain 1-bit (`Q1_0`) and ternary (`TQ1_0`) versions were slower than no drafter at
-  all.
-- **Against a 4-bit control:** BitDraft is 1.06× faster on general requests than a 4-bit
-  DFlash drafter fine-tuned on exactly the same data for the same number of updates.
-- **Tool-call formats:** most of the native tool-call gain comes from training on the target's
-  own tool-call format. On a ReAct-style format that was kept out of training, the lead shrinks
-  to 1.07×.
-- **Size:** BitDraft's one-bit feed-forward layers take 54 MB, against 83 MB for the same layers
-  in `IQ1_S`. The whole file is larger (279 MB against 145 MB) because attention stays 4-bit and
-  the file carries its own 94 MB shortlist vocabulary head.
-- **Correctness:** every greedy output matched the target alone, byte for byte.
+- **Correctness.** Every greedy output matched the target alone, byte for byte; sampled output
+  follows the target's own distribution.
+- **4-bit control.** DFlash's own architecture fine-tuned on exactly the same data, from the same
+  start, for the same number of updates and with the same shortlist. BitDraft's lead over it
+  (1.061× on general requests) is what the one-bit format adds.
+- **Shortlist.** Restricting drafting to a 65,536-token vocabulary shortlist is a runtime
+  feature any DFlash file can use, and it gives most of the general-request lead. BitDraft is
+  1.009× DFlash with the same shortlist; the other scenarios were not run with that arm.
+- **`IQ1_S`.** llama.cpp's standard 1-bit format applied to the released DFlash weights, with an
+  importance matrix from real training-data activations. Plain 1-bit (`Q1_0`) and ternary
+  (`TQ1_0`) versions were slower than no drafter at all.
+- **Tool calls.** Most of the native tool-call gain comes from training on the target's own
+  tool-call format, as the control shows. On the ReAct-style format kept out of training, the
+  lead shrinks to 1.068×.
 
-The [result page](results/release-retrain/result.md) has the full tables, per-category numbers,
-the NVFP4 target, serving latency and memory, and every limitation.
+The [model card](https://huggingface.co/philippesic/Qwen3.5-4B-BitDraft-GGUF) has the 95%
+intervals, NVFP4 and serving numbers; the [result page](results/release-retrain/result.md)
+has per-category numbers, attribution and every limitation.
+
+## Model architecture
+
+W1_M is a DFlash-style block drafter: it reads hidden features from eight layers of the target
+and drafts a block of up to sixteen tokens in one pass through six transformer layers.
+
+| Part | Format | Size |
+| --- | --- | ---: |
+| Feed-forward layers (gate, up, down) | One sign bit per weight, plus a learned scale and offset per row | 54 MB |
+| Feed-forward inputs | Rounded per token to 4-bit (gate, up) and 8-bit (down) integers, with learned gains and clipping | — |
+| Attention | Q4_K, some value projections Q6_K | 90 MB |
+| Target-feature fusion (`fc`) | Q4_K | 30 MB |
+| Vocabulary table (input and output) | Q4_K, 65,536-token shortlist | 94 MB |
+
+That is 1.03 bits per weight in the feed-forward layers and 2.7 across the whole file (2.2
+without the vocabulary table). The shortlist covers 98.85% of the target's token choices;
+tokens from the request are added at request time, and the target can still emit any token.
+
+**Training.** The drafter starts from the released DFlash weights and trains through the
+rounding: the forward pass uses hard signs and integer activations, and the backward pass uses
+a surrogate gradient through each sign. It ran for 825,000 updates on 100,000 licence-audited
+prompts, and the target itself wrote every training response
+([data card](release/DATA_CARD.md)). The [model description](docs/model.md) covers the graph and
+trainable state.
+
+## The one-bit kernel
+
+The runtime runs the one-bit layers directly, without expanding weights to a wider format in
+memory:
+
+1. Each feed-forward input is rounded per token to signed integer codes and a scale.
+2. The kernel reads the packed sign bits (32 weights per word), expands them to ±1 bytes in
+   registers, and multiplies them against the integer codes on INT8 tensor cores
+   (`mma.sync` m16n8k32). Sums are exact 32-bit integers, and the weights are read once for all
+   draft slots.
+3. A final step applies the row scale, the input scale and the row offset.
+
+On the RTX 5080, the six feed-forward layers at four draft slots take 136 µs, against 292 µs for
+DFlash's 4-bit tables (weights in cache). In serving, BitDraft spent 0.92 ms drafting per round
+against 1.19 ms for DFlash with the same shortlist (development state, 120-request panel). The
+drafter is a small part of each round; the target's verification dominates. That is why the
+end-to-end lead is a few percent. The kernel source is `ggml/src/ggml-cuda/w1a1.cu` in the
+[runtime](https://github.com/philippesic/llama.cpp/tree/bitdraft-runtime-v10).
 
 ## Quick start
 
@@ -87,22 +132,6 @@ runtime, a llama.cpp fork. Stock llama.cpp cannot load the drafter.
      -ngl 99 -ngld 99 -c 32768 -fa on --jinja
    ```
 
-## How it works
-
-- **Architecture.** W1_M is a DFlash-style block drafter. The name stands for one-bit (W1)
-  feed-forward weights with the rest at mixed (M) higher precision.
-  - Its feed-forward weights are one bit (a sign plus a per-row scale).
-  - The inputs to those layers are rounded to 4 and 8 bits.
-  - Attention and the output head keep higher precision.
-  - Custom CUDA kernels in the runtime run the one-bit layers directly.
-- **Training.** The drafter starts from the released DFlash weights and trains through the
-  rounding: 825,000 updates on 100,000 licence-audited prompts. The target itself wrote every
-  training response ([data card](release/DATA_CARD.md)).
-- **Vocabulary shortlist.** The drafter scores only the 65,536 tokens that cover 98.85% of the
-  target's choices, plus tokens from the request. This is part of why the file is smaller.
-
-The [model description](docs/model.md) covers the details.
-
 ## This repository
 
 The repository holds the full pipeline: training data capture, drafter training, GGUF export,
@@ -124,22 +153,26 @@ Model weights, compiled runtimes and datasets are not stored in Git. They live u
 
 **What you can reproduce from public material.** The runtime build, the served outputs and the
 benchmark harness: a fresh clone and runtime build, with the measured target, reproduced the
-release gate's 120 tool-call outputs byte for byte. The benchmark prompts come from their public sources and are not
-redistributed. Retraining needs the captured training data (about 100,000 target-written
-responses and their features), which is not published; the [data card](release/DATA_CARD.md)
-lists its sources and selection.
+release benchmark's 120 tool-call outputs byte for byte. The benchmark prompts come from their
+public sources and are not redistributed. Retraining needs the captured training data (about
+100,000 target-written responses and their features), which is not published; the
+[data card](release/DATA_CARD.md) lists its sources and selection.
 
 The `results/` folder keeps the project's full research record, including negative results
 and older development states. Some older records still use the drafter's earlier name, HE4.
 
-## Status and limitations
+## Status and remaining work
 
-BitDraft is a research project.
+BitDraft is a research project. The release is measured on one GPU model (RTX 5080), one target
+(Qwen3.5-4B Q4_K_M) and one request at a time. Not yet measured or done:
 
-- **Measured scope.** The release is measured on one GPU model (RTX 5080), one target
-  (Qwen3.5-4B Q4_K_M; NVFP4 on general requests) and one request at a time.
-- **Not measured.** Other GPUs, concurrent serving and other targets. Each target needs its own
-  drafter.
+- other GPUs, and concurrent serving;
+- the NVFP4 target beyond general requests (1.061× there, outputs exact);
+- DFlash with the shortlist on tool calls and agentic replay, which would separate the
+  shortlist's share of those leads;
+- other targets: each target needs its own drafter;
+- one-bit attention and vocabulary tables, which the drafter still keeps at 4 bits;
+- merging the runtime changes into upstream llama.cpp.
 
 ## Acknowledgements
 
