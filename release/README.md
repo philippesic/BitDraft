@@ -39,8 +39,9 @@ and is faster in every tested scenario. Against llama.cpp's standard 1-bit quant
 1.14–1.45× across all scenarios. Against a 4-bit (Q4_K_M) DFlash control we fine-tuned on the
 same data for the same number of updates, it is **1.061×** faster.
 
-The target checks every drafted token, so the drafter changes only speed: greedy output is
-identical to the target alone, and sampled output follows the target's own distribution.
+The target checks every drafted token, so the drafter changes only speed: with the setting in
+[Use](#use), greedy output is identical to the target alone, and sampled output follows the
+target's own distribution.
 
 > **Needs the BitDraft runtime.** This file does not load in stock llama.cpp, Ollama, LM Studio
 > or other GGUF apps, and it is not a standalone language model: it only drafts for
@@ -52,8 +53,8 @@ identical to the target alone, and sampled output follows the target's own distr
   and mixed (M) higher precision elsewhere: 1.03 bits per weight in the feed-forward layers,
   including scales, and 2.7 bits per weight across the whole file (2.2 without the vocabulary
   head).
-  - Feed-forward weights are a sign plus a per-row scale. Gate and up inputs are rounded to
-    4 bits, and down-projection inputs to 8 bits.
+  - Feed-forward weights are a sign plus a learned scale and offset per row. Gate and up inputs
+    are rounded to 4 bits, and down-projection inputs to 8 bits.
   - Attention and the input fusion layer are Q4_K, with some value projections in Q6_K.
   - The vocabulary table is Q4_K and restricted to a 65,536-token shortlist; tokens from the
     request are added at request time.
@@ -62,15 +63,22 @@ identical to the target alone, and sampled output follows the target's own distr
   trained for 825,000 updates on 100,000 licence-audited prompts. Every training response was
   written by the target itself ([data card](DATA_CARD.md)). It was not trained from scratch.
 - **File:** `Qwen3.5-4B-BitDraft-W1_M.gguf`, 279.4 MB, SHA256
-  `5d1f4e76c35db1643ad6b85d1f0a257b9e50af11f2de81aa550c5a5b5cad84f4`.
+  `5d1f4e76c35db1643ad6b85d1f0a257b9e50af11f2de81aa550c5a5b5cad84f4`. Its internal GGUF name
+  reads `Qwen3.5 4B DFlash`, inherited from the DFlash conversion; it was kept so the file stays
+  byte-identical to the one measured.
 - **Target:** Qwen3.5-4B Q4_K_M GGUF
   ([Qwen/Qwen3.5-4B](https://huggingface.co/Qwen/Qwen3.5-4B), Apache-2.0). Measured with an
   earlier Unsloth build, SHA256
   `3874209241c9a397e2f62cd3f70f80fd2dfbf0dfccb6838416bdb48a714e8630`, that is no longer
-  published. Any Q4_K_M build of the same model keeps outputs exact; speed with other builds is
-  not measured.
+  published. With Unsloth's current Q4_K_M (`00fe7986…`) on 40 general prompts, this drafter
+  was 1.029× DFlash, against 1.035× with the measured target on the same prompts, and outputs
+  stayed byte-identical.
 
 ## Use
+
+You need an NVIDIA GPU with compute capability 8.0 or newer (RTX 30 series, A100 or later;
+tested on an RTX 5080). The one-bit tensor-core kernel does not exist on older GPUs: there the
+drafter's guesses are wrong, so output stays correct but drafting only slows the target down.
 
 The file needs the BitDraft llama.cpp runtime (runtime v10): upstream llama.cpp (MIT) at
 [`792fcf4e7`](https://github.com/ggml-org/llama.cpp/commit/792fcf4e7501972b595d3aeeb85153f9926f6aef)
@@ -85,14 +93,20 @@ with a Qwen3.5-4B Q4_K_M target such as
 then run:
 
 ```sh
-llama-server -m Qwen3.5-4B-Q4_K_M.gguf -md Qwen3.5-4B-BitDraft-W1_M.gguf \
+GGML_CUDA_DECODE_CONSISTENT=32 llama-server -m Qwen3.5-4B-Q4_K_M.gguf -md Qwen3.5-4B-BitDraft-W1_M.gguf \
   --spec-type draft-dflash --spec-draft-n-max 3 --spec-draft-n-min 0 --spec-draft-p-min 0 \
-  -ngl 99 -ngld 99 -c 32768 -fa on --jinja
+  -np 1 -ngl 99 -ngld 99 -c 32768 -fa on --jinja
 ```
 
-Depth 3 (`--spec-draft-n-max 3`) is this drafter's measured best on the RTX 5080. The benchmark
-also used `-np 1 --cache-ram 0`, exact decode consistency (`GGML_CUDA_DECODE_CONSISTENT=32`)
-and F16 KV caches.
+- `GGML_CUDA_DECODE_CONSISTENT=32` makes the target check drafts with the same arithmetic it
+  uses for one token at a time, so greedy output is byte-identical to the target alone. It
+  costs 3–7% of speed. Without it, long responses often differ from the target alone after a
+  near-tie token (29 of 40 in a check); the setting changes the target's own text just as
+  often, so neither is more correct. All results below were measured with it.
+- `-np 1` serves one request at a time, as measured; concurrent serving is not measured.
+- Depth 3 (`--spec-draft-n-max 3`) is this drafter's measured best on the RTX 5080. The
+  benchmark also turned the prompt cache off (`--cache-ram 0`) so no request reused another's
+  work.
 
 ## Results
 
@@ -100,8 +114,9 @@ The benchmark has 1,922 prompts from SPEED-Bench, SWE-rebench and BFCL, frozen b
 training, run on an RTX 5080 (batch one, context 32,768, prompt cache off, outputs checked
 against the target alone). Each cell is speed relative to the released DFlash Q4_K_M drafter,
 with the share of drafted tokens accepted in brackets. Speed is generated tokens over summed
-request seconds. Every drafter ran at its own calibrated draft depth, which was 3 for all of
-them.
+request seconds. Every drafter ran at draft depth 3, which calibration chose for each trained
+drafter and for `IQ1_S`; the built-in head was run at depth 3 without calibration. All drafters
+ran in the BitDraft runtime, whose DFlash path includes fixes not in stock llama.cpp.
 
 | Drafter | File | General (880) | Thinking on (320) | Sampled (242 × 3) | Long input (180) | Agentic replay (60) | Tool calls (120) | Unseen tool format (120) |
 | --- | ---: | --- | --- | --- | --- | --- | --- | --- |
@@ -154,7 +169,9 @@ bootstrap 95% intervals over source groups:
   was not run on the other scenarios.
 - **4-bit control.** DFlash's own architecture with the same start, training data, update count
   and shortlist, so BitDraft's lead over it is what the one-bit format adds. The control had not
-  fully plateaued by its stopping rule at 825,000 updates.
+  fully plateaued by its stopping rule at 825,000 updates. It is published in
+  [`control/`](https://huggingface.co/philippesic/Qwen3.5-4B-BitDraft-GGUF/tree/main/control)
+  with its shortlist, so the comparison can be rerun.
 - **`IQ1_S` setup.** llama.cpp quantized the released DFlash BF16 drafter to `IQ1_S` (145 MB)
   with an importance matrix from real activations on training data; the `fc` input layer,
   whose raw inputs were not kept, used uniform importance. Its calibrated depth was 3. Without

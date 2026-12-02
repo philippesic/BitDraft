@@ -30,7 +30,9 @@ On a public benchmark frozen before training (1,922 prompts from SPEED-Bench, SW
 BFCL; RTX 5080, Qwen3.5-4B Q4_K_M, one request at a time), BitDraft W1_M is faster than the
 released DFlash drafter in every scenario. Each cell is speed relative to the released DFlash
 Q4_K_M drafter, with the share of drafted tokens accepted in brackets. Speed is generated tokens
-over summed request seconds, and every drafter ran at its calibrated draft depth of 3.
+over summed request seconds. Every drafter ran at draft depth 3, which calibration chose for
+each trained drafter and for `IQ1_S` (the built-in head was not calibrated), and all ran in the
+BitDraft runtime, whose DFlash path includes fixes not in stock llama.cpp.
 
 | Drafter | File | General (880) | Thinking on (320) | Sampled (242 × 3) | Long input (180) | Agentic replay (60) | Tool calls (120) | Unseen tool format (120) |
 | --- | ---: | --- | --- | --- | --- | --- | --- | --- |
@@ -42,11 +44,15 @@ over summed request seconds, and every drafter ran at its calibrated draft depth
 | 4-bit control (same data) | 381 MB | 0.998× (52%) | 1.008× (69%) | 0.999× (47%) | 0.991× (49%) | 1.071× (74%) | 1.214× (87%) | 1.013× (68%) |
 | **BitDraft W1_M** | **279 MB** | **1.058× (52%)** | **1.080× (70%)** | **1.042× (47%)** | **1.021× (49%)** | **1.083× (76%)** | **1.271× (87%)** | **1.068× (68%)** |
 
-- **Correctness.** Every greedy output matched the target alone, byte for byte; sampled output
-  follows the target's own distribution.
+- **Correctness.** Every greedy output matched the target alone, byte for byte, with
+  `GGML_CUDA_DECODE_CONSISTENT=32` as in the quick start; sampled output follows the target's
+  own distribution.
 - **4-bit control.** DFlash's own architecture fine-tuned on exactly the same data, from the same
   start, for the same number of updates and with the same shortlist. BitDraft's lead over it
-  (1.061× on general requests) is what the one-bit format adds.
+  (1.061× on general requests) is what the one-bit format adds. The control had not fully
+  plateaued by its stopping rule at 825,000 updates. It is published in the Hugging Face
+  repository's [`control/`](https://huggingface.co/philippesic/Qwen3.5-4B-BitDraft-GGUF/tree/main/control)
+  folder so the comparison can be rerun.
 - **Shortlist.** Restricting drafting to a 65,536-token vocabulary shortlist is a runtime
   feature any DFlash file can use, and it gives most of the general-request lead. BitDraft is
   1.009× DFlash with the same shortlist; the other scenarios were not run with that arm.
@@ -97,6 +103,10 @@ memory:
    draft slots.
 3. A final step applies the row scale, the input scale and the row offset.
 
+The tensor-core path runs at draft depths 1, 3 and 7 (two, four or eight slots); other depths use
+a DP4A kernel. It needs compute capability 8.0 or newer. On older GPUs that kernel is absent and
+the drafter's guesses are wrong: output stays correct, but drafting only slows the target down.
+
 On the RTX 5080, the six feed-forward layers at four draft slots take 136 µs, against 292 µs for
 DFlash's 4-bit tables (weights in cache). In serving, BitDraft spent 0.92 ms drafting per round
 against 1.19 ms for DFlash with the same shortlist (development state, 120-request panel). The
@@ -106,8 +116,9 @@ end-to-end lead is a few percent. The kernel source is `ggml/src/ggml-cuda/w1a1.
 
 ## Quick start
 
-You need Linux, an NVIDIA GPU with CUDA 13 (tested: RTX 5080, CUDA 13.1) and the BitDraft
-runtime, a llama.cpp fork. Stock llama.cpp cannot load the drafter.
+You need Linux, CUDA 13 (tested: 13.1), an NVIDIA GPU with compute capability 8.0 or newer
+(RTX 30 series, A100 or later; tested: RTX 5080) and the BitDraft runtime, a llama.cpp fork.
+Stock llama.cpp cannot load the drafter.
 
 1. Build the runtime. It is upstream llama.cpp
    [`792fcf4e7`](https://github.com/ggml-org/llama.cpp/commit/792fcf4e7501972b595d3aeeb85153f9926f6aef)
@@ -131,14 +142,24 @@ runtime, a llama.cpp fork. Stock llama.cpp cannot load the drafter.
    Q4_K_M target, for example
    [Unsloth's](https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/blob/main/Qwen3.5-4B-Q4_K_M.gguf).
    The measurements used an earlier Unsloth Q4_K_M build (SHA256 `3874209241c9a397…`) that is
-   no longer published; any Q4_K_M build keeps outputs exact, but its speed is not measured.
+   no longer published; the current build gives about the same lead (below).
 3. Serve. This starts the usual OpenAI-compatible API on port 8080:
 
    ```sh
-   build/bin/llama-server -m Qwen3.5-4B-Q4_K_M.gguf -md Qwen3.5-4B-BitDraft-W1_M.gguf \
+   GGML_CUDA_DECODE_CONSISTENT=32 build/bin/llama-server \
+     -m Qwen3.5-4B-Q4_K_M.gguf -md Qwen3.5-4B-BitDraft-W1_M.gguf \
      --spec-type draft-dflash --spec-draft-n-max 3 --spec-draft-n-min 0 --spec-draft-p-min 0 \
-     -ngl 99 -ngld 99 -c 32768 -fa on --jinja
+     -np 1 -ngl 99 -ngld 99 -c 32768 -fa on --jinja
    ```
+
+   `GGML_CUDA_DECODE_CONSISTENT=32` makes the target check drafts with the same arithmetic it
+   uses for one token at a time, so greedy output is byte-identical to the target alone, at
+   3–7% of speed. Without it, long responses often differ from the target alone after a
+   near-tie token (29 of 40 in a check); the setting changes the target's own text just as
+   often, so neither is more correct. `-np 1` serves one request at a time, as measured.
+
+   With Unsloth's current Q4_K_M, W1_M was 1.029× DFlash on 40 general prompts, against
+   1.035× with the measured target on the same prompts, and outputs stayed byte-identical.
 
 ## This repository
 
@@ -174,7 +195,8 @@ and older development states. Some older records still use the drafter's earlier
 BitDraft is a research project. The release is measured on one GPU model (RTX 5080), one target
 (Qwen3.5-4B Q4_K_M) and one request at a time. Not yet measured or done:
 
-- other GPUs, and concurrent serving;
+- other GPUs (the kernel needs compute capability 8.0+; older GPUs should fall back to a
+  working kernel instead of drafting badly), and concurrent serving;
 - the NVFP4 target beyond general requests (1.061× there, outputs exact);
 - DFlash with the shortlist on tool calls and agentic replay, which would separate the
   shortlist's share of those leads;

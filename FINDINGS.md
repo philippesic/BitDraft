@@ -16,7 +16,9 @@ acceptance is within about a point, so the one-bit lead comes from cheaper draft
 requests the shortlist gives stock 1.049×, so against shortlisted Baseline the release is only
 1.009×. Against llama.cpp's `IQ1_S` of DFlash (real importance matrix, calibrated depth) it is
 1.14–1.45× faster in every scenario (general 1.201×). The NVFP4 target gives 1.061× on general. A clean install reproduced the gate's tool-call
-outputs exactly. RTX 5080, batch one only.
+outputs exactly, and the published route with Unsloth's current target keeps exact outputs and
+about the same lead (1.029× against 1.035× on 40 prompts). Exactness needs
+`GGML_CUDA_DECODE_CONSISTENT=32`. RTX 5080, batch one only.
 [Result](results/release-retrain/result.md).
 
 ### F041: Which Stage 2 screens change the release recipe?

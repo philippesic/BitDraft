@@ -15,6 +15,9 @@ pinned runtime and reproduction route must hold up to outside scrutiny.
   (the commit email stays); rework the docs; publish the runtime, tags and a release; push.
   The owner reviews on GitHub and Hugging Face. The GitHub repository stays public with its
   branches.
+- 2026-12-02, after the pre-release audit: fix the run instructions (consistency setting,
+  `-np 1`), state the GPU requirement, correct the card wording, keep the file's internal name
+  (noted on the card), run the public-route check, and publish the 4-bit control.
 
 Not authorized: making the Hugging Face repository public, or retiring the training stores.
 
@@ -35,17 +38,21 @@ Owner: release thread. Branch `main`.
 - **Runtime:** `philippesic/llama.cpp` branch and tag `bitdraft-runtime-v10` (commit
   `65053b3c5`): upstream `792fcf4e7` plus one commit of 32 files. Its tree matches
   `bitdraft-runtime-v10-source.tar.gz` (`3b01f1ab…`) file for file.
-- **Hugging Face** `philippesic/Qwen3.5-4B-BitDraft-GGUF`: private, commit `71241492`
-  (2026-12-01); all eight files match the staged hashes. `artifacts/release/stage.sh`
-  stages the `release/` cards, the model file (`5d1f4e76…`), the runtime tarball and
-  `SHA256SUMS` into `artifacts/release/hf-staging/`.
+- **Hugging Face** `philippesic/Qwen3.5-4B-BitDraft-GGUF`: private. `artifacts/release/stage.sh`
+  stages the `release/` cards, the model file (`5d1f4e76…`), the runtime tarball, the 4-bit
+  control (`control/`, `acfb6351…`, with `shortlist.i32` `578d3019…`) and `SHA256SUMS` into
+  `artifacts/release/hf-staging/`.
+- **Public route.** Verified 2026-12-02 ([result](../results/release-retrain/result.md#public-route-check-2026-12-02)):
+  the GitHub runtime branch builds and serves exact outputs with the current Unsloth target.
 - **Target file.** The measured target (`3874209241c9a397…`) is an earlier Unsloth Q4_K_M build
   that no longer exists in `unsloth/Qwen3.5-4B-GGUF`'s history (all 37 revisions checked
-  2026-12-01). The cards name it and suggest the current Unsloth file, whose speed is not
-  measured. Re-hosting the exact file (Apache-2.0, 2.8 GB) is possible if the owner wants it.
+  2026-12-01). The current Unsloth file keeps about the same lead on 40 prompts. Re-hosting the
+  exact file (Apache-2.0, 2.8 GB) remains possible if the owner wants it.
+- **Known runtime gap.** The tensor-core kernel needs compute capability 8.0+, and older GPUs
+  draft wrongly instead of falling back; documented, not fixed in runtime v10.
 - **Large stores, retained.** `artifacts/rental/production-home` (84 GB) and
   `artifacts/rental/control-run` (69 GB). The final export and state are also on the 2080
-  host; the 4-bit control's final export has no second copy.
+  host; the 4-bit control's final export is now also on Hugging Face.
 
 ## Next
 

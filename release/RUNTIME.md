@@ -21,6 +21,12 @@ cmake -S bitdraft-runtime-v10 -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
 cmake --build build --target llama-server llama-cli
 ```
 
+Set `CMAKE_CUDA_ARCHITECTURES` for your GPU. The one-bit tensor-core kernel needs compute
+capability 8.0 or newer (RTX 30 series, A100 or later); on older GPUs the drafter's guesses are
+wrong, so output stays correct but drafting slows the target down. Serve with
+`GGML_CUDA_DECODE_CONSISTENT=32` set, as in the model card, for output byte-identical to the
+target alone.
+
 This exact build, from a fresh unpack with a stock CUDA 13.1 install, took 2.5 minutes. It
 reproduced the release gate's tool-call outputs byte for byte (2026-11-29). GPUs other than the
 RTX 5080 have not been tested.

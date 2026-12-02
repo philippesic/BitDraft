@@ -168,6 +168,35 @@ The servers ran with `--no-warmup`. The streamed chunk gap is not a per-token la
 drafting arms, because each round's accepted tokens arrive together. Average time per token is
 4.8 ms (target), 2.46 ms (stock) and 2.37 ms (release).
 
+### Public route check (2026-12-02)
+
+`artifacts/release/public-route/run.sh` cloned the published runtime branch
+(`bitdraft-runtime-v10`, commit `65053b3c5`) from GitHub, built it with the documented commands
+(3 minutes), and served the quick-start command (`-np 1`, depth 3) on 40 general prompts (gate
+`general-0`, round-robin over categories), one arm at a time. Unsloth's current Q4_K_M target is
+`00fe7986…`; the measured target is `38742092…`.
+
+| Arm (40 prompts unless noted) | Tokens/s | Acceptance | Identical to target alone |
+| --- | ---: | ---: | ---: |
+| Current target only, setting on | 206.2 | — | — |
+| Current target, DFlash, setting on | 349.6 | 60.8% | 40 / 40 |
+| Current target, W1_M, setting on | 359.6 | 55.6% | 40 / 40 |
+| Current target, W1_M, setting off | 382.8 | 55.7% | 11 / 40 (target also off) |
+| Current target only, setting off | 212.2 | — | 8 / 40 against setting on |
+| Measured target, DFlash, setting on | 356.5 | 62.5% | 10 / 10 |
+| Measured target, W1_M, setting on | 369.1 | 57.7% | 10 / 10 |
+| Measured target, 4-bit control with shortlist (10 prompts) | 349.4 | 55.7% | 10 / 10 |
+
+- The published route builds and serves; with `GGML_CUDA_DECODE_CONSISTENT=32` every drafter's
+  greedy output equals target only on both targets.
+- W1_M against DFlash on these prompts: 1.029 with the current target, 1.035 with the measured
+  one. One arm order and 40 prompts, so no interval; the gate's 1.058 is the claim.
+- Without the setting, most 1,024-token responses differ somewhere from target only, and target
+  only itself changes in 32 of 40. W1_M ran 6.5% faster without it and no request stalled
+  (longest 3.3 s), unlike the earlier runtime in
+  [decode consistency](../cuda-decode-consistency-cost/result.md).
+- The published control file and shortlist load with the documented command.
+
 ### Training and selection screens
 
 DEV screens, candidate-only against saved runtime-v10 references. Acceptance in %: greedy
@@ -285,6 +314,9 @@ Retained:
   per-request rows recompute every interval.
 - **Clean-install checkout and build (449 MB).** Disposable; delete once the release is
   published.
+- **Public route check.** Scripts, logs and per-request outputs (`arm-*.json`) kept; the
+  runtime clone and build and the downloaded Unsloth target were deleted after this record
+  (rebuildable and re-downloadable).
 - **Release file and sidecar.** These are what gets published.
 - **Final export and state.** Owner: release. Needed to rebuild the shortlist file or continue
   training, until a published copy and an outside backup exist. Backed up to

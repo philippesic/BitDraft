@@ -62,7 +62,9 @@ review.
   added); a final scan found 0 matches against all four indexes (positive control: 6 in
   `bank-v1`). Provenance: `artifacts/bank/retrain-01/provenance/bank-v2-provenance-supplement.json`.
 - Public gate: 60 SWE-rebench repositories are reserved for the gate and never enter TRAIN;
-  gate items and repositories are listed in the gate's exclusion file.
+  gate items and repositories are listed in the gate's exclusion file. TRAIN also excludes every
+  prompt that shares a run of 13-token shingles with a gate prompt (at least 12 shared shingles
+  and 35% containment), and the repository families of the agentic replay sources.
 
 ## Known limitations
 
