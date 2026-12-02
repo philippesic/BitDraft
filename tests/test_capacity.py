@@ -6,7 +6,7 @@ from typing import NamedTuple
 
 import pytest
 
-from w1a1_eagle import capacity
+from bitdraft import capacity
 
 
 class Usage(NamedTuple):

@@ -6,8 +6,8 @@ import pytest
 from benchmarks.campaign import select
 from benchmarks.comparison import Arm, Comparison
 from benchmarks.runner import execution_blocks
-from w1a1_eagle.contracts import Record, number, record
-from w1a1_eagle.data import Artifact, position_count
+from bitdraft.contracts import Record, number, record
+from bitdraft.data import Artifact, position_count
 
 
 def live_rows(candidate_seconds: list[float]) -> list[Record]:
@@ -121,9 +121,9 @@ def test_cached_acceptance_lead_inside_the_paired_interval_keeps_the_leader() ->
 
 def test_boundary_export_preserves_valid_state_after_later_failure(tmp_path: Path) -> None:
     from benchmarks.campaign_segments import verify_initial_export
-    from w1a1_eagle.checkpoints.store import Store
-    from w1a1_eagle.lifecycle import Journal
-    from w1a1_eagle.records import reference
+    from bitdraft.checkpoints.store import Store
+    from bitdraft.lifecycle import Journal
+    from bitdraft.records import reference
 
     state = Store(tmp_path / "states").commit(b"state", "recipe", 17)
     exported = Store(tmp_path / "exports").commit(b"export", "recipe", 17)
@@ -150,7 +150,7 @@ def test_boundary_export_preserves_valid_state_after_later_failure(tmp_path: Pat
 
 def test_interruption_clock_excludes_controller_recovery_gaps(tmp_path: Path) -> None:
     from benchmarks.reporting import interruptions
-    from w1a1_eagle.lifecycle import Journal
+    from bitdraft.lifecycle import Journal
 
     for segment, began, ended, controller in (
         (1, 10.0, 20.0, 1),
@@ -172,8 +172,8 @@ def test_interruption_clock_excludes_controller_recovery_gaps(tmp_path: Path) ->
 def test_live_campaign_cost_uses_worker_progress_before_next_evaluation(tmp_path: Path) -> None:
     from benchmarks.native import file_reference
     from benchmarks.reporting import report
-    from w1a1_eagle.lifecycle import Journal
-    from w1a1_eagle.records import canonical
+    from bitdraft.lifecycle import Journal
+    from bitdraft.records import canonical
 
     specification = tmp_path / "specification.json"
     specification.write_bytes(canonical({"schema": "fixture"}))
@@ -227,7 +227,7 @@ def test_native_deadline_reaps_context_without_replacing_other_timer() -> None:
 
 def test_resident_interruption_clock_pairs_multiple_checks_in_one_worker(tmp_path: Path) -> None:
     from benchmarks.reporting import interruptions
-    from w1a1_eagle.lifecycle import Journal
+    from bitdraft.lifecycle import Journal
 
     journal = Journal(tmp_path / "0001-training")
     journal.append({"kind": "started", "attempt": "test", "controller": {"pid": 1}})
@@ -261,7 +261,7 @@ def test_native_server_dies_with_its_parent(tmp_path: Path) -> None:
     import sys
 
     from benchmarks.measurement import now, pause
-    from w1a1_eagle.processes import ProcessIdentity
+    from bitdraft.processes import ProcessIdentity
 
     code = "import subprocess,sys,os\np=subprocess.Popen([sys.executable,'-B','-m','benchmarks.server_child',str(os.getpid()),sys.executable,'-c',\"import time;print('ready',flush=True);time.sleep(30)\"],stdout=subprocess.PIPE,text=True,start_new_session=True)\nprint(p.pid,flush=True)\nprint(p.stdout.readline(),flush=True)\nsys.stdin.read()"
     parent = subprocess.Popen(

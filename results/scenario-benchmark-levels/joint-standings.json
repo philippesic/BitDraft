@@ -1,7 +1,7 @@
 {
   "candidate_sha256": "405e326b8c6ba7a54da7fc7d5d5436f5d45284be4bb980d0062d4c7d9a104dd9",
   "code_sha256": "6531097afa92e7257d44d581358fb2f5ed97e2da8c469cd424a60ebaeea39f1e",
-  "executed_source": "/home/philip/BitDraft/artifacts/benchmarks/scenario-levels-01/joint-01/executed-sources/6531097afa92e7257d44d581358fb2f5ed97e2da8c469cd424a60ebaeea39f1e",
+  "executed_source": "artifacts/benchmarks/scenario-levels-01/joint-01/executed-sources/6531097afa92e7257d44d581358fb2f5ed97e2da8c469cd424a60ebaeea39f1e",
   "reports": {
     "nvfp4-level2": {
       "facts": {
@@ -119,7 +119,7 @@
   "scope": "Recomputed existing evidence only. Historical controls have no new paired timing intervals. All failed agentic tasks retained. Confirmation remains unexecuted.",
   "script": {
     "bytes": 9933,
-    "path": "/home/philip/BitDraft/artifacts/benchmarks/scenario-levels-01/joint-01/publish.py",
+    "path": "artifacts/benchmarks/scenario-levels-01/joint-01/publish.py",
     "sha256": "6cffa4855a8e2bd8dea0ad002355f1aae60e04c9c306cb2a9f7f4625f1be9b74"
   }
 }

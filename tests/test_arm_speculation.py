@@ -8,10 +8,10 @@ from benchmarks.metrics import verify_generation
 from benchmarks.native import file_reference
 from benchmarks.runtime_policy import arguments, payload
 from benchmarks.serving import server_arguments
+from bitdraft.contracts import Record, record, sequence
+from bitdraft.records import artifact, canonical, identity, read
 from tests.test_arm_depths import LEGACY_PROTOCOL, registered
 from tests.test_references import evidence
-from w1a1_eagle.contracts import Record, record, sequence
-from w1a1_eagle.records import artifact, canonical, identity, read
 
 
 def declare(path: Path, speculation: object) -> Comparison:

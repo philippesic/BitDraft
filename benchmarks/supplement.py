@@ -4,11 +4,11 @@ from typing import cast
 
 from benchmarks.coverage import apportion
 from benchmarks.native import file_reference
-from w1a1_eagle.checkpoints.store import Store
-from w1a1_eagle.contracts import Record, integer, record, sequence, string
-from w1a1_eagle.index import IndexReader
-from w1a1_eagle.intent import Intent
-from w1a1_eagle.records import artifact, canonical, identity, read
+from bitdraft.checkpoints.store import Store
+from bitdraft.contracts import Record, integer, record, sequence, string
+from bitdraft.index import IndexReader
+from bitdraft.intent import Intent
+from bitdraft.records import artifact, canonical, identity, read
 
 
 def stratum(row: Record) -> str:

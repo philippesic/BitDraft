@@ -11,27 +11,27 @@ from unittest import mock
 
 import torch
 
-from tests.numerical.test_model import authenticated, fixture_corpus, gguf_fixture
-from tests.numerical.test_rounds import baseline_fixture
-from w1a1_eagle.checkpoints.store import Store
-from w1a1_eagle.data import Artifact
-from w1a1_eagle.model import HE4, Geometry
-from w1a1_eagle.numerical import round_diagnostics
-from w1a1_eagle.numerical.baseline import load_baseline
-from w1a1_eagle.numerical.corpus import Corpus
-from w1a1_eagle.numerical.memory_plan import (
+from bitdraft.checkpoints.store import Store
+from bitdraft.data import Artifact
+from bitdraft.model import W1M, Geometry
+from bitdraft.numerical import round_diagnostics
+from bitdraft.numerical.baseline import load_baseline
+from bitdraft.numerical.corpus import Corpus
+from bitdraft.numerical.memory_plan import (
     DEVICE_MARGIN,
     FatalMemory,
     Guard,
     Shapes,
     baseline_elements,
-    he4_elements,
     plan,
     refusal,
+    w1m_elements,
 )
-from w1a1_eagle.numerical.weights import load_he4
-from w1a1_eagle.numerical.worker import TensorWorker
-from w1a1_eagle.records import canonical, read, reference
+from bitdraft.numerical.weights import load_w1m
+from bitdraft.numerical.worker import TensorWorker
+from bitdraft.records import canonical, read, reference
+from tests.numerical.test_model import authenticated, fixture_corpus, gguf_fixture
+from tests.numerical.test_rounds import baseline_fixture
 
 GEOMETRY = Geometry(hidden=256, intermediate=256, heads=32, kv_heads=8, head_dim=8, layers=1)
 GIB = 1024**3
@@ -48,7 +48,7 @@ def specification(root: Path, memory: int, candidate: bool) -> Path:
     train = root / "train"
     train.mkdir()
     corpus = Corpus(fixture_corpus(train, 256), 17, 64 * 1024 * 1024, 256)
-    model = load_he4(source, vocabulary, 64 * 1024 * 1024, GEOMETRY)
+    model = load_w1m(source, vocabulary, 64 * 1024 * 1024, GEOMETRY)
     state = TensorWorker(model, corpus, "parent").checkpoint(Store(root / "states"), 1 << 26)
     del model
     development = root / "dev"
@@ -90,7 +90,7 @@ class TestMemoryPlan(unittest.TestCase):
     def test_plan_separates_models_and_refuses_beyond_device_or_host(self) -> None:
         shape = Shapes(GEOMETRY, 20, 30, 64, 32, 4, 3, 1, True)
         steps = {step.name: step for step in plan(shape, True)}
-        frozen, trainable = he4_elements(GEOMETRY, 20)
+        frozen, trainable = w1m_elements(GEOMETRY, 20)
         self.assertEqual(steps["candidate load"].device, (frozen + trainable) * 4)
         self.assertEqual(steps["baseline load"].device, baseline_elements(GEOMETRY, 30) * 4)
         self.assertGreater(steps["candidate restore"].device, steps["candidate load"].device)
@@ -145,7 +145,7 @@ class TestDiagnosticsMemory(unittest.TestCase):
             spec = specification(root, GIB, True)
             with (
                 mock.patch.object(round_diagnostics, "load_baseline") as baseline,
-                mock.patch.object(round_diagnostics, "load_he4") as candidate,
+                mock.patch.object(round_diagnostics, "load_w1m") as candidate,
             ):
                 with self.assertRaisesRegex(ValueError, "memory plan refused: .* host memory"):
                     round_diagnostics.diagnose(spec, root / "out", GEOMETRY)
@@ -158,7 +158,7 @@ class TestDiagnosticsMemory(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="binary-memory-") as directory:
             root = Path(directory)
             spec = specification(root, 4 * GIB, True)
-            candidates: list[weakref.ref[HE4]] = []
+            candidates: list[weakref.ref[W1M]] = []
             seen: list[bool] = []
 
             def candidate(
@@ -169,8 +169,8 @@ class TestDiagnosticsMemory(unittest.TestCase):
                 initialization: Artifact | None,
                 frozen_format: Literal["Q4_0", "baseline-k"],
                 frozen: Artifact | None,
-            ) -> HE4:
-                model = load_he4(
+            ) -> W1M:
+                model = load_w1m(
                     source, vocabulary, memory, geometry, initialization, frozen_format, frozen
                 )
                 candidates.append(weakref.ref(model))
@@ -178,13 +178,13 @@ class TestDiagnosticsMemory(unittest.TestCase):
 
             def baseline(
                 drafter: Artifact, target: Artifact, memory: int, geometry: Geometry, device: str
-            ) -> HE4:
+            ) -> W1M:
                 gc.collect()
                 seen.append(all(reference_() is None for reference_ in candidates))
                 return load_baseline(drafter, target, memory, geometry, device)
 
             with (
-                mock.patch.object(round_diagnostics, "load_he4", candidate),
+                mock.patch.object(round_diagnostics, "load_w1m", candidate),
                 mock.patch.object(round_diagnostics, "load_baseline", baseline),
             ):
                 self.assertEqual(round_diagnostics.run_diagnostics(spec, root / "ok", GEOMETRY), 0)

@@ -4,8 +4,8 @@ import pytest
 
 from benchmarks.native import file_reference
 from benchmarks.owner_policy import POLICY, greedy_split, policy_verdict, report
-from w1a1_eagle.contracts import Record, number, record, sequence
-from w1a1_eagle.records import canonical, read
+from bitdraft.contracts import Record, number, record, sequence
+from bitdraft.records import canonical, read
 
 ARMS = ("target", "baseline", "candidate")
 REVERSED = ("target", "candidate", "baseline")

@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from benchmarks.kernel_benchmark import Weights, metrics, samples, validate_activation_manifest
-from w1a1_eagle.contracts import Record, number
+from bitdraft.contracts import Record, number
 
 
 def test_sample_failure_is_retained() -> None:
@@ -264,7 +264,7 @@ def write_kernel_weights(
 def test_feed_forward_adapter_preserves_geometry_and_payload(tmp_path: Path, slots: int) -> None:
     from benchmarks.kernel_benchmark import prepare_feed_forward
     from benchmarks.native import file_reference
-    from w1a1_eagle.data import Artifact
+    from bitdraft.data import Artifact
 
     base = "blk.0.ffn_down"
     one, baseline, activation, manifest = (

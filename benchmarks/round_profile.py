@@ -13,13 +13,13 @@ from benchmarks.calibration import Serve, by_length, input_tokens, measure, serv
 from benchmarks.comparison import Arm, Comparison
 from benchmarks.measurement import now
 from benchmarks.profiling import traced_session
-from w1a1_eagle.checkpoints.store import Store
-from w1a1_eagle.config import native_environment
-from w1a1_eagle.contracts import Record, integer, number, record, sequence, string
-from w1a1_eagle.data import Artifact
-from w1a1_eagle.device import cuda_identity, device_lease
-from w1a1_eagle.identity import source_identity
-from w1a1_eagle.records import artifact, canonical, read, reference
+from bitdraft.checkpoints.store import Store
+from bitdraft.config import native_environment
+from bitdraft.contracts import Record, integer, number, record, sequence, string
+from bitdraft.data import Artifact
+from bitdraft.device import cuda_identity, device_lease
+from bitdraft.identity import source_identity
+from bitdraft.records import artifact, canonical, read, reference
 
 EDIT = "round_profile_nvtx_v1"
 PASSES = ("clean", "phases", "nodes")

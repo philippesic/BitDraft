@@ -9,12 +9,12 @@
       "matched_updates": 72,
       "source_sha256": "d6d65b97c76a3e11ef9b8ef8d9394c920d7c3ca46bf40d3a0ef8beffd18f4650",
       "state": {
-        "path": "/home/philip/binary-eagle-artifacts/qualification/capture-training-float32-01/states/d172eebde06f666b598553892d4d917313febc81ef0a00f45e2182eb15f6b5d3.bin",
+        "path": "~/binary-eagle-artifacts/qualification/capture-training-float32-01/states/d172eebde06f666b598553892d4d917313febc81ef0a00f45e2182eb15f6b5d3.bin",
         "sha256": "d172eebde06f666b598553892d4d917313febc81ef0a00f45e2182eb15f6b5d3",
         "bytes": 5100529307
       },
       "native": {
-        "path": "/home/philip/binary-eagle-artifacts/qualification/capture-training-float32-01/exports/2f521706379ca3beeec6bdc43c0a8825935f439704138220ae51d57dba4fedba.bin",
+        "path": "~/binary-eagle-artifacts/qualification/capture-training-float32-01/exports/2f521706379ca3beeec6bdc43c0a8825935f439704138220ae51d57dba4fedba.bin",
         "sha256": "2f521706379ca3beeec6bdc43c0a8825935f439704138220ae51d57dba4fedba",
         "bytes": 541022016
       },
@@ -29,12 +29,12 @@
       "matched_updates": 72,
       "source_sha256": "9334ae7deaeec8b8cb0c07f34f6e104dc6c733e8e46d320bcd2be04342e53664",
       "state": {
-        "path": "/home/philip/binary-eagle-artifacts/qualification/capture-training-float16-01/states/daee4ceca59c9805c894ba45f3adaa22873754c8c7d673f27ad6f01d250b42e2.bin",
+        "path": "~/binary-eagle-artifacts/qualification/capture-training-float16-01/states/daee4ceca59c9805c894ba45f3adaa22873754c8c7d673f27ad6f01d250b42e2.bin",
         "sha256": "daee4ceca59c9805c894ba45f3adaa22873754c8c7d673f27ad6f01d250b42e2",
         "bytes": 5100529307
       },
       "native": {
-        "path": "/home/philip/binary-eagle-artifacts/qualification/capture-training-float16-01/exports/66bc2bb8d009ab816ec9d04f2c891c8c94581898763be5f56a6e13ad7dfa46bd.bin",
+        "path": "~/binary-eagle-artifacts/qualification/capture-training-float16-01/exports/66bc2bb8d009ab816ec9d04f2c891c8c94581898763be5f56a6e13ad7dfa46bd.bin",
         "sha256": "66bc2bb8d009ab816ec9d04f2c891c8c94581898763be5f56a6e13ad7dfa46bd",
         "bytes": 541022016
       },

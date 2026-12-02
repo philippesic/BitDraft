@@ -4,9 +4,9 @@ from pathlib import Path
 from benchmarks.comparison import Comparison
 from benchmarks.coverage import apportion, length_band, selection_order
 from benchmarks.native import file_reference
-from w1a1_eagle.checkpoints.store import Store
-from w1a1_eagle.contracts import Record, integer, record, sequence, string
-from w1a1_eagle.records import artifact, canonical, read
+from bitdraft.checkpoints.store import Store
+from bitdraft.contracts import Record, integer, record, sequence, string
+from bitdraft.records import artifact, canonical, read
 
 
 def prepare(specification: Path, output: Path) -> Record:

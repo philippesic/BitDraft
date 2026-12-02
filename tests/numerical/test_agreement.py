@@ -4,10 +4,10 @@ from pathlib import Path
 
 import numpy as np
 
-from w1a1_eagle.contracts import Record, record
-from w1a1_eagle.data import Artifact
-from w1a1_eagle.numerical.agreement import agreement
-from w1a1_eagle.records import canonical, identity, reference
+from bitdraft.contracts import Record, record
+from bitdraft.data import Artifact
+from bitdraft.numerical.agreement import agreement
+from bitdraft.records import canonical, identity, reference
 
 TAPS = (2, 6, 10, 14, 18, 22, 26, 30)
 PROMPT = [5, 6, 7, 8, 9, 10]

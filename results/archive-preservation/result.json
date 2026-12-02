@@ -5,32 +5,32 @@
   "bundles": [
     {
       "name": "repository",
-      "bundle": "/home/philip/binary-eagle-evidence/legacy-20261110/repository.bundle",
+      "bundle": "~/binary-eagle-evidence/legacy-20261110/repository.bundle",
       "bytes": 12155678,
       "sha256": "cedb8a1df07171992327a912c73bc420802fc9df4a470cddffb0363c97a4d933",
       "verification": "Independent mirror clone and git fsck --full passed; no alternates",
-      "reader": "/home/philip/binary-eagle-evidence/legacy-20261110/recovered.git"
+      "reader": "~/binary-eagle-evidence/legacy-20261110/recovered.git"
     },
     {
       "name": "native",
-      "bundle": "/home/philip/binary-eagle-evidence/legacy-20261110/native.bundle",
+      "bundle": "~/binary-eagle-evidence/legacy-20261110/native.bundle",
       "bytes": 455294322,
       "sha256": "c8738a78268847b595ff59bae08003386ec7501fe5dd85416344fea4dbd2643b",
       "verification": "Independent mirror clone and git fsck --full passed; no alternates",
-      "reader": "/home/philip/binary-eagle-evidence/legacy-20261110/native-recovered.git"
+      "reader": "~/binary-eagle-evidence/legacy-20261110/native-recovered.git"
     }
   ],
   "interim": [
     {
       "original": "experiments/he4broad-20261110/report.md",
-      "snapshot": "/home/philip/binary-eagle-evidence/legacy-20261110/interim/report.md",
+      "snapshot": "~/binary-eagle-evidence/legacy-20261110/interim/report.md",
       "bytes": 4087,
       "sha256": "fa6699c3d3a1dfc098865d7774e3a8c5e679bf15ee9f0eab9091c1b4020e1fd0",
       "status": "unfinished working-tree snapshot, not a final result"
     },
     {
       "original": "experiments/he4broad-20261110/results.json",
-      "snapshot": "/home/philip/binary-eagle-evidence/legacy-20261110/interim/results.json",
+      "snapshot": "~/binary-eagle-evidence/legacy-20261110/interim/results.json",
       "bytes": 109967,
       "sha256": "d00947bbcb3f7a4817ae1d60c4f59305f0a44b601c576eec20132bb196aae193",
       "status": "unfinished working-tree snapshot, not a final result"

@@ -2,11 +2,11 @@
 
 Export `405e326b…`, runtime-v7, depth 3, Qwen3.5-4B, RTX 5080. All seven primary scenarios appear together. This is recomputation of retained evidence, with no new GPU runs.
 
-Ratios above 1 favor final HE4. Brackets are paired 95% source-group intervals; ordinary request scenarios compare separate executions and have no new timing interval. Agentic ratios use assigned tasks per second including tools and failures; request scenarios use emitted tokens per second. HE4 payload 516.0 MiB, Baseline 363.8 MiB. Resident memory is device-wide after load, not peak or incremental allocation; unavailable observations remain unavailable.
+Ratios above 1 favor final W1_M. Brackets are paired 95% source-group intervals; ordinary request scenarios compare separate executions and have no new timing interval. Agentic ratios use assigned tasks per second including tools and failures; request scenarios use emitted tokens per second. W1_M payload 516.0 MiB, Baseline 363.8 MiB. Resident memory is device-wide after load, not peak or incremental allocation; unavailable observations remain unavailable.
 
 ## Level 3
 
-| Format / scenario | HE4 vs target | HE4 vs Baseline | HE4 acceptance | HE4 resident MiB |
+| Format / scenario | W1_M vs target | W1_M vs Baseline | W1_M acceptance | W1_M resident MiB |
 | --- | --- | --- | ---: | ---: |
 | q4km / agentic-coding | 1.3188 [1.2702, 1.3673] | 0.9952 [0.9605, 1.0226] | 66.3% | unavailable |
 | q4km / coding-requests | 1.859 historical | 0.988 historical | 86.1% | 6248.0 |
@@ -33,7 +33,7 @@ nvfp4: **not-established**. agentic-coding: pass; chat-writing: insufficient; co
 
 ## Level 2
 
-| Format / scenario | HE4 vs target | HE4 vs Baseline | HE4 acceptance | HE4 resident MiB |
+| Format / scenario | W1_M vs target | W1_M vs Baseline | W1_M acceptance | W1_M resident MiB |
 | --- | --- | --- | ---: | ---: |
 | q4km / agentic-coding | 1.3215 [1.2651, 1.3670] | 1.0098 [0.9854, 1.0355] | 64.4% | unavailable |
 | q4km / coding-requests | 1.859 historical | 0.988 historical | 86.1% | 6248.0 |
@@ -60,9 +60,9 @@ nvfp4: **Level 3 required: True**. agentic-coding: direction disagrees with main
 
 ## Routine cohort costs
 
-Summed request/task seconds for target-only and Baseline are historical saved controls; final HE4 seconds are the new candidate-only run. Final panel wall additionally includes loading, warmup and bookkeeping. These cohorts are shared by Level 2 and Level 3; do not add duplicated coverage twice.
+Summed request/task seconds for target-only and Baseline are historical saved controls; final W1_M seconds are the new candidate-only run. Final panel wall additionally includes loading, warmup and bookkeeping. These cohorts are shared by Level 2 and Level 3; do not add duplicated coverage twice.
 
-| Format / cohort | Saved target s | Saved Baseline s | Final HE4 s | Final panel wall s |
+| Format / cohort | Saved target s | Saved Baseline s | Final W1_M s | Final panel wall s |
 | --- | ---: | ---: | ---: | ---: |
 | q4km / screen | 45.9 | 34.1 | 33.5 | 38.5 |
 | q4km / requests | 261.3 | 183.8 | 195.5 | 202.7 |
@@ -75,7 +75,7 @@ Summed request/task seconds for target-only and Baseline are historical saved co
 
 ## Reproduction
 
-Frozen reporting source: `/home/philip/BitDraft/artifacts/benchmarks/scenario-levels-01/joint-01/executed-sources/6531097afa92e7257d44d581358fb2f5ed97e2da8c469cd424a60ebaeea39f1e`.
-Run `/home/philip/BitDraft/artifacts/benchmarks/scenario-levels-01/joint-01/publish.py DESTINATION` with the destination result directory, from that source with the project Python and `PYTHONPATH` set to the same directory. Fresh report specifications, registered references and source results are authenticated before projection. The complete source is checked even when only a slice is selected. Each slice retains source allocation time separately; no standalone slice allocation time is invented.
+Frozen reporting source: `artifacts/benchmarks/scenario-levels-01/joint-01/executed-sources/6531097afa92e7257d44d581358fb2f5ed97e2da8c469cd424a60ebaeea39f1e`.
+Run `artifacts/benchmarks/scenario-levels-01/joint-01/publish.py DESTINATION` with the destination result directory, from that source with the project Python and `PYTHONPATH` set to the same directory. Fresh report specifications, registered references and source results are authenticated before projection. The complete source is checked even when only a slice is selected. Each slice retains source allocation time separately; no standalone slice allocation time is invented.
 
 The JSON retains every arm, failed/completed strata, supplementary panel evidence and registry proofs. All original raw runs remain unchanged and both result pages remain available. Confirmation was not run.

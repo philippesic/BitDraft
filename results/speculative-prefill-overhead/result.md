@@ -6,7 +6,7 @@ cancelled the drafters' decoding gain on the live tool tasks
 runtime mechanisms around the drafter, not from its arithmetic. The target's own
 kernels run at the same speed with or without a drafter, and the drafter's
 context-encoding kernels take about 2% of the prefill. Both mechanisms are the same for
-Baseline and HE4, so neither model can fix them. Both can be removed without changing
+Baseline and W1_M, so neither model can fix them. Both can be removed without changing
 any target output.
 
 1. **Feature copying through host memory (per prompt token).** For every prompt batch
@@ -33,7 +33,7 @@ Clean server timings on synthetic token prompts, RTX 5080, benchmark server argu
 The cells are server `prompt_ms`, median of three repeats. `ckpt0` disables context
 checkpoints as a diagnostic only, because live calls need them (below).
 
-| Prompt tokens | Target-only | Baseline | HE4 | Target-only, ckpt0 | Baseline, ckpt0 |
+| Prompt tokens | Target-only | Baseline | W1_M | Target-only, ckpt0 | Baseline, ckpt0 |
 | ---: | ---: | ---: | ---: | ---: | ---: |
 | 512 | 60.8 | 91.2 | 91.5 | 43.7 | 70.2 |
 | 2,048 | 191.1 | 360.7 | 359.3 | 166.0 | 280.1 |
@@ -44,13 +44,13 @@ checkpoints as a diagnostic only, because live calls need them (below).
 
 At 16,000 tokens Baseline adds 1,002 ms. Checkpoints account for 92 ms of that: the
 drafter's share of the 113 ms Baseline loses without them, minus the 21 ms target-only
-loses. The other 910 ms (0.057 ms/token) remains with checkpoints off. HE4 matches
+loses. The other 910 ms (0.057 ms/token) remains with checkpoints off. W1_M matches
 Baseline within 1% at every length.
 
 Live-like cached calls: build a context, then send calls that append the previous 8
 generated tokens plus new tokens. Cells are `prompt_ms`, median of calls 2–4.
 
-| Cached context + new tokens | Target-only | Baseline | HE4 | Target-only, ckpt0 | Baseline, ckpt0 |
+| Cached context + new tokens | Target-only | Baseline | W1_M | Target-only, ckpt0 | Baseline, ckpt0 |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | 4,096 + 32 | 83.7 | 223.3 | 228.2 | 14.7 | 19.7 |
 | 4,096 + 512 | 84.3 | 182.8 | 184.4 | 55.4 | 87.9 |
@@ -117,7 +117,7 @@ Raw response timings from `full-qualification-01` (1,212 Q4KM requests per arm):
 
 ### Options, ranked by expected gain
 
-Estimates for Baseline; HE4 is the same. Live prompt time is 82.2 s against 39.7 s
+Estimates for Baseline; W1_M is the same. Live prompt time is 82.2 s against 39.7 s
 target-only. I split the 42.4 s excess into a per-token part (0.057 ms × 233,682 new
 tokens ≈ 13 s) and a remainder of about 29 s, which I attribute to checkpoints. That
 split is inferred from the clean measurements, not measured on the live panel.
@@ -137,7 +137,7 @@ position); deferring drafter encoding to needed positions (same reason).
 
 With A plus B or C, drafter prompt cost would fall to roughly its kernel time. Applying
 the inferred live savings to the standing result, Baseline would go from 259 to about
-217 client model seconds (target-only 257) and HE4 from 278 to about 236. Those are
+217 client model seconds (target-only 257) and W1_M from 278 to about 236. Those are
 projections, not measurements.
 
 ### Side finding: the request benchmark pays a prompt-cache save in every arm
@@ -172,7 +172,7 @@ would need new controls.
 ## Decision
 
 Unresolved, proposed only. The drafter prompt overhead is a runtime problem, shared by
-Baseline and HE4, and removable without changing target outputs. If live or long-input
+Baseline and W1_M, and removable without changing target outputs. If live or long-input
 speed matters, the next step is to prototype B or C (checkpoint copies) and A (features
 on the GPU) in a pinned runtime build. Then rerun the live and long-input panels with
 fresh controls. Until then, drafter evaluations should keep reporting prompt and
@@ -192,9 +192,9 @@ prediction time separately. Drafter training cannot recover this cost.
   checkout root: `PYTHONPATH=. uv run --locked --no-sync --offline python -B
   PROBE.py OUT target,baseline,he4,...`, adding `profile` for the Nsight runs.
 - Executed binary `llama-server` sha256 `c83a7965…`, with libraries as recorded for
-  `he4-220095-q4km-requests-01`. Target sha256 `38742092…`; HE4 export `99d2be79…`;
+  `he4-220095-q4km-requests-01`. Target sha256 `38742092…`; W1_M export `99d2be79…`;
   Baseline `artifacts/models/dflash-4b-q4km.gguf`.
-- Stored inputs (read-only): `/home/philip/BitDraft/artifacts/benchmarks/full-qualification-01/`
+- Stored inputs (read-only): `artifacts/benchmarks/full-qualification-01/`
   (`q4km-requests`, `q4km-live`).
 - GPU use: 4.3 minutes under the project lease (12:13–12:18 on 2026-11-13).
 

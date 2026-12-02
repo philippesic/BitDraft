@@ -1,8 +1,8 @@
 ===== run-panels.sh
 #!/usr/bin/env bash
 set -u
-cd /home/philip/.t3/worktrees/BitDraft/t3-fc0c881c
-export BINARY_NUMERICAL_PYTHON=/home/philip/BitDraft/.venv/numerical-clean/bin/python
+cd ~/.t3/worktrees/BitDraft/t3-fc0c881c
+export BINARY_NUMERICAL_PYTHON=.venv/numerical-clean/bin/python
 while [ $# -ge 3 ]; do
   cmd=$1; spec=$2; out=$3; shift 3
   while true; do

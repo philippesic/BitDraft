@@ -1,6 +1,6 @@
 # Findings
 
-- FP16 feature storage passed the matched 1,024-update HE4/Q4KM qualification,
+- FP16 feature storage passed the matched 1,024-update W1_M/Q4KM qualification,
   including separate DEV loss and 120 native requests; use it for scoped supplemental
   capture. [Result](results/fp16-storage-adoption/result.md).
 
@@ -143,18 +143,18 @@ requests remain frozen and unexecuted. [Result](results/scenario-benchmark-level
 
 The external DFlash Q4KM drafter is the Baseline. [Result](results/baseline-identity/result.md).
 
-### F002: Do the retained HE4 and Csmallbroad states beat Baseline?
+### F002: Do the retained W1_M and Csmallbroad states beat Baseline?
 
 Neither beats the external baseline; retain the latency and memory tradeoffs. [Result](results/retained-drafter-tradeoffs/result.md).
 
-### F003: Did continuing HE4 training on the same data help?
+### F003: Did continuing W1_M training on the same data help?
 
 The fixed-data continuation worsened acceptance and request throughput. [Result](results/he4-fixed-data-continuation/result.md).
 
 ### F004: Did the November 8 forty-sequence HE4broad run beat Baseline?
 
 It ended at 24.5658% acceptance and 174.113 tok/s, against 185.444 for target-only and 65.3257% and 249.662 tok/s for Baseline. [Result](results/he4broad-fresh-source-training/result.md).
-2026-11-12: this is a historical run, not HE4's current standing; see F014.
+2026-11-12: this is a historical run, not W1_M's current standing; see F014.
 
 ### F005: How many prompts did the null-topic deduplication bug drop?
 
@@ -203,13 +203,13 @@ Baseline. [Result](results/he4broad-final-standing/result.md).
 ### F015: Does any drafter speed up the live tool tasks?
 
 Not measurably. Over 36 task runs target-only took 7.40 s per assigned task, Baseline 7.49
-and HE4 7.99; each drafter doubled prompt processing, cancelling its decoding gain.
+and W1_M 7.99; each drafter doubled prompt processing, cancelling its decoding gain.
 Twelve tasks from one project.
 [Result](results/he4broad-final-standing/result.md).
 2026-11-13: under protocol v3 Baseline is 1.48× faster than target-only on these tasks (F023).
 
 
-### F016: Which step-size recipe should fresh grouped HE4 training use?
+### F016: Which step-size recipe should fresh grouped W1_M training use?
 
 Over 7,800 fresh updates (the old 8-hour run's 3.3M labels), decaying the step size raised
 60-request screen acceptance from 51.4% to 53.3%. A bounded clamped row latent scale needed
@@ -230,7 +230,7 @@ occurred in 11,055 traced rounds. Keep exactness.
 
 ### F018: Why does any drafter double prompt processing?
 
-Runtime overhead around the drafter, the same for Baseline and HE4. About 0.057 ms per
+Runtime overhead around the drafter, the same for Baseline and W1_M. About 0.057 ms per
 prompt token is the GPU idling while target features are copied through host memory.
 Target kernels are unchanged and drafter kernels are about 2%. The drafters' 4,096-token
 sliding window also grows each context checkpoint from 50 to 130 MiB, about 100–140 ms
@@ -245,30 +245,30 @@ pre-faulted host memory. Every output, token ID and proposed/accepted count matc
 runtime-v5 on synthetic prompts, 60 DEV requests and 12 live DEV tasks. Drafter prompt
 overhead fell 64–91%: at 16,000 tokens from 1,027 to 119 ms, and a 32-token cached call
 from 210 to 55 ms. On live tasks Baseline took 70.1 s against target-only's 83.8 s
-(v5: 84.6 against 89.5), and HE4 matched target-only.
+(v5: 84.6 against 89.5), and W1_M matched target-only.
 [Result](results/drafter-prompt-overhead-fixes/result.md). 2026-11-13: adopted as the
 benchmark runtime in protocol v3 (F023).
 
-### F019: Does the fixed depth-2 exact protocol treat HE4 and Baseline fairly?
+### F019: Does the fixed depth-2 exact protocol treat W1_M and Baseline fairly?
 
-No. Depth 2 caps Baseline below its best exact depth (3) while HE4 loses nothing, so on the
-120-request Q4KM panel HE4's speed ratio to Baseline is 0.87 at depth 2 against 0.80 with each
+No. Depth 2 caps Baseline below its best exact depth (3) while W1_M loses nothing, so on the
+120-request Q4KM panel W1_M's speed ratio to Baseline is 0.87 at depth 2 against 0.80 with each
 drafter at its best exact depth (arm D: 0.88 vs 0.82), about 7–10% too favourable. Fixed depth
 3 matches the best-depth ratios within 1%. Exact mode leaves acceptance on identical text
-unchanged and does not systematically favour HE4. Depth 3 is proposed as the shared default.
+unchanged and does not systematically favour W1_M. Depth 3 is proposed as the shared default.
 [Result](results/draft-depth-fairness/result.md). 2026-11-13: adopted in protocol v3 (F023).
 
 ### F021: Can a drafter's serving depth be chosen per deployment without a panel sweep?
 
 Yes, on the measured Q4KM/runtime-v5 deployment. `benchmarks calibrate-depth` takes 2–4 GPU
 minutes. It combines one depth-15 survival run with short cost sessions at depths 0–15 and
-recommended each drafter's measured best panel depth: Baseline 3, HE4 220,095 2 (3 within
+recommended each drafter's measured best panel depth: Baseline 3, W1_M 220,095 2 (3 within
 2%), arm D 3 (2 within 2%). Predicted depth-3/depth-2 ratios were within 1.5% on the
 complete-request clock and 2.5% on decode; screen decode ratios at depths 2–15 within 1–3%. Absolute speeds vary about ±5% between
 sessions. Summing per-position acceptance instead of splitting deep rounds undercounts
 shallow depths by up to 14%. [Result](results/draft-depth-calibration/result.md).
 
-### F022: Should HE4 train on the block size it is served with?
+### F022: Should W1_M train on the block size it is served with?
 
 Yes. At about equal optimizer time from arm D's start, training every update on 4-slot
 blocks raised screen acceptance over 16-slot training by 6.6, 6.0 and 5.1 points at depths
@@ -416,7 +416,7 @@ over `5749a05f…`) until [F033](#f033-does-fused-storage-with-more-data-and-a-l
 
 [Result](results/artifact-retirement/result.md).
 
-### Historical research proposals remain hypotheses rather than measured HE4 improvements
+### Historical research proposals remain hypotheses rather than measured W1_M improvements
 
 [Result](results/research-hypotheses/result.md).
 

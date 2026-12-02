@@ -10,7 +10,7 @@ RTX 2080 Ti, historical Qwen3-4B F16 target, 24 DEV prompts and six repetitions.
 
 ## Decision
 
-Retain a positive architecture reference without transferring its rates to HE4 or modern targets.
+Retain a positive architecture reference without transferring its rates to W1_M or modern targets.
 
 ## Evidence and reproduction
 

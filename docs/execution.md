@@ -12,9 +12,9 @@ prompt-sampling interval ([selection](domain.md#selection)). Historical speed re
 ## Commands
 
 ```sh
-uv run --locked --no-sync --offline python -m w1a1_eagle preflight INTENT
-uv run --locked --no-sync --offline python -m w1a1_eagle run INTENT [OUTPUT] --scope TASK
-uv run --locked --no-sync --offline python -m w1a1_eagle report OUTPUT
+uv run --locked --no-sync --offline python -m bitdraft preflight INTENT
+uv run --locked --no-sync --offline python -m bitdraft run INTENT [OUTPUT] --scope TASK
+uv run --locked --no-sync --offline python -m bitdraft report OUTPUT
 ```
 
 `--json` before/after the subcommand selects structured output. Preflight checks inputs
@@ -23,7 +23,7 @@ is read-only. Private entries are listed in [commands](../policy/commands.toml).
 
 ## Intent
 
-Schema 2 (`w1a1_eagle/intent.py`) binds objective/hypothesis/decision/risk/scope, authenticated
+Schema 2 (`bitdraft/intent.py`) binds objective/hypothesis/decision/risk/scope, authenticated
 initializer/vocabulary/corpus/parent, mode, geometry/seed/device, budgets, checkpoints,
 grouping, optimization and data/reuse policy. Unknown fields are refused. Artifact references contain `path`,
 `sha256`, `bytes`; relative paths resolve from their document. See [data](data.md) for
@@ -42,9 +42,9 @@ Frozen codes are bound to model construction and guarded against replacement. Ex
 retain tensor readback. This is a derived artifact under `artifacts/models/`, not a training capture.
 Retain its producer evidence and qualify tensor/export/update parity when adopting it.
 
-The [store](../w1a1_eagle/checkpoints/store.py) owns states/manifests; the
-[journal](../w1a1_eagle/lifecycle.py) owns lifecycle/controller identity;
-[data](../w1a1_eagle/data.py) owns roles/consumption. Output roots admit one controller.
+The [store](../bitdraft/checkpoints/store.py) owns states/manifests; the
+[journal](../bitdraft/lifecycle.py) owns lifecycle/controller identity;
+[data](../bitdraft/data.py) owns roles/consumption. Output roots admit one controller.
 CUDA also takes a host-wide lease after checking existing compute processes.
 
 ## GPU job queue
@@ -150,7 +150,7 @@ anchor fits `activation_bytes`, capped by `max_windows` and never below one. Mem
 time grow with windows × slots, so a block of k slots scales both the estimate and the cap:
 the limit is computed for k-slot rows and capped at `max_windows` × 16 / k (128 windows for
 four slots, 170 for three). The device cap is unchanged. The estimate
-in `w1a1_eagle/training.py` was fitted on the RTX 5080: about 4.2 MB per slot row plus
+in `bitdraft/training.py` was fitted on the RTX 5080: about 4.2 MB per slot row plus
 0.9 KB per row per context token and 117 KB per context token, on top of about 9.7 GiB
 of resident state and gradients. The default keeps measured peak allocation near 12.7 GiB, below the
 cap and the roughly 14.3 GiB where WSL spills into slow shared memory. Before training, a CUDA
@@ -381,7 +381,7 @@ if its maximum or mean exceeds the intent's tolerance, and the run is then refus
 equality is not expected. Measure it without training:
 
 ```sh
-python -m w1a1_eagle.numerical.entry --start-check INTENT
+python -m bitdraft.numerical.entry --start-check INTENT
 ```
 
 It prints per-table errors as JSON and exits 0 (passed), 3 (failed) or 2 (refused); CUDA intents
@@ -438,10 +438,10 @@ first anchor is the prompt's last token, the first round anchors one later, and 
 p accepts the k leading first-choice drafts equal to the window's labels. Session records
 follow their recorded history, which retokenizes the model's output, so their windows stop
 at the first disagreement and their rounds are approximate, exactly as in the diagnostics.
-The reference drafter is an authenticated HE4 state; the map records its identity.
+The reference drafter is an authenticated W1_M state; the map records its identity.
 
 ```sh
-/absolute/numerical/bin/python -B -m w1a1_eagle.numerical.round_state_map SPEC OUTPUT
+/absolute/numerical/bin/python -B -m bitdraft.numerical.round_state_map SPEC OUTPUT
 ```
 
 The specification (`round-state-map-spec-v1`) takes `memory_bytes`, `drafter` (the
@@ -457,7 +457,7 @@ the TRAIN `corpus` with its optional `corpus_format`, optional `depth` (3), `chu
   `sample` and it covers only those rows.
 
 Only admitted TRAIN rows are read, so DEV, calibration and protected data never enter. Each
-sequence's context keys and values are computed once (`HE4.group_contexts`); the drafter then
+sequence's context keys and values are computed once (`W1_M.group_contexts`); the drafter then
 proposes at every needed anchor in batches whose estimated memory fits `activation_bytes`,
 using the bit-identical single feed-forward product (TF32 on CUDA), and takes the first
 choice per slot. A sequence none of whose anchors fits `activation_bytes` is refused before
@@ -471,7 +471,7 @@ the drafter loads; the longest full-TRAIN sequence (16,850 tokens) needs about 6
   product, under `torch.inference_mode`, with one transfer to the host per sequence. This is
   how training scores its windows. Logits can differ from `batched` in the last float bits,
   so a first choice can change only at an exact or near tie; the map follows this grouped
-  path, not the single-window `HE4.forward`.
+  path, not the single-window `W1_M.forward`.
 
 The next sequence loads while the current one computes. The memory plan, fatal
 out-of-memory handling (exit 3, nothing written) and GPU lease follow round diagnostics.

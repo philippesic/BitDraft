@@ -2,8 +2,8 @@ import json
 from collections import defaultdict, deque
 from typing import Callable
 
-from w1a1_eagle.contracts import Record, integer, string
-from w1a1_eagle.records import identity
+from bitdraft.contracts import Record, integer, string
+from bitdraft.records import identity
 
 TRAIN = (1500, 1000, 1250, 1000, 750, 500)
 FULL = (150, 100, 125, 100, 75, 50)

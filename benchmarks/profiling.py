@@ -13,12 +13,12 @@ from benchmarks.comparison import Arm, Comparison
 from benchmarks.measurement import now, pause, port_number, ready, request
 from benchmarks.runner import native_counts, signature
 from benchmarks.serving import server_arguments
-from w1a1_eagle.checkpoints.store import Store
-from w1a1_eagle.config import native_environment
-from w1a1_eagle.contracts import Record, integer, record, sequence, string
-from w1a1_eagle.device import device_lease
-from w1a1_eagle.processes import ProcessIdentity
-from w1a1_eagle.records import artifact, canonical, read
+from bitdraft.checkpoints.store import Store
+from bitdraft.config import native_environment
+from bitdraft.contracts import Record, integer, record, sequence, string
+from bitdraft.device import device_lease
+from bitdraft.processes import ProcessIdentity
+from bitdraft.records import artifact, canonical, read
 
 
 def find_server(arguments: list[str]) -> ProcessIdentity:

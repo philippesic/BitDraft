@@ -14,22 +14,22 @@ from unittest import mock
 import numpy as np
 import torch
 
+from bitdraft.checkpoints.store import Store
+from bitdraft.clock import Monotonic
+from bitdraft.contracts import Record, integer, record, sequence
+from bitdraft.data import Artifact, Supervision
+from bitdraft.identity import source_identity
+from bitdraft.intent import Intent
+from bitdraft.lifecycle import Journal
+from bitdraft.model import Geometry
+from bitdraft.numerical.captures import Capture, CaptureCache, CaptureSpec, finite, load_capture
+from bitdraft.numerical.corpus import Corpus
+from bitdraft.numerical.entry import run_leased
+from bitdraft.numerical.worker import TensorWorker
+from bitdraft.processes import ProcessIdentity
+from bitdraft.records import canonical, read, reference
+from bitdraft.training import Budget, Grouping
 from tests.numerical.test_model import gguf_fixture, tiny_model
-from w1a1_eagle.checkpoints.store import Store
-from w1a1_eagle.clock import Monotonic
-from w1a1_eagle.contracts import Record, integer, record, sequence
-from w1a1_eagle.data import Artifact, Supervision
-from w1a1_eagle.identity import source_identity
-from w1a1_eagle.intent import Intent
-from w1a1_eagle.lifecycle import Journal
-from w1a1_eagle.model import Geometry
-from w1a1_eagle.numerical.captures import Capture, CaptureCache, CaptureSpec, finite, load_capture
-from w1a1_eagle.numerical.corpus import Corpus
-from w1a1_eagle.numerical.entry import run_leased
-from w1a1_eagle.numerical.worker import TensorWorker
-from w1a1_eagle.processes import ProcessIdentity
-from w1a1_eagle.records import canonical, read, reference
-from w1a1_eagle.training import Budget, Grouping
 
 BUDGET = 32 * 1024 * 1024
 LENGTHS = (24, 40, 32, 24, 40)

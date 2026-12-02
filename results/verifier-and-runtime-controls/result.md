@@ -6,7 +6,7 @@ An isolated SM120 runtime improved request throughput 32.0–51.0% over the cons
 
 ## Scope and limitations
 
-Different targets, engines and controls. The maintained-engine result does not port binary HE4 or authorize changing target precision. API-call timing may include compilation; read the individual reports before comparing rates.
+Different targets, engines and controls. The maintained-engine result does not port binary W1_M or authorize changing target precision. API-call timing may include compilation; read the individual reports before comparing rates.
 
 ## Decision
 

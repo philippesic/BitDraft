@@ -7,9 +7,9 @@ from typing import BinaryIO, Callable
 
 import pytest
 
-from w1a1_eagle.checkpoints.store import Store
-from w1a1_eagle.data import Artifact
-from w1a1_eagle.processes import ProcessIdentity
+from bitdraft.checkpoints.store import Store
+from bitdraft.data import Artifact
+from bitdraft.processes import ProcessIdentity
 
 
 def test_committed_state_and_tamper(tmp_path: Path) -> None:
@@ -65,7 +65,7 @@ def test_process_crash_and_write_limit_preserve_parent(tmp_path: Path) -> None:
         [
             "import signal,sys",
             "from pathlib import Path",
-            "from w1a1_eagle.checkpoints.store import Store",
+            "from bitdraft.checkpoints.store import Store",
             "def write(output):",
             "    output.write(b'uncommitted child')",
             "    print('ready',flush=True)",
@@ -100,7 +100,7 @@ def test_process_crash_and_write_limit_preserve_parent(tmp_path: Path) -> None:
         [
             "import resource,signal,sys",
             "from pathlib import Path",
-            "from w1a1_eagle.checkpoints.store import Store",
+            "from bitdraft.checkpoints.store import Store",
             "signal.signal(signal.SIGXFSZ,signal.SIG_IGN)",
             "resource.setrlimit(resource.RLIMIT_FSIZE,(32,32))",
             "Store(Path(sys.argv[1])).commit(b'x'*1024,'recipe',2)",

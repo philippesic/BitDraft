@@ -1,9 +1,9 @@
 from dataclasses import dataclass
 from pathlib import Path
 
-from w1a1_eagle.contracts import Record, integer, record, sequence, string
-from w1a1_eagle.data import Artifact
-from w1a1_eagle.records import read
+from bitdraft.contracts import Record, integer, record, sequence, string
+from bitdraft.data import Artifact
+from bitdraft.records import read
 
 
 @dataclass(frozen=True)

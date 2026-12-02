@@ -1,10 +1,10 @@
 # BitDraft
 
-Trains and exports HE4 drafters: W1A4 weights, A8 down projection, Q4K head.
+Trains and exports W1_M drafters: W1A4 weights, A8 down projection, Q4K head.
 heldout24 and its aliases never enter training, calibration or selection.
 [Domain terms](docs/domain.md) defines Baseline, candidates, formats and metrics.
 
-Checkout: `/home/philip/BitDraft` on the RTX 5080 host.
+Checkout: `~/BitDraft` on the RTX 5080 host.
 All project artifacts live in ignored `artifacts/`; [storage](docs/storage.md) maps the folders.
 The full TRAIN set is `artifacts/datasets/train-final-02-fused/mixture.json` (fused F16; [data](docs/data.md)).
 Remote: `git@github.com:philippesic/BitDraft.git` (`origin`). Licensed Apache-2.0 (owner, 2026-11-29).

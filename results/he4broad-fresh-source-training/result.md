@@ -12,7 +12,7 @@ hourly full states were kept.
 ## Scope and limitations
 
 DEV3, one seed and trajectory. The hour-4 DEV peak does not establish a formal
-serving peak. No HE4 win over Baseline.
+serving peak. No W1_M win over Baseline.
 
 ## Decision
 

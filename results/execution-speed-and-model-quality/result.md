@@ -9,7 +9,7 @@ fusions changed packed bytes and were rejected.
 ## Scope and limitations
 
 GPU replay, host trace and full HTTP request clocks differ. natural12 is consumed
-DEV. Learned-small is not HE4, and the old DSpark head precision differs.
+DEV. Learned-small is not W1_M, and the old DSpark head precision differs.
 
 ## Decision
 

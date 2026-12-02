@@ -1,6 +1,6 @@
-# Grouped updates raise HE4 update throughput about twentyfold within the memory limit
+# Grouped updates raise W1_M update throughput about twentyfold within the memory limit
 
-HE4 training spent almost every update on fixed work over the 425M sign latents and the
+W1_M training spent almost every update on fixed work over the 425M sign latents and the
 2.5 GB vocabulary, whatever the update carried. One update now trains on a group of
 windows from one sequence. On real weights the update itself processes about 2,100
 labels/s at typical context instead of about 90, while GPU memory stays below the point

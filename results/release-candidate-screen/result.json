@@ -180,7 +180,7 @@
      }
     ],
     "screen": {
-     "result": "/home/philip/BitDraft/artifacts/feature-validation-01/arms/s4-c0-current/screen/result.json",
+     "result": "artifacts/feature-validation-01/arms/s4-c0-current/screen/result.json",
      "result_sha256": "c1173f94a2a8cd5181d3ad8a58741b74173950e56410c9d2aadd277c7f36f3cf",
      "acceptance": 0.489461655662773,
      "accepted": 3855,
@@ -364,7 +364,7 @@
      }
     ],
     "screen": {
-     "result": "/home/philip/BitDraft/artifacts/feature-validation-01/arms/s4-c0-current-s8102/screen/result.json",
+     "result": "artifacts/feature-validation-01/arms/s4-c0-current-s8102/screen/result.json",
      "result_sha256": "b1ad1e6cc9f4152bf312e21e67804481b7b81f6e75e5d1acefc446dbc3c416c5",
      "acceptance": 0.49204328453214513,
      "accepted": 3865,
@@ -553,7 +553,7 @@
      }
     ],
     "screen": {
-     "result": "/home/philip/BitDraft/artifacts/feature-validation-01/arms/g3-blank/screen/result.json",
+     "result": "artifacts/feature-validation-01/arms/g3-blank/screen/result.json",
      "result_sha256": "5bd0f2a9fb8dc95b8dfb9b2965e604c18cf6094b6b12144850fcd57ae954ab56",
      "acceptance": 0.48380184041346275,
      "accepted": 3838,
@@ -757,7 +757,7 @@
      }
     ],
     "screen": {
-     "result": "/home/philip/BitDraft/artifacts/feature-validation-01/arms/g3-gradual/screen/result.json",
+     "result": "artifacts/feature-validation-01/arms/g3-gradual/screen/result.json",
      "result_sha256": "e0f9cec7c5b7c63c4abbbc00746756073fb8b519fb0186a531a2de8c193d8873",
      "acceptance": 0.49110094075769134,
      "accepted": 3863,
@@ -952,7 +952,7 @@
      }
     ],
     "screen": {
-     "result": "/home/philip/BitDraft/artifacts/feature-validation-01/arms/g3v2-calibrated/screen/result.json",
+     "result": "artifacts/feature-validation-01/arms/g3v2-calibrated/screen/result.json",
      "result_sha256": "8fb90916a382664eed838f11dd869f55821dce48ee120e5ad16080bdae176b60",
      "acceptance": 0.5655908020501454,
      "accepted": 4083,
@@ -1147,7 +1147,7 @@
      }
     ],
     "screen": {
-     "result": "/home/philip/BitDraft/artifacts/feature-validation-01/arms/g3v2-calibrated-s8102/screen/result.json",
+     "result": "artifacts/feature-validation-01/arms/g3v2-calibrated-s8102/screen/result.json",
      "result_sha256": "05aa287b91345d9000520806a5dd93b40696a23e593c68591bbf82162b7d9f49",
      "acceptance": 0.5641770401106501,
      "accepted": 4079,
@@ -1357,7 +1357,7 @@
      }
     ],
     "screen": {
-     "result": "/home/philip/BitDraft/artifacts/feature-validation-01/arms/g3v2-calibrated-gradual/screen/result.json",
+     "result": "artifacts/feature-validation-01/arms/g3v2-calibrated-gradual/screen/result.json",
      "result_sha256": "0a617679c062dda4fa2fe518b579c16c26d3417103667d084b06f54f313d9aa7",
      "acceptance": 0.5616986074727699,
      "accepted": 4074,
@@ -1552,7 +1552,7 @@
      }
     ],
     "screen": {
-     "result": "/home/philip/BitDraft/artifacts/feature-validation-01/arms/g3v2-clipstep/screen/result.json",
+     "result": "artifacts/feature-validation-01/arms/g3v2-clipstep/screen/result.json",
      "result_sha256": "8e40cb53d73f66fcde7ea2850e146850c72f0baa18b9979a2174c4a8e7d2d320",
      "acceptance": 0.5634503732374896,
      "accepted": 4076,
@@ -1736,7 +1736,7 @@
      }
     ],
     "screen": {
-     "result": "/home/philip/BitDraft/artifacts/feature-validation-01/arms/s4-c0-fast/screen/result.json",
+     "result": "artifacts/feature-validation-01/arms/s4-c0-fast/screen/result.json",
      "result_sha256": "30a5bb65f6550e9e57922d6415b66c6134dbe8716204e6764fd37a788cea8723",
      "acceptance": 0.4871567759078831,
      "accepted": 3850,
@@ -1931,7 +1931,7 @@
      }
     ],
     "screen": {
-     "result": "/home/philip/BitDraft/artifacts/feature-validation-01/arms/s9-assembled-fast/screen/result.json",
+     "result": "artifacts/feature-validation-01/arms/s9-assembled-fast/screen/result.json",
      "result_sha256": "99c306bba21b39c12c13e8cc865eedc170e87c0bda6988d94224aac3d79c0c03",
      "acceptance": 0.56150027578599,
      "accepted": 4072,
@@ -2126,7 +2126,7 @@
      }
     ],
     "screen": {
-     "result": "/home/philip/BitDraft/artifacts/feature-validation-01/arms/s9-assembled-fast-s8102/screen/result.json",
+     "result": "artifacts/feature-validation-01/arms/s9-assembled-fast-s8102/screen/result.json",
      "result_sha256": "c787e1f59644d0a52c81cc28ed7893f5ec0a6ae8c5f9fb69ce37ce0604d737c2",
      "acceptance": 0.5573095401509952,
      "accepted": 4060,
@@ -2321,7 +2321,7 @@
      }
     ],
     "screen": {
-     "result": "/home/philip/BitDraft/artifacts/feature-validation-01/arms/g3v2-calibrated-fused-r2/screen/result.json",
+     "result": "artifacts/feature-validation-01/arms/g3v2-calibrated-fused-r2/screen/result.json",
      "result_sha256": "f08908e53485367a5970ea60db4b11d4aaf6d85eb754bf74519f71e103a117a8",
      "acceptance": 0.5636313389526046,
      "accepted": 4079,
@@ -2516,7 +2516,7 @@
      }
     ],
     "screen": {
-     "result": "/home/philip/BitDraft/artifacts/feature-validation-01/arms/g3v2-calibrated-fused-s8102/screen/result.json",
+     "result": "artifacts/feature-validation-01/arms/g3v2-calibrated-fused-s8102/screen/result.json",
      "result_sha256": "32f1f4d659de2e1b796e2ba737efb10b0e92ee10d07d98c35d38ee23dfd08c93",
      "acceptance": 0.5588558855885588,
      "accepted": 4064,
@@ -2711,7 +2711,7 @@
      }
     ],
     "screen": {
-     "result": "/home/philip/BitDraft/artifacts/feature-validation-01/arms/g3v2-roundstate/screen/result.json",
+     "result": "artifacts/feature-validation-01/arms/g3v2-roundstate/screen/result.json",
      "result_sha256": "ef859637da9bf0d5456eb2f113360779cd5256272f9bf8f83473b0069f8b4a3e",
      "acceptance": 0.5621636539257624,
      "accepted": 4074,
@@ -2906,7 +2906,7 @@
      }
     ],
     "screen": {
-     "result": "/home/philip/BitDraft/artifacts/feature-validation-01/arms/g3v2-slotround/screen/result.json",
+     "result": "artifacts/feature-validation-01/arms/g3v2-slotround/screen/result.json",
      "result_sha256": "e5ceb0ca318a1450e2304c519e62f5898b3b7b3a50dccfd6968449a8252da866",
      "acceptance": 0.5561951754385965,
      "accepted": 4058,
@@ -3126,7 +3126,7 @@
      }
     ],
     "screen": {
-     "result": "/home/philip/BitDraft/artifacts/feature-validation-01/arms/s12-long/screen/result.json",
+     "result": "artifacts/feature-validation-01/arms/s12-long/screen/result.json",
      "result_sha256": "a8fae6faa33e3a855b6c2abae839ee1789996e9eb7f76ee7f8f1f3c9a09916e8",
      "acceptance": 0.5763898613639546,
      "accepted": 4116,
@@ -3372,7 +3372,7 @@
      "g3v2-slotround"
     ],
     "control": [
-     "/home/philip/BitDraft/artifacts/feature-validation-01/builds/per-slot-rounding/runs/parity"
+     "artifacts/feature-validation-01/builds/per-slot-rounding/runs/parity"
     ],
     "arm_acceptance": 0.5561951754385965,
     "control_acceptance": 0.5655908020501454,
@@ -3476,7 +3476,7 @@
    "s12-long"
   ],
   "control": [
-   "/home/philip/BitDraft/artifacts/benchmarks/runtime-v8-linux-01/runs/q4km-screen"
+   "artifacts/benchmarks/runtime-v8-linux-01/runs/q4km-screen"
   ],
   "arm_acceptance": 0.5763898613639546,
   "control_acceptance": 0.5522652838427947,
@@ -3979,7 +3979,7 @@
    }
   },
   "evidence": {
-   "path": "/home/philip/BitDraft/artifacts/feature-validation-01/step14/policy-pooled-output/result.json",
+   "path": "artifacts/feature-validation-01/step14/policy-pooled-output/result.json",
    "sha256": "59c71164bf4c057c0517bbe0540426182259f9e6a717d187bdb537901ef00245"
   }
  },

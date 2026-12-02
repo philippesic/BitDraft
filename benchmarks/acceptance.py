@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-from w1a1_eagle.contracts import Record, integer, record, sequence
+from bitdraft.contracts import Record, integer, record, sequence
 
 
 @dataclass(frozen=True)

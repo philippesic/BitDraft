@@ -1,4 +1,4 @@
-# Prefetching the next sequence lets HE4 training run within 9% of update speed
+# Prefetching the next sequence lets W1_M training run within 9% of update speed
 
 Grouped updates made each optimizer step fast enough that loading the group's sequence
 from disk took almost as long as the step itself: end-to-end training ran at about half

@@ -3,10 +3,10 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import cast
 
-from w1a1_eagle.contracts import Record, integer, number, record, sequence, string
-from w1a1_eagle.lifecycle import Journal
-from w1a1_eagle.processes import ProcessIdentity
-from w1a1_eagle.records import artifact, read
+from bitdraft.contracts import Record, integer, number, record, sequence, string
+from bitdraft.lifecycle import Journal
+from bitdraft.processes import ProcessIdentity
+from bitdraft.records import artifact, read
 
 
 def report(root: Path) -> Record:

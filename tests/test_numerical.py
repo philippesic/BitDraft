@@ -3,9 +3,9 @@ import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from bitdraft.config import cpu_environment, numerical_python
 from tools.contracts import sequence, string
 from tools.repo_files import read_toml
-from w1a1_eagle.config import cpu_environment, numerical_python
 
 
 def numerical_classes() -> dict[str, set[str]]:

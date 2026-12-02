@@ -5,10 +5,10 @@ import os
 from pathlib import Path
 from typing import cast
 
-from w1a1_eagle.contracts import Record, integer, record, sequence, string
-from w1a1_eagle.data import Artifact
-from w1a1_eagle.records import artifact, read, reference
-from w1a1_eagle.storage import output_path, relocated
+from bitdraft.contracts import Record, integer, record, sequence, string
+from bitdraft.data import Artifact
+from bitdraft.records import artifact, read, reference
+from bitdraft.storage import output_path, relocated
 
 
 def inspect(plan: Path) -> tuple[Record, list[Artifact], list[Artifact]]:

@@ -5,9 +5,9 @@ from pathlib import Path
 from typing import Callable, Iterator, cast
 
 from benchmarks.sources import candidate, glaive, qasper, text_field, ultrachat_label
-from w1a1_eagle.contracts import Record, record, sequence, string
-from w1a1_eagle.numerical.prompting import parquet_rows
-from w1a1_eagle.records import identity
+from bitdraft.contracts import Record, record, sequence, string
+from bitdraft.numerical.prompting import parquet_rows
+from bitdraft.records import identity
 
 ADMITTED_LICENSES = {"cc by 4.0", "cc-by-4.0", "odc-by", "odc by"}
 COMPETITION_MATH = re.compile(r"\\boxed|olympiad|AIME|AMC\b|IMO\b", re.IGNORECASE)

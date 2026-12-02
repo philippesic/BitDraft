@@ -7,7 +7,7 @@ import subprocess
 import tarfile
 from pathlib import Path
 
-ROOT=Path('/home/philip/BitDraft')
+ROOT=Path('~/BitDraft')
 RESULT=ROOT/'results/historical-output-retirement'
 RECEIPTS=ROOT/'artifacts/receipts/artifact-closeout-20261113'
 SUPPORT=ROOT/'artifacts/archive/development-history'

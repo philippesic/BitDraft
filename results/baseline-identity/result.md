@@ -2,7 +2,7 @@
 
 ## Outcome
 
-The external DFlash Q4KM drafter is the Baseline. HE4 (W1A4, A8 down projection, Q4K
+The external DFlash Q4KM drafter is the Baseline. W1_M (W1A4, A8 down projection, Q4K
 head), historical DSpark W1A8 and the historical DSpark Q4KM baseline are separate
 identities.
 

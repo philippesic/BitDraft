@@ -10,7 +10,7 @@ Git archive under `artifacts/archive/`; it is not a substitute for that record w
 ## Independent archive
 
 The historical project and native-source bundles are stored inside the checkout at
-`/home/philip/BitDraft/artifacts/archive/legacy-20261110/`. Their identities, recovery checks
+`artifacts/archive/legacy-20261110/`. Their identities, recovery checks
 and exclusions are recorded in the [archive receipt](../results/archive-preservation/result.json).
 Git tracks compact reports and conclusions. The ignored archive retains
 full committed history, including old diaries, proposed designs, implementation and
@@ -21,7 +21,7 @@ Both bundles were restored into independent bare repositories and checked with
 can be read without that checkout or network access:
 
 ```sh
-git --git-dir /home/philip/BitDraft/artifacts/archive/legacy-20261110/recovered.git show REVISION:PATH
+git --git-dir artifacts/archive/legacy-20261110/recovered.git show REVISION:PATH
 ```
 
 Use the revision and path from the catalog or result's source reference. Relative paths
@@ -40,10 +40,10 @@ historical locators, not verified current availability. Experimental reruns requ
 own input/dependency verification; the archive does not establish GPU or native parity.
 
 The initial November 10 archive retains interim records. Final committed history is
-independently preserved under `/home/philip/BitDraft/artifacts/archive/legacy-final-20261111/`
+independently preserved under `artifacts/archive/legacy-final-20261111/`
 with its own `preservation.json` and verified bare reader. Final working reports and
 the original run records and retained final state now live under
-`/home/philip/BitDraft/artifacts/datasets/retained-he4broad-original/`; its
+`artifacts/datasets/retained-he4broad-original/`; its
 `closeout-reports-preservation.json` verifies the copied reports. This includes the
 220,095-update, 15,647-capture run, distinct from the November 8 forty-sequence namesake.
 The deprecated corpus's feature tensors and obsolete GGUF exports were subsequently
@@ -64,14 +64,14 @@ that every historical checkpoint or raw run remains available. Historical measur
 and source identities are unchanged; discarded optimizer states cannot be resumed and
 raw tensors/events not retained cannot be recomputed from a hash.
 
-`/home/philip/BitDraft/artifacts/archive/legacy-closeout-20261112/` contains deduplicated compact
+`artifacts/archive/legacy-closeout-20261112/` contains deduplicated compact
 support, source snapshots, training-curve aggregates, failure diagnostics and exact
 worktree WIP patches. Compressed indexes map the original path to `objects/SHA256` in the
 corresponding tar archive. The tracked closeout receipt authenticates these files. Look up
 the relevant old path in the index, then read just that object, for example:
 
 ```sh
-tar -xOzf /home/philip/BitDraft/artifacts/archive/legacy-closeout-20261112/compact-support.tar.gz objects/SHA256
+tar -xOzf artifacts/archive/legacy-closeout-20261112/compact-support.tar.gz objects/SHA256
 ```
 
 `compact-support` preserves reports, per-request measurements and supporting tables;
@@ -88,7 +88,7 @@ closure, original 220095, original corpus metadata and frozen 6K FP16 corpus liv
 `artifacts/` inside the checkout. Historical absolute locators can be resolved through the
 closeout relocation receipts; retained originals are not silently rewritten. The retained
 records keep their original bytes and names. The maintained readers translate old
-absolute locators using `w1a1_eagle/storage.py`; no external directory is required.
+absolute locators using `bitdraft/storage.py`; no external directory is required.
 BitDraft is the project name; old names inside immutable receipts identify historical runs.
 
 ## BitDraft source identities
@@ -104,7 +104,7 @@ archive. `history-rebase.json` records the earlier replay; the later
 rewrite. Keep original IDs in immutable execution records. Relocation and attribution
 cleanup do not change measured results or executed source-file identities.
 
-The canonical checkout is `/home/philip/BitDraft`; the T3 project points there. Both old
+The canonical checkout is `~/BitDraft`; the T3 project points there. Both old
 checkout paths and the legacy quarantine are absent. Philip authorized their final removal
 after independent operation and preservation checks. Retirement receipts under
 `artifacts/receipts/final-old-directories-20261112/` distinguish raw-file retirement from

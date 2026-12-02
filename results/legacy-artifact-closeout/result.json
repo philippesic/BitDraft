@@ -27,165 +27,165 @@
   ],
   "support": [
     {
-      "path": "/home/philip/binary-eagle-evidence/legacy-closeout-20261112/compact-support-verification.json",
+      "path": "~/binary-eagle-evidence/legacy-closeout-20261112/compact-support-verification.json",
       "sha256": "63098ec3d6b806d937b8a58578f615268529ec96c8128142e3e3e3ae9f9531a0",
       "bytes": 1055
     },
     {
-      "path": "/home/philip/binary-eagle-evidence/legacy-closeout-20261112/native-source-support-verification.json",
+      "path": "~/binary-eagle-evidence/legacy-closeout-20261112/native-source-support-verification.json",
       "sha256": "6c2d669b881b447eb350402ed49406ec4a9c98fcd8bcd6d23fd11e06cfe14aa1",
       "bytes": 713
     },
     {
-      "path": "/home/philip/binary-eagle-evidence/legacy-closeout-20261112/external-worktree-support-verification.json",
+      "path": "~/binary-eagle-evidence/legacy-closeout-20261112/external-worktree-support-verification.json",
       "sha256": "b1975548c8aa9dbd51843442b8e53f2838c9a559ef3fe342eea805ee406d5b83",
       "bytes": 803
     },
     {
-      "path": "/home/philip/binary-eagle-evidence/legacy-closeout-20261112/series-verification.json",
+      "path": "~/binary-eagle-evidence/legacy-closeout-20261112/series-verification.json",
       "sha256": "57965abf8c1b6e0e1378345def1efc16b08a2984f861a726885e078e67589225",
       "bytes": 1036
     },
     {
-      "path": "/home/philip/binary-eagle-evidence/legacy-closeout-20261112/worktree-preservation.json",
+      "path": "~/binary-eagle-evidence/legacy-closeout-20261112/worktree-preservation.json",
       "sha256": "4915b1393aeaad377cb158eb29cd71e236dff1cd392ac553c06b07cfd6301bfe",
       "bytes": 280453
     },
     {
-      "path": "/home/philip/binary-eagle-evidence/legacy-closeout-20261112/wip-restore-verification.json",
+      "path": "~/binary-eagle-evidence/legacy-closeout-20261112/wip-restore-verification.json",
       "sha256": "62bb4b591c0461b19d94b0690b08f1b49d9561080f08efdc26e0d69a2df73b27",
       "bytes": 489
     },
     {
-      "path": "/home/philip/binary-eagle-evidence/legacy-closeout-20261112/external-worktree-retirement.jsonl",
+      "path": "~/binary-eagle-evidence/legacy-closeout-20261112/external-worktree-retirement.jsonl",
       "sha256": "58905c0c84fc5b8535c88de69c4478c1c640b6b7e6a19d2d1e111545ba1d8846",
       "bytes": 10372
     },
     {
-      "path": "/home/philip/binary-eagle-evidence/legacy-closeout-20261112/internal-worktree-retirement.jsonl",
+      "path": "~/binary-eagle-evidence/legacy-closeout-20261112/internal-worktree-retirement.jsonl",
       "sha256": "ae49e6b971e2279abd30c1b3d83684f38afbc2d66458b02a291dad7bcbf3728e",
       "bytes": 9806
     },
     {
-      "path": "/home/philip/binary-eagle-evidence/legacy-closeout-20261112/large-retirement-plan-summary.json",
+      "path": "~/binary-eagle-evidence/legacy-closeout-20261112/large-retirement-plan-summary.json",
       "sha256": "24f6f8f3f3ccdb64fe3dad7fdf9561d86a819aafac3ef97be3211adfb8208935",
       "bytes": 2584
     },
     {
-      "path": "/home/philip/binary-eagle-evidence/legacy-closeout-20261112/large-retirement-plan.json",
+      "path": "~/binary-eagle-evidence/legacy-closeout-20261112/large-retirement-plan.json",
       "sha256": "d9424ea57b5a845d7866f1b39b5057a07c01caa05652e5eaa0aeab71afb3e856",
       "bytes": 3922842
     },
     {
-      "path": "/home/philip/binary-eagle-evidence/legacy-closeout-20261112/large-retirement.jsonl",
+      "path": "~/binary-eagle-evidence/legacy-closeout-20261112/large-retirement.jsonl",
       "sha256": "2473af993b29c49580779f8d1a23a00f437c22e5bc45efd4b2accbd8d254fb88",
       "bytes": 6976020
     },
     {
-      "path": "/home/philip/binary-eagle-evidence/legacy-closeout-20261112/windows-retirement-0.json",
+      "path": "~/binary-eagle-evidence/legacy-closeout-20261112/windows-retirement-0.json",
       "sha256": "924bb2b69f49d51313c097b586043f7be968e1bb447b88d71e093ba8a41b2c40",
       "bytes": 1745
     },
     {
-      "path": "/home/philip/binary-eagle-evidence/legacy-closeout-20261112/windows-retirement-0.jsonl",
+      "path": "~/binary-eagle-evidence/legacy-closeout-20261112/windows-retirement-0.jsonl",
       "sha256": "d3b204d7417f1beb39b516817f13fa2d8d2dbe248bf8100c81ed4cc1a9077b3f",
       "bytes": 835
     },
     {
-      "path": "/home/philip/binary-eagle-evidence/legacy-closeout-20261112/windows-retirement-1.json",
+      "path": "~/binary-eagle-evidence/legacy-closeout-20261112/windows-retirement-1.json",
       "sha256": "5b2ec6c7d8bf024b86cd2963eda985326bdab9ae8543234b2dcfe315f72333de",
       "bytes": 1563
     },
     {
-      "path": "/home/philip/binary-eagle-evidence/legacy-closeout-20261112/windows-retirement-1.jsonl",
+      "path": "~/binary-eagle-evidence/legacy-closeout-20261112/windows-retirement-1.jsonl",
       "sha256": "077fae8bf6cd1bf88ac3d56ed3fa0b8b43b6cc8208f17e0aa4794018bcbae95e",
       "bytes": 502
     },
     {
-      "path": "/home/philip/binary-eagle-evidence/legacy-closeout-20261112/retired-legacy-states.json",
+      "path": "~/binary-eagle-evidence/legacy-closeout-20261112/retired-legacy-states.json",
       "sha256": "cfb169ca42abf3980339d7023b9cdb2b82a3a7934d3cd13cc07e9c6329b48f55",
       "bytes": 2518
     },
     {
-      "path": "/home/philip/binary-eagle-evidence/legacy-closeout-20261112/retirement-permission-repair.json",
+      "path": "~/binary-eagle-evidence/legacy-closeout-20261112/retirement-permission-repair.json",
       "sha256": "e84b5d790ca448075b14630707172733f4c3b323595350d09047a2d699c286db",
       "bytes": 419
     },
     {
-      "path": "/home/philip/binary-eagle-evidence/legacy-closeout-20261112/current-input-preservation.json",
+      "path": "~/binary-eagle-evidence/legacy-closeout-20261112/current-input-preservation.json",
       "sha256": "7b0ca15a133586f83fd7521634cbec8174bddcfa0814c6c3c3995672d3e805eb",
       "bytes": 2980
     },
     {
-      "path": "/home/philip/binary-eagle-evidence/legacy-closeout-20261112/artifact-relocations.json",
+      "path": "~/binary-eagle-evidence/legacy-closeout-20261112/artifact-relocations.json",
       "sha256": "71d91e33070ca46dba571477e418a6b147dd3cbedf80a3b7bc1e0f81f4758406",
       "bytes": 59290
     },
     {
-      "path": "/home/philip/binary-eagle-evidence/legacy-closeout-20261112/prompt-bank-relocation.json",
+      "path": "~/binary-eagle-evidence/legacy-closeout-20261112/prompt-bank-relocation.json",
       "sha256": "f0481a87588d95f6ac077cf7a7b782f81e4bd0593cdf11b4a246261cf9ed7a89",
       "bytes": 1477
     },
     {
-      "path": "/home/philip/binary-eagle-evidence/legacy-closeout-20261112/prompt-source-preservation.json",
+      "path": "~/binary-eagle-evidence/legacy-closeout-20261112/prompt-source-preservation.json",
       "sha256": "e73b81c82f5587af16f65519cdd48ab70fc8d25de1bfa73cf727b6a45e3748d8",
       "bytes": 18144
     },
     {
-      "path": "/home/philip/binary-eagle-evidence/legacy-closeout-20261112/producer-identities.json",
+      "path": "~/binary-eagle-evidence/legacy-closeout-20261112/producer-identities.json",
       "sha256": "1a64c97c3bf5a84e8d340fa67fdb37971889de1adb167c7e0330539e8dbeaaf8",
       "bytes": 2868
     },
     {
-      "path": "/home/philip/binary-eagle-evidence/legacy-closeout-20261112/compact-support.tar.gz",
+      "path": "~/binary-eagle-evidence/legacy-closeout-20261112/compact-support.tar.gz",
       "sha256": "51e5cc34f551c9be3294e92652999791bfaa9926d47ef11f2e80ca1621e65d81",
       "bytes": 65825253
     },
     {
-      "path": "/home/philip/binary-eagle-evidence/legacy-closeout-20261112/compact-support-index.json.gz",
+      "path": "~/binary-eagle-evidence/legacy-closeout-20261112/compact-support-index.json.gz",
       "sha256": "8d05e17382c010c231482ddcc8bd12a0517a41e1bc42f0bd5d21f4adb516c98e",
       "bytes": 7830800
     },
     {
-      "path": "/home/philip/binary-eagle-evidence/legacy-closeout-20261112/native-source-support.tar.gz",
+      "path": "~/binary-eagle-evidence/legacy-closeout-20261112/native-source-support.tar.gz",
       "sha256": "29205373525053fb524b9317f7b68251c8b5bf3ddbf7823a94e0e828c5ef1cde",
       "bytes": 65847887
     },
     {
-      "path": "/home/philip/binary-eagle-evidence/legacy-closeout-20261112/native-source-support-index.json.gz",
+      "path": "~/binary-eagle-evidence/legacy-closeout-20261112/native-source-support-index.json.gz",
       "sha256": "5451db1cfd4889c855b38cc673c5783fcd1640aa8e919a007353ef6cd6fb6c75",
       "bytes": 7508551
     },
     {
-      "path": "/home/philip/binary-eagle-evidence/legacy-closeout-20261112/external-worktree-support.tar.gz",
+      "path": "~/binary-eagle-evidence/legacy-closeout-20261112/external-worktree-support.tar.gz",
       "sha256": "e93d18397751270a4be98378dcf051ba880fac854e4dd396d47aa9af32a3dade",
       "bytes": 9246004
     },
     {
-      "path": "/home/philip/binary-eagle-evidence/legacy-closeout-20261112/external-worktree-support-index.json.gz",
+      "path": "~/binary-eagle-evidence/legacy-closeout-20261112/external-worktree-support-index.json.gz",
       "sha256": "1c785b4452f4383b32bd9278d620928ee51acd0c4fc1cc40b377db12c6446c5c",
       "bytes": 1139748
     },
     {
-      "path": "/home/philip/binary-eagle-evidence/legacy-closeout-20261112/training-series.jsonl.gz",
+      "path": "~/binary-eagle-evidence/legacy-closeout-20261112/training-series.jsonl.gz",
       "sha256": "b8e652b2c4a07f6afafeb58a89e1b66ede2b3b62ac41ca18da0716f7e451a043",
       "bytes": 625601
     },
     {
-      "path": "/home/philip/binary-eagle-evidence/legacy-closeout-20261112/failure-diagnostics.jsonl.gz",
+      "path": "~/binary-eagle-evidence/legacy-closeout-20261112/failure-diagnostics.jsonl.gz",
       "sha256": "cac7df2d8cbe8e0687ae7732839313b28a04bc92f5219e786fa5ad37ff2df15b",
       "bytes": 201786
     },
     {
-      "path": "/home/philip/binary-eagle-evidence/legacy-closeout-20261112/large-summaries.jsonl.gz",
+      "path": "~/binary-eagle-evidence/legacy-closeout-20261112/large-summaries.jsonl.gz",
       "sha256": "8ce58f3d3208798597791e508845ef4fecc60a0139c70ffd45b6166667bbbb0c",
       "bytes": 14265698
     }
   ],
   "scope": "Historical compaction and retirement, not new model/acceptance/performance qualification. No training started. Exact retired optimizer/tensor/event replay unavailable. Backups local, not off-machine.",
   "transition": {
-    "current_checkout": "/home/philip/BitDraft",
-    "quarantined_legacy_checkout": "/home/philip/.local/share/BitDraft/legacy-checkout-pending-delete",
+    "current_checkout": "~/BitDraft",
+    "quarantined_legacy_checkout": "~/.local/share/BitDraft/legacy-checkout-pending-delete",
     "legacy_deletion": "awaiting Philip confirmation",
     "replayed_commits": 52,
     "exact_trees_preserved": true,
@@ -200,112 +200,112 @@
     "remote": null,
     "proofs": [
       {
-        "path": "/home/philip/binary-eagle-artifacts/qualification/old-repo-deletion-audit/relocated-full6k-admission.json",
+        "path": "~/binary-eagle-artifacts/qualification/old-repo-deletion-audit/relocated-full6k-admission.json",
         "bytes": 308,
         "sha256": "e5545cb7d5fd1723a8f7e57b782ab03a08febefa207caeec4ac1093d7feb5587"
       },
       {
-        "path": "/home/philip/binary-eagle-artifacts/qualification/old-repo-deletion-audit/relocated-benchmark-verification.json",
+        "path": "~/binary-eagle-artifacts/qualification/old-repo-deletion-audit/relocated-benchmark-verification.json",
         "bytes": 2628,
         "sha256": "2bcb7b72d4bd66eabd069c6480c52dcc3cc563556bd617eb323f932d4e1aab5f"
       },
       {
-        "path": "/home/philip/binary-eagle-artifacts/qualification/old-repo-deletion-audit/relocated-native-version.json",
+        "path": "~/binary-eagle-artifacts/qualification/old-repo-deletion-audit/relocated-native-version.json",
         "bytes": 363,
         "sha256": "d2abc8f11aff4eacfd956190e4f6baf41a21220394efc55cdc09ebb87b118bf1"
       },
       {
-        "path": "/home/philip/binary-eagle-artifacts/qualification/old-repo-deletion-audit/relocated-product-payloads.json",
+        "path": "~/binary-eagle-artifacts/qualification/old-repo-deletion-audit/relocated-product-payloads.json",
         "bytes": 2231,
         "sha256": "4395585d86dd9b61ee0bd4e870f0f882d7819f1d66ea999db2f567f90adc7694"
       },
       {
-        "path": "/home/philip/binary-eagle-artifacts/qualification/old-repo-deletion-audit/relocated-full-gate.log",
+        "path": "~/binary-eagle-artifacts/qualification/old-repo-deletion-audit/relocated-full-gate.log",
         "bytes": 836,
         "sha256": "a796b3013b48b8f88b66a3646629dfc60a252c2367d57731e6c386b26464040d"
       },
       {
-        "path": "/home/philip/binary-eagle-artifacts/qualification/old-repo-deletion-audit/original-preflight-source-pin.json",
+        "path": "~/binary-eagle-artifacts/qualification/old-repo-deletion-audit/original-preflight-source-pin.json",
         "bytes": 575,
         "sha256": "c8fa848b134934ca8202945a12ce49033b280892d9425ff60f037c965eb08503"
       },
       {
-        "path": "/home/philip/binary-eagle-artifacts/qualification/old-repo-deletion-audit/current-source-original-admission-intent.json",
+        "path": "~/binary-eagle-artifacts/qualification/old-repo-deletion-audit/current-source-original-admission-intent.json",
         "bytes": 2261,
         "sha256": "ee984fdd86bfc2b181d90f453b6e165843c2785ccae55887b01feaa31a72c1b6"
       },
       {
-        "path": "/home/philip/binary-eagle-artifacts/qualification/old-repo-deletion-audit/current-source-original-admission.log",
+        "path": "~/binary-eagle-artifacts/qualification/old-repo-deletion-audit/current-source-original-admission.log",
         "bytes": 2321,
         "sha256": "ff35ecd37da1615d408bf655c7bec5eb295b47c2cdef8e8158b8927c0f96a573"
       },
       {
-        "path": "/home/philip/binary-eagle-artifacts/qualification/old-repo-deletion-audit/relocated-original-preflight.log",
+        "path": "~/binary-eagle-artifacts/qualification/old-repo-deletion-audit/relocated-original-preflight.log",
         "bytes": 95,
         "sha256": "93d16650f92f53f9c466400008fd11a2bbd005ad123d29a5f2d23259edd752e2"
       },
       {
-        "path": "/home/philip/binary-eagle-artifacts/qualification/old-repo-deletion-audit/relocated-benchmark-retry.log",
+        "path": "~/binary-eagle-artifacts/qualification/old-repo-deletion-audit/relocated-benchmark-retry.log",
         "bytes": 212,
         "sha256": "83649242fc8f2bf702ec7af61ef738ff79b301b6977bcfde6d0c89cd82974884"
       },
       {
-        "path": "/home/philip/binary-eagle-artifacts/qualification/old-repo-deletion-audit/bitdraft-fsck.log",
+        "path": "~/binary-eagle-artifacts/qualification/old-repo-deletion-audit/bitdraft-fsck.log",
         "bytes": 1155,
         "sha256": "7856d77321973522a9bd71829abb963d3e1defa432e605457e6dcb64c36dd79b"
       },
       {
-        "path": "/home/philip/binary-eagle-evidence/legacy-closeout-20261112/history-rebase.json",
+        "path": "~/binary-eagle-evidence/legacy-closeout-20261112/history-rebase.json",
         "bytes": 10735,
         "sha256": "f543443f5a4aa063b8f67602d2e26ccce67c918f67eedb9d65dd8cd2d19d1ace"
       },
       {
-        "path": "/home/philip/binary-eagle-evidence/legacy-closeout-20261112/checkout-relocation.json",
+        "path": "~/binary-eagle-evidence/legacy-closeout-20261112/checkout-relocation.json",
         "bytes": 10536,
         "sha256": "cc31130ec648df5e93809b294650d751656fa020a5a713705893679a6cea154d"
       },
       {
-        "path": "/home/philip/binary-eagle-evidence/legacy-closeout-20261112/activation-locator-repair.json",
+        "path": "~/binary-eagle-evidence/legacy-closeout-20261112/activation-locator-repair.json",
         "bytes": 3318,
         "sha256": "a543d5de65e779b01ed60708334d99e2510093d1c3cb2902d95f7513e49965a5"
       },
       {
-        "path": "/home/philip/binary-eagle-evidence/legacy-closeout-20261112/transition-producer-identities.json",
+        "path": "~/binary-eagle-evidence/legacy-closeout-20261112/transition-producer-identities.json",
         "bytes": 1338,
         "sha256": "83d24d78ab9ecaa16114f6425c65e8879212dd4fb985b25f013bf69e705d4467"
       },
       {
-        "path": "/home/philip/binary-eagle-evidence/legacy-closeout-20261112/t3-project-before.json",
+        "path": "~/binary-eagle-evidence/legacy-closeout-20261112/t3-project-before.json",
         "bytes": 504,
         "sha256": "54bdca0dafb4d4ee3484b5e4d8faed23c2d31ea6efdd365cbf1a3336f846eca7"
       },
       {
-        "path": "/home/philip/binary-eagle-evidence/legacy-closeout-20261112/t3-project-after.json",
+        "path": "~/binary-eagle-evidence/legacy-closeout-20261112/t3-project-after.json",
         "bytes": 467,
         "sha256": "5de2a15bd1a590061848a609bb1f8c9f5951d8f2b48f20ee381a5a5fe28b8e01"
       },
       {
-        "path": "/home/philip/binary-eagle-evidence/legacy-closeout-20261112/pre-bitdraft.bundle",
+        "path": "~/binary-eagle-evidence/legacy-closeout-20261112/pre-bitdraft.bundle",
         "bytes": 1151537,
         "sha256": "ab5955c03cd5c5e77835e64ae7d3ec25c5260299ef6f2db5a21e44887d1277db"
       },
       {
-        "path": "/home/philip/binary-eagle-artifacts/qualification/old-repo-deletion-audit/relocated-symlink-audit.json",
+        "path": "~/binary-eagle-artifacts/qualification/old-repo-deletion-audit/relocated-symlink-audit.json",
         "bytes": 7683,
         "sha256": "ea93ba73d5796d9b68aa2b4035b3d7ee2ccc728498ccc9f89e610e2c5e434e43"
       },
       {
-        "path": "/home/philip/binary-eagle-artifacts/qualification/old-repo-deletion-audit/retired-pytest-links.json",
+        "path": "~/binary-eagle-artifacts/qualification/old-repo-deletion-audit/retired-pytest-links.json",
         "bytes": 10277,
         "sha256": "227bb8edbaf89da9c804a3a2a223931cfdb23a1fe8c1ec26e9f41eb798c79cce"
       },
       {
-        "path": "/home/philip/binary-eagle-artifacts/qualification/old-repo-deletion-audit/relocated-symlink-audit-final.json",
+        "path": "~/binary-eagle-artifacts/qualification/old-repo-deletion-audit/relocated-symlink-audit-final.json",
         "bytes": 271,
         "sha256": "4aa683960f4d51fe2cd91cf88e9f1c9602c8c6e52d5849e4a67e429df6482740"
       },
       {
-        "path": "/home/philip/binary-eagle-evidence/legacy-closeout-20261112/deletion-readiness.json",
+        "path": "~/binary-eagle-evidence/legacy-closeout-20261112/deletion-readiness.json",
         "bytes": 799,
         "sha256": "8a3702f5e31de8b88bd0175efdeff36a90d27d25589a9b05dc6543bff0111239"
       }
@@ -316,50 +316,50 @@
     "phase": "complete",
     "authorization": "Philip explicitly authorized final removal in this thread, November12 2026.",
     "roots_removed": [
-      "/home/philip/BitDraft/artifacts/archive/legacy-checkout-pending-delete",
-      "/home/philip/binary-eagle-decoding",
-      "/home/philip/binary-eagle-decoding-worktrees",
-      "/home/philip/he4broad-training-20261110-01",
-      "/home/philip/binary-eagle-benchmark-qualification-20261110"
+      "artifacts/archive/legacy-checkout-pending-delete",
+      "~/binary-eagle-decoding",
+      "~/binary-eagle-decoding-worktrees",
+      "~/he4broad-training-20261110-01",
+      "~/binary-eagle-benchmark-qualification-20261110"
     ],
     "obsolete_settings_removed": [
-      "/home/philip/.config/binary-eagle-decoding",
-      "/home/philip/.grokbot-hooks/eagle-em.env"
+      "~/.config/binary-eagle-decoding",
+      "~/.grokbot-hooks/eagle-em.env"
     ],
     "temporary_remote_workspace_removed": true,
     "raw_retirement_journals": [
       {
-        "path": "/home/philip/BitDraft/artifacts/receipts/final-old-directories-20261112/5080-retirement.jsonl",
+        "path": "artifacts/receipts/final-old-directories-20261112/5080-retirement.jsonl",
         "bytes": 55752,
         "sha256": "9b300cc453e7b49e91e9cbde41d0d4197cc7a7a7dd73092b4fa1ea078cde4d44",
         "files": 129
       },
       {
-        "path": "/home/philip/BitDraft/artifacts/receipts/final-old-directories-20261112/2080-complete/runner/artifacts/receipts/2080-binary-eagle-benchmark-qualification-20261110-retirement.jsonl",
+        "path": "artifacts/receipts/final-old-directories-20261112/2080-complete/runner/artifacts/receipts/2080-binary-eagle-benchmark-qualification-20261110-retirement.jsonl",
         "bytes": 49609,
         "sha256": "1b62d2c2153faf6150c28115c447723cb82129babf159507d0ef7de701aa9a2b",
         "files": 120
       },
       {
-        "path": "/home/philip/BitDraft/artifacts/receipts/final-old-directories-20261112/2080-complete/runner/artifacts/receipts/2080-binary-eagle-decoding-retirement.jsonl",
+        "path": "artifacts/receipts/final-old-directories-20261112/2080-complete/runner/artifacts/receipts/2080-binary-eagle-decoding-retirement.jsonl",
         "bytes": 1073587,
         "sha256": "b4cb4e3f9c5ff5fea71f36714410741ab2d1664da38d85dd77baa5ed6358ee92",
         "files": 2333
       },
       {
-        "path": "/home/philip/BitDraft/artifacts/receipts/final-old-directories-20261112/2080-complete/runner/artifacts/receipts/2080-he4broad-training-20261110-01-retirement.jsonl",
+        "path": "artifacts/receipts/final-old-directories-20261112/2080-complete/runner/artifacts/receipts/2080-he4broad-training-20261110-01-retirement.jsonl",
         "bytes": 21277,
         "sha256": "16812ddaead158a3bccda041b4811bec739f3570dc4e18a2cbf9c12641036169",
         "files": 54
       },
       {
-        "path": "/home/philip/BitDraft/artifacts/receipts/final-old-directories-20261112/2080-complete/runner/artifacts/receipts/old-eagle-hook-retirement.jsonl",
+        "path": "artifacts/receipts/final-old-directories-20261112/2080-complete/runner/artifacts/receipts/old-eagle-hook-retirement.jsonl",
         "bytes": 497,
         "sha256": "9e43e349d9a90e101f1cd8d9e2dfd7be5be9ea9e0a4be99c555c6dbf4d1f8939",
         "files": 1
       },
       {
-        "path": "/home/philip/BitDraft/artifacts/receipts/final-old-directories-20261112/2080-complete/runner/artifacts/receipts/old-project-config-retirement.jsonl",
+        "path": "artifacts/receipts/final-old-directories-20261112/2080-complete/runner/artifacts/receipts/old-project-config-retirement.jsonl",
         "bytes": 499,
         "sha256": "af26a31c149431ec7ca7a1dd89e4f5f5abbaf0084cfc5f9d1d07baaca1b7ae2d",
         "files": 1
@@ -378,62 +378,62 @@
     ],
     "proofs": [
       {
-        "path": "/home/philip/BitDraft/artifacts/receipts/final-old-directories-20261112/2080-copy-verification.json",
+        "path": "artifacts/receipts/final-old-directories-20261112/2080-copy-verification.json",
         "bytes": 154,
         "sha256": "2bf9ae774889dff2719d6e9ccaf7b647b3afe1d0af79d2710548b380c1fe57e8"
       },
       {
-        "path": "/home/philip/BitDraft/artifacts/receipts/final-old-directories-20261112/2080-final-removal.json",
+        "path": "artifacts/receipts/final-old-directories-20261112/2080-final-removal.json",
         "bytes": 834,
         "sha256": "03f9cc2508718fd1bdffb45ba53929b927b952a35e7cd085a50b39958390f220"
       },
       {
-        "path": "/home/philip/BitDraft/artifacts/receipts/final-old-directories-20261112/5080-checkout-retirement.jsonl",
+        "path": "artifacts/receipts/final-old-directories-20261112/5080-checkout-retirement.jsonl",
         "bytes": 9188,
         "sha256": "54f94788d147c6f7f35a4ca2d3d7358d2c5ac43df6adc3bb8e14d70d23d4663f"
       },
       {
-        "path": "/home/philip/BitDraft/artifacts/receipts/final-old-directories-20261112/post-delete-retained-hashes.json",
+        "path": "artifacts/receipts/final-old-directories-20261112/post-delete-retained-hashes.json",
         "bytes": 2241,
         "sha256": "b9c8bc60e63dabbc037b40509005db40222aefa5ae1281b86cd3949a5b00cacf"
       },
       {
-        "path": "/home/philip/BitDraft/artifacts/receipts/final-old-directories-20261112/post-delete-comparison-inputs.json",
+        "path": "artifacts/receipts/final-old-directories-20261112/post-delete-comparison-inputs.json",
         "bytes": 1591,
         "sha256": "a46e6a5691ebbbea93d4e342032de002ee2e5b118f60548dbb96e135c78e6c00"
       },
       {
-        "path": "/home/philip/BitDraft/artifacts/receipts/final-old-directories-20261112/post-delete-full6k-loader-qualified-env.jsonl",
+        "path": "artifacts/receipts/final-old-directories-20261112/post-delete-full6k-loader-qualified-env.jsonl",
         "bytes": 1265,
         "sha256": "8eca7c350c7ca85336d40496f76ed1b0b848d5398a5e67182c94515e7dbe7e80"
       },
       {
-        "path": "/home/philip/BitDraft/artifacts/receipts/final-old-directories-20261112/post-delete-original-preflight.json",
+        "path": "artifacts/receipts/final-old-directories-20261112/post-delete-original-preflight.json",
         "bytes": 2321,
         "sha256": "80b82a745ae4aab27148771c63e37c977f93dffdca2069a5f6927b8099eed2a6"
       },
       {
-        "path": "/home/philip/BitDraft/artifacts/receipts/final-old-directories-20261112/post-delete-native-launch.json",
+        "path": "artifacts/receipts/final-old-directories-20261112/post-delete-native-launch.json",
         "bytes": 215,
         "sha256": "98c018e130838c6e4564a2548fd83e70c5e4d760dd8c7367fa5ab19547c44344"
       },
       {
-        "path": "/home/philip/BitDraft/artifacts/receipts/final-old-directories-20261112/quarantine-tracked-diff.patch",
+        "path": "artifacts/receipts/final-old-directories-20261112/quarantine-tracked-diff.patch",
         "bytes": 1308164,
         "sha256": "7b53dae38bfeac5e699b3f20534baf9ca875c9ae80622478f34c555926217f5d"
       },
       {
-        "path": "/home/philip/BitDraft/artifacts/receipts/final-old-directories-20261112/host-private-preservation.json",
+        "path": "artifacts/receipts/final-old-directories-20261112/host-private-preservation.json",
         "bytes": 827,
         "sha256": "83c7209689b7ce4255bb9409a116020c89aba811d1dd7a85fb83c43e9f4b9a6e"
       },
       {
-        "path": "/home/philip/BitDraft/artifacts/archive/2080-closeout-20261112/preservation.json",
+        "path": "artifacts/archive/2080-closeout-20261112/preservation.json",
         "bytes": 805,
         "sha256": "975f58058767678aff8c758b91e3d2a99f121548e77e70bf591c1daab7f30c21"
       },
       {
-        "path": "/home/philip/BitDraft/artifacts/archive/2080-closeout-20261112/large-source-reports-preservation.json",
+        "path": "artifacts/archive/2080-closeout-20261112/large-source-reports-preservation.json",
         "bytes": 3308,
         "sha256": "dc0286f15057a92659aea80dc758a2159c0552b7a48f3d7143c80b474549db7d"
       }

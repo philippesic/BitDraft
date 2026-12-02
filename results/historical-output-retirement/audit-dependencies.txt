@@ -2,10 +2,10 @@ import json
 from collections import Counter
 from pathlib import Path
 import sys
-sys.path.insert(0, '/home/philip/BitDraft')
+sys.path.insert(0, '~/BitDraft')
 from w1a1_eagle.storage import relocated
 
-ROOT = Path('/home/philip/BitDraft')
+ROOT = Path('~/BitDraft')
 QUAL = ROOT / 'artifacts/qualification'
 RECEIPTS = ROOT / 'artifacts/receipts/artifact-closeout-20261113'
 seeds = list((ROOT / 'artifacts/training').glob('*.json'))

@@ -14,11 +14,11 @@ from benchmarks.coverage import (
 )
 from benchmarks.protection import source_names
 from benchmarks.sources import ultrachat_label
-from w1a1_eagle.checkpoints.store import Store
-from w1a1_eagle.contracts import Record, integer, record, sequence, string
-from w1a1_eagle.identity import freeze_source, source_identity
-from w1a1_eagle.numerical.prompting import Tokenizer, json_rows
-from w1a1_eagle.records import artifact, canonical, identity, read, reference
+from bitdraft.checkpoints.store import Store
+from bitdraft.contracts import Record, integer, record, sequence, string
+from bitdraft.identity import freeze_source, source_identity
+from bitdraft.numerical.prompting import Tokenizer, json_rows
+from bitdraft.records import artifact, canonical, identity, read, reference
 
 
 def admit(specification: Path, output: Path) -> Record:

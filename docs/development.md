@@ -57,7 +57,7 @@ allows at most 4096 processes per user, including existing desktop threads.
 ```sh
 uv run --locked --no-sync --offline python tools/check.py
 uv run --locked --no-sync --offline python tools/check.py --full
-uv run --locked --no-sync --offline python -m w1a1_eagle preflight INTENT
+uv run --locked --no-sync --offline python -m bitdraft preflight INTENT
 ```
 
 The first check is partial; the second is the full commit gate. [Checks](checks.md#commands)

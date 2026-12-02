@@ -6,11 +6,11 @@ from pathlib import Path
 
 import pytest
 
-from w1a1_eagle import storage
-from w1a1_eagle.contracts import Record
-from w1a1_eagle.data import Artifact
-from w1a1_eagle.index import Mount
-from w1a1_eagle.records import artifact, read
+from bitdraft import storage
+from bitdraft.contracts import Record
+from bitdraft.data import Artifact
+from bitdraft.index import Mount
+from bitdraft.records import artifact, read
 
 
 def test_local_output_defaults_and_escape_refusals(tmp_path: Path) -> None:
@@ -96,7 +96,7 @@ def test_frozen_source_finds_owning_checkout(
 ) -> None:
     (tmp_path / ".git").mkdir()
     (tmp_path / "AGENTS.md").write_text("# Test checkout\n")
-    frozen = tmp_path / "artifacts/training/executed-sources/frozen/w1a1_eagle/storage.py"
+    frozen = tmp_path / "artifacts/training/executed-sources/frozen/bitdraft/storage.py"
     monkeypatch.setattr(storage, "__file__", str(frozen))
     assert storage.project_root() == tmp_path
 
@@ -105,14 +105,14 @@ def test_public_training_and_capture_refuse_external_outputs_before_execution(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     from benchmarks import __main__ as benchmark_cli
-    from w1a1_eagle import __main__ as training_cli
+    from bitdraft import __main__ as training_cli
 
     external = tmp_path / "outside"
     monkeypatch.setattr(sys, "argv", ["benchmarks", "capture", "unused.json", str(external)])
     assert benchmark_cli.main() == 2
     assert "inside" in capsys.readouterr().out and not external.exists()
     monkeypatch.setattr(
-        sys, "argv", ["w1a1_eagle", "run", "unused.json", str(external), "--scope", "fixture-only"]
+        sys, "argv", ["bitdraft", "run", "unused.json", str(external), "--scope", "fixture-only"]
     )
     assert training_cli.main() == 2
     assert "inside" in capsys.readouterr().out and not external.exists()
@@ -122,7 +122,7 @@ def test_public_capture_and_training_use_local_default_and_explicit_output(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     from benchmarks import __main__ as benchmark_cli
-    from w1a1_eagle import __main__ as training_cli
+    from bitdraft import __main__ as training_cli
 
     monkeypatch.setattr(storage, "project_root", lambda: tmp_path)
     observed: list[Path] = []
@@ -168,7 +168,7 @@ def test_public_capture_and_training_use_local_default_and_explicit_output(
     monkeypatch.setattr(
         sys,
         "argv",
-        ["w1a1_eagle", "run", "training.json", "--scope", "fixture-only", "--json"],
+        ["bitdraft", "run", "training.json", "--scope", "fixture-only", "--json"],
     )
     assert training_cli.main() == 0
     assert observed[-1].parent == tmp_path / "artifacts/training"
@@ -176,7 +176,7 @@ def test_public_capture_and_training_use_local_default_and_explicit_output(
     monkeypatch.setattr(
         sys,
         "argv",
-        ["w1a1_eagle", "run", "training.json", "capped", "--scope", "fixture-only"]
+        ["bitdraft", "run", "training.json", "capped", "--scope", "fixture-only"]
         + ["--attempt-seconds", "21600", "--json"],
     )
     assert training_cli.main() == 0
@@ -186,7 +186,7 @@ def test_public_capture_and_training_use_local_default_and_explicit_output(
 def test_cpu_cuda_and_native_caches_stay_in_checkout(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from w1a1_eagle import config
+    from bitdraft import config
 
     monkeypatch.setattr(config, "project_root", lambda: tmp_path)
     for environment in (

@@ -2,7 +2,7 @@ import random
 from collections import Counter, defaultdict
 from typing import Callable
 
-from w1a1_eagle.contracts import Record, integer, number, record, string
+from bitdraft.contracts import Record, integer, number, record, string
 
 MERGED = "merged-sparse-strata"
 

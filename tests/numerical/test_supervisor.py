@@ -4,16 +4,16 @@ from pathlib import Path
 
 import torch
 
+from bitdraft.checkpoints.store import Store
+from bitdraft.contracts import Record, number, record
+from bitdraft.identity import source_identity
+from bitdraft.intent import Intent
+from bitdraft.lifecycle import Journal
+from bitdraft.numerical.corpus import Corpus
+from bitdraft.numerical.entry import admission
+from bitdraft.records import canonical, reference
+from bitdraft.supervisor import execute
 from tests.numerical.test_model import fixture_index, scenario_intent
-from w1a1_eagle.checkpoints.store import Store
-from w1a1_eagle.contracts import Record, number, record
-from w1a1_eagle.identity import source_identity
-from w1a1_eagle.intent import Intent
-from w1a1_eagle.lifecycle import Journal
-from w1a1_eagle.numerical.corpus import Corpus
-from w1a1_eagle.numerical.entry import admission
-from w1a1_eagle.records import canonical, reference
-from w1a1_eagle.supervisor import execute
 
 
 class TestRefusedLaunch(unittest.TestCase):

@@ -7,6 +7,20 @@ import gguf
 import numpy as np
 import torch
 
+from bitdraft.checkpoints.store import Store
+from bitdraft.clock import Monotonic
+from bitdraft.contracts import Record, record
+from bitdraft.data import Artifact
+from bitdraft.intent import Intent
+from bitdraft.model import W1M, FeedForwardTable, Geometry, Projection
+from bitdraft.numerical.baseline import load_baseline
+from bitdraft.numerical.corpus import Corpus
+from bitdraft.numerical.export import export_plain, export_w1m
+from bitdraft.numerical.k_tables import plain_tables, quantize, quantizer_binary
+from bitdraft.numerical.weights import is_table, load_w1m, shapes
+from bitdraft.numerical.worker import TensorWorker
+from bitdraft.records import canonical, reference
+from bitdraft.training import Budget, Optimization
 from tests.numerical.test_model import (
     OMITTED_RECIPE,
     authenticated,
@@ -16,20 +30,6 @@ from tests.numerical.test_model import (
     loader_fixture,
 )
 from tests.numerical.test_rounds import q4_k
-from w1a1_eagle.checkpoints.store import Store
-from w1a1_eagle.clock import Monotonic
-from w1a1_eagle.contracts import Record, record
-from w1a1_eagle.data import Artifact
-from w1a1_eagle.intent import Intent
-from w1a1_eagle.model import HE4, FeedForwardTable, Geometry, Projection
-from w1a1_eagle.numerical.baseline import load_baseline
-from w1a1_eagle.numerical.corpus import Corpus
-from w1a1_eagle.numerical.export import export_he4, export_plain
-from w1a1_eagle.numerical.k_tables import plain_tables, quantize, quantizer_binary
-from w1a1_eagle.numerical.weights import is_table, load_he4, shapes
-from w1a1_eagle.numerical.worker import TensorWorker
-from w1a1_eagle.records import canonical, reference
-from w1a1_eagle.training import Budget, Optimization
 
 Floats: TypeAlias = "np.ndarray[tuple[int, ...], np.dtype[np.float32]]"
 MEMORY = 64 * 1024 * 1024
@@ -120,8 +120,8 @@ def baseline_file(root: Path, name: str, source: Artifact, built: Artifact | Non
     return authenticated(path)
 
 
-def plain_model(source: Artifact, vocabulary: Artifact, baseline: Artifact) -> HE4:
-    return load_he4(
+def plain_model(source: Artifact, vocabulary: Artifact, baseline: Artifact) -> W1M:
+    return load_w1m(
         source,
         vocabulary,
         MEMORY,
@@ -178,7 +178,7 @@ class TestPlainModel(unittest.TestCase):
                     served = reference_model.forward(features, tuple(range(12)), anchor, slots)
                     self.assertTrue(torch.equal(trained, served))
             with self.assertRaisesRegex(ValueError, "baseline-k"):
-                load_he4(source, vocabulary, MEMORY, CFG, plain_feed_forward=True)
+                load_w1m(source, vocabulary, MEMORY, CFG, plain_feed_forward=True)
 
 
 class TestPlainUpdate(unittest.TestCase):
@@ -223,7 +223,7 @@ class TestPlainUpdate(unittest.TestCase):
                     restored = gguf.dequantize(rows, getattr(gguf.GGMLQuantizationType, kind_name))
                     self.assertTrue(np.array_equal(restored.reshape(operand.shape), operand))
             with self.assertRaisesRegex(ValueError, "one-bit"):
-                export_he4(worker, source, vocabulary, Store(root / "he4"), 8 << 20, 32 << 20)
+                export_w1m(worker, source, vocabulary, Store(root / "he4"), 8 << 20, 32 << 20)
             state = worker.checkpoint(Store(root / "states"), MEMORY)
             resumed = TensorWorker(
                 plain_model(source, vocabulary, baseline),

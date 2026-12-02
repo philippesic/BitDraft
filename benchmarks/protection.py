@@ -1,7 +1,7 @@
 import hashlib
 
-from w1a1_eagle.contracts import Record, sequence, string
-from w1a1_eagle.records import canonical
+from bitdraft.contracts import Record, sequence, string
+from bitdraft.records import canonical
 
 
 def source_names(row: Record, rendered: str | None = None) -> set[str]:

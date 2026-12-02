@@ -8,9 +8,9 @@ from benchmarks.native import file_reference
 from benchmarks.panels import panels
 from benchmarks.project_workflows import prepare
 from benchmarks.sandbox import SYSTEMS
-from w1a1_eagle.contracts import Record, record, sequence
-from w1a1_eagle.data import Artifact
-from w1a1_eagle.records import canonical, read
+from bitdraft.contracts import Record, record, sequence
+from bitdraft.data import Artifact
+from bitdraft.records import canonical, read
 
 
 def test_agentic_groups_preserve_projects_and_style_coverage() -> None:

@@ -5,11 +5,11 @@ from pathlib import Path
 
 from benchmarks.measurement import now, pause
 from benchmarks.native import file_reference
-from w1a1_eagle.checkpoints.store import Store
-from w1a1_eagle.contracts import Record, integer, record, sequence, string
-from w1a1_eagle.device import device_lease
-from w1a1_eagle.identity import source_identity
-from w1a1_eagle.records import canonical, read
+from bitdraft.checkpoints.store import Store
+from bitdraft.contracts import Record, integer, record, sequence, string
+from bitdraft.device import device_lease
+from bitdraft.identity import source_identity
+from bitdraft.records import canonical, read
 
 FIELDS = {
     "schema",
@@ -126,7 +126,7 @@ def training_argv(intent: Path, train: Path, scope: str) -> list[str]:
     return [
         *PYTHON,
         "-m",
-        "w1a1_eagle",
+        "bitdraft",
         "run",
         str(intent),
         str(train),
@@ -330,7 +330,7 @@ def staged_train(specification: Path, output: Path) -> Record:
                     ".venv/numerical-clean/bin/python",
                     "-B",
                     "-m",
-                    "w1a1_eagle.numerical.fusing",
+                    "bitdraft.numerical.fusing",
                     str(path),
                     str(fused),
                 ],

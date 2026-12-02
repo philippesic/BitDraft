@@ -1,7 +1,7 @@
 import json
 from typing import cast
 
-from w1a1_eagle.contracts import Record, record, sequence, string
+from bitdraft.contracts import Record, record, sequence, string
 
 CONVENTIONS = ("native", "json", "markdown", "react")
 

@@ -59,14 +59,14 @@
     {
      "name": "baseline-c-d2-r0",
      "binary": "v5",
-     "drafter": "/home/philip/BitDraft/artifacts/models/dflash-4b-q4km.gguf",
+     "drafter": "artifacts/models/dflash-4b-q4km.gguf",
      "depth": 2,
      "consistent": true
     },
     {
      "name": "he4-c-d2-r0",
      "binary": "v5",
-     "drafter": "/home/philip/BitDraft/artifacts/qualification/original-zero-export-02/exports/99d2be79f956f6ccde483b960d4a31b939eeda86e4530e813929a3452c14fc1e.bin",
+     "drafter": "artifacts/qualification/original-zero-export-02/exports/99d2be79f956f6ccde483b960d4a31b939eeda86e4530e813929a3452c14fc1e.bin",
      "depth": 2,
      "consistent": true
     },
@@ -80,28 +80,28 @@
     {
      "name": "baseline-n-d2-r0",
      "binary": "v5",
-     "drafter": "/home/philip/BitDraft/artifacts/models/dflash-4b-q4km.gguf",
+     "drafter": "artifacts/models/dflash-4b-q4km.gguf",
      "depth": 2,
      "consistent": false
     },
     {
      "name": "he4-n-d2-r0",
      "binary": "v5",
-     "drafter": "/home/philip/BitDraft/artifacts/qualification/original-zero-export-02/exports/99d2be79f956f6ccde483b960d4a31b939eeda86e4530e813929a3452c14fc1e.bin",
+     "drafter": "artifacts/qualification/original-zero-export-02/exports/99d2be79f956f6ccde483b960d4a31b939eeda86e4530e813929a3452c14fc1e.bin",
      "depth": 2,
      "consistent": false
     },
     {
      "name": "he4-n-d2-r1",
      "binary": "v5",
-     "drafter": "/home/philip/BitDraft/artifacts/qualification/original-zero-export-02/exports/99d2be79f956f6ccde483b960d4a31b939eeda86e4530e813929a3452c14fc1e.bin",
+     "drafter": "artifacts/qualification/original-zero-export-02/exports/99d2be79f956f6ccde483b960d4a31b939eeda86e4530e813929a3452c14fc1e.bin",
      "depth": 2,
      "consistent": false
     },
     {
      "name": "baseline-n-d2-r1",
      "binary": "v5",
-     "drafter": "/home/philip/BitDraft/artifacts/models/dflash-4b-q4km.gguf",
+     "drafter": "artifacts/models/dflash-4b-q4km.gguf",
      "depth": 2,
      "consistent": false
     },
@@ -115,14 +115,14 @@
     {
      "name": "he4-c-d2-r1",
      "binary": "v5",
-     "drafter": "/home/philip/BitDraft/artifacts/qualification/original-zero-export-02/exports/99d2be79f956f6ccde483b960d4a31b939eeda86e4530e813929a3452c14fc1e.bin",
+     "drafter": "artifacts/qualification/original-zero-export-02/exports/99d2be79f956f6ccde483b960d4a31b939eeda86e4530e813929a3452c14fc1e.bin",
      "depth": 2,
      "consistent": true
     },
     {
      "name": "baseline-c-d2-r1",
      "binary": "v5",
-     "drafter": "/home/philip/BitDraft/artifacts/models/dflash-4b-q4km.gguf",
+     "drafter": "artifacts/models/dflash-4b-q4km.gguf",
      "depth": 2,
      "consistent": true
     },
@@ -138,140 +138,140 @@
     {
      "name": "baseline-c-d3-r0",
      "binary": "v5",
-     "drafter": "/home/philip/BitDraft/artifacts/models/dflash-4b-q4km.gguf",
+     "drafter": "artifacts/models/dflash-4b-q4km.gguf",
      "depth": 3,
      "consistent": true
     },
     {
      "name": "he4-c-d3-r0",
      "binary": "v5",
-     "drafter": "/home/philip/BitDraft/artifacts/qualification/original-zero-export-02/exports/99d2be79f956f6ccde483b960d4a31b939eeda86e4530e813929a3452c14fc1e.bin",
+     "drafter": "artifacts/qualification/original-zero-export-02/exports/99d2be79f956f6ccde483b960d4a31b939eeda86e4530e813929a3452c14fc1e.bin",
      "depth": 3,
      "consistent": true
     },
     {
      "name": "baseline-n-d3-r0",
      "binary": "v5",
-     "drafter": "/home/philip/BitDraft/artifacts/models/dflash-4b-q4km.gguf",
+     "drafter": "artifacts/models/dflash-4b-q4km.gguf",
      "depth": 3,
      "consistent": false
     },
     {
      "name": "he4-n-d3-r0",
      "binary": "v5",
-     "drafter": "/home/philip/BitDraft/artifacts/qualification/original-zero-export-02/exports/99d2be79f956f6ccde483b960d4a31b939eeda86e4530e813929a3452c14fc1e.bin",
+     "drafter": "artifacts/qualification/original-zero-export-02/exports/99d2be79f956f6ccde483b960d4a31b939eeda86e4530e813929a3452c14fc1e.bin",
      "depth": 3,
      "consistent": false
     },
     {
      "name": "he4-n-d4-r0",
      "binary": "v5",
-     "drafter": "/home/philip/BitDraft/artifacts/qualification/original-zero-export-02/exports/99d2be79f956f6ccde483b960d4a31b939eeda86e4530e813929a3452c14fc1e.bin",
+     "drafter": "artifacts/qualification/original-zero-export-02/exports/99d2be79f956f6ccde483b960d4a31b939eeda86e4530e813929a3452c14fc1e.bin",
      "depth": 4,
      "consistent": false
     },
     {
      "name": "baseline-n-d4-r0",
      "binary": "v5",
-     "drafter": "/home/philip/BitDraft/artifacts/models/dflash-4b-q4km.gguf",
+     "drafter": "artifacts/models/dflash-4b-q4km.gguf",
      "depth": 4,
      "consistent": false
     },
     {
      "name": "he4-c-d4-r0",
      "binary": "v5",
-     "drafter": "/home/philip/BitDraft/artifacts/qualification/original-zero-export-02/exports/99d2be79f956f6ccde483b960d4a31b939eeda86e4530e813929a3452c14fc1e.bin",
+     "drafter": "artifacts/qualification/original-zero-export-02/exports/99d2be79f956f6ccde483b960d4a31b939eeda86e4530e813929a3452c14fc1e.bin",
      "depth": 4,
      "consistent": true
     },
     {
      "name": "baseline-c-d4-r0",
      "binary": "v5",
-     "drafter": "/home/philip/BitDraft/artifacts/models/dflash-4b-q4km.gguf",
+     "drafter": "artifacts/models/dflash-4b-q4km.gguf",
      "depth": 4,
      "consistent": true
     },
     {
      "name": "baseline-c-d6-r0",
      "binary": "v5",
-     "drafter": "/home/philip/BitDraft/artifacts/models/dflash-4b-q4km.gguf",
+     "drafter": "artifacts/models/dflash-4b-q4km.gguf",
      "depth": 6,
      "consistent": true
     },
     {
      "name": "he4-c-d6-r0",
      "binary": "v5",
-     "drafter": "/home/philip/BitDraft/artifacts/qualification/original-zero-export-02/exports/99d2be79f956f6ccde483b960d4a31b939eeda86e4530e813929a3452c14fc1e.bin",
+     "drafter": "artifacts/qualification/original-zero-export-02/exports/99d2be79f956f6ccde483b960d4a31b939eeda86e4530e813929a3452c14fc1e.bin",
      "depth": 6,
      "consistent": true
     },
     {
      "name": "baseline-n-d6-r0",
      "binary": "v5",
-     "drafter": "/home/philip/BitDraft/artifacts/models/dflash-4b-q4km.gguf",
+     "drafter": "artifacts/models/dflash-4b-q4km.gguf",
      "depth": 6,
      "consistent": false
     },
     {
      "name": "he4-n-d6-r0",
      "binary": "v5",
-     "drafter": "/home/philip/BitDraft/artifacts/qualification/original-zero-export-02/exports/99d2be79f956f6ccde483b960d4a31b939eeda86e4530e813929a3452c14fc1e.bin",
+     "drafter": "artifacts/qualification/original-zero-export-02/exports/99d2be79f956f6ccde483b960d4a31b939eeda86e4530e813929a3452c14fc1e.bin",
      "depth": 6,
      "consistent": false
     },
     {
      "name": "he4-n-d8-r0",
      "binary": "v5",
-     "drafter": "/home/philip/BitDraft/artifacts/qualification/original-zero-export-02/exports/99d2be79f956f6ccde483b960d4a31b939eeda86e4530e813929a3452c14fc1e.bin",
+     "drafter": "artifacts/qualification/original-zero-export-02/exports/99d2be79f956f6ccde483b960d4a31b939eeda86e4530e813929a3452c14fc1e.bin",
      "depth": 8,
      "consistent": false
     },
     {
      "name": "baseline-n-d8-r0",
      "binary": "v5",
-     "drafter": "/home/philip/BitDraft/artifacts/models/dflash-4b-q4km.gguf",
+     "drafter": "artifacts/models/dflash-4b-q4km.gguf",
      "depth": 8,
      "consistent": false
     },
     {
      "name": "he4-c-d8-r0",
      "binary": "v5",
-     "drafter": "/home/philip/BitDraft/artifacts/qualification/original-zero-export-02/exports/99d2be79f956f6ccde483b960d4a31b939eeda86e4530e813929a3452c14fc1e.bin",
+     "drafter": "artifacts/qualification/original-zero-export-02/exports/99d2be79f956f6ccde483b960d4a31b939eeda86e4530e813929a3452c14fc1e.bin",
      "depth": 8,
      "consistent": true
     },
     {
      "name": "baseline-c-d8-r0",
      "binary": "v5",
-     "drafter": "/home/philip/BitDraft/artifacts/models/dflash-4b-q4km.gguf",
+     "drafter": "artifacts/models/dflash-4b-q4km.gguf",
      "depth": 8,
      "consistent": true
     },
     {
      "name": "baseline-c-d15-r0",
      "binary": "v5",
-     "drafter": "/home/philip/BitDraft/artifacts/models/dflash-4b-q4km.gguf",
+     "drafter": "artifacts/models/dflash-4b-q4km.gguf",
      "depth": 15,
      "consistent": true
     },
     {
      "name": "he4-c-d15-r0",
      "binary": "v5",
-     "drafter": "/home/philip/BitDraft/artifacts/qualification/original-zero-export-02/exports/99d2be79f956f6ccde483b960d4a31b939eeda86e4530e813929a3452c14fc1e.bin",
+     "drafter": "artifacts/qualification/original-zero-export-02/exports/99d2be79f956f6ccde483b960d4a31b939eeda86e4530e813929a3452c14fc1e.bin",
      "depth": 15,
      "consistent": true
     },
     {
      "name": "baseline-n-d15-r0",
      "binary": "v5",
-     "drafter": "/home/philip/BitDraft/artifacts/models/dflash-4b-q4km.gguf",
+     "drafter": "artifacts/models/dflash-4b-q4km.gguf",
      "depth": 15,
      "consistent": false
     },
     {
      "name": "he4-n-d15-r0",
      "binary": "v5",
-     "drafter": "/home/philip/BitDraft/artifacts/qualification/original-zero-export-02/exports/99d2be79f956f6ccde483b960d4a31b939eeda86e4530e813929a3452c14fc1e.bin",
+     "drafter": "artifacts/qualification/original-zero-export-02/exports/99d2be79f956f6ccde483b960d4a31b939eeda86e4530e813929a3452c14fc1e.bin",
      "depth": 15,
      "consistent": false
     }
@@ -296,7 +296,7 @@
     {
      "name": "baseline-n-d2-r0-trace",
      "binary": "trace",
-     "drafter": "/home/philip/BitDraft/artifacts/models/dflash-4b-q4km.gguf",
+     "drafter": "artifacts/models/dflash-4b-q4km.gguf",
      "depth": 2,
      "consistent": false,
      "n_probs": 2
@@ -304,7 +304,7 @@
     {
      "name": "he4-n-d2-r0-trace",
      "binary": "trace",
-     "drafter": "/home/philip/BitDraft/artifacts/qualification/original-zero-export-02/exports/99d2be79f956f6ccde483b960d4a31b939eeda86e4530e813929a3452c14fc1e.bin",
+     "drafter": "artifacts/qualification/original-zero-export-02/exports/99d2be79f956f6ccde483b960d4a31b939eeda86e4530e813929a3452c14fc1e.bin",
      "depth": 2,
      "consistent": false,
      "n_probs": 2
@@ -312,14 +312,14 @@
     {
      "name": "baseline-n-d8-r0-trace",
      "binary": "trace",
-     "drafter": "/home/philip/BitDraft/artifacts/models/dflash-4b-q4km.gguf",
+     "drafter": "artifacts/models/dflash-4b-q4km.gguf",
      "depth": 8,
      "consistent": false
     },
     {
      "name": "he4-n-d8-r0-trace",
      "binary": "trace",
-     "drafter": "/home/philip/BitDraft/artifacts/qualification/original-zero-export-02/exports/99d2be79f956f6ccde483b960d4a31b939eeda86e4530e813929a3452c14fc1e.bin",
+     "drafter": "artifacts/qualification/original-zero-export-02/exports/99d2be79f956f6ccde483b960d4a31b939eeda86e4530e813929a3452c14fc1e.bin",
      "depth": 8,
      "consistent": false
     }
@@ -335,14 +335,14 @@
     {
      "name": "baseline-c-d2-r0",
      "binary": "v5",
-     "drafter": "/home/philip/BitDraft/artifacts/models/dflash-4b-q4km.gguf",
+     "drafter": "artifacts/models/dflash-4b-q4km.gguf",
      "depth": 2,
      "consistent": true
     },
     {
      "name": "baseline-n-d4-r0",
      "binary": "v5",
-     "drafter": "/home/philip/BitDraft/artifacts/models/dflash-4b-q4km.gguf",
+     "drafter": "artifacts/models/dflash-4b-q4km.gguf",
      "depth": 4,
      "consistent": false
     },
@@ -358,7 +358,7 @@
     {
      "name": "baseline-c-d3-r0",
      "binary": "v5",
-     "drafter": "/home/philip/BitDraft/artifacts/models/dflash-4b-q4km.gguf",
+     "drafter": "artifacts/models/dflash-4b-q4km.gguf",
      "depth": 3,
      "consistent": true
     }

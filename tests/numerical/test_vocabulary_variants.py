@@ -8,9 +8,9 @@ from typing import TypeAlias
 import gguf
 import numpy as np
 
-from w1a1_eagle.contracts import Record, record
-from w1a1_eagle.data import Artifact
-from w1a1_eagle.numerical.vocabulary_variants import (
+from bitdraft.contracts import Record, record
+from bitdraft.data import Artifact
+from bitdraft.numerical.vocabulary_variants import (
     DERIVED_KEY,
     ROWS_ONLY_KEY,
     ROWS_TENSOR,
@@ -19,7 +19,7 @@ from w1a1_eagle.numerical.vocabulary_variants import (
     shortlist,
     write_variants,
 )
-from w1a1_eagle.records import canonical, reference
+from bitdraft.records import canonical, reference
 
 ROWS = 8
 COLUMNS = 256

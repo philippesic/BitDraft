@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from benchmarks.round_inputs import BANDS, CATEGORIES, Cell, marginal_plan, seen_selection
-from w1a1_eagle.contracts import Record
+from bitdraft.contracts import Record
 
 SCREEN = Counter(
     {
@@ -81,7 +81,7 @@ def test_selection_is_seeded_and_uses_each_source_group_once() -> None:
 
 def comparison_spec(tmp_path: Path, role: str, tier: str) -> Path:
     from benchmarks.native import file_reference
-    from w1a1_eagle.records import canonical
+    from bitdraft.records import canonical
 
     files = {}
     for name in ("server", "library.so", "target.gguf", "drafter.gguf", "build.json"):

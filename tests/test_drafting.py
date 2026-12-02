@@ -2,7 +2,7 @@ from random import Random
 
 import pytest
 
-from w1a1_eagle.drafting import (
+from bitdraft.drafting import (
     THINK_CLOSE,
     THINK_OPEN,
     Round,
@@ -92,7 +92,7 @@ def test_context_bands_and_thinking_template() -> None:
         "8K-16K",
         ">16K",
     ]
-    from w1a1_eagle.drafting import thinking_mode
+    from bitdraft.drafting import thinking_mode
 
     assert thinking_mode((1, THINK_OPEN, 2), 3) == "on"
     assert thinking_mode((1, THINK_OPEN, 2, THINK_CLOSE, 3), 5) == "off"

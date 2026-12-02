@@ -6,10 +6,10 @@ from benchmarks.metrics import relative_speed
 from benchmarks.scenario_report import load_panel
 from benchmarks.scenarios import unit_totals
 from benchmarks.statistics import paired
-from w1a1_eagle.checkpoints.store import Store
-from w1a1_eagle.contracts import Record, integer, number, record, sequence, string
-from w1a1_eagle.identity import source_identity
-from w1a1_eagle.records import canonical, read
+from bitdraft.checkpoints.store import Store
+from bitdraft.contracts import Record, integer, number, record, sequence, string
+from bitdraft.identity import source_identity
+from bitdraft.records import canonical, read
 
 POLICY = ("greedy-short", "greedy-long", "thinking-on", "sampled", "agentic-coding")
 SOURCES = {

@@ -6,8 +6,8 @@ import subprocess
 from pathlib import Path
 from typing import cast
 
-from w1a1_eagle.checkpoints.store import Store
-from w1a1_eagle.contracts import Record, integer, record, string
+from bitdraft.checkpoints.store import Store
+from bitdraft.contracts import Record, integer, record, string
 
 SYSTEMS = {
     "minimal": "You are a helpful coding assistant.",

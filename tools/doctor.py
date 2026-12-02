@@ -4,11 +4,11 @@ import shutil
 import sys
 from pathlib import Path
 
+from bitdraft.capacity import backing_available
+from bitdraft.config import numerical_python
+from bitdraft.identity import source_identity
 from tools.policy_review import validate_report
 from tools.repo_files import hooks_path, inventory, read_json
-from w1a1_eagle.capacity import backing_available
-from w1a1_eagle.config import numerical_python
-from w1a1_eagle.identity import source_identity
 
 
 def diagnose(root: Path) -> dict[str, object]:

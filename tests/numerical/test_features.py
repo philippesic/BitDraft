@@ -9,44 +9,35 @@ import numpy as np
 import torch
 from torch import nn
 
-from tests.numerical.test_model import (
-    LOADER_GEOMETRY,
-    OMITTED_RECIPE,
-    execute_leased,
-    gguf_fixture,
-    loader_fixture,
-    row_optimization,
-    tiny_model,
-)
-from w1a1_eagle.checkpoints.store import Store
-from w1a1_eagle.clock import Monotonic
-from w1a1_eagle.contracts import Record, integer, number, record
-from w1a1_eagle.data import Supervision, TailWindow, Window
-from w1a1_eagle.intent import Intent
-from w1a1_eagle.lifecycle import Journal
-from w1a1_eagle.model import (
-    HE4,
+from bitdraft.checkpoints.store import Store
+from bitdraft.clock import Monotonic
+from bitdraft.contracts import Record, integer, number, record
+from bitdraft.data import Supervision, TailWindow, Window
+from bitdraft.intent import Intent
+from bitdraft.lifecycle import Journal
+from bitdraft.model import (
+    W1M,
     Layer,
     Projection,
     bound_latents,
     named_projections,
     soft_weight,
 )
-from w1a1_eagle.numerical.calibration import (
+from bitdraft.numerical.calibration import (
     calibrate,
     choose_bound,
     fit_rows,
     rounding_error,
     start_check,
 )
-from w1a1_eagle.numerical.captures import Capture
-from w1a1_eagle.numerical.corpus import Corpus
-from w1a1_eagle.numerical.entry import start_check_command
-from w1a1_eagle.numerical.export import export_he4
-from w1a1_eagle.numerical.weights import load_he4
-from w1a1_eagle.numerical.worker import TensorWorker, feature_parameters, latent_parameters
-from w1a1_eagle.records import canonical, reference
-from w1a1_eagle.training import (
+from bitdraft.numerical.captures import Capture
+from bitdraft.numerical.corpus import Corpus
+from bitdraft.numerical.entry import start_check_command
+from bitdraft.numerical.export import export_w1m
+from bitdraft.numerical.weights import load_w1m
+from bitdraft.numerical.worker import TensorWorker, feature_parameters, latent_parameters
+from bitdraft.records import canonical, reference
+from bitdraft.training import (
     Arithmetic,
     Budget,
     Features,
@@ -56,6 +47,15 @@ from w1a1_eagle.training import (
     Schedule,
     StartCheck,
     default_step_sizes,
+)
+from tests.numerical.test_model import (
+    LOADER_GEOMETRY,
+    OMITTED_RECIPE,
+    execute_leased,
+    gguf_fixture,
+    loader_fixture,
+    row_optimization,
+    tiny_model,
 )
 
 BLANK = Features("fixed", "fixed", "off", "off")
@@ -131,13 +131,13 @@ def optimized(target: TensorWorker) -> set[int]:
     }
 
 
-def seeded(root: Path) -> tuple[Corpus, HE4, Record]:
+def seeded(root: Path) -> tuple[Corpus, W1M, Record]:
     root.mkdir(parents=True, exist_ok=True)
     loaded = loader_fixture(root)
     (root / "seeded").mkdir()
     source, vocabulary = gguf_fixture(root / "seeded", LOADER_GEOMETRY, seed=5)
     corpus = Corpus(loaded.corpus, 17, 64 * 1024 * 1024, 256, shape=LOADER_GEOMETRY)
-    model = load_he4(source, vocabulary, 64 * 1024 * 1024, LOADER_GEOMETRY)
+    model = load_w1m(source, vocabulary, 64 * 1024 * 1024, LOADER_GEOMETRY)
     intent = {key: value for key, value in loaded.intent.items() if key != "initialization"}
     return (
         corpus,
@@ -216,7 +216,7 @@ class TestFeatureSwitches(unittest.TestCase):
             root = Path(directory)
             loaded = loader_fixture(root)
             corpus = Corpus(loaded.corpus, 17, 64 * 1024 * 1024, 256)
-            model = load_he4(
+            model = load_w1m(
                 loaded.source,
                 loaded.vocabulary,
                 64 * 1024 * 1024,
@@ -235,7 +235,7 @@ class TestFeatureSwitches(unittest.TestCase):
                 features=BLANK,
             )
             target.run(Monotonic(), Budget(2, 60, 2), lambda: False)
-            exported = export_he4(
+            exported = export_w1m(
                 target,
                 loaded.source,
                 loaded.vocabulary,
@@ -258,7 +258,7 @@ class TestFeatureSwitches(unittest.TestCase):
                 self.assertEqual(float(projection.log_clip.detach().exp()), clip)
 
 
-def outlier_model(root: Path) -> tuple[Corpus, HE4]:
+def outlier_model(root: Path) -> tuple[Corpus, W1M]:
     corpus, model, _ = seeded(root)
     with torch.no_grad():
         block = cast(Layer, model.blocks[0])
@@ -269,7 +269,7 @@ def outlier_model(root: Path) -> tuple[Corpus, HE4]:
 
 
 def one_update(
-    model: HE4, corpus: Corpus, soft: GradualPrecision | None = None
+    model: W1M, corpus: Corpus, soft: GradualPrecision | None = None
 ) -> tuple[float, float, float]:
     rates = {key: value / 16 for key, value in {**default_step_sizes(), "sign": 0.004}.items()}
     if soft is None:

@@ -13,9 +13,9 @@ from benchmarks.runtime_policy import (
     payload,
 )
 from benchmarks.sandbox import TOOLS
-from w1a1_eagle.contracts import Record, integer, number, record, sequence, string
-from w1a1_eagle.data import Artifact
-from w1a1_eagle.records import artifact, read, reference
+from bitdraft.contracts import Record, integer, number, record, sequence, string
+from bitdraft.data import Artifact
+from bitdraft.records import artifact, read, reference
 
 
 @dataclass(frozen=True)

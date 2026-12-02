@@ -35,7 +35,7 @@ Compact request measurements support their recorded counters/timings. Aggregated
 curves cannot reconstruct per-example updates or new uncertainty intervals. Text diagnostic
 matches do not independently classify scientific failures.
 
-Old B0, foundation, HE4, Csmallbroad and its accepted continuation full optimizer archives
+Old B0, foundation, W1_M, Csmallbroad and its accepted continuation full optimizer archives
 are deliberately unavailable. The same applies to discarded feature/logit tensors,
 profiles, process/event streams and frozen environments. Exact old optimization resumes
 and raw tensor/event replay cannot be recovered from a chart, hash or source archive.
@@ -69,7 +69,7 @@ journaled filesystem failure and exact recovery. No unrelated job was stopped.
 
 ## Transition validation, November 12, 2026
 
-BitDraft now lives at `/home/philip/BitDraft`, and the existing T3 project uses that path.
+BitDraft now lives at `~/BitDraft`, and the existing T3 project uses that path.
 Its 52 implementation snapshots were replayed above final legacy main, with every file
 tree and commit message checked unchanged. Original source revisions remain available
 through `archive/pre-bitdraft` and the independently restored pre-rebase bundle; the
@@ -87,7 +87,7 @@ The historical original-data recipe correctly refused its old executable-source 
 Its original remains unchanged; a separate admission-only copy with the current source
 identity passed. No allocation was exercised and no training or capture was launched.
 The original parent files and corpus identities remain unchanged. The old main checkout
-was quarantined at `/home/philip/BitDraft/artifacts/archive/legacy-checkout-pending-delete`
+was quarantined at `artifacts/archive/legacy-checkout-pending-delete`
 before Philip authorized and completed its final removal, recorded below.
 
 ## Final directory retirement
@@ -151,7 +151,7 @@ containment correction below.
 ## Storage containment correction, November 12, 2026
 
 The retained datasets, model inputs, qualification runs, source/evidence archives and
-legacy quarantine now live under ignored `artifacts/` in `/home/philip/BitDraft`.
+legacy quarantine now live under ignored `artifacts/` in `~/BitDraft`.
 The Windows shard was copied with per-file source/destination SHA-256 checks before
 removing its former location. Historical record bytes remain unchanged; maintained
 readers translate the old absolute locators. New public execution roots default here

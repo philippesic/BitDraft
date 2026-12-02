@@ -18,8 +18,8 @@ from benchmarks.long_projects import (
 )
 from benchmarks.sandbox import Sandbox
 from benchmarks.sessions import components, prepared_tasks, project_task, session_tasks
-from w1a1_eagle.contracts import Record, integer, record, sequence, string
-from w1a1_eagle.records import canonical, identity, read
+from bitdraft.contracts import Record, integer, record, sequence, string
+from bitdraft.records import canonical, identity, read
 
 MIT = "Permission is hereby granted, free of charge, to any person obtaining a copy"
 GPL = "GNU GENERAL PUBLIC LICENSE Version 3"

@@ -3,7 +3,7 @@ import json
 import pytest
 
 from benchmarks.verifier import reduce_verifier_trace
-from w1a1_eagle.contracts import Record
+from bitdraft.contracts import Record
 
 
 def line(

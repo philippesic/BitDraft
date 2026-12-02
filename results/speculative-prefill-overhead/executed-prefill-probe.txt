@@ -11,7 +11,7 @@ from benchmarks.runtime_policy import arguments
 from w1a1_eagle.config import native_environment
 from w1a1_eagle.device import cuda_identity, device_lease
 
-MAIN = Path("/home/philip/BitDraft/artifacts")
+MAIN = Path("artifacts")
 BINARY = MAIN / "native/runtime-v5/build/bin/llama-server"
 TARGET = MAIN / "models/qwen35-4b-q4km.gguf"
 DRAFTERS = {

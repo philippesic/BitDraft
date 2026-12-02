@@ -9,6 +9,22 @@ from unittest import mock
 import numpy as np
 import torch
 
+from bitdraft.checkpoints.store import Store
+from bitdraft.clock import Monotonic
+from bitdraft.contracts import Record, record, sequence
+from bitdraft.data import Artifact
+from bitdraft.intent import Intent
+from bitdraft.lifecycle import Journal
+from bitdraft.model import W1M, named_projections
+from bitdraft.numerical.calibration import BOUND_CANDIDATES, BOUND_DECADES, calibrate
+from bitdraft.numerical.captures import load_capture
+from bitdraft.numerical.corpus import Corpus
+from bitdraft.numerical.fusing import fuse
+from bitdraft.numerical.mixture import mixture
+from bitdraft.numerical.weights import fusion_identity, load_w1m
+from bitdraft.numerical.worker import TensorWorker
+from bitdraft.records import artifact, canonical, read, reference
+from bitdraft.training import Budget, Features, Grouping, Sample
 from tests.numerical.test_features import SAMPLE, gradual_record
 from tests.numerical.test_model import (
     LOADER_GEOMETRY,
@@ -20,22 +36,6 @@ from tests.numerical.test_model import (
     scenario_intent,
     table_optimization,
 )
-from w1a1_eagle.checkpoints.store import Store
-from w1a1_eagle.clock import Monotonic
-from w1a1_eagle.contracts import Record, record, sequence
-from w1a1_eagle.data import Artifact
-from w1a1_eagle.intent import Intent
-from w1a1_eagle.lifecycle import Journal
-from w1a1_eagle.model import HE4, named_projections
-from w1a1_eagle.numerical.calibration import BOUND_CANDIDATES, BOUND_DECADES, calibrate
-from w1a1_eagle.numerical.captures import load_capture
-from w1a1_eagle.numerical.corpus import Corpus
-from w1a1_eagle.numerical.fusing import fuse
-from w1a1_eagle.numerical.mixture import mixture
-from w1a1_eagle.numerical.weights import fusion_identity, load_he4
-from w1a1_eagle.numerical.worker import TensorWorker
-from w1a1_eagle.records import artifact, canonical, read, reference
-from w1a1_eagle.training import Budget, Features, Grouping, Sample
 
 BUDGET = 64 * 1024 * 1024
 HIDDEN = LOADER_GEOMETRY.hidden
@@ -146,8 +146,8 @@ def specification(
     return path
 
 
-def model(source: Artifact, vocabulary: Artifact) -> HE4:
-    return load_he4(source, vocabulary, BUDGET, LOADER_GEOMETRY)
+def model(source: Artifact, vocabulary: Artifact) -> W1M:
+    return load_w1m(source, vocabulary, BUDGET, LOADER_GEOMETRY)
 
 
 def train(worker: TensorWorker, updates: int) -> list[float]:
@@ -310,7 +310,7 @@ class TestFusedStorage(unittest.TestCase):
             stranger = TensorWorker(model(source, vocabulary), corpus(rounded, True), "recipe")
             with self.assertRaisesRegex(ValueError, "fusion table identities differ"):
                 train(stranger, 1)
-            tables = load_he4(source, vocabulary, BUDGET, LOADER_GEOMETRY, None, "Q4_0", None, True)
+            tables = load_w1m(source, vocabulary, BUDGET, LOADER_GEOMETRY, None, "Q4_0", None, True)
             capture, windows = corpus(rounded, True).sample(0)
             with self.assertRaisesRegex(ValueError, "frozen fusion table"):
                 tables.group_hidden(capture.features, capture.tokens, (windows[0].anchor,), 4, True)
@@ -448,7 +448,7 @@ class TestFusedRun(unittest.TestCase):
                 execute_leased(path, root / "refused")
 
 
-def calibrated_values(model: HE4) -> dict[str, torch.Tensor]:
+def calibrated_values(model: W1M) -> dict[str, torch.Tensor]:
     return {
         f"{name}.{part}": getattr(projection, part).detach().clone()
         for name, projection in named_projections(model)

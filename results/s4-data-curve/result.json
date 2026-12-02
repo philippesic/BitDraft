@@ -5939,24 +5939,24 @@
   "provisional_fast_leader": {
    "drafter": {
     "bytes": 541022016,
-    "path": "/home/philip/BitDraft/artifacts/training/s4-data-curve-01/campaign/0002-training/exports/5b01d77625eb042e1b8c91920d82935d663678a8df8571ad5929c1efe3e6f9f1.bin",
+    "path": "artifacts/training/s4-data-curve-01/campaign/0002-training/exports/5b01d77625eb042e1b8c91920d82935d663678a8df8571ad5929c1efe3e6f9f1.bin",
     "sha256": "5b01d77625eb042e1b8c91920d82935d663678a8df8571ad5929c1efe3e6f9f1"
    },
    "evidence": {
     "bytes": 479023,
-    "path": "/home/philip/BitDraft/artifacts/training/s4-data-curve-01/campaign/0004-evaluation/result.json",
+    "path": "artifacts/training/s4-data-curve-01/campaign/0004-evaluation/result.json",
     "sha256": "bee67c0cfea27b2ff91554f0b9697abf95e4516fa9bb2457d182afc3a19a4cf2"
    },
    "metric": "acceptance",
    "reference": {
     "bytes": 537406,
-    "path": "/home/philip/BitDraft/artifacts/training/s4-data-curve-01/campaign/references/ffc1126dad484d2f3ac57ecfd528463aa7c8a08b032991ae699d1086de80ea45.json",
+    "path": "artifacts/training/s4-data-curve-01/campaign/references/ffc1126dad484d2f3ac57ecfd528463aa7c8a08b032991ae699d1086de80ea45.json",
     "sha256": "fc610f01ed04e4a47e98c8d7afa10f7490a044dd2788e00cf2f5d10f5b9b6fa7"
    },
    "score": 0.5454545454545454,
    "state": {
     "bytes": 5100530779,
-    "path": "/home/philip/BitDraft/artifacts/training/s4-data-curve-01/campaign/0002-training/states/50a688b2d72852bbd539d729eddf001ff00ca73aae381cce0a28e045de6d87a1.bin",
+    "path": "artifacts/training/s4-data-curve-01/campaign/0002-training/states/50a688b2d72852bbd539d729eddf001ff00ca73aae381cce0a28e045de6d87a1.bin",
     "sha256": "50a688b2d72852bbd539d729eddf001ff00ca73aae381cce0a28e045de6d87a1"
    }
   },

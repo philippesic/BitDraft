@@ -1,4 +1,4 @@
-from w1a1_eagle.contracts import record, sequence, string
+from bitdraft.contracts import record, sequence, string
 
 
 def replace(text: str, changes: object) -> str:

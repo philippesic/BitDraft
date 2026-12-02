@@ -2,7 +2,7 @@
 
 `bitdraft-runtime-v10-source.tar.gz` holds the exact llama.cpp source tree that served every
 release-gate measurement. It is upstream llama.cpp (MIT, `LICENSE` inside) with BitDraft's
-changes: DFlash drafting, the HE4 one-bit kernels, the vocabulary shortlist
+changes: DFlash drafting, the W1_M one-bit kernels, the vocabulary shortlist
 (`vocabulary_shortlist_v1`, `vocabulary_shortlist_only_v1`) and the runtime repairs listed in the
 repository's `benchmarks/runtime_edits.py`.
 

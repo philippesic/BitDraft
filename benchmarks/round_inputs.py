@@ -5,10 +5,10 @@ from pathlib import Path
 from typing import cast
 
 from benchmarks.coverage import length_band
-from w1a1_eagle.checkpoints.store import Store
-from w1a1_eagle.contracts import Record, integer, record, sequence, string
-from w1a1_eagle.data import Artifact
-from w1a1_eagle.records import artifact, canonical, read, reference
+from bitdraft.checkpoints.store import Store
+from bitdraft.contracts import Record, integer, record, sequence, string
+from bitdraft.data import Artifact
+from bitdraft.records import artifact, canonical, read, reference
 
 SCREEN_CAP = 128
 CATEGORIES = ("code", "reasoning", "documents", "conversation", "structured", "writing")

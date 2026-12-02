@@ -6,7 +6,7 @@ All five native W1A1 coverage settings were slower than ordinary EAGLE. W8A8 was
 
 ## Scope and limitations
 
-RTX 2080 Ti, Qwen3-4B F16 target, 12 frozen prompts, five measured repetitions, 128-token cap. Each ratio uses its own paired anchor; this is not a modern HE4 result.
+RTX 2080 Ti, Qwen3-4B F16 target, 12 frozen prompts, five measured repetitions, 128-token cap. Each ratio uses its own paired anchor; this is not a modern W1_M result.
 
 ## Decision
 

@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 from benchmarks.sources import commitpack, qasper
-from w1a1_eagle.contracts import Record, record, sequence
+from bitdraft.contracts import Record, record, sequence
 
 
 class TestPrompts(unittest.TestCase):
@@ -61,8 +61,8 @@ class TestPrompts(unittest.TestCase):
             self.assertNotIn("answer must stay hidden", str(rows[0]["messages"]))
 
     def test_tool_argument_rendering_survives_canonical_json(self) -> None:
-        from w1a1_eagle.numerical.prompting import Tokenizer
-        from w1a1_eagle.records import canonical
+        from bitdraft.numerical.prompting import Tokenizer
+        from bitdraft.records import canonical
 
         class FakeTokenizer(Tokenizer):
             def query(self, payload: Record) -> Record:

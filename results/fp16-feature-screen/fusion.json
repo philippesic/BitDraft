@@ -2,7 +2,7 @@
   "scope": "actual initializer fusion projection only; no downstream layers, optimizer or native acceptance",
   "torch": "2.11.0+cu128",
   "gpu": "NVIDIA GeForce RTX 2080 Ti",
-  "source": "/home/philip/he4broad-training-20261110-01/candidate/model-0.gguf",
+  "source": "~/he4broad-training-20261110-01/candidate/model-0.gguf",
   "results": [
     {
       "domain": "code",

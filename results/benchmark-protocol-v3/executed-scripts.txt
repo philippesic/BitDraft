@@ -11,7 +11,7 @@ import hashlib, json, sys
 from pathlib import Path
 
 P = Path(sys.argv[1])
-main = Path("/home/philip/BitDraft/artifacts")
+main = Path("artifacts")
 build = main / "native/runtime-v6"
 result = json.loads((build / "result.json").read_text())
 server = next(a for a in result["artifacts"] if a["path"].endswith("/llama-server"))
@@ -50,7 +50,7 @@ snapshot = Path(sys.argv[1]).resolve()
 sys.path.insert(0, str(snapshot))
 from w1a1_eagle.config import benchmark_environment  # noqa: E402
 
-root = Path("/home/philip/BitDraft")
+root = Path("~/BitDraft")
 environment = benchmark_environment(root, snapshot)
 command = [sys.executable, "-B", "-m", "benchmarks", "--frozen", *sys.argv[2:]]
 raise SystemExit(subprocess.run(command, cwd=snapshot, env=environment, check=False).returncode)
@@ -58,9 +58,9 @@ raise SystemExit(subprocess.run(command, cwd=snapshot, env=environment, check=Fa
 ===== run.sh
 #!/bin/bash
 SP=/tmp/claude-1000/-home-philip--t3-worktrees-BitDraft-t3-c74ee272/d8e5e12f-e27d-4e7c-8dac-3ea5033cef4a/scratchpad
-P=/home/philip/BitDraft/artifacts/benchmarks/references/runtime-v6-depth3
+P=artifacts/benchmarks/references/runtime-v6-depth3
 S=$P/executed-sources/68210f1ed915da2968f5dd12f622309fd1196a53bcf478cd1676cee589a9cd76
-PY=/home/philip/.t3/worktrees/BitDraft/t3-c74ee272/.venv/bin/python
+PY=~/.t3/worktrees/BitDraft/t3-c74ee272/.venv/bin/python
 mkdir -p $P/logs
 for item in "$@"; do
   cmd=${item%%:*}; rest=${item#*:}; spec=${rest%%:*}; out=${rest#*:}
@@ -77,7 +77,7 @@ done
 import hashlib, json, sys
 from pathlib import Path
 
-P = Path("/home/philip/BitDraft/artifacts/benchmarks/references/runtime-v6-depth3")
+P = Path("artifacts/benchmarks/references/runtime-v6-depth3")
 
 def ref(path):
     data = Path(path).read_bytes()
@@ -97,19 +97,19 @@ for item in sys.argv[1:]:
 ===== register.sh
 #!/bin/bash
 SP=/tmp/claude-1000/-home-philip--t3-worktrees-BitDraft-t3-c74ee272/d8e5e12f-e27d-4e7c-8dac-3ea5033cef4a/scratchpad
-P=/home/philip/BitDraft/artifacts/benchmarks/references/runtime-v6-depth3
+P=artifacts/benchmarks/references/runtime-v6-depth3
 S=$P/executed-sources/68210f1ed915da2968f5dd12f622309fd1196a53bcf478cd1676cee589a9cd76
-PY=/home/philip/.t3/worktrees/BitDraft/t3-c74ee272/.venv/bin/python
+PY=~/.t3/worktrees/BitDraft/t3-c74ee272/.venv/bin/python
 for path in $(python3 $SP/registrations.py "$@"); do
   [ -f "$path" ] || { echo "$path"; continue; }
   echo "== $(basename $path)"
-  $PY $SP/launch.py $S record-reference $path /home/philip/BitDraft/artifacts/benchmarks/references | tee -a $P/logs/registrations.log | python3 -c "import json,sys;d=json.load(sys.stdin);print(d.get('outcome',''), d.get('detail',''), d.get('reference',{}).get('path','')[-75:], d.get('reused'))"
+  $PY $SP/launch.py $S record-reference $path artifacts/benchmarks/references | tee -a $P/logs/registrations.log | python3 -c "import json,sys;d=json.load(sys.stdin);print(d.get('outcome',''), d.get('detail',''), d.get('reference',{}).get('path','')[-75:], d.get('reused'))"
 done
 
 ===== live_controls.py
 import json, sys
 from pathlib import Path
-P = Path("/home/philip/BitDraft/artifacts/benchmarks/references/runtime-v6-depth3")
+P = Path("artifacts/benchmarks/references/runtime-v6-depth3")
 (P / "establish").mkdir(exist_ok=True)
 for precision in ("q4km", "nvfp4"):
     spec = json.loads((P / f"lean-{precision}/live-establish.json").read_text())
@@ -121,10 +121,10 @@ for precision in ("q4km", "nvfp4"):
 import glob, hashlib, json, sys
 from pathlib import Path
 
-P = Path("/home/philip/BitDraft/artifacts/benchmarks/references/runtime-v6-depth3")
+P = Path("artifacts/benchmarks/references/runtime-v6-depth3")
 REG = P.parent
-S4 = "/home/philip/BitDraft/artifacts/training/block-test-s4-01/exports/10ade33ae91b19a471f76ef65463005485725c1377a58728624ceee5afe8b509.bin"
-HE4 = "/home/philip/BitDraft/artifacts/qualification/original-zero-export-02/exports/99d2be79f956f6ccde483b960d4a31b939eeda86e4530e813929a3452c14fc1e.bin"
+S4 = "artifacts/training/block-test-s4-01/exports/10ade33ae91b19a471f76ef65463005485725c1377a58728624ceee5afe8b509.bin"
+HE4 = "artifacts/qualification/original-zero-export-02/exports/99d2be79f956f6ccde483b960d4a31b939eeda86e4530e813929a3452c14fc1e.bin"
 
 def ref(path):
     data = Path(path).read_bytes()
@@ -181,7 +181,7 @@ elif mode == "suite":
 ===== signatures.py
 import glob, json, sys
 from pathlib import Path
-REG = Path("/home/philip/BitDraft/artifacts/benchmarks/references")
+REG = Path("artifacts/benchmarks/references")
 P = REG / "runtime-v6-depth3"
 OLD = {("q4km", "screen"): "ce2af5f1", ("q4km", "requests"): "fa954024", ("q4km", "harness"): "ffbfaeee", ("q4km", "live"): "2fefcbe8",
        ("nvfp4", "screen"): "3a0f445a", ("nvfp4", "requests"): "b0d173c9", ("nvfp4", "harness"): "56b13043", ("nvfp4", "live"): "e4c1ec10"}
@@ -207,9 +207,9 @@ json.dump(out, sys.stdout, indent=1); print()
 import glob, json, sys
 from pathlib import Path
 
-P = Path("/home/philip/BitDraft/artifacts/benchmarks/references/runtime-v6-depth3")
+P = Path("artifacts/benchmarks/references/runtime-v6-depth3")
 REG = P.parent
-WT = Path("/home/philip/.t3/worktrees/BitDraft/t3-c74ee272/results")
+WT = Path("~/.t3/worktrees/BitDraft/t3-c74ee272/results")
 OLD_TARGET = {
     ("q4km", "screen"): "ce2af5f1", ("q4km", "requests"): "fa954024",
     ("q4km", "harness"): "ffbfaeee", ("q4km", "live"): "2fefcbe8",
@@ -304,5 +304,5 @@ for arm in arms:
 ===== freeze (run from the branch checkout)
 uv run --locked --no-sync --offline python -c 'from pathlib import Path; from w1a1_eagle.identity import freeze_source, source_identity; root=Path(".").resolve(); print(freeze_source(root, Path("P/executed-sources"), source_identity(root), 0))'
 
-===== native build (run from /home/philip/BitDraft)
+===== native build (run from ~/BitDraft)
 uv run --locked --no-sync --offline python -m benchmarks native-build artifacts/native/runtime-v6-build-spec.json runtime-v6

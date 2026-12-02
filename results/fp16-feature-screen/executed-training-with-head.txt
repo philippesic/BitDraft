@@ -8,7 +8,7 @@ from w1a1_eagle.data import Artifact, windows
 from w1a1_eagle.numerical.captures import Capture
 from w1a1_eagle.numerical.weights import load_he4
 from w1a1_eagle.numerical.worker import TensorWorker
-root = Path('/home/philip/binary-eagle-benchmark-qualification-20261110')
+root = Path('~/binary-eagle-benchmark-qualification-20261110')
 torch.set_num_threads(4)
 torch.backends.cuda.matmul.allow_tf32 = False
 torch.backends.cudnn.allow_tf32 = False
@@ -19,7 +19,7 @@ def reference(path):
     return Artifact(path, digest, path.stat().st_size)
 source = reference(root/'qwen35-4b-dflash-bf16.gguf')
 target = reference(root/'Qwen3.5-4B-Q4_K_M.gguf')
-vocab = reference(Path('/home/philip/he4broad-training-20261110-01/candidate/model-0.gguf'))
+vocab = reference(Path('~/he4broad-training-20261110-01/candidate/model-0.gguf'))
 manifest = json.loads((root/'inputs.json').read_text())
 records = json.loads((root/'captures.json').read_text())
 class Samples:

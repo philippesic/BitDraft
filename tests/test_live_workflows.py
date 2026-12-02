@@ -4,12 +4,12 @@ import pytest
 
 from benchmarks.sandbox import Sandbox
 from benchmarks.workflows import calls
-from w1a1_eagle.contracts import sequence
+from bitdraft.contracts import sequence
 
 
 def test_live_summary_keeps_model_failures_and_aggregate_acceptance() -> None:
     from benchmarks.workflows import summarize
-    from w1a1_eagle.contracts import Record
+    from bitdraft.contracts import Record
 
     rows: list[Record] = [
         {
@@ -41,18 +41,18 @@ def test_live_summary_keeps_model_failures_and_aggregate_acceptance() -> None:
 def test_live_fixtures_reject_original_accept_repair_and_reset(tmp_path: Path) -> None:
     from benchmarks.native import file_reference
     from benchmarks.project_workflows import prepare
-    from w1a1_eagle.records import canonical
+    from bitdraft.records import canonical
 
     paths = [
-        "w1a1_eagle/__init__.py",
-        "w1a1_eagle/contracts.py",
-        "w1a1_eagle/data.py",
-        "w1a1_eagle/storage.py",
-        "w1a1_eagle/records.py",
-        "w1a1_eagle/json_stream.py",
-        "w1a1_eagle/capacity.py",
-        "w1a1_eagle/checkpoints/__init__.py",
-        "w1a1_eagle/checkpoints/store.py",
+        "bitdraft/__init__.py",
+        "bitdraft/contracts.py",
+        "bitdraft/data.py",
+        "bitdraft/storage.py",
+        "bitdraft/records.py",
+        "bitdraft/json_stream.py",
+        "bitdraft/capacity.py",
+        "bitdraft/checkpoints/__init__.py",
+        "bitdraft/checkpoints/store.py",
         "benchmarks/__init__.py",
         "benchmarks/coverage.py",
         "benchmarks/statistics.py",
@@ -125,7 +125,7 @@ def test_training_session_projects_keep_permissive_sources_and_drop_contact_line
     tmp_path: Path,
 ) -> None:
     from benchmarks.sessions import components, project_task
-    from w1a1_eagle.contracts import Record, record, string
+    from bitdraft.contracts import Record, record, string
 
     target = "def total(values):\n    return sum(values)\n" * 30
     rows: list[Record] = [

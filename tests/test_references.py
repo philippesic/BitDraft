@@ -9,8 +9,8 @@ from benchmarks.native import file_reference
 from benchmarks.references import register
 from benchmarks.runner import historical_comparisons
 from benchmarks.runtime_policy import arguments, payload
-from w1a1_eagle.contracts import Record, record, sequence
-from w1a1_eagle.records import artifact, canonical, read
+from bitdraft.contracts import Record, record, sequence
+from bitdraft.records import artifact, canonical, read
 
 
 def evidence(root: Path) -> Path:

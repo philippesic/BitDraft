@@ -1,6 +1,6 @@
-# Decaying the step size improves fresh HE4 training; a bounded latent scale needs a larger sign step
+# Decaying the step size improves fresh W1_M training; a bounded latent scale needs a larger sign step
 
-A review of the 220,095-update HE4 state found that its 1-bit feed-forward signs had
+A review of the 220,095-update W1_M state found that its 1-bit feed-forward signs had
 flipped mostly on noise: 42–45% of signs changed, latent movement matched a random walk,
 and some latents had drifted outside [-1, 1], where they stop learning. Four fresh
 7,800-update runs (about 3.3M labelled tokens each, the same as that 8-hour run) compared
@@ -94,7 +94,7 @@ That change is qualified as bit-identical, but these runs did not use it.
 ## Decision
 
 Decided by this run, within its scope: carry arm D forward as the starting state and recipe
-for the next HE4 training. It ties B on acceptance, has the best DEV loss, top-1 and
+for the next W1_M training. It ties B on acceptance, has the best DEV loss, top-1 and
 three-token prefix survival (B is one window ahead at position 2), keeps all latents in the trainable range, and its sign step is a working lever (C to D
 +2.9 points). B is an equally supported recipe on this evidence. A constant step is no longer
 the preferred default for fresh grouped training. The product defaults stay at today's

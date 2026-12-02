@@ -12,7 +12,7 @@ from benchmarks.runtime_policy import arguments
 from w1a1_eagle.config import native_environment
 from w1a1_eagle.device import cuda_identity, device_lease
 
-MAIN = Path("/home/philip/BitDraft/artifacts")
+MAIN = Path("artifacts")
 RUNTIMES = {
     "v5": MAIN / "native/runtime-v5/build/bin/llama-server",
     "new": Path(os.environ.get("NEW_RUNTIME", "")),

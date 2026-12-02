@@ -2,7 +2,7 @@ import hashlib
 import json
 from pathlib import Path
 
-root=Path('/home/philip/BitDraft')
+root=Path('~/BitDraft')
 receipts=root/'artifacts/receipts/artifact-closeout-20261113'
 records=[]
 for name in ['qualification.csv','windows-families.csv']:

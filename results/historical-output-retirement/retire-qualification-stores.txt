@@ -2,12 +2,12 @@ import hashlib
 import json
 import sys
 from pathlib import Path
-sys.path.insert(0, '/home/philip/BitDraft')
+sys.path.insert(0, '~/BitDraft')
 from tools.retention import active_clients
 from w1a1_eagle.checkpoints.store import Store
 from w1a1_eagle.data import Artifact
 
-ROOT=Path('/home/philip/BitDraft')
+ROOT=Path('~/BitDraft')
 RECEIPTS=ROOT/'artifacts/receipts/artifact-closeout-20261113'
 plan=json.loads((RECEIPTS/'qualification-store-plan.json').read_text())
 clients=active_clients(ROOT/'artifacts/qualification')

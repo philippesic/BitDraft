@@ -5,7 +5,7 @@ import json
 import tarfile
 from pathlib import Path
 
-ROOT=Path('/home/philip/BitDraft')
+ROOT=Path('~/BitDraft')
 SUPPORT=ROOT/'artifacts/archive/development-history'
 RECEIPTS=ROOT/'artifacts/receipts/artifact-closeout-20261113'
 sources=[ROOT/'artifacts/archive/retirement-20261111/downloaded-shortlist-models/reports-source-download-metadata.tar.gz',ROOT/'artifacts/archive/retirement-20261111/obsolete-recovery/metadata-and-source.tar.gz']

@@ -38,7 +38,7 @@ explicit paths and the shared saved-reference registry.
 | `calibrate-depth` | Serving draft depth for one target, drafter, runtime and GPU |
 | `build-kernel-benchmark`, `capture-kernel-activations`, `benchmark-kernels` | Exact kernel comparisons on supplied DEV activations |
 | `profile-rounds`, `round-profile-report` | Where a drafter's time goes inside one drafting round |
-| `build-table-quantizer`, `vocabulary-variants` | The runtime's own table quantizer; shortlist and lower-bit vocabulary variants of an HE4 export ([native vocabulary](#native-vocabulary-shortlist)) |
+| `build-table-quantizer`, `vocabulary-variants` | The runtime's own table quantizer; shortlist and lower-bit vocabulary variants of a W1_M export ([native vocabulary](#native-vocabulary-shortlist)) |
 | `prepare-round-inputs` | Screen DEV capture specification and the seen-prompt TRAIN screen for [round diagnostics](#round-diagnostics) |
 
 Execution commands freeze source and use [the numerical environment](development.md)
@@ -152,11 +152,11 @@ rescued by request scores. Use the measured per-panel costs below to budget the 
 Level 2 comparison; the broader request panel alone does not represent its cost.
 
 The four shared routine cohorts have these measured costs for final export `405e326b…`.
-Target-only and Baseline columns are saved historical request/task seconds; HE4 was
+Target-only and Baseline columns are saved historical request/task seconds; W1_M was
 executed candidate-only. Final panel wall includes its loading, warmup and bookkeeping.
 These costs describe each format separately and do not imply matched timing intervals.
 
-| Format / cohort | Saved target s | Saved Baseline s | Final HE4 s | Final panel wall s |
+| Format / cohort | Saved target s | Saved Baseline s | Final W1_M s | Final panel wall s |
 | --- | ---: | ---: | ---: | ---: |
 | Q4KM / screen | 45.9 | 34.1 | 33.5 | 38.5 |
 | Q4KM / broader120 | 261.3 | 183.8 | 195.5 | 202.7 |
@@ -348,7 +348,7 @@ ends the allocation; old specifications do not authorize restarting it.
 context, byte ceiling, exclusions and supervision policy. Every new record passes the
 bounded product loader before publication: hashes, geometry, finite values, token/label
 arrays and EOG. Validation receipts and partial attempts stay with ignored raw data under `artifacts/`.
-[FP16 adoption](../results/fp16-storage-adoption/result.md) qualifies HE4/Q4KM storage;
+[FP16 adoption](../results/fp16-storage-adoption/result.md) qualifies W1_M/Q4KM storage;
 training converts it to FP32 on the device. It does not establish lifetime/other-family equivalence.
 
 ### Replay and batched writing
@@ -400,7 +400,7 @@ harness breakdowns. Panels draft at depth 3 for both targets (`--spec-draft-n-ma
 so a round proposes at most three tokens; 53% acceptance means about 1.6 accepted per round.
 Depth 3 is Baseline's best exact depth and within about 1% of each measured drafter's own
 best ([depth fairness](../results/draft-depth-fairness/result.md)); the earlier depth 2
-overstated HE4/Baseline speed ratios by about 8%. Fixed depth 3 remains the track for
+overstated W1_M/Baseline speed ratios by about 8%. Fixed depth 3 remains the track for
 acceptance diagnostics and comparisons.
 
 For deployment speed, an optional `depths` mapping serves named drafting arms at their own
@@ -497,7 +497,7 @@ and 40×3. Both drafters matched target-only exactly on all greedy outputs. Both
 sampler qualifications passed; all observed sampled paths also matched under the fixed
 seeds, although sampled validity does not require that equality.
 
-| Precision / cohort | Target request s | Baseline request s | HE4 request s | Full panel wall s |
+| Precision / cohort | Target request s | Baseline request s | W1_M request s | Full panel wall s |
 | --- | ---: | ---: | ---: | ---: |
 | q4km-thinking-slice | 100.9 | 58.9 | 66.4 | projected slice |
 | q4km-thinking-suite | 342.2 | 196.8 | 225.0 | 797.6 |
@@ -647,7 +647,7 @@ NVFP4.
 
 ### Frozen request confirmation reserve
 
-`/home/philip/BitDraft/artifacts/benchmarks/scenario-levels-01/confirmation/` holds
+`artifacts/benchmarks/scenario-levels-01/confirmation/` holds
 120 frozen role-`confirmation` requests: 20 each coding, chat/writing,
 reasoning, long documents, thinking-on and sampled. The agentic confirmation suite
 is a separate workload. Sources are MBPP sanitized, BIG-Bench Hard, GovReport through
@@ -782,7 +782,7 @@ Where the acceptance deficit sits, for a candidate state and for Baseline. Two c
 
 ```sh
 uv run --locked --no-sync --offline python -m benchmarks prepare-round-inputs SPEC [OUTPUT]
-/absolute/numerical/bin/python -B -m w1a1_eagle.numerical.round_diagnostics SPEC OUTPUT
+/absolute/numerical/bin/python -B -m bitdraft.numerical.round_diagnostics SPEC OUTPUT
 ```
 
 `prepare-round-inputs` (schema `round-inputs-v1`, CPU only) binds the DEV training-screen
@@ -838,7 +838,7 @@ so each drafter's rounds follow from a full-request capture. The first round anc
 the first generated token; a round at position p proposes slots 1–3 of a four-slot block,
 accepts the k leading proposals equal to the target's tokens and the next round anchors at
 p + k + 1. Near the cap or end-of-generation a round proposes only the remaining tokens.
-Each request's proposals come from one `HE4.group_hidden` pass over its generated
+Each request's proposals come from one `W1_M.group_hidden` pass over its generated
 positions. The report gives, for round starts and for every generated position of the same
 requests: the first wrong slot (`none` when all three are accepted, `ended` for a shortened
 final round), first-choice and top-16 recall per slot, prefix survival and accepted
@@ -848,7 +848,7 @@ groups. Every position is the exhaustive form of random positions of the same
 trajectories. With `native`, simulated and native accepted counts are compared per request.
 Session captures follow their recorded history, so their rounds are approximate.
 
-**Baseline model.** An evaluation-only model with HE4's graph: every attention, fusion and
+**Baseline model.** An evaluation-only model with W1_M's graph: every attention, fusion and
 feed-forward table dequantized from Baseline's Q4_K/Q6_K tensors and applied as a plain
 linear map without input rounding; norms from the same file. Baseline ships no token or
 output table. The runtime takes both from the target (`src/models/dflash.cpp` in
@@ -885,7 +885,7 @@ count in the band of their longest supervised context and labels in their anchor
 
 **Vocabulary scoring.** The optional `rounds.scoring` section replays each drafter's rounds
 with restricted or cheaper vocabulary scoring; without it the rounds and the report are
-unchanged. [vocabulary_scoring.py](../w1a1_eagle/numerical/vocabulary_scoring.py) receives every
+unchanged. [vocabulary_scoring.py](../bitdraft/numerical/vocabulary_scoring.py) receives every
 chunk's final states, exact logits and ranking through `propose`'s hook. Keys, all optional
 but at least one variant:
 
@@ -1021,7 +1021,7 @@ TRAIN expansion's multi-span session format. Thinking captures use separate DEV 
 outside the 40 thinking comparison IDs, with target-generated thinking enabled. Both
 report per-position top-1/prefix survival ([execution](execution.md#sampling-and-clocks)).
 New training intents can bind the qualified 160-window configuration at
-`/home/philip/BitDraft/artifacts/benchmarks/scenario-levels-01/diagnostics/training-diagnostics.json`.
+`artifacts/benchmarks/scenario-levels-01/diagnostics/training-diagnostics.json`.
 Existing intents keep their bound diagnostics for exact resumption; the added groups do
 not change the original 120 windows or their selection weights.
 They are not acceptance. Measure the complete training interruption against the short
@@ -1338,7 +1338,7 @@ build's ggml headers and `libggml-base` (`table-quantizer-build-v1`: `runtime`, 
 `ggml_validate_row_data`. An optional last argument sets how many rows each
 `ggml_quantize_chunk` call converts (default 4,096; 1 converts each row alone).
 
-`vocabulary-variants SPEC OUTPUT` (`vocabulary-variants-v1`) takes an authenticated HE4
+`vocabulary-variants SPEC OUTPUT` (`vocabulary-variants-v1`) takes an authenticated W1_M
 `export` and writes, under OUTPUT, any of:
 
 - `shortlist`: `{"mixture": TRAIN mixture, "size": N or null}`. Produces `shortlist.i32`
@@ -1554,7 +1554,7 @@ and writes the suite and slice establishment specifications. All execute through
 from a complete valid suite is supported by `record-reference`.
 
 Inputs, controls, source snapshots, provenance and runs live in the main checkout's
-`/home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/`. The source-role
+`artifacts/benchmarks/agentic-coding-01/`. The source-role
 check resolves all 640 + 615 TRAIN session tasks and 750 bank CommitPack rows
 back to full source alias sets. Current-name lookup spans 46,412 raw aliases;
 reachable-history matching additionally identifies the historical Humanize name
@@ -1603,7 +1603,7 @@ suite budgets are met by the measured drafter arms within these timing scopes.
 
 Twelve saved records cover target-only, Baseline and S4 final export `405e326b…`
 for both panels and formats. Candidate-only specifications are
-`/home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/candidate-specs/{q4km,nvfp4}-v5-agentic-{slice,suite}.json`.
+`artifacts/benchmarks/agentic-coding-01/candidate-specs/{q4km,nvfp4}-v5-agentic-{slice,suite}.json`.
 Copy a specification and replace its candidate model reference for a new state;
 keep the three saved controls. Execute it with the maintained `live SPEC OUTPUT`
 entry, under the GPU lease and using a fresh absolute main-artifact output path.

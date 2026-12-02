@@ -44,7 +44,7 @@ def test_alias_and_relative_imports() -> None:
     )
     assert (
         inspect_tree(
-            {"w1a1_eagle/clock.py": "import time\ndef now():\n    return time.monotonic_ns()\n"}
+            {"bitdraft/clock.py": "import time\ndef now():\n    return time.monotonic_ns()\n"}
         )
         == []
     )
@@ -61,7 +61,7 @@ def test_alias_and_relative_imports() -> None:
 
 def test_reserved_writer_and_discovery() -> None:
     assert (
-        inspect_tree({"w1a1_eagle/checkpoints/store.py": "def f():\n    open('best.json', 'w')\n"})
+        inspect_tree({"bitdraft/checkpoints/store.py": "def f():\n    open('best.json', 'w')\n"})
         == []
     )
     assert inspect_tree({"model.py": "def f():\n    open('best.json', 'w')\n"}) == [
@@ -76,8 +76,8 @@ def test_owner_rule_uses_module_not_filename_words() -> None:
         "import torch\ndef f(value, destination):\n    torch.save(value, destination)\n",
         "import os\ndef f(a,b):\n    os.replace(a,b)\n",
     ]:
-        assert Diagnostic("OWNER_PATH", "w1a1_eagle/model.py") in inspect_tree(
-            {"w1a1_eagle/model.py": text}
+        assert Diagnostic("OWNER_PATH", "bitdraft/model.py") in inspect_tree(
+            {"bitdraft/model.py": text}
         )
     assert Diagnostic("ARCH_IMPORT_EFFECT", "a.py") in inspect_tree(
         {"a.py": "import shutil\nshutil.rmtree('scratch')\n"}

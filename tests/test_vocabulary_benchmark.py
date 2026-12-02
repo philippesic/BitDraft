@@ -19,9 +19,9 @@ from benchmarks.vocabulary_benchmark import (
     variant,
     weight_bytes,
 )
+from bitdraft.contracts import Record, record
+from bitdraft.records import canonical
 from tests.test_kernel_benchmark import write_kernel_weights
-from w1a1_eagle.contracts import Record, record
-from w1a1_eagle.records import canonical
 
 ROWS, WIDTH, DEPTH, RANK = 6, 256, 3, 2
 

@@ -7,10 +7,10 @@ from benchmarks.native import file_reference
 from benchmarks.runtime_edits import SOURCE_EDITS
 from benchmarks.runtime_policy import arguments
 from benchmarks.serving import server_arguments
+from bitdraft.contracts import sequence
+from bitdraft.records import canonical, identity, read
 from tests.test_arm_depths import LEGACY_PROTOCOL
 from tests.test_references import evidence
-from w1a1_eagle.contracts import sequence
-from w1a1_eagle.records import canonical, identity, read
 
 EDIT = SOURCE_EDITS["vocabulary_shortlist_v1"]
 

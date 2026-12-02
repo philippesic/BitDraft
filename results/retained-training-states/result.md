@@ -3,7 +3,7 @@
 ## Outcome
 
 34 optimizer archives were deliberately retired, and five protected full states survived.
-HE4, Csmallbroad, B0, foundation and the accepted Csmallbroad continuation remain
+W1_M, Csmallbroad, B0, foundation and the accepted Csmallbroad continuation remain
 separate identities. Their compression bases, dictionaries, source and capture closure
 must be preserved.
 

@@ -65,7 +65,7 @@ Other listed experiments remain proposals. This result does not execute them.
 
 ## Evidence and reproduction
 
-Paths below are relative to `/home/philip/BitDraft/`. Primary and repeat:
+Paths below are relative to ``. Primary and repeat:
 `artifacts/benchmarks/round-profile-baseline-s4-02/round-profile.json` and
 `artifacts/benchmarks/round-profile-baseline-s4-01/round-profile.json`, with their
 text summaries. The compact JSON extracts every arm's groups, clocks, request

@@ -6,9 +6,9 @@ from benchmarks.comparison import Comparison, task_scenario
 from benchmarks.runner import prompt_tokens
 from benchmarks.scenarios import PRIMARY, faster_verdict, level2_decision
 from benchmarks.statistics import paired
+from bitdraft.contracts import Record, record, sequence
+from bitdraft.records import canonical, read
 from tests.test_references import evidence
-from w1a1_eagle.contracts import Record, record, sequence
-from w1a1_eagle.records import canonical, read
 
 
 def scenario(lower: float, upper: float = 1.2) -> Record:
@@ -119,7 +119,7 @@ def test_thinking_policy_changes_reference_identity_without_changing_legacy(tmp_
     original = Comparison.load(path).reference_protocol()
     workload = read(tmp_path / "workload.json")
     from benchmarks.native import file_reference
-    from w1a1_eagle.contracts import sequence
+    from bitdraft.contracts import sequence
 
     record(sequence(workload["tasks"])[0])["thinking"] = True
     (tmp_path / "workload.json").write_bytes(canonical(workload))
@@ -133,7 +133,7 @@ def test_thinking_policy_changes_reference_identity_without_changing_legacy(tmp_
 def test_scenario_report_refuses_partial_evidence_and_missing_scenarios(tmp_path: Path) -> None:
     from benchmarks.native import file_reference
     from benchmarks.scenario_report import report, validate_panel
-    from w1a1_eagle.contracts import sequence
+    from bitdraft.contracts import sequence
 
     path = evidence(tmp_path)
     comparison = Comparison.load(path)

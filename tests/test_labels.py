@@ -3,11 +3,11 @@ from pathlib import Path
 
 import pytest
 
-from w1a1_eagle.contracts import Record, record
-from w1a1_eagle.data import Artifact
-from w1a1_eagle.drafting import THINK_CLOSE, THINK_OPEN
-from w1a1_eagle.numerical.labels import label_report
-from w1a1_eagle.records import canonical, reference
+from bitdraft.contracts import Record, record
+from bitdraft.data import Artifact
+from bitdraft.drafting import THINK_CLOSE, THINK_OPEN
+from bitdraft.numerical.labels import label_report
+from bitdraft.records import canonical, reference
 
 
 def authenticated(path: Path) -> Artifact:

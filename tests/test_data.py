@@ -9,12 +9,12 @@ from typing import cast
 
 import pytest
 
+from bitdraft.contracts import Record
+from bitdraft.data import Artifact, Ledger, Prompt, Window, windows
+from bitdraft.index import IndexReader, IndexSpec, Mount
+from bitdraft.json_stream import ArrayRows
+from bitdraft.records import canonical
 from tools.snapshot_metadata import pack, unpack
-from w1a1_eagle.contracts import Record
-from w1a1_eagle.data import Artifact, Ledger, Prompt, Window, windows
-from w1a1_eagle.index import IndexReader, IndexSpec, Mount
-from w1a1_eagle.json_stream import ArrayRows
-from w1a1_eagle.records import canonical
 
 
 def test_artifact_hash_reuse_detects_same_size_edits_restored_mtime_and_replacement(
@@ -354,7 +354,7 @@ def test_metadata_unpack_rejects_escape(tmp_path: Path) -> None:
 
 
 def test_partial_supervision_is_explicit_and_stops_at_eos() -> None:
-    from w1a1_eagle.data import TailWindow, supervision, supervision_positions
+    from bitdraft.data import TailWindow, supervision, supervision_positions
 
     tokens = (1, 2, 3, 4)
     positions = (1, 2, 3)
@@ -371,7 +371,7 @@ def test_partial_supervision_is_explicit_and_stops_at_eos() -> None:
 
 
 def test_session_span_windows_end_at_each_label_disagreement() -> None:
-    from w1a1_eagle.data import TailWindow, capture_supervision, supervision_positions
+    from bitdraft.data import TailWindow, capture_supervision, supervision_positions
 
     tokens = (5, 6, 7, 9, 5, 6, 8, 9, 5)
     metadata: Record = {

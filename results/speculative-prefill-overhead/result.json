@@ -3,7 +3,7 @@
  "question": "Where does the extra server prompt-processing time go when a DFlash-style drafter is attached, and what could remove it?",
  "hardware": "0, NVIDIA GeForce RTX 5080, GPU-44ceb8b5-b67a-a317-fee3-f01c9201994e, 617.42, 16303 MiB",
  "runtime": {
-  "binary": "/home/philip/BitDraft/artifacts/native/runtime-v5/build/bin/llama-server",
+  "binary": "artifacts/native/runtime-v5/build/bin/llama-server",
   "binary_sha256": "c83a7965756407895146dafd2b1c0fe4a366788e529b6625d90aefb228c02832",
   "libllama_common_sha256": "069027f282c7c854eecd7d6d67880c38760f4d81b1fab18d5e8da2d21aa55c40",
   "libllama_server_impl_sha256": "2d0252c5e9f0cd54307626de5fce333e3d0fb50f635106c563878c47e92369e0"
@@ -36,7 +36,7 @@
   "checkpoint_MiB_with_drafter_at_4096_plus_context": 130.298
  },
  "stored_requests": {
-  "source": "/home/philip/BitDraft/artifacts/benchmarks/full-qualification-01/q4km-requests (600 DEV requests x 2 repeats, raw response timings)",
+  "source": "artifacts/benchmarks/full-qualification-01/q4km-requests (600 DEV requests x 2 repeats, raw response timings)",
   "arms": {
    "target": {
     "requests": 1212,
@@ -212,7 +212,7 @@
   }
  },
  "stored_live": {
-  "source": "/home/philip/BitDraft/artifacts/benchmarks/full-qualification-01/q4km-live (12 tasks x 3 repeats, transcript timings)",
+  "source": "artifacts/benchmarks/full-qualification-01/q4km-live (12 tasks x 3 repeats, transcript timings)",
   "arms": {
    "target": {
     "calls": 363,

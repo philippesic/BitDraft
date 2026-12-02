@@ -19,8 +19,8 @@ from benchmarks.round_profile import (
     rounds,
     table,
 )
-from w1a1_eagle.contracts import Record, record
-from w1a1_eagle.records import canonical
+from bitdraft.contracts import Record, record
+from bitdraft.records import canonical
 
 ATTN_Q = "node|0|MUL_MAT|Qcur-2|4096,4,1,1|0:blk.2.attn_q.weight:q4_0:2560,4096,1,1:5898240:1|1:attn_norm-2:f32:2560,4,1,1:40960:0"
 FATTN = "node|1|FLASH_ATTN_EXT|node_7|128,32,4,1|0:q-2:f32:128,4,32,1:65536:0|1:cache_k_l2 (view):f16:128,256,8,1:524288:0|2:cache_v_l2 (view):f16:128,256,8,1:524288:0"

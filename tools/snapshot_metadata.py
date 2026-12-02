@@ -9,7 +9,7 @@ import tarfile
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO, cast
 
-from w1a1_eagle.storage import output_path, relocated
+from bitdraft.storage import output_path, relocated
 
 
 def object_record(value: object) -> dict[str, object]:

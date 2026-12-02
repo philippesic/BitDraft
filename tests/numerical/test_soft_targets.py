@@ -5,10 +5,10 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from w1a1_eagle.contracts import Record
-from w1a1_eagle.data import Artifact
-from w1a1_eagle.numerical.captures import soft_targets
-from w1a1_eagle.numerical.worker import soft_loss
+from bitdraft.contracts import Record
+from bitdraft.data import Artifact
+from bitdraft.numerical.captures import soft_targets
+from bitdraft.numerical.worker import soft_loss
 
 
 class TestSoftTargets(unittest.TestCase):

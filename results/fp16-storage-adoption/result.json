@@ -117,37 +117,37 @@
   },
   "evidence": {
     "policy": {
-      "path": "/home/philip/binary-eagle-decoding-next/results/fp16-capture-qualification/qualification-policy.json",
+      "path": "~/binary-eagle-decoding-next/results/fp16-capture-qualification/qualification-policy.json",
       "sha256": "96f3680b6f8f66afcc54163fc38d33ac8eb1737e0c2f2fb2b38bc4859b41732e",
       "bytes": 1852
     },
     "development": {
-      "path": "/home/philip/binary-eagle-artifacts/qualification/broad-dev-loss-02/result.json",
+      "path": "~/binary-eagle-artifacts/qualification/broad-dev-loss-02/result.json",
       "sha256": "0c034dade4291b6a26cb6778db1e5cec028b713ff0248b7f7b057f6a2cc9c78b",
       "bytes": 25344
     },
     "native": {
-      "path": "/home/philip/binary-eagle-artifacts/benchmarks/precision-short-01/result.json",
+      "path": "~/binary-eagle-artifacts/benchmarks/precision-short-01/result.json",
       "sha256": "f280e8df3fb7d73991499b25c4365e9b21121aa4e328dfe9068a00688d564e97",
       "bytes": 189039
     },
     "native_specification": {
-      "path": "/home/philip/binary-eagle-artifacts/benchmarks/precision-short-spec.json",
+      "path": "~/binary-eagle-artifacts/benchmarks/precision-short-spec.json",
       "sha256": "b914b2a475aead1bdc9bccfe741b386dc074a02903487712a14d7f520d5ebc33",
       "bytes": 4210
     },
     "conversion": {
-      "path": "/home/philip/binary-eagle-artifacts/qualification/broad-precision-train-f16-01/result.json",
+      "path": "~/binary-eagle-artifacts/qualification/broad-precision-train-f16-01/result.json",
       "sha256": "e48c5250cf15818114ba0fba1290861f43a3d0aa4c2af3c2b0ec4f01b3ca2618",
       "bytes": 637
     },
     "f32_intent": {
-      "path": "/home/philip/binary-eagle-artifacts/qualification/broad-training-f32-intent.json",
+      "path": "~/binary-eagle-artifacts/qualification/broad-training-f32-intent.json",
       "sha256": "f5a10dceae2cb3578e254aef91c42ac7b9dee9ac7a86377781f291ee49fe60fe",
       "bytes": 2426
     },
     "f16_intent": {
-      "path": "/home/philip/binary-eagle-artifacts/qualification/broad-training-f16-intent.json",
+      "path": "~/binary-eagle-artifacts/qualification/broad-training-f16-intent.json",
       "sha256": "f205fdff90f39d951856444ba1510338257904a0f105fc8f9f121aea619f4476",
       "bytes": 2430
     }

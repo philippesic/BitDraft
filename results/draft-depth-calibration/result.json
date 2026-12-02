@@ -260,7 +260,7 @@
    "code_sha256": "53d6e89a53b112890f429bc516c42de6d33dcf650c839a4d375cd74882ab68af",
    "comparison": {
     "bytes": 3280,
-    "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/qualification/lean-checks/q4km/requests-establish.json",
+    "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/qualification/lean-checks/q4km/requests-establish.json",
     "sha256": "f61916f662ea7b88b871a16740cc27c7b87e8832da7c1d05effd3a0de3f981a4"
    },
    "costs": [
@@ -446,74 +446,74 @@
    "identities": {
     "drafter": {
      "bytes": 381456064,
-     "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/models/dflash-4b-q4km.gguf",
+     "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/models/dflash-4b-q4km.gguf",
      "sha256": "83586a63eab58b4ef9dd1d72de667738fcedb289e97d98d01d8df66f23df610f"
     },
     "libraries": [
      {
       "bytes": 978208,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libggml-base.so.0.28.0",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libggml-base.so.0.28.0",
       "sha256": "43638980849877d2ac2a2e7f4afa02b1c65545466f3536a1c2074b2d202ffb9c"
      },
      {
       "bytes": 1655352,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libggml-cpu.so.0.28.0",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libggml-cpu.so.0.28.0",
       "sha256": "b0f534d8d3562b5f721e022d4bc69282b5b445ad51f24c357fdc921c29142b23"
      },
      {
       "bytes": 75794984,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libggml-cuda.so.0.28.0",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libggml-cuda.so.0.28.0",
       "sha256": "91c582b237d4c4f3b6b6e1b367ced63194eaf0d6553ae04e65b0f2c398797a72"
      },
      {
       "bytes": 59552,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libggml.so.0.28.0",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libggml.so.0.28.0",
       "sha256": "cb4802b0d7ddc199a3ec6d4eb3244a1dbbbbed6f70c88ceaddeeb1916cb185d5"
      },
      {
       "bytes": 253864,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libllama-cli-impl.so",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libllama-cli-impl.so",
       "sha256": "dab98948d5595fd5ddc5682f8f226a6581f4635fb13b0634c41cca26830ff115"
      },
      {
       "bytes": 6863384,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libllama-common.so.0.8.0",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libllama-common.so.0.8.0",
       "sha256": "069027f282c7c854eecd7d6d67880c38760f4d81b1fab18d5e8da2d21aa55c40"
      },
      {
       "bytes": 8440904,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libllama-server-impl.so",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libllama-server-impl.so",
       "sha256": "2d0252c5e9f0cd54307626de5fce333e3d0fb50f635106c563878c47e92369e0"
      },
      {
       "bytes": 5534000,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libllama.so.0.8.0",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libllama.so.0.8.0",
       "sha256": "30f33a78f70a6be498f096fb2087bd11ea4d55e579c1dd017b9e1d0bd4dd406b"
      },
      {
       "bytes": 2375728,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libmtmd.so.0.8.0",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libmtmd.so.0.8.0",
       "sha256": "a20a2332ee9dd114feb8108cc1be0f63bedc6f2bf1f3a32f0e1909e668ae653b"
      }
     ],
     "runtime_build": {
      "bytes": 3075,
-     "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/result.json",
+     "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/result.json",
      "sha256": "c70087cc4da028da0d1afe86441e66720bcef3a0a105b782ca91698971a40266"
     },
     "server": {
      "bytes": 17864,
-     "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/llama-server",
+     "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/llama-server",
      "sha256": "c83a7965756407895146dafd2b1c0fe4a366788e529b6625d90aefb228c02832"
     },
     "target": {
      "bytes": 2834975040,
-     "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/models/qwen35-4b-q4km.gguf",
+     "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/models/qwen35-4b-q4km.gguf",
      "sha256": "3874209241c9a397e2f62cd3f70f80fd2dfbf0dfccb6838416bdb48a714e8630"
     },
     "workload": {
      "bytes": 908215,
-     "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/qualification/lean-checks/q4km/requests-workload.json",
+     "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/qualification/lean-checks/q4km/requests-workload.json",
      "sha256": "f25c750415006c383e1f22791fdd56f2b8c2c12a9ea0e1ae33ca03b10491e905"
     }
    },
@@ -751,7 +751,7 @@
    },
    "specification": {
     "bytes": 551,
-    "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/depth-calibration/panel-baseline.json",
+    "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/depth-calibration/panel-baseline.json",
     "sha256": "9d81987cd32e31b738c0d524ca99df6b1afeae7f50a86a62bdee93ae81daf4c8"
    },
    "status": "complete",
@@ -1042,7 +1042,7 @@
    "code_sha256": "53d6e89a53b112890f429bc516c42de6d33dcf650c839a4d375cd74882ab68af",
    "comparison": {
     "bytes": 3280,
-    "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/qualification/lean-checks/q4km/requests-establish.json",
+    "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/qualification/lean-checks/q4km/requests-establish.json",
     "sha256": "f61916f662ea7b88b871a16740cc27c7b87e8832da7c1d05effd3a0de3f981a4"
    },
    "costs": [
@@ -1228,74 +1228,74 @@
    "identities": {
     "drafter": {
      "bytes": 381456064,
-     "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/models/dflash-4b-q4km.gguf",
+     "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/models/dflash-4b-q4km.gguf",
      "sha256": "83586a63eab58b4ef9dd1d72de667738fcedb289e97d98d01d8df66f23df610f"
     },
     "libraries": [
      {
       "bytes": 978208,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libggml-base.so.0.28.0",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libggml-base.so.0.28.0",
       "sha256": "43638980849877d2ac2a2e7f4afa02b1c65545466f3536a1c2074b2d202ffb9c"
      },
      {
       "bytes": 1655352,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libggml-cpu.so.0.28.0",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libggml-cpu.so.0.28.0",
       "sha256": "b0f534d8d3562b5f721e022d4bc69282b5b445ad51f24c357fdc921c29142b23"
      },
      {
       "bytes": 75794984,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libggml-cuda.so.0.28.0",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libggml-cuda.so.0.28.0",
       "sha256": "91c582b237d4c4f3b6b6e1b367ced63194eaf0d6553ae04e65b0f2c398797a72"
      },
      {
       "bytes": 59552,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libggml.so.0.28.0",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libggml.so.0.28.0",
       "sha256": "cb4802b0d7ddc199a3ec6d4eb3244a1dbbbbed6f70c88ceaddeeb1916cb185d5"
      },
      {
       "bytes": 253864,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libllama-cli-impl.so",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libllama-cli-impl.so",
       "sha256": "dab98948d5595fd5ddc5682f8f226a6581f4635fb13b0634c41cca26830ff115"
      },
      {
       "bytes": 6863384,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libllama-common.so.0.8.0",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libllama-common.so.0.8.0",
       "sha256": "069027f282c7c854eecd7d6d67880c38760f4d81b1fab18d5e8da2d21aa55c40"
      },
      {
       "bytes": 8440904,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libllama-server-impl.so",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libllama-server-impl.so",
       "sha256": "2d0252c5e9f0cd54307626de5fce333e3d0fb50f635106c563878c47e92369e0"
      },
      {
       "bytes": 5534000,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libllama.so.0.8.0",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libllama.so.0.8.0",
       "sha256": "30f33a78f70a6be498f096fb2087bd11ea4d55e579c1dd017b9e1d0bd4dd406b"
      },
      {
       "bytes": 2375728,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libmtmd.so.0.8.0",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libmtmd.so.0.8.0",
       "sha256": "a20a2332ee9dd114feb8108cc1be0f63bedc6f2bf1f3a32f0e1909e668ae653b"
      }
     ],
     "runtime_build": {
      "bytes": 3075,
-     "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/result.json",
+     "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/result.json",
      "sha256": "c70087cc4da028da0d1afe86441e66720bcef3a0a105b782ca91698971a40266"
     },
     "server": {
      "bytes": 17864,
-     "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/llama-server",
+     "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/llama-server",
      "sha256": "c83a7965756407895146dafd2b1c0fe4a366788e529b6625d90aefb228c02832"
     },
     "target": {
      "bytes": 2834975040,
-     "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/models/qwen35-4b-q4km.gguf",
+     "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/models/qwen35-4b-q4km.gguf",
      "sha256": "3874209241c9a397e2f62cd3f70f80fd2dfbf0dfccb6838416bdb48a714e8630"
     },
     "workload": {
      "bytes": 908215,
-     "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/qualification/lean-checks/q4km/requests-workload.json",
+     "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/qualification/lean-checks/q4km/requests-workload.json",
      "sha256": "f25c750415006c383e1f22791fdd56f2b8c2c12a9ea0e1ae33ca03b10491e905"
     }
    },
@@ -1533,7 +1533,7 @@
    },
    "specification": {
     "bytes": 551,
-    "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/depth-calibration/panel-baseline-r1.json",
+    "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/depth-calibration/panel-baseline-r1.json",
     "sha256": "9d81987cd32e31b738c0d524ca99df6b1afeae7f50a86a62bdee93ae81daf4c8"
    },
    "status": "complete",
@@ -1825,7 +1825,7 @@
    "code_sha256": "53d6e89a53b112890f429bc516c42de6d33dcf650c839a4d375cd74882ab68af",
    "comparison": {
     "bytes": 3280,
-    "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/qualification/lean-checks/q4km/requests-establish.json",
+    "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/qualification/lean-checks/q4km/requests-establish.json",
     "sha256": "f61916f662ea7b88b871a16740cc27c7b87e8832da7c1d05effd3a0de3f981a4"
    },
    "costs": [
@@ -2011,74 +2011,74 @@
    "identities": {
     "drafter": {
      "bytes": 541022016,
-     "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/qualification/original-zero-export-02/exports/99d2be79f956f6ccde483b960d4a31b939eeda86e4530e813929a3452c14fc1e.bin",
+     "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/qualification/original-zero-export-02/exports/99d2be79f956f6ccde483b960d4a31b939eeda86e4530e813929a3452c14fc1e.bin",
      "sha256": "99d2be79f956f6ccde483b960d4a31b939eeda86e4530e813929a3452c14fc1e"
     },
     "libraries": [
      {
       "bytes": 978208,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libggml-base.so.0.28.0",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libggml-base.so.0.28.0",
       "sha256": "43638980849877d2ac2a2e7f4afa02b1c65545466f3536a1c2074b2d202ffb9c"
      },
      {
       "bytes": 1655352,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libggml-cpu.so.0.28.0",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libggml-cpu.so.0.28.0",
       "sha256": "b0f534d8d3562b5f721e022d4bc69282b5b445ad51f24c357fdc921c29142b23"
      },
      {
       "bytes": 75794984,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libggml-cuda.so.0.28.0",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libggml-cuda.so.0.28.0",
       "sha256": "91c582b237d4c4f3b6b6e1b367ced63194eaf0d6553ae04e65b0f2c398797a72"
      },
      {
       "bytes": 59552,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libggml.so.0.28.0",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libggml.so.0.28.0",
       "sha256": "cb4802b0d7ddc199a3ec6d4eb3244a1dbbbbed6f70c88ceaddeeb1916cb185d5"
      },
      {
       "bytes": 253864,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libllama-cli-impl.so",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libllama-cli-impl.so",
       "sha256": "dab98948d5595fd5ddc5682f8f226a6581f4635fb13b0634c41cca26830ff115"
      },
      {
       "bytes": 6863384,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libllama-common.so.0.8.0",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libllama-common.so.0.8.0",
       "sha256": "069027f282c7c854eecd7d6d67880c38760f4d81b1fab18d5e8da2d21aa55c40"
      },
      {
       "bytes": 8440904,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libllama-server-impl.so",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libllama-server-impl.so",
       "sha256": "2d0252c5e9f0cd54307626de5fce333e3d0fb50f635106c563878c47e92369e0"
      },
      {
       "bytes": 5534000,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libllama.so.0.8.0",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libllama.so.0.8.0",
       "sha256": "30f33a78f70a6be498f096fb2087bd11ea4d55e579c1dd017b9e1d0bd4dd406b"
      },
      {
       "bytes": 2375728,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libmtmd.so.0.8.0",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libmtmd.so.0.8.0",
       "sha256": "a20a2332ee9dd114feb8108cc1be0f63bedc6f2bf1f3a32f0e1909e668ae653b"
      }
     ],
     "runtime_build": {
      "bytes": 3075,
-     "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/result.json",
+     "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/result.json",
      "sha256": "c70087cc4da028da0d1afe86441e66720bcef3a0a105b782ca91698971a40266"
     },
     "server": {
      "bytes": 17864,
-     "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/llama-server",
+     "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/llama-server",
      "sha256": "c83a7965756407895146dafd2b1c0fe4a366788e529b6625d90aefb228c02832"
     },
     "target": {
      "bytes": 2834975040,
-     "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/models/qwen35-4b-q4km.gguf",
+     "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/models/qwen35-4b-q4km.gguf",
      "sha256": "3874209241c9a397e2f62cd3f70f80fd2dfbf0dfccb6838416bdb48a714e8630"
     },
     "workload": {
      "bytes": 908215,
-     "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/qualification/lean-checks/q4km/requests-workload.json",
+     "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/qualification/lean-checks/q4km/requests-workload.json",
      "sha256": "f25c750415006c383e1f22791fdd56f2b8c2c12a9ea0e1ae33ca03b10491e905"
     }
    },
@@ -2317,7 +2317,7 @@
    },
    "specification": {
     "bytes": 639,
-    "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/depth-calibration/panel-he4.json",
+    "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/depth-calibration/panel-he4.json",
     "sha256": "8f2e2bc685ca7811d87a3397cd911afa6d6221f5bb81e03c1d6a373f58334a3e"
    },
    "status": "complete",
@@ -2611,7 +2611,7 @@
    "code_sha256": "53d6e89a53b112890f429bc516c42de6d33dcf650c839a4d375cd74882ab68af",
    "comparison": {
     "bytes": 3280,
-    "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/qualification/lean-checks/q4km/requests-establish.json",
+    "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/qualification/lean-checks/q4km/requests-establish.json",
     "sha256": "f61916f662ea7b88b871a16740cc27c7b87e8832da7c1d05effd3a0de3f981a4"
    },
    "costs": [
@@ -2797,74 +2797,74 @@
    "identities": {
     "drafter": {
      "bytes": 541022016,
-     "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/training/recipe-test-arm-d-01/exports/6a07cd5f30a3279600019f57110e11bc5ac66d356ad623bbc93e9621afe93992.bin",
+     "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/training/recipe-test-arm-d-01/exports/6a07cd5f30a3279600019f57110e11bc5ac66d356ad623bbc93e9621afe93992.bin",
      "sha256": "6a07cd5f30a3279600019f57110e11bc5ac66d356ad623bbc93e9621afe93992"
     },
     "libraries": [
      {
       "bytes": 978208,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libggml-base.so.0.28.0",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libggml-base.so.0.28.0",
       "sha256": "43638980849877d2ac2a2e7f4afa02b1c65545466f3536a1c2074b2d202ffb9c"
      },
      {
       "bytes": 1655352,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libggml-cpu.so.0.28.0",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libggml-cpu.so.0.28.0",
       "sha256": "b0f534d8d3562b5f721e022d4bc69282b5b445ad51f24c357fdc921c29142b23"
      },
      {
       "bytes": 75794984,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libggml-cuda.so.0.28.0",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libggml-cuda.so.0.28.0",
       "sha256": "91c582b237d4c4f3b6b6e1b367ced63194eaf0d6553ae04e65b0f2c398797a72"
      },
      {
       "bytes": 59552,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libggml.so.0.28.0",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libggml.so.0.28.0",
       "sha256": "cb4802b0d7ddc199a3ec6d4eb3244a1dbbbbed6f70c88ceaddeeb1916cb185d5"
      },
      {
       "bytes": 253864,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libllama-cli-impl.so",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libllama-cli-impl.so",
       "sha256": "dab98948d5595fd5ddc5682f8f226a6581f4635fb13b0634c41cca26830ff115"
      },
      {
       "bytes": 6863384,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libllama-common.so.0.8.0",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libllama-common.so.0.8.0",
       "sha256": "069027f282c7c854eecd7d6d67880c38760f4d81b1fab18d5e8da2d21aa55c40"
      },
      {
       "bytes": 8440904,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libllama-server-impl.so",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libllama-server-impl.so",
       "sha256": "2d0252c5e9f0cd54307626de5fce333e3d0fb50f635106c563878c47e92369e0"
      },
      {
       "bytes": 5534000,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libllama.so.0.8.0",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libllama.so.0.8.0",
       "sha256": "30f33a78f70a6be498f096fb2087bd11ea4d55e579c1dd017b9e1d0bd4dd406b"
      },
      {
       "bytes": 2375728,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libmtmd.so.0.8.0",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libmtmd.so.0.8.0",
       "sha256": "a20a2332ee9dd114feb8108cc1be0f63bedc6f2bf1f3a32f0e1909e668ae653b"
      }
     ],
     "runtime_build": {
      "bytes": 3075,
-     "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/result.json",
+     "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/result.json",
      "sha256": "c70087cc4da028da0d1afe86441e66720bcef3a0a105b782ca91698971a40266"
     },
     "server": {
      "bytes": 17864,
-     "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/llama-server",
+     "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/llama-server",
      "sha256": "c83a7965756407895146dafd2b1c0fe4a366788e529b6625d90aefb228c02832"
     },
     "target": {
      "bytes": 2834975040,
-     "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/models/qwen35-4b-q4km.gguf",
+     "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/models/qwen35-4b-q4km.gguf",
      "sha256": "3874209241c9a397e2f62cd3f70f80fd2dfbf0dfccb6838416bdb48a714e8630"
     },
     "workload": {
      "bytes": 908215,
-     "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/qualification/lean-checks/q4km/requests-workload.json",
+     "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/qualification/lean-checks/q4km/requests-workload.json",
      "sha256": "f25c750415006c383e1f22791fdd56f2b8c2c12a9ea0e1ae33ca03b10491e905"
     }
    },
@@ -3103,7 +3103,7 @@
    },
    "specification": {
     "bytes": 631,
-    "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/depth-calibration/panel-armd.json",
+    "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/depth-calibration/panel-armd.json",
     "sha256": "875cf6eb9e619744f9e4ee4b8624c007f0424f35da1d2f0dae5a2b87f6cbdecd"
    },
    "status": "complete",
@@ -3395,7 +3395,7 @@
    "code_sha256": "53d6e89a53b112890f429bc516c42de6d33dcf650c839a4d375cd74882ab68af",
    "comparison": {
     "bytes": 3274,
-    "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/qualification/lean-checks/q4km/screen-establish.json",
+    "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/qualification/lean-checks/q4km/screen-establish.json",
     "sha256": "f355e3346044f62a14d59518f19fdc8b14e3b36797ca3bd1424275dd66dc08c3"
    },
    "costs": [
@@ -3581,74 +3581,74 @@
    "identities": {
     "drafter": {
      "bytes": 381456064,
-     "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/models/dflash-4b-q4km.gguf",
+     "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/models/dflash-4b-q4km.gguf",
      "sha256": "83586a63eab58b4ef9dd1d72de667738fcedb289e97d98d01d8df66f23df610f"
     },
     "libraries": [
      {
       "bytes": 978208,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libggml-base.so.0.28.0",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libggml-base.so.0.28.0",
       "sha256": "43638980849877d2ac2a2e7f4afa02b1c65545466f3536a1c2074b2d202ffb9c"
      },
      {
       "bytes": 1655352,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libggml-cpu.so.0.28.0",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libggml-cpu.so.0.28.0",
       "sha256": "b0f534d8d3562b5f721e022d4bc69282b5b445ad51f24c357fdc921c29142b23"
      },
      {
       "bytes": 75794984,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libggml-cuda.so.0.28.0",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libggml-cuda.so.0.28.0",
       "sha256": "91c582b237d4c4f3b6b6e1b367ced63194eaf0d6553ae04e65b0f2c398797a72"
      },
      {
       "bytes": 59552,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libggml.so.0.28.0",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libggml.so.0.28.0",
       "sha256": "cb4802b0d7ddc199a3ec6d4eb3244a1dbbbbed6f70c88ceaddeeb1916cb185d5"
      },
      {
       "bytes": 253864,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libllama-cli-impl.so",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libllama-cli-impl.so",
       "sha256": "dab98948d5595fd5ddc5682f8f226a6581f4635fb13b0634c41cca26830ff115"
      },
      {
       "bytes": 6863384,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libllama-common.so.0.8.0",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libllama-common.so.0.8.0",
       "sha256": "069027f282c7c854eecd7d6d67880c38760f4d81b1fab18d5e8da2d21aa55c40"
      },
      {
       "bytes": 8440904,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libllama-server-impl.so",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libllama-server-impl.so",
       "sha256": "2d0252c5e9f0cd54307626de5fce333e3d0fb50f635106c563878c47e92369e0"
      },
      {
       "bytes": 5534000,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libllama.so.0.8.0",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libllama.so.0.8.0",
       "sha256": "30f33a78f70a6be498f096fb2087bd11ea4d55e579c1dd017b9e1d0bd4dd406b"
      },
      {
       "bytes": 2375728,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libmtmd.so.0.8.0",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libmtmd.so.0.8.0",
       "sha256": "a20a2332ee9dd114feb8108cc1be0f63bedc6f2bf1f3a32f0e1909e668ae653b"
      }
     ],
     "runtime_build": {
      "bytes": 3075,
-     "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/result.json",
+     "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/result.json",
      "sha256": "c70087cc4da028da0d1afe86441e66720bcef3a0a105b782ca91698971a40266"
     },
     "server": {
      "bytes": 17864,
-     "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/llama-server",
+     "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/llama-server",
      "sha256": "c83a7965756407895146dafd2b1c0fe4a366788e529b6625d90aefb228c02832"
     },
     "target": {
      "bytes": 2834975040,
-     "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/models/qwen35-4b-q4km.gguf",
+     "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/models/qwen35-4b-q4km.gguf",
      "sha256": "3874209241c9a397e2f62cd3f70f80fd2dfbf0dfccb6838416bdb48a714e8630"
     },
     "workload": {
      "bytes": 426195,
-     "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/qualification/lean-checks/q4km/screen-workload.json",
+     "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/qualification/lean-checks/q4km/screen-workload.json",
      "sha256": "feaeeae0049bef15b827d7f49c2079b7de19a827343a047033169f8f65cee3e5"
     }
    },
@@ -3886,7 +3886,7 @@
    },
    "specification": {
     "bytes": 549,
-    "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/depth-calibration/screen-baseline.json",
+    "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/depth-calibration/screen-baseline.json",
     "sha256": "5410d5846ff640e5bdaa53a241ab5d6ee93013a2d1e1dddff1f53e9f61876ed3"
    },
    "status": "complete",
@@ -4181,7 +4181,7 @@
    "code_sha256": "53d6e89a53b112890f429bc516c42de6d33dcf650c839a4d375cd74882ab68af",
    "comparison": {
     "bytes": 3274,
-    "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/qualification/lean-checks/q4km/screen-establish.json",
+    "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/qualification/lean-checks/q4km/screen-establish.json",
     "sha256": "f355e3346044f62a14d59518f19fdc8b14e3b36797ca3bd1424275dd66dc08c3"
    },
    "costs": [
@@ -4367,74 +4367,74 @@
    "identities": {
     "drafter": {
      "bytes": 541022016,
-     "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/qualification/original-zero-export-02/exports/99d2be79f956f6ccde483b960d4a31b939eeda86e4530e813929a3452c14fc1e.bin",
+     "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/qualification/original-zero-export-02/exports/99d2be79f956f6ccde483b960d4a31b939eeda86e4530e813929a3452c14fc1e.bin",
      "sha256": "99d2be79f956f6ccde483b960d4a31b939eeda86e4530e813929a3452c14fc1e"
     },
     "libraries": [
      {
       "bytes": 978208,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libggml-base.so.0.28.0",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libggml-base.so.0.28.0",
       "sha256": "43638980849877d2ac2a2e7f4afa02b1c65545466f3536a1c2074b2d202ffb9c"
      },
      {
       "bytes": 1655352,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libggml-cpu.so.0.28.0",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libggml-cpu.so.0.28.0",
       "sha256": "b0f534d8d3562b5f721e022d4bc69282b5b445ad51f24c357fdc921c29142b23"
      },
      {
       "bytes": 75794984,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libggml-cuda.so.0.28.0",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libggml-cuda.so.0.28.0",
       "sha256": "91c582b237d4c4f3b6b6e1b367ced63194eaf0d6553ae04e65b0f2c398797a72"
      },
      {
       "bytes": 59552,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libggml.so.0.28.0",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libggml.so.0.28.0",
       "sha256": "cb4802b0d7ddc199a3ec6d4eb3244a1dbbbbed6f70c88ceaddeeb1916cb185d5"
      },
      {
       "bytes": 253864,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libllama-cli-impl.so",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libllama-cli-impl.so",
       "sha256": "dab98948d5595fd5ddc5682f8f226a6581f4635fb13b0634c41cca26830ff115"
      },
      {
       "bytes": 6863384,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libllama-common.so.0.8.0",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libllama-common.so.0.8.0",
       "sha256": "069027f282c7c854eecd7d6d67880c38760f4d81b1fab18d5e8da2d21aa55c40"
      },
      {
       "bytes": 8440904,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libllama-server-impl.so",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libllama-server-impl.so",
       "sha256": "2d0252c5e9f0cd54307626de5fce333e3d0fb50f635106c563878c47e92369e0"
      },
      {
       "bytes": 5534000,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libllama.so.0.8.0",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libllama.so.0.8.0",
       "sha256": "30f33a78f70a6be498f096fb2087bd11ea4d55e579c1dd017b9e1d0bd4dd406b"
      },
      {
       "bytes": 2375728,
-      "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libmtmd.so.0.8.0",
+      "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/libmtmd.so.0.8.0",
       "sha256": "a20a2332ee9dd114feb8108cc1be0f63bedc6f2bf1f3a32f0e1909e668ae653b"
      }
     ],
     "runtime_build": {
      "bytes": 3075,
-     "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/result.json",
+     "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/result.json",
      "sha256": "c70087cc4da028da0d1afe86441e66720bcef3a0a105b782ca91698971a40266"
     },
     "server": {
      "bytes": 17864,
-     "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/llama-server",
+     "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/native/runtime-v5/build/bin/llama-server",
      "sha256": "c83a7965756407895146dafd2b1c0fe4a366788e529b6625d90aefb228c02832"
     },
     "target": {
      "bytes": 2834975040,
-     "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/models/qwen35-4b-q4km.gguf",
+     "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/models/qwen35-4b-q4km.gguf",
      "sha256": "3874209241c9a397e2f62cd3f70f80fd2dfbf0dfccb6838416bdb48a714e8630"
     },
     "workload": {
      "bytes": 426195,
-     "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/qualification/lean-checks/q4km/screen-workload.json",
+     "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/qualification/lean-checks/q4km/screen-workload.json",
      "sha256": "feaeeae0049bef15b827d7f49c2079b7de19a827343a047033169f8f65cee3e5"
     }
    },
@@ -4673,7 +4673,7 @@
    },
    "specification": {
     "bytes": 637,
-    "path": "/home/philip/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/depth-calibration/screen-he4.json",
+    "path": "~/.t3/worktrees/BitDraft/t3-19ba23a7/artifacts/depth-calibration/screen-he4.json",
     "sha256": "60e6ff54cf4d7a3c0e709c769f481fe36b3b4f265ec651bb136bcb5490d8b42a"
    },
    "status": "complete",

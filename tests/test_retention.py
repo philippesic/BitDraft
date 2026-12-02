@@ -8,10 +8,10 @@ from typing import cast
 
 import pytest
 
+from bitdraft.contracts import Record, record, sequence
+from bitdraft.data import Artifact
+from bitdraft.records import read, reference
 from tools.retention import active_clients, execute, inspect
-from w1a1_eagle.contracts import Record, record, sequence
-from w1a1_eagle.data import Artifact
-from w1a1_eagle.records import read, reference
 
 
 def plan_for(tmp_path: Path) -> tuple[Path, Path, Path]:

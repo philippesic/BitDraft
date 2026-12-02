@@ -5,8 +5,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, TypeAlias, cast
 
+from bitdraft.config import numerical_python
 from tools.contracts import Record, record, sequence, string
-from w1a1_eagle.config import numerical_python
 
 
 @dataclass(frozen=True)

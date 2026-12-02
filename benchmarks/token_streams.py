@@ -1,5 +1,5 @@
-from w1a1_eagle.contracts import Record, integer, sequence, string
-from w1a1_eagle.records import identity
+from bitdraft.contracts import Record, integer, sequence, string
+from bitdraft.records import identity
 
 Spans = tuple[tuple[int, int], ...]
 

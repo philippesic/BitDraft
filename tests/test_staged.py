@@ -24,8 +24,8 @@ def test_refused_resume_restarts_the_stage_from_its_original_intent() -> None:
             train.mkdir()
 
         train_stage(stage / "intent-resume-4125.json", stage, train, "scope", log, stage, runner)
-        assert calls[0][calls[0].index("w1a1_eagle") + 2].endswith("intent-resume-4125.json")
-        assert calls[1][calls[1].index("w1a1_eagle") + 2] == str(stage / "intent.json")
+        assert calls[0][calls[0].index("bitdraft") + 2].endswith("intent-resume-4125.json")
+        assert calls[1][calls[1].index("bitdraft") + 2] == str(stage / "intent.json")
         assert (stage / "train-unstarted-0" / "states" / "latest.json").exists()
         assert "restarting the stage" in log.read_text()
 

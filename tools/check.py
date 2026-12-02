@@ -7,6 +7,7 @@ from pathlib import Path
 if __package__ in (None, ""):
     os.execv(sys.executable, [sys.executable, "-m", "tools.check", *sys.argv[1:]])
 
+from bitdraft.clock import Monotonic
 from tools import boundaries, comments, dependencies, docs, policy_review, repo_policy, self_test
 from tools.config import (
     GROUP_COUNTS,
@@ -25,7 +26,6 @@ from tools.repo_files import (
     read_toml,
     temporary_root,
 )
-from w1a1_eagle.clock import Monotonic
 
 
 def main() -> int:
@@ -154,9 +154,7 @@ def main() -> int:
             )
             numerical_paths = [p for p in paths if p.startswith("tests/numerical/")]
             model_paths = [
-                p
-                for p in paths
-                if p == "w1a1_eagle/model.py" or p.startswith("w1a1_eagle/numerical/")
+                p for p in paths if p == "bitdraft/model.py" or p.startswith("bitdraft/numerical/")
             ]
             core_paths = [p for p in paths if p not in numerical_paths + model_paths]
             mypy_results = [

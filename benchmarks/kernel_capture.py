@@ -7,11 +7,11 @@ from benchmarks.measurement import now, pause, port_number, ready, request
 from benchmarks.native import file_reference
 from benchmarks.runner import prompt_tokens
 from benchmarks.runtime_policy import arguments, payload
-from w1a1_eagle.checkpoints.store import Store
-from w1a1_eagle.config import kernel_capture_environment
-from w1a1_eagle.contracts import Record, integer, record, sequence, string
-from w1a1_eagle.device import device_lease
-from w1a1_eagle.records import artifact, canonical, read
+from bitdraft.checkpoints.store import Store
+from bitdraft.config import kernel_capture_environment
+from bitdraft.contracts import Record, integer, record, sequence, string
+from bitdraft.device import device_lease
+from bitdraft.records import artifact, canonical, read
 
 
 def dev_task(workload: Record, identifier: str) -> Record:

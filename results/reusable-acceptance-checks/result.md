@@ -1,4 +1,4 @@
-# Saved controls let complete HE4 training checks fit within two minutes
+# Saved controls let complete W1_M training checks fit within two minutes
 
 The routine check runs only the candidate on 60 broad DEV prompts. Saved target,
 DFlash baseline and prior-leader records supply the comparisons. Keeping the trainer
@@ -44,7 +44,7 @@ All fresh requests and trajectories matched saved target signatures. Target, bas
 and previous-candidate rows were historical; only the selected candidate executed.
 Prefix reports retain all three instruction styles; live reports separate families and
 models. Each target completed 8 of 12 live tasks; four model failures remained denominated.
-These measurements do not show HE4 beating DFlash. Tiny differences between HE4 states
+These measurements do not show W1_M beating DFlash. Tiny differences between W1_M states
 are descriptive historical comparisons, not evidence that two training updates improved speed.
 
 Q4 controls came from complete historical panels with exact unchanged task projections.
@@ -60,7 +60,7 @@ trainable parameters and Adam moments.
 
 ## Scope and limitations
 
-This qualifies execution on the RTX 5080 for the existing HE4/Qwen3.5-4B recipe. Three
+This qualifies execution on the RTX 5080 for the existing W1_M/Qwen3.5-4B recipe. Three
 updates are an integration test, not evidence of useful training or convergence. The
 120-window teacher-forced diagnostics remain separate from native acceptance. FP16
 storage adoption has its [own matched qualification](../fp16-storage-adoption/result.md).
@@ -94,7 +94,7 @@ execution records remain preserved; exact retired checkpoint blobs are unavailab
 
 [Compact measurements and authenticated raw references](result.json) identify the
 campaigns, comparison panels, assertions and exact executed snapshots. Raw artifacts
-live under `/home/philip/BitDraft/artifacts/qualification/lean-checks`.
+live under `artifacts/qualification/lean-checks`.
 
 Use the maintained [benchmark commands](../../docs/benchmarks.md): `prepare-checks`,
 `record-reference`, `campaign-preflight`, `campaign`, `campaign-report` and `suite`.
@@ -113,7 +113,7 @@ campaign-10 at +0.157 points (paired source-group 95% interval −0.098 to +0.41
 campaign-13 at +0.042 points (−0.177 to +0.260). These intervals describe which prompts
 were sampled, not run-to-run noise. Production selection uses the same rule. This note
 recomputes nothing; the values are in each evaluation's `historical_comparisons` under
-`/home/philip/BitDraft/artifacts/qualification/lean-checks/campaign-*/`. No policy changed.
+`artifacts/qualification/lean-checks/campaign-*/`. No policy changed.
 
 Follow-up, 2026-11-12: selection now keeps the leader unless that interval's lower bound
 is above zero ([selection](../../docs/domain.md#selection)); under it, neither replacement

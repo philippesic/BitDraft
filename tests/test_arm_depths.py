@@ -8,9 +8,9 @@ from benchmarks.native import file_reference
 from benchmarks.references import register
 from benchmarks.runtime_policy import arguments
 from benchmarks.serving import server_arguments
+from bitdraft.contracts import Record, record, sequence
+from bitdraft.records import artifact, canonical, identity, read
 from tests.test_references import evidence
-from w1a1_eagle.contracts import Record, record, sequence
-from w1a1_eagle.records import artifact, canonical, identity, read
 
 LEGACY_PROTOCOL = "4139158e13794043edfff59ab5fefa489185b020d25072f436b3b4a6667e405d"
 

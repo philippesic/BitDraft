@@ -4,7 +4,7 @@ from benchmarks.campaign_segments import campaign as segmented
 from benchmarks.campaign_segments import preflight as preflight
 from benchmarks.campaign_segments import prepare
 from benchmarks.campaign_segments import select as select
-from w1a1_eagle.contracts import Record
+from bitdraft.contracts import Record
 
 
 def campaign(specification: Path, output: Path) -> Record:

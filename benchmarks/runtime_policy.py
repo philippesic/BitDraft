@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from w1a1_eagle.contracts import Record
+from bitdraft.contracts import Record
 
 LIVE_TIERS = frozenset({"live", "agentic-slice", "agentic-suite", "agentic-confirmation"})
 LIVE_TURNS = 16

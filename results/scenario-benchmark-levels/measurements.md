@@ -4,7 +4,7 @@ Per-unit measurements: [new requests](new-requests-measurements.csv), [final rou
 
 Measured request seconds below exclude startup. Full panel wall includes load/warmup/teardown; Level 2 slices are projections, without independent startup measurements.
 
-| Precision / cohort | Target request s | Baseline request s | HE4 request s | Full panel wall s |
+| Precision / cohort | Target request s | Baseline request s | W1_M request s | Full panel wall s |
 | --- | ---: | ---: | ---: | ---: |
 | q4km-thinking-slice | 100.9 | 58.9 | 66.4 | projected slice |
 | q4km-thinking-suite | 342.2 | 196.8 | 225.0 | 797.6 |
@@ -50,7 +50,7 @@ Throughput is emitted tokens per request second. Resident MiB is whole-device me
 
 These include load, warmup and teardown. The first Q4KM thinking run did not record per-arm allocation time.
 
-| Panel | Target s | Baseline s | HE4 s |
+| Panel | Target s | Baseline s | W1_M s |
 | --- | ---: | ---: | ---: |
 | nvfp4-sampled-suite | 633.0 | 490.1 | 512.8 |
 | nvfp4-thinking-suite | 280.0 | 164.7 | 185.1 |
@@ -78,7 +78,7 @@ Recomputed from the original three-arm S4 records, which remain unchanged. Their
 
 Only the final candidate was rerun. Saved control speeds are descriptive historical ratios and have no new paired timing interval. Acceptance comparisons retain their source-group intervals in result.json.
 
-| Target / cohort / scenario | Candidate s | HE4 vs saved target | HE4 vs saved Baseline | HE4 acceptance |
+| Target / cohort / scenario | Candidate s | W1_M vs saved target | W1_M vs saved Baseline | W1_M acceptance |
 | --- | ---: | --- | --- | ---: |
 | nvfp4-harness / coding-requests | 11.7 | 1.688 historical | 0.942 historical | 68.6% |
 | nvfp4-harness / structured-tools | 1.7 | 1.425 historical | 1.127 historical | 90.5% |

@@ -8,14 +8,14 @@ from typing import Literal, cast
 
 import pytest
 
-from w1a1_eagle.__main__ import human
-from w1a1_eagle.clock import Monotonic
-from w1a1_eagle.contracts import Record
-from w1a1_eagle.identity import freeze_source, source_identity
-from w1a1_eagle.lifecycle import Journal, Ownership, control
-from w1a1_eagle.processes import ProcessIdentity
-from w1a1_eagle.records import canonical, read
-from w1a1_eagle.training import Budget, Progress, train
+from bitdraft.__main__ import human
+from bitdraft.clock import Monotonic
+from bitdraft.contracts import Record
+from bitdraft.identity import freeze_source, source_identity
+from bitdraft.lifecycle import Journal, Ownership, control
+from bitdraft.processes import ProcessIdentity
+from bitdraft.records import canonical, read
+from bitdraft.training import Budget, Progress, train
 
 
 @dataclass
@@ -141,7 +141,7 @@ def test_records_reject_duplicate_keys_and_optimized_guards(tmp_path: Path) -> N
             "-O",
             "-B",
             "-c",
-            "from w1a1_eagle.training import Budget; Budget(True, 1, 1)",
+            "from bitdraft.training import Budget; Budget(True, 1, 1)",
         ],
         capture_output=True,
         text=True,
@@ -156,7 +156,7 @@ def test_independent_wall_timer_and_invalid_clock() -> None:
             sys.executable,
             "-B",
             "-m",
-            "w1a1_eagle.bootstrap",
+            "bitdraft.bootstrap",
             "0.001",
             "--preflight",
             "/missing-disposable-fixture",
@@ -175,11 +175,11 @@ def test_independent_wall_timer_and_invalid_clock() -> None:
 
 def test_runtime_snapshot_survives_checkout_changes(tmp_path: Path) -> None:
     checkout = tmp_path / "checkout"
-    (checkout / "w1a1_eagle").mkdir(parents=True)
+    (checkout / "bitdraft").mkdir(parents=True)
     (checkout / "policy").mkdir()
     for name, data in {
-        "w1a1_eagle/__init__.py": b"",
-        "w1a1_eagle/value.py": b"VALUE = 17\n",
+        "bitdraft/__init__.py": b"",
+        "bitdraft/value.py": b"VALUE = 17\n",
         "uv.lock": b"lock",
         "pyproject.toml": b"project",
         "policy/numerical.toml": b"schema = 1",
@@ -187,10 +187,10 @@ def test_runtime_snapshot_survives_checkout_changes(tmp_path: Path) -> None:
         (checkout / name).write_bytes(data)
     expected = source_identity(checkout)
     frozen = freeze_source(checkout, tmp_path / "sources", expected, 0)
-    (checkout / "w1a1_eagle/value.py").write_text("VALUE = 99\n")
+    (checkout / "bitdraft/value.py").write_text("VALUE = 99\n")
     assert source_identity(frozen) == expected != source_identity(checkout)
     result = subprocess.run(
-        [sys.executable, "-B", "-c", "from w1a1_eagle.value import VALUE; print(VALUE)"],
+        [sys.executable, "-B", "-c", "from bitdraft.value import VALUE; print(VALUE)"],
         cwd=frozen,
         env={**os.environ, "PYTHONPATH": str(frozen), "PYTHONDONTWRITEBYTECODE": "1"},
         capture_output=True,
@@ -200,9 +200,9 @@ def test_runtime_snapshot_survives_checkout_changes(tmp_path: Path) -> None:
     assert result.stdout.strip() == "17"
     with pytest.raises(ValueError, match="changed before"):
         freeze_source(checkout, tmp_path / "sources", expected, 0)
-    (frozen / "w1a1_eagle/value.py").chmod(0o644)
-    (frozen / "w1a1_eagle/value.py").write_text("VALUE = 0\n")
-    (checkout / "w1a1_eagle/value.py").write_text("VALUE = 17\n")
+    (frozen / "bitdraft/value.py").chmod(0o644)
+    (frozen / "bitdraft/value.py").write_text("VALUE = 0\n")
+    (checkout / "bitdraft/value.py").write_text("VALUE = 17\n")
     with pytest.raises(ValueError, match="snapshot differs"):
         freeze_source(checkout, tmp_path / "sources", expected, 0)
 
@@ -234,7 +234,7 @@ def test_report_json_flag_positions_and_failure_exit(tmp_path: Path) -> None:
     outputs = []
     for arguments in (["--json", "report", str(tmp_path)], ["report", str(tmp_path), "--json"]):
         result = subprocess.run(
-            [sys.executable, "-B", "-m", "w1a1_eagle", *arguments],
+            [sys.executable, "-B", "-m", "bitdraft", *arguments],
             text=True,
             capture_output=True,
             check=False,
@@ -246,7 +246,7 @@ def test_report_json_flag_positions_and_failure_exit(tmp_path: Path) -> None:
 
 
 def test_task_sampling_balances_tasks_and_retains_locality() -> None:
-    from w1a1_eagle.sampling import TaskSampler
+    from bitdraft.sampling import TaskSampler
 
     sampler = TaskSampler(
         (1, 100000, 2, 40),
@@ -271,7 +271,7 @@ def test_task_sampling_balances_tasks_and_retains_locality() -> None:
 
 
 def test_group_size_follows_context_memory_rule() -> None:
-    from w1a1_eagle.training import Grouping
+    from bitdraft.training import Grouping
 
     @dataclass(frozen=True)
     class Shape:
@@ -304,7 +304,7 @@ def test_group_size_follows_context_memory_rule() -> None:
 def test_block_sizes_and_reach_weights() -> None:
     import random
 
-    from w1a1_eagle.training import Blocks, reach_weights
+    from bitdraft.training import Blocks, reach_weights
 
     assert (Blocks().fixed, Blocks({4: 1.0}).fixed, Blocks({3: 1.0, 9: 1.0}).fixed) == (16, 4, None)
     weighted = Blocks({3: 9.0, 16: 1.0})
@@ -327,7 +327,7 @@ def test_block_sizes_and_reach_weights() -> None:
 def test_streamed_assets_and_retention_preserve_recoverable_states(tmp_path: Path) -> None:
     from typing import BinaryIO
 
-    from w1a1_eagle.checkpoints.store import Store
+    from bitdraft.checkpoints.store import Store
 
     store = Store(tmp_path)
 

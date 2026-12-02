@@ -95,7 +95,7 @@ CommitPack edits, 350 more QASPER papers).
 
 [Structured facts](result.json) authenticate the mixture, admission receipt, banks,
 session results, shard corpora and summary under
-`/home/philip/BitDraft/artifacts/datasets/train-expansion-01/`. Commands:
+`artifacts/datasets/train-expansion-01/`. Commands:
 `generate-sessions` (`specs/sessions.json`, `specs/sessions-2.json`), `select-expansion`
 (`specs/expansion.json`, `specs/expansion-2.json`), `capture` (`specs/capture-{a,b,c}.json`)
 and `native-helpers` (`specs/helpers.json`), run from frozen snapshots in

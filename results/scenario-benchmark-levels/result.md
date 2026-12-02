@@ -9,25 +9,25 @@ reports return `not-established` with agentic coding as the deciding scenario.
 
 ## Outcome
 
-| Target / scenario | HE4 vs target (95%) | HE4 vs Baseline (95%) | HE4 acceptance |
+| Target / scenario | W1_M vs target (95%) | W1_M vs Baseline (95%) | W1_M acceptance |
 | --- | --- | --- | ---: |
 | nvfp4-sampled | 1.241 (1.211, 1.282) | 0.954 (0.942, 0.965) | 42.6% |
 | nvfp4-thinking | 1.516 (1.460, 1.579) | 0.881 (0.869, 0.891) | 52.4% |
 | q4km-sampled | 1.266 (1.233, 1.310) | 0.954 (0.945, 0.963) | 43.9% |
 | q4km-thinking | 1.521 (1.473, 1.576) | 0.875 (0.864, 0.887) | 53.8% |
 
-Ratios above 1 favor HE4; intervals are paired 95% source-group bootstrap intervals.
+Ratios above 1 favor W1_M; intervals are paired 95% source-group bootstrap intervals.
 [Joint Level 2 and Level 3 standings](joint-standings.md) show all seven primary scenarios,
 the supplementary structured/tool scenario, and ordinary-cohort costs together for final
 export `405e326b…`. [Joint compact evidence](joint-standings.json) binds the recomputed
 reports, all arms, completion strata and authenticated saved references.
 [Measurements](measurements.md) gives all three arms, acceptance, payload/resident memory, Level
 2/3 costs and earlier S4 standings. [Compact evidence](result.json) retains all arms and links
-the three compact CSV measurement tables. HE4’s payload is 516.0 MiB; the retained Baseline is
+the three compact CSV measurement tables. W1_M’s payload is 516.0 MiB; the retained Baseline is
 363.8 MiB.
 
 The incorporated [agentic evidence](../agentic-coding-suite/result.md) completes 37/60 on
-both formats, identically across all arms. Final HE4/Baseline task rate is 0.9952
+both formats, identically across all arms. Final W1_M/Baseline task rate is 0.9952
 [0.9605, 1.0226] Q4KM and 1.0090 [1.0003, 1.0196] NVFP4. The fixed Level 2 slice completes
 only 5/12 Q4KM and 7/12 NVFP4; its corresponding ratios are 1.0098 [0.9854, 1.0355] and
 1.0016 [0.9915, 1.0117]. Membership is unchanged. All failed tasks remain in the primary
@@ -93,7 +93,7 @@ as final reserve.
 
 ## Evidence and reproduction
 
-Artifact root: `/home/philip/BitDraft/artifacts/benchmarks/scenario-levels-01/`. Result JSON
+Artifact root: `artifacts/benchmarks/scenario-levels-01/`. Result JSON
 binds measurements, execution/extraction source, inputs and reproduction scripts. The original
 final state is `769e184e…`, its serving export `405e326b…`. Maintained entries are `compare`,
 `verify-sampler`, `capture`, `record-reference`, `scenario-report` and the training campaign;

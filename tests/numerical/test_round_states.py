@@ -6,35 +6,25 @@ from pathlib import Path
 
 import torch
 
-from tests.numerical.test_features import seeded, snapshot, worker
-from tests.numerical.test_model import (
-    LOADER_GEOMETRY,
-    OMITTED_RECIPE,
-    authenticated,
-    execute_leased,
-    loader_fixture,
-    row_optimization,
-    tiny_model,
-)
-from w1a1_eagle.checkpoints.store import Store
-from w1a1_eagle.clock import Monotonic
-from w1a1_eagle.contracts import Record, integer, number, record, sequence
-from w1a1_eagle.data import Artifact, Supervision, TailWindow, Window
-from w1a1_eagle.drafting import generated_anchors, simulate
-from w1a1_eagle.intent import Intent
-from w1a1_eagle.lifecycle import Journal
-from w1a1_eagle.numerical.captures import Capture, load_capture
-from w1a1_eagle.numerical.entry import admission, read_corpus, round_state_weighting
-from w1a1_eagle.numerical.round_diagnostics import propose
-from w1a1_eagle.numerical.round_state_map import (
+from bitdraft.checkpoints.store import Store
+from bitdraft.clock import Monotonic
+from bitdraft.contracts import Record, integer, number, record, sequence
+from bitdraft.data import Artifact, Supervision, TailWindow, Window
+from bitdraft.drafting import generated_anchors, simulate
+from bitdraft.intent import Intent
+from bitdraft.lifecycle import Journal
+from bitdraft.numerical.captures import Capture, load_capture
+from bitdraft.numerical.entry import admission, read_corpus, round_state_weighting
+from bitdraft.numerical.round_diagnostics import propose
+from bitdraft.numerical.round_state_map import (
     SPEC_SCHEMA,
     build,
     propose_first,
     propose_folded,
 )
-from w1a1_eagle.numerical.worker import TensorWorker, label_weights
-from w1a1_eagle.records import artifact, canonical, reference
-from w1a1_eagle.round_states import (
+from bitdraft.numerical.worker import TensorWorker, label_weights
+from bitdraft.records import artifact, canonical, reference
+from bitdraft.round_states import (
     MAP_SCHEMA,
     RoundStateMap,
     RoundStateWeighting,
@@ -45,7 +35,17 @@ from w1a1_eagle.round_states import (
     round_starts,
     window_shares,
 )
-from w1a1_eagle.training import Budget
+from bitdraft.training import Budget
+from tests.numerical.test_features import seeded, snapshot, worker
+from tests.numerical.test_model import (
+    LOADER_GEOMETRY,
+    OMITTED_RECIPE,
+    authenticated,
+    execute_leased,
+    loader_fixture,
+    row_optimization,
+    tiny_model,
+)
 
 Rows = dict[str, tuple[list[tuple[int, int]], list[int]]]
 

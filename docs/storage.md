@@ -1,6 +1,6 @@
 # Project storage
 
-Durable project artifacts live under `/home/philip/BitDraft/artifacts/` in the main
+Durable project artifacts live under `artifacts/` in the main
 checkout. Source, instructions, benchmark definitions and compact results are tracked
 by Git. Worktree-local artifacts are temporary working copies: before handoff or
 worktree removal, copy retained files to identical main-checkout paths, verify every
@@ -56,7 +56,7 @@ are in `artifacts/benchmarks/runtime-v8-linux-01/` ([current protocol](benchmark
 The previous protocol's are in the registry's own `runtime-v6-depth3/` subfolder, where
 they were first written; new runs go directly under `artifacts/benchmarks/`.
 Outputs land in the checkout whose code runs: a worktree writes its own `artifacts/`, and
-its `/home/philip/BitDraft` paths resolve there. Freezing branch source under this
+its `~/BitDraft` paths resolve there. Freezing branch source under this
 checkout's `artifacts/` and running the snapshot with `--frozen` writes here instead.
 
 A plain relative output name is placed in that category. An explicit path beginning with
@@ -69,7 +69,7 @@ on another checkout or an unrelated home/Windows folder. CPU runtime scratch is 
 ## Historical references
 
 Immutable capture manifests, source identities and benchmark receipts retain their original
-bytes, including old absolute path strings. `w1a1_eagle/storage.py` translates those known
+bytes, including old absolute path strings. `bitdraft/storage.py` translates those known
 legacy roots at the IO boundary to the corresponding location in this checkout. Mount
 logical names and scientific identities are preserved. The rules travel with newly frozen source. Old execution records remain historical;
 current readers translate their locators without changing their recorded bytes.
@@ -110,7 +110,7 @@ or unrecorded links before removing it; a complete initial inventory alone is in
 
 The kernel-benchmark worktree's retained artifacts are relocated to the same
 relative paths in the main checkout. Its old
-`/home/philip/.t3/worktrees/BitDraft/t3-eccc2c84/artifacts` prefix is translated by
+`~/.t3/worktrees/BitDraft/t3-eccc2c84/artifacts` prefix is translated by
 the maintained reader, preserving immutable records and their hashes. The receipt
 under `artifacts/receipts/kernel-benchmark-relocation-01` records per-file copies,
 SHA-256 verification, derived-summary updates and removal of verified duplicates.

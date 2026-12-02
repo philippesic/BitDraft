@@ -7,12 +7,12 @@ from benchmarks.measurement import now, request
 from benchmarks.runtime_policy import payload
 from benchmarks.serving import native_server
 from benchmarks.token_streams import token_stream, verify_tokenization
-from w1a1_eagle.checkpoints.store import Store
-from w1a1_eagle.contracts import Record, integer, record, sequence, string
-from w1a1_eagle.data import Artifact
-from w1a1_eagle.device import device_lease
-from w1a1_eagle.identity import freeze_source, source_identity
-from w1a1_eagle.records import artifact, canonical, identity, read, reference
+from bitdraft.checkpoints.store import Store
+from bitdraft.contracts import Record, integer, record, sequence, string
+from bitdraft.data import Artifact
+from bitdraft.device import device_lease
+from bitdraft.identity import freeze_source, source_identity
+from bitdraft.records import artifact, canonical, identity, read, reference
 
 FIELDS = {"schema", "binary", "target", "corpora", "ids", "concurrency", "slot_context", "seed"}
 ROW_FIELDS = ("id", "source", "group", "topic", "aliases", "role", "ancestry", "prior_use")

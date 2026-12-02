@@ -5,7 +5,7 @@ import pytest
 
 from benchmarks.acceptance import reduce_rounds
 from benchmarks.specification import CaptureContract, Specification
-from w1a1_eagle.contracts import Record, record
+from bitdraft.contracts import Record, record
 
 
 def contract() -> Record:
@@ -311,7 +311,7 @@ def test_storage_selection_keeps_coverage_and_required_harness() -> None:
 def test_native_comparison_refuses_server_not_produced_by_declared_build(tmp_path: Path) -> None:
     from benchmarks.comparison import Arm, Comparison
     from benchmarks.native import file_reference
-    from w1a1_eagle.records import artifact, canonical
+    from bitdraft.records import artifact, canonical
 
     server, library, source = (
         tmp_path / name for name in ["llama-server", "libtest.so", "build.json"]

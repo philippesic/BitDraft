@@ -5,12 +5,12 @@ from pathlib import Path
 from typing import cast
 
 from benchmarks.measurement import now, pause
-from w1a1_eagle.checkpoints.store import Store
-from w1a1_eagle.config import native_environment
-from w1a1_eagle.contracts import Record, integer, record, sequence, string
-from w1a1_eagle.device import device_lease
-from w1a1_eagle.processes import ProcessIdentity
-from w1a1_eagle.records import artifact, canonical, read
+from bitdraft.checkpoints.store import Store
+from bitdraft.config import native_environment
+from bitdraft.contracts import Record, integer, record, sequence, string
+from bitdraft.device import device_lease
+from bitdraft.processes import ProcessIdentity
+from bitdraft.records import artifact, canonical, read
 
 
 def verify_sampler(specification: Path, output: Path) -> Record:

@@ -1,16 +1,16 @@
 import glob, hashlib, json, re, sys
 from pathlib import Path
 
-REG = Path("/home/philip/BitDraft/artifacts/benchmarks/references")
+REG = Path("artifacts/benchmarks/references")
 P = REG / "runtime-v6-depth3"
 RESULTS = Path(sys.argv[1])
 OUT = Path(sys.argv[2])
 EARLIER_LIVE = {
-    "runtime-v6 depth 2, RAM cache on": Path("/home/philip/.t3/worktrees/BitDraft/t3-fc0c881c/artifacts/benchmarks/prefill-fix/live-v6final"),
-    "runtime-v5 depth 2, RAM cache on": Path("/home/philip/.t3/worktrees/BitDraft/t3-fc0c881c/artifacts/benchmarks/prefill-fix/live-v5"),
+    "runtime-v6 depth 2, RAM cache on": Path("~/.t3/worktrees/BitDraft/t3-fc0c881c/artifacts/benchmarks/prefill-fix/live-v6final"),
+    "runtime-v5 depth 2, RAM cache on": Path("~/.t3/worktrees/BitDraft/t3-fc0c881c/artifacts/benchmarks/prefill-fix/live-v5"),
     "runtime-v5 depth 2, full-qualification rep 0": REG.parent / "full-qualification-01/q4km-live",
 }
-EARLIER_SCREEN = Path("/home/philip/.t3/worktrees/BitDraft/t3-fc0c881c/artifacts/benchmarks/prefill-fix/screen-v6final/result.json")
+EARLIER_SCREEN = Path("~/.t3/worktrees/BitDraft/t3-fc0c881c/artifacts/benchmarks/prefill-fix/screen-v6final/result.json")
 OLD_TARGET = {"q4km-screen": "ce2af5f1", "q4km-requests": "fa954024", "q4km-harness": "ffbfaeee", "q4km-live-controls": "2fefcbe8",
               "nvfp4-screen": "3a0f445a", "nvfp4-requests": "b0d173c9", "nvfp4-harness": "56b13043", "nvfp4-live-controls": "e4c1ec10"}
 
@@ -162,13 +162,13 @@ for label, result in (("runtime-v6 depth 2, RAM cache on", earlier), ("runtime-v
                                    "server_prediction_seconds": s["server_prediction_seconds"],
                                    "outside_server_timers_per_request_ms": 1000 * (wall - s["server_prompt_seconds"] - s["server_prediction_seconds"]) / 60})
 
-build = load("/home/philip/BitDraft/artifacts/native/runtime-v6/result.json")
+build = load("artifacts/native/runtime-v6/result.json")
 value = {
     "schema": 1,
     "question": "Benchmark protocol v3: runtime-v6, depth 3 exact, --cache-ram 0; new saved controls and S4 standing",
     "protocol": {k: v for k, v in load(P / "runs/q4km-screen/result.json")["protocol"].items() if k != "tasks"},
     "workloads": {name: sha(P / "lean-q4km" / (name + "-workload.json")) for name in ("screen", "requests", "harness", "live")},
-    "runtime": {"build": "/home/philip/BitDraft/artifacts/native/runtime-v6", "build_spec_sha256": sha("/home/philip/BitDraft/artifacts/native/runtime-v6-build-spec.json"),
+    "runtime": {"build": "artifacts/native/runtime-v6", "build_spec_sha256": sha("artifacts/native/runtime-v6-build-spec.json"),
                 "code_sha256": build["code_sha256"], "runtime_repairs": build["runtime_repairs"],
                 "llama_server_sha256": next(a["sha256"] for a in build["artifacts"] if a["path"].endswith("llama-server"))},
     "gpu": (P / "runs/q4km-screen/gpu.txt").read_text().strip(),

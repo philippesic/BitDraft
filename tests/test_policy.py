@@ -15,7 +15,7 @@ def test_instruction_budget_and_pointer() -> None:
     ]
     assert validate_files({"CLAUDE.md": "@AGENTS.md\n"}) == []
     assert validate_files({"nested/AGENTS.md": "extra"})
-    assert validate_files({"w1a1_eagle/data/reader.py": "value = 1\n"}) == []
+    assert validate_files({"bitdraft/data/reader.py": "value = 1\n"}) == []
     assert validate_files({"docs/new-design.md": "# Design\n"}) == []
     assert validate_files({"native/owned.cu": "int value;\n"}) == []
     assert validate_files({"runs/reader.py": "value = 1\n"})
@@ -160,7 +160,7 @@ def test_check_dependencies_are_allowed_only_in_checker_and_tests(tmp_path: Path
     from tools.config import Result
     from tools.dependencies import dependency_checks
 
-    for path in ("tools/checker.py", "tests/test_example.py", "w1a1_eagle/model.py"):
+    for path in ("tools/checker.py", "tests/test_example.py", "bitdraft/model.py"):
 
         def run(argv: list[str], root: Path) -> Result:
             if argv[0] == "deptry":
@@ -171,9 +171,7 @@ def test_check_dependencies_are_allowed_only_in_checker_and_tests(tmp_path: Path
             return Result(0, "")
 
         diagnostics = dependency_checks(tmp_path, [], tmp_path, run, [])
-        assert diagnostics == (
-            [Diagnostic("DEP004", path)] if path.startswith("w1a1_eagle/") else []
-        )
+        assert diagnostics == ([Diagnostic("DEP004", path)] if path.startswith("bitdraft/") else [])
 
 
 def test_historical_links_accept_registered_commits_and_refuse_mutable_or_unknown_sources() -> None:

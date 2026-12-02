@@ -4,10 +4,10 @@ import json
 import sys
 import tarfile
 from pathlib import Path
-sys.path.insert(0,'/home/philip/BitDraft')
+sys.path.insert(0,'~/BitDraft')
 from w1a1_eagle.storage import relocated
 
-ROOT=Path('/home/philip/BitDraft')
+ROOT=Path('~/BitDraft')
 SUPPORT=ROOT/'artifacts/archive/development-history'
 RECEIPTS=ROOT/'artifacts/receipts/artifact-closeout-20261113'
 rows=[json.loads(line) for line in gzip.open(SUPPORT/'qualification-index.jsonl.gz','rt')]

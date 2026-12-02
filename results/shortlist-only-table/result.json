@@ -11,7 +11,7 @@
   },
   "leader_with_shortlist": {
    "bytes": 542649216,
-   "path": "/home/philip/BitDraft/artifacts/shortlist-only-table-01/builds/variants/drafter-shortlist.gguf",
+   "path": "artifacts/shortlist-only-table-01/builds/variants/drafter-shortlist.gguf",
    "sha256": "5820b573bc8c5574c85a9e3b5e37c940c1f476a700d3e751ab6a2401f4fd589f"
   },
   "row_independence": {
@@ -21,12 +21,12 @@
    "importance_matrix": null,
    "quantizer": {
     "bytes": 1138,
-    "path": "/home/philip/BitDraft/artifacts/shortlist-only-table-01/builds/quantizer/result.json",
+    "path": "artifacts/shortlist-only-table-01/builds/quantizer/result.json",
     "sha256": "e33bb3cca1c07a337391498bb0b5e948675848192220c894cf1c5bdf14d8a326"
    },
    "quantizer_binary": {
     "bytes": 33112,
-    "path": "/home/philip/BitDraft/artifacts/shortlist-only-table-01/builds/quantizer/bin/binary-quantize-table",
+    "path": "artifacts/shortlist-only-table-01/builds/quantizer/bin/binary-quantize-table",
     "sha256": "a67e58c18089a5233b5dd424772669e76bac9df775f41b572e514984d63ff03d"
    },
    "rows_checked": 248320,
@@ -35,7 +35,7 @@
    "single_rows_equal_export": true,
    "source": {
     "bytes": 2834975040,
-    "path": "/home/philip/BitDraft/artifacts/models/qwen35-4b-q4km.gguf",
+    "path": "artifacts/models/qwen35-4b-q4km.gguf",
     "sha256": "3874209241c9a397e2f62cd3f70f80fd2dfbf0dfccb6838416bdb48a714e8630"
    },
    "source_type": "Q6_K",
@@ -44,12 +44,12 @@
   },
   "shortlist_only": {
    "bytes": 284037024,
-   "path": "/home/philip/BitDraft/artifacts/shortlist-only-table-01/builds/variants/drafter-shortlist-only.gguf",
+   "path": "artifacts/shortlist-only-table-01/builds/variants/drafter-shortlist-only.gguf",
    "sha256": "156b4f72a9b40883243b6621758fde5adb825776068f4b7d1a39a901f801310f"
   },
   "shortlist_sidecar": {
    "bytes": 274912,
-   "path": "/home/philip/BitDraft/artifacts/shortlist-only-table-01/builds/variants/shortlist.i32",
+   "path": "artifacts/shortlist-only-table-01/builds/variants/shortlist.i32",
    "sha256": "7577676d5e696b9519b14f32c22ef3bcdf07d1d8b18bb8d09531d1f9c9b6505c"
   },
   "shortlist_tokens": null

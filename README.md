@@ -70,7 +70,7 @@ llama-server -m qwen35-4b-q4km.gguf -md Qwen3.5-4B-BitDraft-W1_M.gguf \
 
 ## How it works
 
-- **Architecture.** HE4 is a DFlash-style block drafter.
+- **Architecture.** W1_M is a DFlash-style block drafter.
   - Its feed-forward weights are one bit (a sign plus a per-row scale).
   - The inputs to those layers are rounded to 4 and 8 bits.
   - Attention and the output head keep higher precision.

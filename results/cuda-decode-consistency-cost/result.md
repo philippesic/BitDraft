@@ -11,7 +11,7 @@ setting matched target-only exactly, at every draft depth from 2 to 15.
 
 **Cost today.** The setting costs every arm about 4–6% of decoding speed. On the screen it
 cost target-only 7% of complete-request throughput. Baseline, which pays extra for its own
-prompt processing, lost 4%. HE4 ran 10% *faster* with the setting, because it had stalls
+prompt processing, lost 4%. W1_M ran 10% *faster* with the setting, because it had stalls
 of up to 1.8 s per request without it (see below). The cost grows with context: target-only
 decoding at 8,192–16,384 input tokens is 19% slower with the setting, on both panels.
 
@@ -19,7 +19,7 @@ decoding at 8,192–16,384 input tokens is 19% slower with the setting, on both 
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Target-only | 127.5 | 137.2 | −7.1% | 182.2 | 194.5 |
 | Baseline | 132.7 | 137.9 | −3.8% | 256.5 | 274.0 |
-| HE4 | 120.8 | 109.7 | +10.1% | 214.4 | 223.2 |
+| W1_M | 120.8 | 109.7 | +10.1% | 214.4 | 223.2 |
 
 Complete-request tok/s is emitted tokens over total HTTP request time. Decode tok/s uses
 the server's own token-prediction time and excludes prompt processing. The two repetitions
@@ -40,7 +40,7 @@ per pass over the weights, so a round costs about the same up to depth 3 (four t
 jumps 28% at depth 4. Without the setting, rounds grow smoothly. The sweep below is on the
 60-request screen, one run per cell; depth 2 averages two runs.
 
-| Depth | Baseline on: tok/s | decode | ms/round | Baseline off: tok/s | decode | ms/round | Baseline accepted/round | HE4 on: decode | ms/round | HE4 off: decode | ms/round | HE4 accepted/round |
+| Depth | Baseline on: tok/s | decode | ms/round | Baseline off: tok/s | decode | ms/round | Baseline accepted/round | W1_M on: decode | ms/round | W1_M off: decode | ms/round | W1_M accepted/round |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | 2 | 132.7 | 256.5 | 9.28 | 137.9 | 274.0 | 8.67 | 1.38 | 214.4 | 8.95 | 223.2 | 8.60 | 0.92 |
 | 3 | 132.5 | 282.2 | 9.90 | 135.1 | 273.9 | 10.07 | 1.78 | 217.1 | 9.55 | 224.0 | 9.27 | 1.08 |
@@ -52,7 +52,7 @@ jumps 28% at depth 4. Without the setting, rounds grow smoothly. The sweep below
 Accepted per round differs by up to 0.08 between modes and is shown as their mean. With
 the setting, Baseline decodes fastest at depth 3, and depth 3 gained 6.6% complete-request
 throughput over depth 2 on the 120-request panel with exact output. Without the setting,
-the best depth is 4–8. HE4 gains little from depth in either mode: its drafts are rarely
+the best depth is 4–8. W1_M gains little from depth in either mode: its drafts are rarely
 accepted beyond the second position.
 
 The drafter's own forward is a small, depth-dependent part of the round. Its traced drafting
@@ -65,7 +65,7 @@ depth 3, 2.33 vs 2.05 at depth 4, 3.37 vs 2.39 at depth 8 and 5.22 vs 2.81 at de
 | Without the setting (60-request screen) | Requests differing from target-only (setting off) | First differences per 1,000 tokens | Reference logit margin at first difference, median / max |
 | --- | ---: | ---: | --- |
 | Target-only (vs target-only with the setting) | 28 / 60 | 5.9 | 0.048 / 0.216 |
-| Baseline or HE4, depth 2 | 16 / 15 of 60 | 2.8 / 2.6 | 0.033 / 0.114; 0.028 / 0.114 |
+| Baseline or W1_M, depth 2 | 16 / 15 of 60 | 2.8 / 2.6 | 0.033 / 0.114; 0.028 / 0.114 |
 | Baseline, depth 4 | 22 / 60 | 4.0 | 0.022 / 0.056 |
 | Baseline, depth 8 | 32 / 60 | 8.0 | 0.062 / 0.397 |
 | 120-request panel: target-only, setting off vs on | 74 / 120 | 5.0 | not measured |
@@ -76,11 +76,11 @@ depth 3, 2.33 vs 2.05 at depth 4, 3.37 vs 2.39 at depth 8 and 5.22 vs 2.81 at de
   (equal to their logit difference) never exceeded 0.40. Only 1.6% of all generated positions
   have a margin below 0.1; the median margin is 5.9.
 - The diagnostic verifier-trace runtime checked every round independently for Baseline and
-  HE4 at depths 2 and 8 without the setting: 11,055 rounds, 49,971 proposals. Every
+  W1_M at depths 2 and 8 without the setting: 11,055 rounds, 49,971 proposals. Every
   accepted prefix and correction token equalled the target's own argmax over that same
   verification batch. No accepted draft disagreed with the target's choice.
 - Without the setting, runs are deterministic: repeated runs and the trace build reproduce
-  identical tokens. Output depends mainly on the verification width; Baseline and HE4 at
+  identical tokens. Output depends mainly on the verification width; Baseline and W1_M at
   the same depth differ in only 1–2 of 60 requests.
 - The target-only greedy output itself depends on the setting, because the setting also
   disables kernel fusion and forces single-partition attention for one-token decoding.
@@ -97,11 +97,11 @@ within about 0.02):
 | Position | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 10 | 12 | 15 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Baseline | 0.732 | 0.484 | 0.321 | 0.223 | 0.174 | 0.135 | 0.107 | 0.088 | 0.066 | 0.050 | 0.029 |
-| HE4 | 0.526 | 0.289 | 0.163 | 0.112 | 0.078 | 0.051 | 0.037 | 0.025 | 0.012 | 0.004 | 0.000 |
+| W1_M | 0.526 | 0.289 | 0.163 | 0.112 | 0.078 | 0.051 | 0.037 | 0.025 | 0.012 | 0.004 | 0.000 |
 
 Baseline's acceptance at each later position, given that all earlier drafts were accepted,
 rises from 0.66 to about 0.86. Its expected accepted drafts per round are 1.38 at depth 2
-and 2.58 at depth 15. HE4's tail falls quickly, so depth cannot rescue it.
+and 2.58 at depth 15. W1_M's tail falls quickly, so depth cannot rescue it.
 
 ## Ways to recover speed without giving up exactness
 
@@ -111,7 +111,7 @@ of these changes was implemented or measured.
 1. **Draft at depth 3 instead of 2 (Baseline).** Measured: +6.6% complete-request and
    +8.3% decode throughput on the 120-request panel, exact output, no code change. It is a
    benchmark default change, so it alters the saved-reference protocol (depth is bound into
-   references). It does not change the correctness contract. HE4 gains about 1% in decoding.
+   references). It does not change the correctness contract. W1_M gains about 1% in decoding.
 2. **Exact attention that keeps split-KV parallelism, plus batch-invariant fusions.** The
    setting forces one attention partition for every batch of up to 32 tokens, including
    one-token decoding. That likely explains target-only's 19% decode loss at 8K–16K inputs
@@ -128,7 +128,7 @@ of these changes was implemented or measured.
    column exactly as one-token decoding does. If its rounds then grew like normal
    dispatch's, Baseline with the setting would decode about 300 tok/s at depths 4–8, versus
    282 at depth 3: about 3–7%. It needs the same native qualification at widths 5–16. The
-   contract is unchanged. HE4 gains nothing.
+   contract is unchanged. W1_M gains nothing.
 4. **Exempt the drafter's forward.** Its outputs are only proposals, so its arithmetic
    need not match anything, and target exactness is unaffected. The measured drafter-time
    difference is zero at depths 2–3, 0.3 ms per round at depth 4 and 1.0 ms at depth 8.
@@ -160,8 +160,8 @@ of these changes was implemented or measured.
   varied up to 5% between repeated runs, mostly in prompt time. Close differences, such as
   depth 2 versus 3 on the screen's complete-request clock, are not resolved.
   The panel's depth-3 gain is one run per arm.
-- HE4's stalls without the setting add 4–5 s per 60 requests outside the server's prompt
-  and decode timers. Their cause is unexplained; decode-only, HE4 is 4% faster without
+- W1_M's stalls without the setting add 4–5 s per 60 requests outside the server's prompt
+  and decode timers. Their cause is unexplained; decode-only, W1_M is 4% faster without
   the setting.
 - Margins were measured on the screen only, from the target's top-2 log-probabilities;
   requesting them did not change any token. Panel divergence margins were not measured.
@@ -205,7 +205,7 @@ A, depth 2 in two reversed-order repetitions; B, the depth sweep; C, diagnostic
 probability and trace runs, which are excluded from timing; D/E, the panel. Inputs
 (read-only, main checkout): `artifacts/models/qwen35-4b-q4km.gguf`,
 `artifacts/models/dflash-4b-q4km.gguf`,
-`artifacts/qualification/original-zero-export-02/exports/99d2be79….bin` (HE4 220,095),
+`artifacts/qualification/original-zero-export-02/exports/99d2be79….bin` (W1_M 220,095),
 `artifacts/native/runtime-v5`, `artifacts/native/verifier-trace-runtime-01`, and the
 lean-checks Q4KM workloads. All hashes are in result.json and matched the saved
 specifications.

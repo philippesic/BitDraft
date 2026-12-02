@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from benchmarks.kernel_capture import capture_kernel_activations, dev_task
-from w1a1_eagle.config import kernel_capture_environment
+from bitdraft.config import kernel_capture_environment
 
 
 def test_capture_environment_is_separate() -> None:

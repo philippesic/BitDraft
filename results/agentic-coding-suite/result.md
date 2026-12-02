@@ -117,14 +117,14 @@ No faster decision rule or other agent's scenario panels were implemented here.
 
 The [definition](../../benchmarks/definitions/agentic-coding-v1.json) pins project
 revisions, licenses, roles, recipes, workload and audits. All large evidence lives
-under `/home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/`:
+under `artifacts/benchmarks/agentic-coding-01/`:
 
 - `runs/{q4km,nvfp4}-suite-v5/`: complete panels, transcripts, workspace states,
   native logs, commands and reaped-server receipts.
 - `candidate-specs/{q4km,nvfp4}-v5-agentic-{slice,suite}.json`: candidate-only
   specifications with saved target, Baseline and S4 prior-leader references.
 - `registrations/`: twelve new records established with `record-reference` in
-  `/home/philip/BitDraft/artifacts/benchmarks/references`; no record overwritten.
+  `artifacts/benchmarks/references`; no record overwritten.
 - `provenance/*-raw-verification.json`: independent reconstruction of all 360
   fingerprints and primary counters, first-repeat checks and log reconciliation.
 - `provenance/`, `prepared-calibration-v5/`, `panels-calibration-v5/`: audits,
@@ -147,7 +147,7 @@ Use maintained `prepare-project-workflows`, `prepare-panels`, `prepare-checks`,
 main artifacts to preserve existing storage resolution. Figure regeneration:
 
 ```sh
-/home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/figure-env/bin/python /home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/specs/render_result.py results/agentic-coding-suite
+artifacts/benchmarks/agentic-coding-01/figure-env/bin/python artifacts/benchmarks/agentic-coding-01/specs/render_result.py results/agentic-coding-suite
 ```
 
 `q4km-tasks.json` and `nvfp4-tasks.json` retain compact per-task measurements;

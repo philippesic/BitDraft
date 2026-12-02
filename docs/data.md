@@ -1,6 +1,6 @@
 # Data admission
 
-For the scoped Qwen3.5-4B Q4KM/HE4 recipe, FP16 feature storage passed the
+For the scoped Qwen3.5-4B Q4KM/W1_M recipe, FP16 feature storage passed the
 [production qualification](../results/fp16-storage-adoption/result.md). It changes file
 storage only: the loader keeps features in FP16 and the model converts them to FP32 on the
 training device, an exact conversion. Other targets need separate checks.
@@ -42,7 +42,7 @@ quotas, and forecasts maximum feature bytes. It does not generate captures or es
 semantic difficulty. Inspect source quality before production acquisition.
 
 The frozen 6K bank's [completed FP16 corpus](../results/frozen-train-bank-capture/result.md)
-is indexed at `/home/philip/BitDraft/artifacts/datasets/train-bank-v8-fp16-01/corpus.json`.
+is indexed at `artifacts/datasets/train-bank-v8-fp16-01/corpus.json`.
 It references the existing supplement and both capture shards; every supporting root
 is now inside `artifacts/datasets/`, including the copied Windows-produced files. This is TRAIN data with recorded prior
 exposure, not independent evaluation data or a new training allocation.
@@ -126,7 +126,7 @@ The reader handles modern eight-tap F32 and explicitly declared FP16 storage, fu
 when the corpus declares their fusion identity, and optional pinned int32 NPY copies.
 It authenticates files before use, keeps features in their stored precision, bounds how many
 features it materializes, and reconstructs the seeded grouping order from the saved cursor,
-repeating it each pass ([groups and prefetch](execution.md#sampling-and-clocks)). Historical DSpark captures are not modern HE4 teacher data.
+repeating it each pass ([groups and prefetch](execution.md#sampling-and-clocks)). Historical DSpark captures are not modern W1_M teacher data.
 
 ## The modern index
 
@@ -180,7 +180,7 @@ operand the model executes (Q4_0 and `baseline-k` operands differ) and `fused_so
 eight tap files and metadata it came from. Token streams, labels, spans and supporting files
 are kept, so the eight taps can be rebuilt by [token replay](#token-streams-and-replay).
 
-`python -m w1a1_eagle.numerical.fusing SPEC OUTPUT` (numerical interpreter) converts a
+`python -m bitdraft.numerical.fusing SPEC OUTPUT` (numerical interpreter) converts a
 `corpus-v1` corpus or a `corpus-mixture-v1` mixture of them into a new `artifacts/datasets/`
 root. Schema `fused-conversion-v1` binds `corpus`, `corpus_format`, the model inputs that
 define the operand (`source`, `vocabulary`, `frozen_format`, optional `frozen_baseline`,
@@ -272,7 +272,7 @@ single-token arithmetic for small batches, `unified_cache: true` shares one KV p
 `server_context` tokens among the slots, and `batch` sets the server's logical batch (default
 512). On the 5080, 32 slots with both options gave about
 800 generated tokens/s against 500 for 16 consistent slots, with the same 1.7% of positions
-differing from replay's exact choice. `replay-tokens` turns shards into eight-tap captures, `w1a1_eagle.numerical.fusing`
+differing from replay's exact choice. `replay-tokens` turns shards into eight-tap captures, `bitdraft.numerical.fusing`
 into fused records, and training reads them as `fused-corpus-v1`. Raw replay is about 41 KB
 per token and fused storage about 8 MB per record, so production replays, fuses, trains and
 discards one bounded shard at a time.
@@ -297,7 +297,7 @@ refuses any other source identity; `backup-lag` with `n` waits before stage `k` 
 ## Format conversion
 
 Use the configured numerical interpreter reported by the doctor for
-`python -m w1a1_eagle.numerical.conversion SPEC OUTPUT`; the check-only environment
+`python -m bitdraft.numerical.conversion SPEC OUTPUT`; the check-only environment
 does not contain its numerical dependencies. It converts a schema-1 F32 corpus to
 F16 in a new `artifacts/datasets/` root. The spec binds `corpus`, `maximum_relative_l2` and
 `capture_limit_bytes` under schema 1. It checks all finite values and overflow, streams

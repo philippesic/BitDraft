@@ -6,7 +6,7 @@ import tarfile
 from collections import Counter
 from pathlib import Path
 
-ROOT = Path('/home/philip/BitDraft')
+ROOT = Path('~/BitDraft')
 SOURCE = ROOT / 'artifacts/archive/windows-legacy'
 DEST = ROOT / 'artifacts/archive/development-history'
 RECEIPTS = ROOT / 'artifacts/receipts/artifact-closeout-20261113'

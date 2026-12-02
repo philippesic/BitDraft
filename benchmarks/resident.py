@@ -11,17 +11,17 @@ from benchmarks.native import file_reference
 from benchmarks.references import register
 from benchmarks.reporting import controller_record, interruptions, overrun
 from benchmarks.runner import compare_leased
-from w1a1_eagle.checkpoints.store import StateRef, Store
-from w1a1_eagle.contracts import Record, integer, number, record, sequence, string
-from w1a1_eagle.data import Artifact
-from w1a1_eagle.device import cuda_identity
-from w1a1_eagle.identity import source_identity
-from w1a1_eagle.lifecycle import Journal, Ownership
-from w1a1_eagle.numerical.entry import preflight, run
-from w1a1_eagle.numerical.export import export_he4
-from w1a1_eagle.numerical.worker import TensorWorker
-from w1a1_eagle.records import artifact, canonical, read, reference
-from w1a1_eagle.supervisor import execute
+from bitdraft.checkpoints.store import StateRef, Store
+from bitdraft.contracts import Record, integer, number, record, sequence, string
+from bitdraft.data import Artifact
+from bitdraft.device import cuda_identity
+from bitdraft.identity import source_identity
+from bitdraft.lifecycle import Journal, Ownership
+from bitdraft.numerical.entry import preflight, run
+from bitdraft.numerical.export import export_w1m
+from bitdraft.numerical.worker import TensorWorker
+from bitdraft.records import artifact, canonical, read, reference
+from bitdraft.supervisor import execute
 
 
 def campaign(specification: Path, output: Path) -> Record:
@@ -225,7 +225,7 @@ class Evaluations:
                 state = worker.checkpoint(
                     Store(self.training / "states"), self.template.state_bytes
                 )
-                exported = export_he4(
+                exported = export_w1m(
                     worker,
                     self.template.source,
                     self.template.vocabulary,

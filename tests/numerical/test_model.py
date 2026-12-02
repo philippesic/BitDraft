@@ -17,15 +17,15 @@ import numpy as np
 import torch
 from torch import nn
 
-from w1a1_eagle.checkpoints.store import StateRef, Store
-from w1a1_eagle.clock import Monotonic
-from w1a1_eagle.contracts import Record, integer, number, record, sequence
-from w1a1_eagle.data import Artifact, Supervision, TailWindow, Window
-from w1a1_eagle.identity import source_identity
-from w1a1_eagle.intent import Intent
-from w1a1_eagle.lifecycle import Journal
-from w1a1_eagle.model import (
-    HE4,
+from bitdraft.checkpoints.store import StateRef, Store
+from bitdraft.clock import Monotonic
+from bitdraft.contracts import Record, integer, number, record, sequence
+from bitdraft.data import Artifact, Supervision, TailWindow, Window
+from bitdraft.identity import source_identity
+from bitdraft.intent import Intent
+from bitdraft.lifecycle import Journal
+from bitdraft.model import (
+    W1M,
     Geometry,
     Layer,
     Projection,
@@ -35,23 +35,23 @@ from w1a1_eagle.model import (
     rms,
     rope,
 )
-from w1a1_eagle.numerical.captures import Capture, CaptureCache, CaptureSpec, load_capture
-from w1a1_eagle.numerical.corpus import Corpus
-from w1a1_eagle.numerical.entry import admission, run_leased
-from w1a1_eagle.numerical.export import export_he4, packed_signs
-from w1a1_eagle.numerical.weights import (
+from bitdraft.numerical.captures import Capture, CaptureCache, CaptureSpec, load_capture
+from bitdraft.numerical.corpus import Corpus
+from bitdraft.numerical.entry import admission, run_leased
+from bitdraft.numerical.export import export_w1m, packed_signs
+from bitdraft.numerical.weights import (
     exported_tables,
     is_table,
-    load_he4,
+    load_w1m,
     prepare_initialization,
     q4_0_codes,
     shapes,
     table_names,
 )
-from w1a1_eagle.numerical.worker import TensorWorker, label_weights
-from w1a1_eagle.processes import ProcessIdentity
-from w1a1_eagle.records import artifact, canonical, read, reference
-from w1a1_eagle.training import (
+from bitdraft.numerical.worker import TensorWorker, label_weights
+from bitdraft.processes import ProcessIdentity
+from bitdraft.records import artifact, canonical, read, reference
+from bitdraft.training import (
     Blocks,
     Budget,
     Grouping,
@@ -61,7 +61,7 @@ from w1a1_eagle.training import (
 )
 
 
-def tiny_model(window: int = 4096) -> tuple[HE4, torch.Tensor]:
+def tiny_model(window: int = 4096) -> tuple[W1M, torch.Tensor]:
     torch.set_num_threads(1)
     cfg = Geometry(hidden=4, intermediate=8, heads=2, kv_heads=1, head_dim=2, window=window)
     generator = torch.Generator().manual_seed(17)
@@ -89,7 +89,7 @@ def tiny_model(window: int = 4096) -> tuple[HE4, torch.Tensor]:
                 if len(shape) == 1
                 else torch.randn(shape, generator=generator) * 0.1
             )
-    model = HE4(tensors, torch.randn((20, 4), generator=generator), 19, cfg)
+    model = W1M(tensors, torch.randn((20, 4), generator=generator), 19, cfg)
     features = torch.randn((20, 32), generator=generator)
     return model, features
 
@@ -593,7 +593,7 @@ class TestNumerical(unittest.TestCase):
                 name,
             )
 
-    def tiny_model(self, window: int = 4096) -> tuple[HE4, torch.Tensor]:
+    def tiny_model(self, window: int = 4096) -> tuple[W1M, torch.Tensor]:
         return tiny_model(window)
 
     def test_group_forward_matches_single_windows(self) -> None:
@@ -749,7 +749,7 @@ class TestNumerical(unittest.TestCase):
             cfg = Geometry(hidden=256, intermediate=256, heads=32, kv_heads=8, head_dim=8, layers=1)
             source, vocabulary = gguf_fixture(root, cfg)
             corpus_ref = fixture_corpus(root, 256)
-            old = load_he4(source, vocabulary, 64 * 1024 * 1024, cfg)
+            old = load_w1m(source, vocabulary, 64 * 1024 * 1024, cfg)
             baseline_path = root / "baseline.gguf"
             writer = gguf.GGUFWriter(str(baseline_path), "dflash")
             expected = {}
@@ -769,7 +769,7 @@ class TestNumerical(unittest.TestCase):
             writer.write_tensors_to_file()
             writer.close()
             baseline = authenticated(baseline_path)
-            model = load_he4(
+            model = load_w1m(
                 source, vocabulary, 64 * 1024 * 1024, cfg, None, "baseline-k", baseline
             )
             corpus = Corpus(corpus_ref, 17, 64 * 1024 * 1024, 256)
@@ -781,7 +781,7 @@ class TestNumerical(unittest.TestCase):
                 worker.restore(state, 64 * 1024 * 1024)
             worker.restore(state, 64 * 1024 * 1024, "branch")
             self.assertIsNotNone(worker.frozen_transition)
-            exported = export_he4(
+            exported = export_w1m(
                 worker,
                 source,
                 vocabulary,
@@ -795,7 +795,7 @@ class TestNumerical(unittest.TestCase):
                         (tensor.tensor_type, tensor.data.tobytes()), expected[tensor.name]
                     )
             child = worker.checkpoint(Store(root / "child"), 64 * 1024 * 1024)
-            resumed_model = load_he4(
+            resumed_model = load_w1m(
                 source, vocabulary, 64 * 1024 * 1024, cfg, None, "baseline-k", baseline
             )
             resumed = TensorWorker(resumed_model, corpus, "new")
@@ -804,7 +804,7 @@ class TestNumerical(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "frozen"):
                 resumed.restore(state, 64 * 1024 * 1024, "continue")
             with self.assertRaisesRegex(ValueError, "authenticated"):
-                load_he4(source, vocabulary, 64 * 1024 * 1024, cfg, None, "baseline-k")
+                load_w1m(source, vocabulary, 64 * 1024 * 1024, cfg, None, "baseline-k")
             model.native_types = ()
             with self.assertRaisesRegex(ValueError, "frozen"):
                 worker.verify_frozen()
@@ -817,16 +817,16 @@ class TestNumerical(unittest.TestCase):
             source_ref, vocabulary_ref = loaded.source, loaded.vocabulary
             initialization, corpus_ref = loaded.initialization, loaded.corpus
             with self.assertRaisesRegex(ValueError, "memory"):
-                load_he4(source_ref, vocabulary_ref, 0, cfg)
-            model = load_he4(source_ref, vocabulary_ref, 64 * 1024 * 1024, cfg)
-            cached_model = load_he4(
+                load_w1m(source_ref, vocabulary_ref, 0, cfg)
+            model = load_w1m(source_ref, vocabulary_ref, 64 * 1024 * 1024, cfg)
+            cached_model = load_w1m(
                 source_ref, vocabulary_ref, 64 * 1024 * 1024, cfg, initialization
             )
             self.assertEqual(model.native_codes, cached_model.native_codes)
             for name, value in model.state_dict().items():
                 self.assertTrue(torch.equal(value, cached_model.state_dict()[name]), name)
             with self.assertRaisesRegex(ValueError, "origin"):
-                load_he4(source_ref, source_ref, 64 * 1024 * 1024, cfg, initialization)
+                load_w1m(source_ref, source_ref, 64 * 1024 * 1024, cfg, initialization)
             self.assertEqual(model.mask, 19)
             block = cast(Layer, model.blocks[0])
             gate = cast(Projection, block.gate)
@@ -835,7 +835,7 @@ class TestNumerical(unittest.TestCase):
             corpus = Corpus(corpus_ref, 17, 64 * 1024 * 1024, 256)
             export_store = Store(root / "exports")
             exporter = TensorWorker(model, corpus, "export-fixture")
-            exported = export_he4(
+            exported = export_w1m(
                 exporter,
                 source_ref,
                 vocabulary_ref,
@@ -846,7 +846,7 @@ class TestNumerical(unittest.TestCase):
             cached_model.native_codes = ()
             independent = TensorWorker(cached_model, corpus, "export-fixture")
             self.assertEqual(independent.frozen_sha256, exporter.frozen_sha256)
-            slow_export = export_he4(
+            slow_export = export_w1m(
                 independent,
                 source_ref,
                 vocabulary_ref,
@@ -871,7 +871,7 @@ class TestNumerical(unittest.TestCase):
             self.assertEqual(tensors["output.weight"].data.tobytes(), b"\0" * (20 * 144))
             self.assertNotIn("token_embd.weight", tensors)
             with self.assertRaisesRegex(ValueError, "byte budget"):
-                export_he4(
+                export_w1m(
                     exporter, source_ref, vocabulary_ref, export_store, 100, 32 * 1024 * 1024
                 )
             self.assertEqual(export_store.latest("export-fixture"), exported)
@@ -1679,7 +1679,7 @@ class TestNumerical(unittest.TestCase):
                 self.fixture_worker("recipe").restore(old, 8 * 1024 * 1024)
 
     def test_diagnostic_categories_reconcile_without_changing_rng(self) -> None:
-        from w1a1_eagle.numerical.diagnostics import Diagnostics
+        from bitdraft.numerical.diagnostics import Diagnostics
 
         model, features = self.tiny_model()
         capture = Capture(tuple([1] * 20), features, (Window("sample", 0, tuple([1] * 15)),))
@@ -1847,8 +1847,8 @@ class TestTrainedTables(unittest.TestCase):
                 Optimization({**TABLE_RATES, "other": 1e-4})
             corpus = Corpus(loaded.corpus, 17, 64 * 1024 * 1024, 256)
             for model in (
-                load_he4(loaded.source, loaded.vocabulary, 64 * 1024 * 1024, LOADER_GEOMETRY),
-                load_he4(
+                load_w1m(loaded.source, loaded.vocabulary, 64 * 1024 * 1024, LOADER_GEOMETRY),
+                load_w1m(
                     loaded.source,
                     loaded.vocabulary,
                     64 * 1024 * 1024,
@@ -1862,7 +1862,7 @@ class TestTrainedTables(unittest.TestCase):
                 )
                 worker = TensorWorker(model, corpus, "export-fixture")
                 self.assertEqual(worker.frozen_sha256, OMITTED_FROZEN)
-                exported = export_he4(
+                exported = export_w1m(
                     worker,
                     loaded.source,
                     loaded.vocabulary,
@@ -1883,8 +1883,8 @@ class TestTrainedTables(unittest.TestCase):
             prepared = prepare_initialization(source, vocabulary, memory, cfg, root / "init")
             initialization = artifact(prepared["materialized"], root)
             corpus = Corpus(fixture_corpus(root, 256), 17, memory, 256, shape=cfg)
-            frozen = load_he4(source, vocabulary, memory, cfg)
-            trained = load_he4(source, vocabulary, memory, cfg, initialization, trained_tables=True)
+            frozen = load_w1m(source, vocabulary, memory, cfg)
+            trained = load_w1m(source, vocabulary, memory, cfg, initialization, trained_tables=True)
             reader = gguf.GGUFReader(str(source.path))
             names = table_names(cfg)
             self.assertEqual(len(names), 5)
@@ -1911,10 +1911,10 @@ class TestTrainedTables(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "requires trained tables"):
                 TensorWorker(frozen, corpus, "frozen", optimization=optimization)
             with self.assertRaisesRegex(ValueError, "baseline-k"):
-                load_he4(source, vocabulary, memory, cfg, None, "baseline-k", source, True)
+                load_w1m(source, vocabulary, memory, cfg, None, "baseline-k", source, True)
 
             def worker() -> TensorWorker:
-                model = load_he4(
+                model = load_w1m(
                     source, vocabulary, memory, cfg, initialization, trained_tables=True
                 )
                 return TensorWorker(model, corpus, "trained", optimization=optimization)
@@ -1922,14 +1922,14 @@ class TestTrainedTables(unittest.TestCase):
             original = TensorWorker(trained, corpus, "trained", optimization=optimization)
             self.assertNotEqual(original.frozen_sha256, frozen_worker.frozen_sha256)
             exports = Store(root / "exports")
-            frozen_export = export_he4(
+            frozen_export = export_w1m(
                 frozen_worker, source, vocabulary, Store(root / "frozen-export"), 8 << 20, 32 << 20
             )
-            initial_export = export_he4(original, source, vocabulary, exports, 8 << 20, 32 << 20)
-            uncached_model = load_he4(source, vocabulary, memory, cfg, trained_tables=True)
+            initial_export = export_w1m(original, source, vocabulary, exports, 8 << 20, 32 << 20)
+            uncached_model = load_w1m(source, vocabulary, memory, cfg, trained_tables=True)
             uncached_model.native_codes = ()
             uncached = TensorWorker(uncached_model, corpus, "trained", optimization=optimization)
-            uncached_export = export_he4(
+            uncached_export = export_w1m(
                 uncached, source, vocabulary, Store(root / "uncached"), 8 << 20, 32 << 20
             )
             expected_tables = gguf_tables(frozen_export.artifact.path)
@@ -1966,7 +1966,7 @@ class TestTrainedTables(unittest.TestCase):
                 self.assertFalse(
                     torch.equal(trained.get_parameter(name), worker().model.get_parameter(name))
                 )
-            final = export_he4(original, source, vocabulary, exports, 8 << 20, 32 << 20)
+            final = export_w1m(original, source, vocabulary, exports, 8 << 20, 32 << 20)
             final_tables = gguf_tables(final.artifact.path)
             self.assertNotEqual(final_tables, expected_tables)
             for gguf_name, module in names.items():
@@ -1975,7 +1975,7 @@ class TestTrainedTables(unittest.TestCase):
                     ("Q4_0", q4_0_codes(trained.get_parameter(module).detach()).tobytes()),
                 )
             with self.assertRaisesRegex(ValueError, "fingerprint"):
-                TensorWorker(load_he4(source, vocabulary, memory, cfg), corpus, "trained").restore(
+                TensorWorker(load_w1m(source, vocabulary, memory, cfg), corpus, "trained").restore(
                     parent, 64 * 1024 * 1024, "branch"
                 )
 
@@ -2011,7 +2011,7 @@ class TestTrainedTables(unittest.TestCase):
                 branch.verify_frozen()
 
     def test_exported_table_diagnostics_and_device_budget(self) -> None:
-        from w1a1_eagle.numerical.diagnostics import Diagnostics
+        from bitdraft.numerical.diagnostics import Diagnostics
 
         cfg = LOADER_GEOMETRY
         memory = 64 * 1024 * 1024
@@ -2026,7 +2026,7 @@ class TestTrainedTables(unittest.TestCase):
                 for name, shape in shapes(small).items()
             }
             head = torch.randn((20, 32), generator=generator)
-            model = HE4(weights, head, 19, small, trained_tables=True)
+            model = W1M(weights, head, 19, small, trained_tables=True)
             features = torch.randn((24, small.taps * small.hidden), generator=generator)
             capture = Capture(tuple([1] * 24), features, (Window("sample", 6, tuple([1] * 15)),))
 
@@ -2054,16 +2054,16 @@ class TestTrainedTables(unittest.TestCase):
                 self.assertEqual(value._version, versions[name], name)
                 self.assertTrue(torch.equal(value, values[name]), name)
             self.assertEqual(diagnostics.measure(model), full)
-            replica = HE4(weights, head, 19, small, trained_tables=True)
+            replica = W1M(weights, head, 19, small, trained_tables=True)
             with torch.no_grad():
                 for name, table in tables.items():
                     replica.get_parameter(name).copy_(table)
             self.assertEqual(diagnostics.measure(replica), served)
 
-            from w1a1_eagle.numerical.entry import device_admission
+            from bitdraft.numerical.entry import device_admission
 
             loaded = loader_fixture(root)
-            model = load_he4(loaded.source, loaded.vocabulary, memory, cfg, trained_tables=True)
+            model = load_w1m(loaded.source, loaded.vocabulary, memory, cfg, trained_tables=True)
             path = root / "intent.json"
             intent = {
                 **loaded.intent,
@@ -2082,7 +2082,7 @@ class TestTrainedTables(unittest.TestCase):
                 device_admission(admitted, corpus, model),
                 frozen_bytes + 4 * trained_bytes + retained + 1024,
             )
-            frozen_model = load_he4(loaded.source, loaded.vocabulary, memory, cfg)
+            frozen_model = load_w1m(loaded.source, loaded.vocabulary, memory, cfg)
             frozen_demand = device_admission(admitted, corpus, frozen_model)
             self.assertEqual(
                 frozen_demand,

@@ -2,9 +2,9 @@ from pathlib import Path
 
 from benchmarks.native import file_reference
 from benchmarks.sandbox import SYSTEMS, TOOLS
-from w1a1_eagle.checkpoints.store import Store
-from w1a1_eagle.contracts import Record, record, sequence, string
-from w1a1_eagle.records import artifact, canonical, read
+from bitdraft.checkpoints.store import Store
+from bitdraft.contracts import Record, record, sequence, string
+from bitdraft.records import artifact, canonical, read
 
 
 def panels(specification: Path, output: Path) -> Record:

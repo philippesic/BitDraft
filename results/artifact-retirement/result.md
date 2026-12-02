@@ -2,7 +2,7 @@
 
 ## Outcome
 
-The November 10 record reports 443 retired model artifacts with 543.36 GiB logical size. It preserves current HE4 work, selected controls, HE4/Csmallbroad endpoints and supporting measurements. Earlier optimizer intermediates cannot be assumed resumable merely because reports or native exports survive.
+The November 10 record reports 443 retired model artifacts with 543.36 GiB logical size. It preserves current W1_M work, selected controls, W1_M/Csmallbroad endpoints and supporting measurements. Earlier optimizer intermediates cannot be assumed resumable merely because reports or native exports survive.
 
 ## Scope and limitations
 

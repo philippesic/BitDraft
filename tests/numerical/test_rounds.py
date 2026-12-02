@@ -8,15 +8,14 @@ import numpy as np
 import torch
 from torch import nn
 
-from tests.numerical.test_model import authenticated, fixture_corpus, gguf_fixture, tiny_model
-from w1a1_eagle.checkpoints.store import Store
-from w1a1_eagle.drafting import generated_anchors, simulate, tally
-from w1a1_eagle.model import HE4, Geometry, Layer, Projection, Table
-from w1a1_eagle.numerical.baseline import load_baseline
-from w1a1_eagle.numerical.captures import Capture
-from w1a1_eagle.numerical.corpus import Corpus
-from w1a1_eagle.numerical.export import export_he4
-from w1a1_eagle.numerical.probes import (
+from bitdraft.checkpoints.store import Store
+from bitdraft.drafting import generated_anchors, simulate, tally
+from bitdraft.model import W1M, Geometry, Layer, Projection, Table
+from bitdraft.numerical.baseline import load_baseline
+from bitdraft.numerical.captures import Capture
+from bitdraft.numerical.corpus import Corpus
+from bitdraft.numerical.export import export_w1m
+from bitdraft.numerical.probes import (
     ABLATIONS,
     AblatedProjection,
     Ablation,
@@ -26,9 +25,10 @@ from w1a1_eagle.numerical.probes import (
     apply_ablation,
     substituted,
 )
-from w1a1_eagle.numerical.round_diagnostics import propose
-from w1a1_eagle.numerical.weights import load_he4, shapes
-from w1a1_eagle.numerical.worker import TensorWorker
+from bitdraft.numerical.round_diagnostics import propose
+from bitdraft.numerical.weights import load_w1m, shapes
+from bitdraft.numerical.worker import TensorWorker
+from tests.numerical.test_model import authenticated, fixture_corpus, gguf_fixture, tiny_model
 
 
 def q4_k(
@@ -82,7 +82,7 @@ def snapshot(model: nn.Module) -> dict[str, torch.Tensor]:
     return {name: value.detach().clone() for name, value in model.state_dict().items()}
 
 
-def trained_like(model: HE4) -> HE4:
+def trained_like(model: W1M) -> W1M:
     generator = torch.Generator().manual_seed(9)
     with torch.no_grad():
         for module in model.blocks:
@@ -350,7 +350,7 @@ class TestProbesAndAblations(unittest.TestCase):
             cfg = Geometry(hidden=256, intermediate=256, heads=32, kv_heads=8, head_dim=8, layers=1)
             source, vocabulary = gguf_fixture(root, cfg, seed=4)
             corpus = Corpus(fixture_corpus(root, 256), 17, 64 * 1024 * 1024, 256)
-            model = trained_like(load_he4(source, vocabulary, 64 * 1024 * 1024, cfg))
+            model = trained_like(load_w1m(source, vocabulary, 64 * 1024 * 1024, cfg))
             parent = TensorWorker(model, corpus, "parent").checkpoint(
                 Store(root / "states"), 64 * 1024 * 1024
             )
@@ -361,7 +361,7 @@ class TestProbesAndAblations(unittest.TestCase):
                 worker = TensorWorker(model, corpus, "variant-" + name)
                 worker.restore(parent, 64 * 1024 * 1024, "branch")
                 apply_ablation(model, name)
-                exported = export_he4(
+                exported = export_w1m(
                     worker, source, vocabulary, Store(root / name), 8 << 20, 32 << 20
                 )
                 tensors = {t.name: t for t in gguf.GGUFReader(str(exported.artifact.path)).tensors}

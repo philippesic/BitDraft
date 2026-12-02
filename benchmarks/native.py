@@ -4,12 +4,12 @@ import tarfile
 from pathlib import Path
 
 from benchmarks.runtime_edits import SOURCE_EDITS
-from w1a1_eagle.checkpoints.store import Store
-from w1a1_eagle.config import native_environment
-from w1a1_eagle.contracts import Record, integer, sequence, string
-from w1a1_eagle.data import Artifact
-from w1a1_eagle.identity import freeze_source, source_identity
-from w1a1_eagle.records import artifact, canonical, read, reference
+from bitdraft.checkpoints.store import Store
+from bitdraft.config import native_environment
+from bitdraft.contracts import Record, integer, sequence, string
+from bitdraft.data import Artifact
+from bitdraft.identity import freeze_source, source_identity
+from bitdraft.records import artifact, canonical, read, reference
 
 
 def file_reference(path: Path) -> Record:

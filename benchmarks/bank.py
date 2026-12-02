@@ -13,12 +13,12 @@ from benchmarks.coverage import (
 )
 from benchmarks.protection import source_names
 from benchmarks.sources import commitpack, glaive, legacy, qasper, qasper_development, ultrachat
-from w1a1_eagle.checkpoints.store import Store
-from w1a1_eagle.contracts import Record, integer, record, sequence, string
-from w1a1_eagle.data import Artifact
-from w1a1_eagle.identity import freeze_source, source_identity
-from w1a1_eagle.numerical.prompting import TemplateRefused, Tokenizer
-from w1a1_eagle.records import artifact, canonical, identity, read, reference
+from bitdraft.checkpoints.store import Store
+from bitdraft.contracts import Record, integer, record, sequence, string
+from bitdraft.data import Artifact
+from bitdraft.identity import freeze_source, source_identity
+from bitdraft.numerical.prompting import TemplateRefused, Tokenizer
+from bitdraft.records import artifact, canonical, identity, read, reference
 
 
 def input_rows(raw: Record, root: Path) -> Iterator[Record]:

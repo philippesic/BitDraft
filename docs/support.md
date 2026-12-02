@@ -1,6 +1,6 @@
 # Supported behavior and qualification limits
 
-Public entries cover prompt admission, teacher capture, HE4 CPU/CUDA updates,
+Public entries cover prompt admission, teacher capture, W1_M CPU/CUDA updates,
 optimizer-preserving recovery, GGUF export, native requests, tool episodes and campaign
 coordination. See [benchmarks](benchmarks.md), [execution](execution.md), [data](data.md)
 and [model](model.md) for contracts; [FINDINGS](../FINDINGS.md) for measured conclusions.
@@ -22,17 +22,17 @@ one successful path does not qualify arbitrary inputs or configurations.
 
 | Area | Boundary |
 | --- | --- |
-| Models | Current HE4/DFlash/Qwen3.5-4B family. Q4KM and NVFP4 targets have separate identities. New families need graph, taps, vocabulary, checkpoint and native qualification; no model plug-in registry exists. |
-| Storage | FP16 teacher features qualified for HE4/Q4KM; training converts them to FP32 on the device. NVFP4 capture and bounded continuation used FP32; its FP16 storage needs separate evidence. |
+| Models | Current W1_M/DFlash/Qwen3.5-4B family. Q4KM and NVFP4 targets have separate identities. New families need graph, taps, vocabulary, checkpoint and native qualification; no model plug-in registry exists. |
+| Storage | FP16 teacher features qualified for W1_M/Q4KM; training converts them to FP32 on the device. NVFP4 capture and bounded continuation used FP32; its FP16 storage needs separate evidence. |
 | Hardware | GPU evidence is RTX 5080 with the pinned toolchain. Other hosts/devices are unqualified; the numerical wheel does not support the 2080 Ti's sm_75. |
 | Context | Real 13,974/14,651-token inputs passed bounded CUDA updates; grouped updates were measured up to 13,470 tokens under the memory rule. Protocol limits are not proof of every length or workload. |
 | Selection | Short DEV leader, full-request experimental incumbent and latest recovery are separate. Workflow/harness regressions cannot be hidden by a request score. No automatic deployment promotion. |
 | Generalization | Public source exposure is unknown. Fixed DEV mixtures and one-project workflows do not prove real-traffic prevalence or unseen application transfer. Independent confirmation needs new curation and access receipts. |
-| Per-slot rounding | Qualified on the RTX 5080 for HE4/Q4KM on the 60-request screen: default parity exact, per-round cost 0.002–0.05 ms, no acceptance gain in a 35-minute calibrated run ([result](../results/release-candidate-screen/result.md)). Other cohorts and lengths are unmeasured. |
+| Per-slot rounding | Qualified on the RTX 5080 for W1_M/Q4KM on the 60-request screen: default parity exact, per-round cost 0.002–0.05 ms, no acceptance gain in a 35-minute calibrated run ([result](../results/release-candidate-screen/result.md)). Other cohorts and lengths are unmeasured. |
 | Plain feed-forward control | Qualified on the RTX 5080 for fresh runs on fused TRAIN records with Q4KM target features: 2,000 and 21,000 updates, 12.0 GiB peak, exports served exactly on runtime-v8 for Q4KM and NVFP4 targets ([result](../results/one-bit-attribution/result.md)). No resume, continue or branch; campaign checks and round diagnostics are not wired for it. |
-| Shortlist-only vocabulary table | Qualified on the RTX 5080 for the HE4 leader with the Q4KM target on runtime-v10: identical drafts to the full-table shortlist file on the 60-request screen and the 120-request panel, and exact outputs on the five release scenarios in one arm order ([result](../results/shortlist-only-table/result.md)). NVFP4, other shortlists and other drafters are unmeasured. |
+| Shortlist-only vocabulary table | Qualified on the RTX 5080 for the W1_M leader with the Q4KM target on runtime-v10: identical drafts to the full-table shortlist file on the 60-request screen and the 120-request panel, and exact outputs on the five release scenarios in one arm order ([result](../results/shortlist-only-table/result.md)). NVFP4, other shortlists and other drafters are unmeasured. |
 | Release drafter (retrained, 65,536-row shortlist-only file) | Qualified on the RTX 5080 with the Q4KM target on runtime-v10 at depth 3, batch one: exact greedy outputs and qualified sampled outputs on all seven scenarios of the frozen public gate (1,922 prompts; sampled prompts at three seeds), in four rotated arms; NVFP4 on general only; a clean install from the published runtime source reproduced 120 tool-call outputs exactly ([result](../results/release-retrain/result.md)). Concurrency, other GPUs and NVFP4 beyond general are unmeasured. |
-| Shortlist-only file without vocabulary rows | Qualified on the RTX 5080 for the HE4 leader with the Q4KM target on runtime-v11: rows built at start-up equal the shipped rows byte for byte, and drafts are identical to the shortlist-only file's on the 60-request screen and 8 pilot tasks, in one arm order ([result](../results/shortlist-derived-rows/result.md)). The panel, the release scenarios, NVFP4, other shortlists and other drafters are unmeasured. |
+| Shortlist-only file without vocabulary rows | Qualified on the RTX 5080 for the W1_M leader with the Q4KM target on runtime-v11: rows built at start-up equal the shipped rows byte for byte, and drafts are identical to the shortlist-only file's on the 60-request screen and 8 pilot tasks, in one arm order ([result](../results/shortlist-derived-rows/result.md)). The panel, the release scenarios, NVFP4, other shortlists and other drafters are unmeasured. |
 | Built-in draft head arm (`"draft-mtp"`) | Measured on the RTX 5080 with the Q4KM target on runtime-v10, greedy screen and panel at depth 3: exact outputs on all 180 requests, served by naming the target file as the drafter ([result](../results/claim-comparators/result.md)). Thinking-on, sampled and agentic scenarios, the shortlist and NVFP4 are not measured |
 | Exposure | Dataset-local counters and lineage survive; per-position lifetime history across changed recipes/corpora is incomplete. |
 | Historical data | The eight-prompt discrepancy remains unresolved; see [deduplication](../results/null-topic-deduplication/result.md). |

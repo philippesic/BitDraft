@@ -9,15 +9,13 @@ import gguf
 import numpy as np
 import torch
 
-from tests.numerical.test_memory import GEOMETRY, specification, write
-from tests.numerical.test_model import fixture_corpus, tiny_model
-from w1a1_eagle.drafting import generated_anchors
-from w1a1_eagle.numerical import round_diagnostics
-from w1a1_eagle.numerical.captures import Capture
-from w1a1_eagle.numerical.labels import LabelFrequencies
-from w1a1_eagle.numerical.memory_plan import Shapes, plan
-from w1a1_eagle.numerical.round_diagnostics import propose
-from w1a1_eagle.numerical.vocabulary_scoring import (
+from bitdraft.drafting import generated_anchors
+from bitdraft.numerical import round_diagnostics
+from bitdraft.numerical.captures import Capture
+from bitdraft.numerical.labels import LabelFrequencies
+from bitdraft.numerical.memory_plan import Shapes, plan
+from bitdraft.numerical.round_diagnostics import propose
+from bitdraft.numerical.vocabulary_scoring import (
     Scoring,
     ScoringSettings,
     Tables,
@@ -29,7 +27,9 @@ from w1a1_eagle.numerical.vocabulary_scoring import (
     scoring_bytes,
     scoring_settings,
 )
-from w1a1_eagle.records import read, reference
+from bitdraft.records import read, reference
+from tests.numerical.test_memory import GEOMETRY, specification, write
+from tests.numerical.test_model import fixture_corpus, tiny_model
 
 GIB = 1024**3
 

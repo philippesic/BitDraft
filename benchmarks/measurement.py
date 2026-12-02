@@ -8,8 +8,8 @@ from contextlib import contextmanager
 from http.client import HTTPResponse
 from typing import Iterator, cast
 
-from w1a1_eagle.contracts import Record, record
-from w1a1_eagle.records import canonical
+from bitdraft.contracts import Record, record
+from bitdraft.records import canonical
 
 
 def now() -> float:

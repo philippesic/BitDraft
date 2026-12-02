@@ -1,7 +1,7 @@
 import math
 from pathlib import Path
 
-from w1a1_eagle.numerical.gguf_readback import Reader
+from bitdraft.numerical.gguf_readback import Reader
 
 
 def extract_matrix(source: Path, name: str, output: Path) -> tuple[int, ...]:

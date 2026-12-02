@@ -2,7 +2,7 @@
 
 ## Goal
 
-Publish the retrained one-bit HE4 drafter that passed the frozen release gate
+Publish the retrained one-bit W1_M drafter that passed the frozen release gate
 ([result](../results/release-retrain/result.md), F042). Its licence, model card, data card,
 pinned runtime and reproduction route must hold up to outside scrutiny.
 
@@ -54,7 +54,7 @@ F042, README status and the support boundary.
   Wake-on-LAN (`enp9s0`, currently `Wake-on: d`). Waiting for the owner.
 
 Owner decision 2026-11-29: the release licence is Apache-2.0; push to a private Hugging Face
-repository first. Uploaded the same day to `philippesic/Qwen3.5-4B-BitDraft-HE4-GGUF`, private,
+repository first. Uploaded the same day to `philippesic/Qwen3.5-4B-BitDraft-W1_M-GGUF`, private,
 commit `8b58e200`.
 
 Owner decision 2026-11-29: the release file is named `Qwen3.5-4B-BitDraft-W1_M.gguf` (W1_M: one-bit

@@ -23,7 +23,7 @@ with a second independent library behavior. Revision five removes a misplaced
 compiler-oriented subprocess hint from eight Python follow-ups and explicitly
 requests direct imports and top-level assertions. Its changes use target transcripts,
 not drafter scores. Four Baseline tasks ran in the second pilot before the lead
-requested target-only calibration; no HE4 candidate task ran in those pilots.
+requested target-only calibration; no W1_M candidate task ran in those pilots.
 
 
 ![Target-only completion by project](calibration.svg)
@@ -71,7 +71,7 @@ than it supplies. No protected evaluation corpus was used.
 
 
 The full audit receipts remain unchanged under
-`/home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/provenance/`.
+`artifacts/benchmarks/agentic-coding-01/provenance/`.
 `repository-lineage-audit.json` corrects the initial current-name-only audit;
 `audit-fullbank.json` owns the code scan and `seed-authentication.json` owns the
 selected Magicoder seed authentication. `calibration-v5-plan.json` records all

@@ -17,11 +17,11 @@ from benchmarks.runtime_policy import (
 from benchmarks.sandbox import TOOLS, Sandbox
 from benchmarks.serving import session
 from benchmarks.statistics import paired, partitions
-from w1a1_eagle.checkpoints.store import Store
-from w1a1_eagle.contracts import Record, integer, number, record, sequence, string
-from w1a1_eagle.device import cuda_identity, device_lease
-from w1a1_eagle.identity import freeze_source, source_identity
-from w1a1_eagle.records import artifact, canonical, identity, read
+from bitdraft.checkpoints.store import Store
+from bitdraft.contracts import Record, integer, number, record, sequence, string
+from bitdraft.device import cuda_identity, device_lease
+from bitdraft.identity import freeze_source, source_identity
+from bitdraft.records import artifact, canonical, identity, read
 
 
 def calls(content: str, json_only: bool = False) -> list[tuple[str, Record]]:

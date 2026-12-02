@@ -1,4 +1,4 @@
-BitDraft HE4 drafter for Qwen3.5-4B
+BitDraft W1_M drafter for Qwen3.5-4B
 Copyright 2026 Philip Pesic. Licensed under the Apache License, Version 2.0.
 
 This model was converted from, and further trained starting from, the DFlash drafter

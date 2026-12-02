@@ -1,7 +1,7 @@
 from benchmarks.comparison import Comparison, task_scenario
 from benchmarks.metrics import relative_speed, totals
 from benchmarks.statistics import paired
-from w1a1_eagle.contracts import Record, number, record, string
+from bitdraft.contracts import Record, number, record, string
 
 PRIMARY = (
     "agentic-coding",

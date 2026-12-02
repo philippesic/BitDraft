@@ -163,7 +163,7 @@ not user approval; a successful check does not require a new policy approval.
 | `COMMENT_*` | Delete the comment; move rationale to the topic doc |
 | `LINT` | `.venv/bin/ruff format PATH` and fix the printed lint errors |
 | `TYPES` | Fix the printed mypy errors; do not add `Any` or `type: ignore` |
-| `ENV_OWNER` | Read environment variables only in `w1a1_eagle/config.py` or `tools/config.py` |
+| `ENV_OWNER` | Read environment variables only in `bitdraft/config.py` or `tools/config.py` |
 | `TIMING_OWNER`, `SEEDED_RANDOM` | Take an injected clock or seeded generator as an argument |
 | `ARCH_*`, `IMPORTS` | Move the code so imports follow the direction in `policy/boundaries.toml` |
 | `OWNER_*` | Write through the owner module listed in [system map](architecture.md) |

@@ -3,10 +3,10 @@ from pathlib import Path
 from benchmarks.comparison import Comparison, protocol_covers
 from benchmarks.native import file_reference
 from benchmarks.runtime_policy import LIVE_TIERS, arguments, payload
-from w1a1_eagle.checkpoints.store import Store
-from w1a1_eagle.contracts import Record, integer, record, sequence, string
-from w1a1_eagle.lifecycle import Ownership
-from w1a1_eagle.records import artifact, canonical, identity, read, reference
+from bitdraft.checkpoints.store import Store
+from bitdraft.contracts import Record, integer, record, sequence, string
+from bitdraft.lifecycle import Ownership
+from bitdraft.records import artifact, canonical, identity, read, reference
 
 
 def register(specification: Path, output: Path) -> Record:

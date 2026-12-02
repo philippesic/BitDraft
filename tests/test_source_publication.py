@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from w1a1_eagle.identity import freeze_source, source_identity
+from bitdraft.identity import freeze_source, source_identity
 
 
 def test_concurrent_source_publisher_accepts_only_identical_winner(
@@ -12,7 +12,7 @@ def test_concurrent_source_publisher_accepts_only_identical_winner(
 ) -> None:
     checkout = tmp_path / "checkout"
     for name, data in {
-        "w1a1_eagle/__init__.py": "",
+        "bitdraft/__init__.py": "",
         "policy/numerical.toml": "schema=1",
         "uv.lock": "lock",
         "pyproject.toml": "project",
@@ -26,10 +26,10 @@ def test_concurrent_source_publisher_accepts_only_identical_winner(
     def publish_other(source: Path, target: Path) -> None:
         shutil.copytree(source, target)
         if changed:
-            (target / "w1a1_eagle/injected.py").write_text("VALUE=1\n")
+            (target / "bitdraft/injected.py").write_text("VALUE=1\n")
         raise OSError(errno.ENOTEMPTY, "simultaneous publisher")
 
-    monkeypatch.setattr("w1a1_eagle.identity.os.rename", publish_other)
+    monkeypatch.setattr("bitdraft.identity.os.rename", publish_other)
     destination = tmp_path / "matching"
     assert source_identity(freeze_source(checkout, destination, expected, 0)) == expected
     assert not list(destination.glob(".pending-source-*"))

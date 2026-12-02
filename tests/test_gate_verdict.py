@@ -4,7 +4,7 @@ from pathlib import Path
 
 from benchmarks.gate_verdict import RULES, gate_verdict, judge
 from benchmarks.native import file_reference
-from w1a1_eagle.contracts import Record, record, sequence, string
+from bitdraft.contracts import Record, record, sequence, string
 
 GUARDRAILS = ["thinking-on", "sampled", "long-input", "agentic-replay", "tool-calls"]
 REPORTED = ["held-out-convention"]

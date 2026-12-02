@@ -75,13 +75,13 @@
   "source": {
    "archive": {
     "bytes": 65825253,
-    "path": "/home/philip/BitDraft/artifacts/archive/legacy-closeout-20261112/compact-support.tar.gz",
+    "path": "artifacts/archive/legacy-closeout-20261112/compact-support.tar.gz",
     "sha256": "51e5cc34f551c9be3294e92652999791bfaa9926d47ef11f2e80ca1621e65d81"
    },
    "member": "objects/6374c05ec7af68f762b0aa7ce3f8cf59f001661becdaf4265a69e26ef9d1fd5b",
    "original_path": "experiments/he4broad-20261110/final-summary.json",
    "unpacked": {
-    "path": "/home/philip/BitDraft/artifacts/datasets/retained-he4broad-original/closeout-reports/final-summary.json",
+    "path": "artifacts/datasets/retained-he4broad-original/closeout-reports/final-summary.json",
     "sha256": "6374c05ec7af68f762b0aa7ce3f8cf59f001661becdaf4265a69e26ef9d1fd5b"
    }
   }
@@ -91,7 +91,7 @@
   "harness": {
    "evidence": {
     "bytes": 211731,
-    "path": "/home/philip/BitDraft/artifacts/benchmarks/full-qualification-01/q4km-harness/result.json",
+    "path": "artifacts/benchmarks/full-qualification-01/q4km-harness/result.json",
     "sha256": "6e57e39c2f525288dd4238fabc9ef250efbcf8b7050eb0f4f8644c4b20ac6e73"
    },
    "paired_he4broad_vs_baseline": {
@@ -179,7 +179,7 @@
   "live": {
    "evidence": {
     "bytes": 75928,
-    "path": "/home/philip/BitDraft/artifacts/benchmarks/full-qualification-01/q4km-live/result.json",
+    "path": "artifacts/benchmarks/full-qualification-01/q4km-live/result.json",
     "sha256": "e89764ed771557bad8329fba9775deb9d25cfb470cfd5c5dc922b82fe42b6156"
    },
    "paired_he4broad_vs_baseline": {
@@ -432,7 +432,7 @@
    },
    "evidence": {
     "bytes": 1465374,
-    "path": "/home/philip/BitDraft/artifacts/benchmarks/full-qualification-01/q4km-requests/result.json",
+    "path": "artifacts/benchmarks/full-qualification-01/q4km-requests/result.json",
     "sha256": "57b0265d2f44b2c9e168601099c145d3dda49dfc5e510004acc81f3b5757b7dc"
    },
    "native_per_position": {
@@ -565,13 +565,13 @@
   "run": {
    "operator_stop": {
     "bytes": 585,
-    "path": "/home/philip/BitDraft/artifacts/benchmarks/full-qualification-01/operator-stop.json",
+    "path": "artifacts/benchmarks/full-qualification-01/operator-stop.json",
     "sha256": "9727f1621edfc60a3ba74908d2835885c93d8b77c85d1a8d8c013fcb61fe523c"
    },
    "scope": "Q4KM requests, harness and live panels completed; the NVFP4 panel was stopped and is not used",
    "specification": {
     "bytes": 2029,
-    "path": "/home/philip/BitDraft/artifacts/benchmarks/full-qualification-spec.json",
+    "path": "artifacts/benchmarks/full-qualification-spec.json",
     "sha256": "9c92da4b9e724fc4377819b045e5ef5a1b17652ec4120d2986ca122111d28089"
    }
   }
@@ -955,7 +955,7 @@
   "panel": "120-request Q4KM DEV broader requests, one greedy pass, candidate-only against saved controls",
   "result": {
    "bytes": 989123,
-   "path": "/home/philip/.t3/worktrees/BitDraft/t3-6826c671/artifacts/benchmarks/he4-220095-q4km-requests-01/result.json",
+   "path": "~/.t3/worktrees/BitDraft/t3-6826c671/artifacts/benchmarks/he4-220095-q4km-requests-01/result.json",
    "sha256": "9ba6913b3e750d34a9b2228862761e38cc02cc5c73de35cf753d3a376a4555f2"
   },
   "specification": {
@@ -1046,12 +1046,12 @@
  "state": {
   "binding": {
    "bytes": 809,
-   "path": "/home/philip/BitDraft/artifacts/benchmarks/original-he4broad-binding.json",
+   "path": "artifacts/benchmarks/original-he4broad-binding.json",
    "sha256": "10097353110766064e23739f2a2f0f776ee9afa4b4d706b54fb5504f356182ce"
   },
   "export_equivalence": {
    "bytes": 1430,
-   "path": "/home/philip/BitDraft/artifacts/qualification/original-export-canonical-equivalence.json",
+   "path": "artifacts/qualification/original-export-canonical-equivalence.json",
    "sha256": "0b133c8fa7d94b50f59f24ef741d589b3587adc5ed4be3450ef83f3fa064f8c5"
   },
   "updates": 220095

@@ -2,7 +2,7 @@ import re
 from typing import cast
 
 from benchmarks.runtime_policy import DEFAULT_SPECULATION
-from w1a1_eagle.contracts import Record, integer, number, record, sequence, string
+from bitdraft.contracts import Record, integer, number, record, sequence, string
 
 
 def signature(response: Record) -> Record:

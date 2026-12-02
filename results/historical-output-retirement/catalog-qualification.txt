@@ -5,11 +5,11 @@ import json
 import math
 import sys
 from pathlib import Path
-sys.path.insert(0, '/home/philip/BitDraft')
+sys.path.insert(0, '~/BitDraft')
 from benchmarks.metrics import totals
 from benchmarks.workflows import summarize
 
-ROOT = Path('/home/philip/BitDraft')
+ROOT = Path('~/BitDraft')
 DEST = ROOT / 'results/historical-output-retirement'
 SUPPORT = ROOT / 'artifacts/archive/development-history'
 DEST.mkdir(parents=True,exist_ok=True)

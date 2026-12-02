@@ -9,11 +9,11 @@ from benchmarks.capture import capture
 from benchmarks.native import build, helpers
 from benchmarks.runner import compare
 from benchmarks.specification import Specification
-from w1a1_eagle.config import benchmark_environment, numerical_python
-from w1a1_eagle.contracts import Record, sequence
-from w1a1_eagle.identity import freeze_source, source_identity
-from w1a1_eagle.records import read
-from w1a1_eagle.storage import output_path, relocated
+from bitdraft.config import benchmark_environment, numerical_python
+from bitdraft.contracts import Record, sequence
+from bitdraft.identity import freeze_source, source_identity
+from bitdraft.records import read
+from bitdraft.storage import output_path, relocated
 
 
 class Arguments(argparse.Namespace):
@@ -188,7 +188,7 @@ def main() -> int:
 
             result = replay(args.input, args.output)
         elif args.command == "replay-agreement":
-            from w1a1_eagle.numerical.agreement import agreement
+            from bitdraft.numerical.agreement import agreement
 
             result = agreement(args.input, args.output)
         elif args.command == "staged-train":
@@ -240,7 +240,7 @@ def main() -> int:
 
             result = table_quantizer(args.input, args.output)
         elif args.command == "vocabulary-variants":
-            from w1a1_eagle.numerical.vocabulary_variants import write_variants
+            from bitdraft.numerical.vocabulary_variants import write_variants
 
             result = write_variants(args.input, args.output)
         elif args.command == "benchmark-vocabulary":
@@ -256,10 +256,10 @@ def main() -> int:
 
             result = reanalyse(args.input, args.output)
         elif args.command == "prepare-initialization":
-            from w1a1_eagle.contracts import integer, record
-            from w1a1_eagle.intent import Intent
-            from w1a1_eagle.model import Geometry
-            from w1a1_eagle.numerical.weights import prepare_initialization
+            from bitdraft.contracts import integer, record
+            from bitdraft.intent import Intent
+            from bitdraft.model import Geometry
+            from bitdraft.numerical.weights import prepare_initialization
 
             intent = Intent.load(args.input)
             result = prepare_initialization(
@@ -352,7 +352,7 @@ def main() -> int:
 
             result = live(args.input, args.output)
         elif args.command == "evaluate":
-            from w1a1_eagle.numerical.evaluation import evaluate
+            from bitdraft.numerical.evaluation import evaluate
 
             result = evaluate(args.input, args.output)
         elif args.command == "native-helpers":

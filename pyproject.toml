@@ -76,7 +76,7 @@ testpaths = ["tests"]
 addopts = ""
 
 [tool.importlinter]
-root_packages = ["tools", "tests", "w1a1_eagle"]
+root_packages = ["tools", "tests", "bitdraft"]
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
@@ -96,4 +96,4 @@ exclude = ["^\\.git/", "^\\.venv/", "^\\.uv-cache/", "^artifacts/"]
 extend_exclude = []
 ignore = []
 per_rule_ignores = {}
-known_first_party = ["tools", "tests", "w1a1_eagle"]
+known_first_party = ["tools", "tests", "bitdraft"]

@@ -6,7 +6,7 @@ Each name below is a separate identity. Do not relabel one as another.
 
 | Name | Meaning |
 | --- | --- |
-| HE4 | Development drafter: one-bit FFN weights, four-bit gate/up inputs, eight-bit down inputs, Q4K head |
+| W1_M | Development drafter: one-bit FFN weights, four-bit gate/up inputs, eight-bit down inputs, Q4K head |
 | Baseline | Fixed external DFlash Q4KM drafter paired with the selected target |
 | Candidate | Specific experimental drafter recipe and checkpoint |
 | Incumbent | Best supported experimental candidate; does not replace Baseline |
@@ -16,7 +16,7 @@ Each name below is a separate identity. Do not relabel one as another.
 | DSpark Q4KM | Historical DSpark-era baseline |
 | Csmallbroad, B0, foundation | Retained historical states with their own identities |
 
-The retained comparisons summarized here do not show HE4 beating Baseline. See [findings](../FINDINGS.md).
+The retained comparisons summarized here do not show W1_M beating Baseline. See [findings](../FINDINGS.md).
 
 ## Data roles
 

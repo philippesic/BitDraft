@@ -1,4 +1,4 @@
-# Data card: BitDraft HE4 drafter for Qwen3.5-4B
+# Data card: BitDraft W1_M drafter for Qwen3.5-4B
 
 Training data for the [release drafter](README.md). Counts are from the TRAIN bank (`bank-v2`)
 and the production order.

@@ -7,6 +7,35 @@ import gguf
 import torch
 from torch import nn
 
+from bitdraft.checkpoints.store import Store
+from bitdraft.clock import Monotonic
+from bitdraft.contracts import Record, number, record
+from bitdraft.data import Supervision, TailWindow, Window
+from bitdraft.intent import Intent
+from bitdraft.lifecycle import Journal
+from bitdraft.model import (
+    W1M,
+    Layer,
+    Projection,
+    anchor_bounds,
+    bound_latents,
+    named_projections,
+    slot_rounding,
+)
+from bitdraft.numerical.calibration import (
+    calibrate,
+    choose_bound,
+    layer_projections,
+    recorded_inputs,
+    select,
+    slot_rows,
+)
+from bitdraft.numerical.captures import Capture
+from bitdraft.numerical.probes import RangeProbe
+from bitdraft.numerical.probes import Window as ProbeWindow
+from bitdraft.numerical.worker import TensorWorker, feature_parameters
+from bitdraft.records import canonical, reference
+from bitdraft.training import Budget, Features, Optimization, default_step_sizes
 from tests.numerical.test_features import SAMPLE, seeded, snapshot
 from tests.numerical.test_model import (
     OMITTED_RECIPE,
@@ -16,35 +45,6 @@ from tests.numerical.test_model import (
     tiny_model,
 )
 from tests.numerical.test_rounds import trained_like
-from w1a1_eagle.checkpoints.store import Store
-from w1a1_eagle.clock import Monotonic
-from w1a1_eagle.contracts import Record, number, record
-from w1a1_eagle.data import Supervision, TailWindow, Window
-from w1a1_eagle.intent import Intent
-from w1a1_eagle.lifecycle import Journal
-from w1a1_eagle.model import (
-    HE4,
-    Layer,
-    Projection,
-    anchor_bounds,
-    bound_latents,
-    named_projections,
-    slot_rounding,
-)
-from w1a1_eagle.numerical.calibration import (
-    calibrate,
-    choose_bound,
-    layer_projections,
-    recorded_inputs,
-    select,
-    slot_rows,
-)
-from w1a1_eagle.numerical.captures import Capture
-from w1a1_eagle.numerical.probes import RangeProbe
-from w1a1_eagle.numerical.probes import Window as ProbeWindow
-from w1a1_eagle.numerical.worker import TensorWorker, feature_parameters
-from w1a1_eagle.records import canonical, reference
-from w1a1_eagle.training import Budget, Features, Optimization, default_step_sizes
 
 TOKENS = tuple(range(20))
 MEMORY = 64 * 1024 * 1024
@@ -84,7 +84,7 @@ def slot_worker(
     )
 
 
-def outputs(model: HE4, features: torch.Tensor) -> list[torch.Tensor]:
+def outputs(model: W1M, features: torch.Tensor) -> list[torch.Tensor]:
     with torch.no_grad():
         return [
             model.group_hidden(features, TOKENS, (2, 5, 9), 4),

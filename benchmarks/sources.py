@@ -5,9 +5,9 @@ import tarfile
 from pathlib import Path
 from typing import Iterator, cast
 
-from w1a1_eagle.contracts import Record, record, sequence, string
-from w1a1_eagle.numerical.prompting import json_rows, parquet_rows
-from w1a1_eagle.records import identity
+from bitdraft.contracts import Record, record, sequence, string
+from bitdraft.numerical.prompting import json_rows, parquet_rows
+from bitdraft.records import identity
 
 
 def text_field(value: object) -> str:

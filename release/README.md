@@ -12,7 +12,7 @@ tags:
 - qwen3.5
 ---
 
-# BitDraft HE4 drafter for Qwen3.5-4B (Q4_K_M)
+# BitDraft W1_M drafter for Qwen3.5-4B (Q4_K_M)
 
 A speculative-decoding draft model for **Qwen3.5-4B Q4_K_M** with **one-bit feed-forward
 weights**. It is 279 MB, against the released DFlash drafter's 381 MB. On a frozen public
@@ -26,7 +26,7 @@ is identical to the target alone, and sampled output follows the target's own di
 
 ## Model
 
-- **Architecture:** HE4, a DFlash-style block drafter.
+- **Architecture:** W1_M, a DFlash-style block drafter.
   - Feed-forward weights are one-bit (sign plus per-row scale).
   - Gate and up inputs are 4-bit, and down-projection inputs 8-bit.
   - The output head is Q4_K, restricted to a 65,536-token vocabulary shortlist; requested
@@ -44,7 +44,7 @@ is identical to the target alone, and sampled output follows the target's own di
 ## Use
 
 The file needs the BitDraft llama.cpp runtime (runtime v10). Its source is in `runtime/`: upstream
-llama.cpp (MIT) with BitDraft's DFlash, HE4 kernel and vocabulary-shortlist changes. Stock
+llama.cpp (MIT) with BitDraft's DFlash, W1_M kernel and vocabulary-shortlist changes. Stock
 llama.cpp cannot load it. Build it for CUDA (tested: CUDA 13.1, `sm_120a`, RTX 5080), then run:
 
 ```sh

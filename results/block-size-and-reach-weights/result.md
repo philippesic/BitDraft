@@ -1,6 +1,6 @@
-# Training HE4 on short blocks raises acceptance 5–7 points at depths 2–4; random block sizes gain slightly less
+# Training W1_M on short blocks raises acceptance 5–7 points at depths 2–4; random block sizes gain slightly less
 
-HE4 was trained with sixteen draft slots and a fixed loss decay over all fifteen positions,
+W1_M was trained with sixteen draft slots and a fixed loss decay over all fifteen positions,
 but servers build only depth+1 slots, and the slots attend to each other, so a block of
 three or four slots gives the drafter a context it never trained on. Two recipes were
 compared with the 16-slot control at about equal optimizer time from the same fresh start:
@@ -27,9 +27,9 @@ adjustment in [result.json](result.json).
 | 3 | 43.1% / 1.27 | 49.1% / 1.45 | 47.4% / 1.40 | 60.6% / 1.80 | +6.0 (+5.1, +7.0) | +4.4 (+3.3, +5.4) | −1.6 (−2.4, −0.9) |
 | 4 | 35.6% / 1.40 | 40.7% / 1.60 | 39.7% / 1.56 | 51.2% / 2.01 | +5.1 (+4.1, +6.1) | +4.1 (+3.3, +4.9) | −1.0 (−1.8, −0.3) |
 
-Cells are acceptance / accepted per round. Baseline leads every HE4 arm by 9.6 to 17.6
+Cells are acceptance / accepted per round. Baseline leads every W1_M arm by 9.6 to 17.6
 points (S4 against Baseline: −9.6 at depth 2, −11.6 at depth 3, −10.5 at depth 4). Screen
-throughput was 0.91–1.06× target-only for the HE4 arms and is descriptive only.
+throughput was 0.91–1.06× target-only for the W1_M arms and is descriptive only.
 
 Training at about equal optimizer time:
 
@@ -99,7 +99,7 @@ at the last refresh (update 8,073). Every refresh is journaled.
 ## Decision
 
 Decided by this run, within its scope: carry S4's recipe (every update on 4-slot blocks,
-fixed decay) and its state forward for HE4 at depths 2–4. It is best at each tested depth
+fixed decay) and its state forward for W1_M at depths 2–4. It is best at each tested depth
 and costs nothing in memory or time. SR is not preferred: it does not match S4 at shallow
 depth. Random block sizes and reach weights stay available as recipe settings for depth
 calibration work, with today's fixed 16 slots as the product default so existing recipes

@@ -7,13 +7,11 @@ from unittest import mock
 
 import torch
 
-from tests.numerical.test_features import snapshot, worker
-from tests.numerical.test_model import OMITTED_RECIPE, loader_fixture
-from w1a1_eagle.checkpoints.store import Store
-from w1a1_eagle.clock import Monotonic
-from w1a1_eagle.contracts import Record, record
-from w1a1_eagle.intent import Intent
-from w1a1_eagle.model import (
+from bitdraft.checkpoints.store import Store
+from bitdraft.clock import Monotonic
+from bitdraft.contracts import Record, record
+from bitdraft.intent import Intent
+from bitdraft.model import (
     DeferredChecks,
     Layer,
     Projection,
@@ -22,9 +20,11 @@ from w1a1_eagle.model import (
     rope,
     tensor_cores,
 )
-from w1a1_eagle.numerical.worker import NONFINITE_NORM, TensorWorker
-from w1a1_eagle.records import canonical
-from w1a1_eagle.training import Arithmetic, Budget
+from bitdraft.numerical.worker import NONFINITE_NORM, TensorWorker
+from bitdraft.records import canonical
+from bitdraft.training import Arithmetic, Budget
+from tests.numerical.test_features import snapshot, worker
+from tests.numerical.test_model import OMITTED_RECIPE, loader_fixture
 
 FAMILIES = ("sign", "scale", "midpoint", "gain", "clip", "norm")
 MODES: tuple[Arithmetic, ...] = ("reference", "fast-exact", "fast-exact-tf32ff")

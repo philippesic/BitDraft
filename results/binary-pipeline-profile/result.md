@@ -13,7 +13,7 @@ cannot establish a faster complete request.
 
 one instrumented native request on a consumed prompt and separately timed
 synthetic projections, RTX 5080, historical Qwen3 F16/DSpark. Binary MMA was not
-benchmarked. These timings do not predict modern HE4 serving performance.
+benchmarked. These timings do not predict modern W1_M serving performance.
 
 ## Decision
 

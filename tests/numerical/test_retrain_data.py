@@ -9,7 +9,7 @@ from benchmarks.conventions import apply
 from benchmarks.release_gate import object_types
 from benchmarks.retrain_bank import matching_quota, normalized, text_fingerprints
 from benchmarks.retrain_sources import chat_label, prompt_messages, tools_from_system
-from w1a1_eagle.contracts import Record, record
+from bitdraft.contracts import Record, record
 
 TOOLS: list[Record] = [
     {

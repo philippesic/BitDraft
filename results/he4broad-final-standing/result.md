@@ -1,10 +1,10 @@
 # The final HE4broad state beats target-only on requests but not Baseline or live tasks
 
-The current HE4 checkpoint is the final 220,095-update state of the November 10 run on
+The current W1_M checkpoint is the final 220,095-update state of the November 10 run on
 15,647 teacher captures. It is the starting point for production continuation. On the
 broad Q4KM DEV request panel it is about 7% faster than the target alone, while Baseline
 is about 27% faster. On the live tool tasks no drafter, including Baseline, beat
-target-only. This supersedes the forty-sequence November 8 run (F004) as HE4's standing.
+target-only. This supersedes the forty-sequence November 8 run (F004) as W1_M's standing.
 
 ## Outcome
 
@@ -13,7 +13,7 @@ depth 2, so each verification round proposes at most two tokens. Every output ma
 target-only tokens and stopping. A round's emitted tokens are its accepted drafts plus one
 target token; target-only emits one token per decoding pass.
 
-| 600 DEV prompts × 2 repeats | Target-only | Baseline | HE4 220,095 |
+| 600 DEV prompts × 2 repeats | Target-only | Baseline | W1_M 220,095 |
 | --- | ---: | ---: | ---: |
 | Acceptance | — | 65.77% | 41.85% |
 | Accepted drafts per round (at most 2) | — | 1.31 | 0.84 |
@@ -23,21 +23,21 @@ target token; target-only emits one token per decoding pass.
 | Request tokens/s | 168.3 | 213.5 | 180.9 |
 | Speed relative to target-only | 1.00 | 1.27 | 1.07 |
 
-HE4/Baseline speed was 0.847 (paired 95% interval 0.842–0.852) and acceptance was 23.9
-points lower (23.5–24.4). HE4's gain over target-only is concentrated in code (236.9 vs
+W1_M/Baseline speed was 0.847 (paired 95% interval 0.842–0.852) and acceptance was 23.9
+points lower (23.5–24.4). W1_M's gain over target-only is concentrated in code (236.9 vs
 176.8 tok/s) and reasoning (209.1 vs 185.5). It was roughly level in conversation and
 structured output, and slower in documents (120.7 vs 126.0) and writing (177.3 vs 181.5).
-At 8,192–16,384 input tokens target-only was fastest: 94.8, Baseline 90.2, HE4 81.1.
+At 8,192–16,384 input tokens target-only was fastest: 94.8, Baseline 90.2, W1_M 81.1.
 Drafters also spend more time processing the prompt. The native server spent 0.18 ms
 per prompt token with either drafter, against 0.11 ms without one.
 
-| Tool-prefix harness, 180 requests | Target-only | Baseline | HE4 220,095 |
+| Tool-prefix harness, 180 requests | Target-only | Baseline | W1_M 220,095 |
 | --- | ---: | ---: | ---: |
 | Acceptance | — | 82.36% | 62.76% |
 | Accepted drafts per round | — | 1.65 | 1.25 |
 | Request tokens/s | 152.5 | 186.3 | 171.7 |
 
-| Live tool tasks, 12 tasks × 3 repeats | Target-only | Baseline | HE4 220,095 |
+| Live tool tasks, 12 tasks × 3 repeats | Target-only | Baseline | W1_M 220,095 |
 | --- | ---: | ---: | ---: |
 | Completed | 24 / 36 | 24 / 36 | 24 / 36 |
 | Seconds per assigned task | 7.40 | 7.49 | 7.99 |
@@ -47,9 +47,9 @@ per prompt token with either drafter, against 0.11 ms without one.
 
 Each live arm made 363 model calls and evaluated 233,682 new prompt tokens to generate
 33,402 tokens. Both drafters cut prediction time, but each doubled prompt processing.
-Baseline therefore only broke even, and HE4 was about 8% slower than target-only. In the
+Baseline therefore only broke even, and W1_M was about 8% slower than target-only. In the
 12-task lean panel, with a three-update descendant, Baseline was 0.6% faster than
-target-only and HE4 9% slower. Baseline's sign flips between the two panels, so its
+target-only and W1_M 9% slower. Baseline's sign flips between the two panels, so its
 difference from target-only is smaller than the observed variation.
 
 The run's own three-prompt training panel (five timing repetitions) showed the same
@@ -66,7 +66,7 @@ per round and 175.3 tok/s: 1.06× the saved target-only record (164.6) and 0.86�
 exactly; speed differs by 0.3%. The server spent 34.1 s processing prompts and 212.2 s
 predicting tokens within 259.5 s of request time.
 
-| 120 requests, HE4 rerun | Acceptance | Tok/s | Target-only | Baseline | Prompt s | Prediction s |
+| 120 requests, W1_M rerun | Acceptance | Tok/s | Target-only | Baseline | Prompt s | Prediction s |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Code, 30 | 75.8% | 224.7 | 162.9 | 241.7 | 4.1 | 23.4 |
 | Conversation, 20 | 35.9% | 178.7 | 172.6 | 215.0 | 4.2 | 48.2 |
@@ -98,7 +98,7 @@ state would also lead on the broad panel is unmeasured.
 
 ## Decision
 
-Retained as HE4's current standing. Baseline remains the incumbent, with no promotion.
+Retained as W1_M's current standing. Baseline remains the incumbent, with no promotion.
 Proposed, not decided: drafter evaluations should report prompt processing separately,
 because a drafter that wins decoding can still lose tool workflows where new context
 dominates. Request scores cannot override that live result.
@@ -108,7 +108,7 @@ dominates. Request scores cannot override that live result.
 [Compact measurements](result.json) record every arm, the paired statistics, category
 and input-length strata, live timing partitions and the identity of each source. Sources:
 
-- Full Q4KM DEV panels: `/home/philip/BitDraft/artifacts/benchmarks/full-qualification-01/`
+- Full Q4KM DEV panels: `artifacts/benchmarks/full-qualification-01/`
   (`q4km-requests`, `q4km-harness`, `q4km-live`), specification
   `artifacts/benchmarks/full-qualification-spec.json`. The operator stopped the suite
   during NVFP4; its `operator-stop.json` is retained.
@@ -116,7 +116,7 @@ and input-length strata, live timing partitions and the identity of each source.
   candidate replaced by the `original-zero-export-02` export; source `a7747d24…`. Its output
   is `artifacts/benchmarks/he4-220095-q4km-requests-01/` in the worktree that ran it;
   `lean_requests_rerun` in [result.json](result.json) holds its compact values.
-- The HE4 arm is `original-zero-export-02`, a zero-update re-export of the original final
+- The W1_M arm is `original-zero-export-02`, a zero-update re-export of the original final
   state. `artifacts/qualification/original-export-canonical-equivalence.json` confirms
   its tensors match the original final export.
 - The training-run panels are in the run's closeout summary and report,

@@ -1,6 +1,6 @@
 # The retrained one-bit release passes the frozen gate at 1.058× stock Baseline, but the shortlist gives Baseline 1.049× of that; it is 1.061× a same-data 4-bit control
 
-The release retrain trained the HE4 drafter for 825,000 updates on 100,000 licence-audited TRAIN
+The release retrain trained the W1_M drafter for 825,000 updates on 100,000 licence-audited TRAIN
 prompts. It started from converted Baseline weights, and the target wrote every response. A 4-bit
 control with Baseline's architecture trained on the same token streams. With a 65,536-row
 vocabulary shortlist, the one-bit file is 279.4 MB, against Baseline's 381.5 MB. On the frozen

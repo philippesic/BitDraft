@@ -34,12 +34,12 @@ from benchmarks.runtime_policy import payload
 from benchmarks.scenarios import scenario_report
 from benchmarks.serving import session
 from benchmarks.statistics import paired, partitions
-from w1a1_eagle.checkpoints.store import Store
-from w1a1_eagle.contracts import Record, integer, record, sequence, string
-from w1a1_eagle.device import cuda_identity, device_lease
-from w1a1_eagle.identity import freeze_source, source_identity
-from w1a1_eagle.processes import ProcessIdentity
-from w1a1_eagle.records import canonical, identity
+from bitdraft.checkpoints.store import Store
+from bitdraft.contracts import Record, integer, record, sequence, string
+from bitdraft.device import cuda_identity, device_lease
+from bitdraft.identity import freeze_source, source_identity
+from bitdraft.processes import ProcessIdentity
+from bitdraft.records import canonical, identity
 
 
 def compare(specification: Path, output: Path) -> Record:

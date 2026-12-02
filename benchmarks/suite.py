@@ -6,12 +6,12 @@ from benchmarks.measurement import now
 from benchmarks.native import file_reference
 from benchmarks.runner import compare
 from benchmarks.workflows import live
-from w1a1_eagle.checkpoints.store import Store
-from w1a1_eagle.contracts import Record, number, record
-from w1a1_eagle.data import Artifact
-from w1a1_eagle.identity import source_identity
-from w1a1_eagle.lifecycle import Ownership
-from w1a1_eagle.records import artifact, canonical, read
+from bitdraft.checkpoints.store import Store
+from bitdraft.contracts import Record, number, record
+from bitdraft.data import Artifact
+from bitdraft.identity import source_identity
+from bitdraft.lifecycle import Ownership
+from bitdraft.records import artifact, canonical, read
 
 
 def evaluated_drafter(comparison: Comparison, name: str) -> Artifact:

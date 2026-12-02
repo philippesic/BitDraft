@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from w1a1_eagle.numerical.gguf_readback import Expected, metadata, verify
+from bitdraft.numerical.gguf_readback import Expected, metadata, verify
 
 
 def text(value: str) -> bytes:

@@ -21,7 +21,7 @@ snapshot = Path(sys.argv[1]).resolve()
 sys.path.insert(0, str(snapshot))
 from w1a1_eagle.config import benchmark_environment  # noqa: E402
 
-root = Path("/home/philip/BitDraft")
+root = Path("~/BitDraft")
 environment = benchmark_environment(root, snapshot)
 command = [sys.executable, "-B", "-m", "benchmarks", "--frozen", *sys.argv[2:]]
 raise SystemExit(subprocess.run(command, cwd=snapshot, env=environment, check=False).returncode)
@@ -30,7 +30,7 @@ raise SystemExit(subprocess.run(command, cwd=snapshot, env=environment, check=Fa
 import hashlib, json
 from pathlib import Path
 
-main = Path("/home/philip/BitDraft/artifacts")
+main = Path("artifacts")
 old = main / "benchmarks/references/runtime-v6-depth3"
 build = main / "native/runtime-v7"
 P = main / "benchmarks/runtime-v7-depth3"
@@ -59,9 +59,9 @@ print("ok")
 ===== run.sh
 #!/bin/bash
 SP=/tmp/claude-1000/-home-philip--t3-worktrees-BitDraft-t3-87d2c050/3aea9213-e6ed-49a7-a8b9-0f619df05b29/scratchpad
-P=/home/philip/BitDraft/artifacts/benchmarks/runtime-v7-depth3
+P=artifacts/benchmarks/runtime-v7-depth3
 S=$(ls -d $P/executed-sources/*/ | head -1)
-PY=/home/philip/.t3/worktrees/BitDraft/t3-87d2c050/.venv/bin/python
+PY=~/.t3/worktrees/BitDraft/t3-87d2c050/.venv/bin/python
 mkdir -p $P/logs $P/runs
 for item in "$@"; do
   cmd=${item%%:*}; rest=${item#*:}; spec=${rest%%:*}; out=${rest#*:}
@@ -77,8 +77,8 @@ done
 ===== live_check.py
 import json, sys
 from pathlib import Path
-V7 = Path("/home/philip/BitDraft/artifacts/benchmarks/runtime-v7-depth3/runs")
-V6 = Path("/home/philip/BitDraft/artifacts/benchmarks/references/runtime-v6-depth3/runs")
+V7 = Path("artifacts/benchmarks/runtime-v7-depth3/runs")
+V6 = Path("artifacts/benchmarks/references/runtime-v6-depth3/runs")
 
 def load(root, arm):
     return {p.parent.name: json.loads(p.read_text()) for p in (root / ("0-" + arm)).glob("*/transcript.json")}
@@ -130,11 +130,11 @@ json.dump(out, sys.stdout, indent=1); print()
 import hashlib, json, subprocess, sys
 from pathlib import Path
 
-P = Path("/home/philip/BitDraft/artifacts/benchmarks/runtime-v7-depth3")
-REG = Path("/home/philip/BitDraft/artifacts/benchmarks/references")
+P = Path("artifacts/benchmarks/runtime-v7-depth3")
+REG = Path("artifacts/benchmarks/references")
 SP = Path(__file__).resolve().parent
 (S,) = list((P / "executed-sources").iterdir())
-PY = "/home/philip/.t3/worktrees/BitDraft/t3-87d2c050/.venv/bin/python"
+PY = "~/.t3/worktrees/BitDraft/t3-87d2c050/.venv/bin/python"
 
 def ref(path):
     data = Path(path).read_bytes()
@@ -163,10 +163,10 @@ for item in sys.argv[1:]:
 import glob, hashlib, json
 from pathlib import Path
 
-P = Path("/home/philip/BitDraft/artifacts/benchmarks/runtime-v7-depth3")
-REG = Path("/home/philip/BitDraft/artifacts/benchmarks/references")
-S4 = "/home/philip/BitDraft/artifacts/training/block-test-s4-01/exports/10ade33ae91b19a471f76ef65463005485725c1377a58728624ceee5afe8b509.bin"
-HE4 = "/home/philip/BitDraft/artifacts/qualification/original-zero-export-02/exports/99d2be79f956f6ccde483b960d4a31b939eeda86e4530e813929a3452c14fc1e.bin"
+P = Path("artifacts/benchmarks/runtime-v7-depth3")
+REG = Path("artifacts/benchmarks/references")
+S4 = "artifacts/training/block-test-s4-01/exports/10ade33ae91b19a471f76ef65463005485725c1377a58728624ceee5afe8b509.bin"
+HE4 = "artifacts/qualification/original-zero-export-02/exports/99d2be79f956f6ccde483b960d4a31b939eeda86e4530e813929a3452c14fc1e.bin"
 
 def ref(path):
     data = Path(path).read_bytes()
@@ -203,8 +203,8 @@ print(sorted(p.name for p in out.iterdir()))
 ===== request_check.py
 import hashlib, json, sys
 from pathlib import Path
-V7 = Path("/home/philip/BitDraft/artifacts/benchmarks/runtime-v7-depth3/runs")
-V6 = Path("/home/philip/BitDraft/artifacts/benchmarks/references/runtime-v6-depth3/runs")
+V7 = Path("artifacts/benchmarks/runtime-v7-depth3/runs")
+V6 = Path("artifacts/benchmarks/references/runtime-v6-depth3/runs")
 
 def responses(root, arm):
     found = {}
@@ -258,10 +258,10 @@ json.dump(out, sys.stdout, indent=1); print()
 ===== interleave.sh
 #!/bin/bash
 SP=/tmp/claude-1000/-home-philip--t3-worktrees-BitDraft-t3-87d2c050/3aea9213-e6ed-49a7-a8b9-0f619df05b29/scratchpad
-P=/home/philip/BitDraft/artifacts/benchmarks/runtime-v7-depth3
+P=artifacts/benchmarks/runtime-v7-depth3
 S=$(ls -d $P/executed-sources/*/)
-PY=/home/philip/.t3/worktrees/BitDraft/t3-87d2c050/.venv/bin/python
-V6SPEC=/home/philip/BitDraft/artifacts/benchmarks/references/runtime-v6-depth3/establish/q4km-live-controls.json
+PY=~/.t3/worktrees/BitDraft/t3-87d2c050/.venv/bin/python
+V6SPEC=artifacts/benchmarks/references/runtime-v6-depth3/establish/q4km-live-controls.json
 V7SPEC=$P/recheck/q4km-live-controls.json
 for item in v7:2 v6:2 v7:3 v6:3; do
   rt=${item%%:*}; n=${item#*:}; out=$rt-q4km-live-recheck-$n
@@ -279,7 +279,7 @@ done
 import glob, hashlib, json, re, subprocess, sys
 from pathlib import Path
 
-A = Path("/home/philip/BitDraft/artifacts")
+A = Path("artifacts")
 P = A / "benchmarks/runtime-v7-depth3"
 V6 = A / "benchmarks/references/runtime-v6-depth3/runs"
 REG = A / "benchmarks/references"

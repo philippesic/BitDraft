@@ -3,7 +3,7 @@
  "date": "2026-11-16",
  "host": "RTX 5080, native Ubuntu (kernel 7.0), CUDA 13.1",
  "runtime_v8": {
-  "result": "/home/philip/BitDraft/artifacts/native/runtime-v8/result.json",
+  "result": "artifacts/native/runtime-v8/result.json",
   "result_sha256": "d613abbec8c5864a2d405fa4d50ba1451b0db61a8fb4be79a912647a01771485",
   "source_edits": [
    "checkpoint_warm_buffers_v1",
@@ -1068,44 +1068,44 @@
  },
  "references": {
   "q4km-screen": {
-   "target": "/home/philip/BitDraft/artifacts/benchmarks/references/a4b4c1c44d8f2e4ef64cf887501210903600b51ab13937ef83390adb36ee90b2.json",
-   "baseline": "/home/philip/BitDraft/artifacts/benchmarks/references/b85df60b2b35eda000b26325c71bbb8ffb7b09d251efa58f026147aae202be87.json",
-   "leader": "/home/philip/BitDraft/artifacts/benchmarks/references/59708390bae3b27c8a173314ececdbb62d55c4b1c109e2204e585d7a2ad55a52.json"
+   "target": "artifacts/benchmarks/references/a4b4c1c44d8f2e4ef64cf887501210903600b51ab13937ef83390adb36ee90b2.json",
+   "baseline": "artifacts/benchmarks/references/b85df60b2b35eda000b26325c71bbb8ffb7b09d251efa58f026147aae202be87.json",
+   "leader": "artifacts/benchmarks/references/59708390bae3b27c8a173314ececdbb62d55c4b1c109e2204e585d7a2ad55a52.json"
   },
   "q4km-harness": {
-   "target": "/home/philip/BitDraft/artifacts/benchmarks/references/170b5886e0263789383d39ed6edca09a6136caaac63f152d3bec5888aa35b255.json",
-   "baseline": "/home/philip/BitDraft/artifacts/benchmarks/references/e71a0de5f8779a961f5f1b240835b3ca2b50ef296cad2e874cd90e3f19243254.json",
-   "leader": "/home/philip/BitDraft/artifacts/benchmarks/references/93fbd88fd84a2b62cbc6dd3e5642818ae8aa4f5bbcc3e19c3907b2f497bb4d23.json"
+   "target": "artifacts/benchmarks/references/170b5886e0263789383d39ed6edca09a6136caaac63f152d3bec5888aa35b255.json",
+   "baseline": "artifacts/benchmarks/references/e71a0de5f8779a961f5f1b240835b3ca2b50ef296cad2e874cd90e3f19243254.json",
+   "leader": "artifacts/benchmarks/references/93fbd88fd84a2b62cbc6dd3e5642818ae8aa4f5bbcc3e19c3907b2f497bb4d23.json"
   },
   "q4km-live": {
-   "target": "/home/philip/BitDraft/artifacts/benchmarks/references/df5d1e551e90f13104abe92daea4f703bdc532fce9c4974da2d557fe434f4270.json",
-   "baseline": "/home/philip/BitDraft/artifacts/benchmarks/references/a49f575b7512b36b0bff4a3c4d8b1e072b401e6216469104c437007f3b666322.json",
-   "leader": "/home/philip/BitDraft/artifacts/benchmarks/references/556452de22e028f2bf18f06c7c326a060028d303ca4bfb2743d6468c9b84e33b.json"
+   "target": "artifacts/benchmarks/references/df5d1e551e90f13104abe92daea4f703bdc532fce9c4974da2d557fe434f4270.json",
+   "baseline": "artifacts/benchmarks/references/a49f575b7512b36b0bff4a3c4d8b1e072b401e6216469104c437007f3b666322.json",
+   "leader": "artifacts/benchmarks/references/556452de22e028f2bf18f06c7c326a060028d303ca4bfb2743d6468c9b84e33b.json"
   },
   "q4km-requests": {
-   "target": "/home/philip/BitDraft/artifacts/benchmarks/references/aba35d92d5602b52da910840b7fcf88e6d9a6bcf2757d9a4f3caf392b29db668.json",
-   "baseline": "/home/philip/BitDraft/artifacts/benchmarks/references/6435e3a8096d4459628a875b17b121939271dc5da5406d15a77265528c9dd158.json",
-   "leader": "/home/philip/BitDraft/artifacts/benchmarks/references/63a27d1586c96e93c04e90117dee24db7fa2f5077dd700d4ec286d9bb1d45876.json"
+   "target": "artifacts/benchmarks/references/aba35d92d5602b52da910840b7fcf88e6d9a6bcf2757d9a4f3caf392b29db668.json",
+   "baseline": "artifacts/benchmarks/references/6435e3a8096d4459628a875b17b121939271dc5da5406d15a77265528c9dd158.json",
+   "leader": "artifacts/benchmarks/references/63a27d1586c96e93c04e90117dee24db7fa2f5077dd700d4ec286d9bb1d45876.json"
   },
   "nvfp4-screen": {
-   "target": "/home/philip/BitDraft/artifacts/benchmarks/references/6287ad3be03874ce62073d729ba880ceb0d5154ee42040c275c888fb5693d0f0.json",
-   "baseline": "/home/philip/BitDraft/artifacts/benchmarks/references/482e509df03e10339c2c54639389fd3e297b7ccd514973b8c9acec7878a52e67.json",
-   "leader": "/home/philip/BitDraft/artifacts/benchmarks/references/411682e9d7aed6fe1846796c96fc92ed4957912dd94e95936caf646cd7810be4.json"
+   "target": "artifacts/benchmarks/references/6287ad3be03874ce62073d729ba880ceb0d5154ee42040c275c888fb5693d0f0.json",
+   "baseline": "artifacts/benchmarks/references/482e509df03e10339c2c54639389fd3e297b7ccd514973b8c9acec7878a52e67.json",
+   "leader": "artifacts/benchmarks/references/411682e9d7aed6fe1846796c96fc92ed4957912dd94e95936caf646cd7810be4.json"
   },
   "nvfp4-harness": {
-   "target": "/home/philip/BitDraft/artifacts/benchmarks/references/b74ddba6273e6548e5a4ebd38435d2b4c60948a4366b25c130b35f66c2bc7cf1.json",
-   "baseline": "/home/philip/BitDraft/artifacts/benchmarks/references/0caf0753d2e839c632f9d2518f914010002494250d77c487a3f19c49550e337b.json",
-   "leader": "/home/philip/BitDraft/artifacts/benchmarks/references/07382f3895e770157e1026744d2930da36b74ad3565b951e19be137ece85959b.json"
+   "target": "artifacts/benchmarks/references/b74ddba6273e6548e5a4ebd38435d2b4c60948a4366b25c130b35f66c2bc7cf1.json",
+   "baseline": "artifacts/benchmarks/references/0caf0753d2e839c632f9d2518f914010002494250d77c487a3f19c49550e337b.json",
+   "leader": "artifacts/benchmarks/references/07382f3895e770157e1026744d2930da36b74ad3565b951e19be137ece85959b.json"
   },
   "nvfp4-live": {
-   "target": "/home/philip/BitDraft/artifacts/benchmarks/references/b17c494f3ec1420b7e73016e6e680492cb6cdeeb689fcd9bfbfa3c4e4bb5a96f.json",
-   "baseline": "/home/philip/BitDraft/artifacts/benchmarks/references/35e2e42497e3f3e901c02f79899a6624a164a2eb1103acd0f88def0f5b724621.json",
-   "leader": "/home/philip/BitDraft/artifacts/benchmarks/references/f43f812d58b48a5980df31daee958c2e19537236b2d59c7ea4a1b8e68190fcc6.json"
+   "target": "artifacts/benchmarks/references/b17c494f3ec1420b7e73016e6e680492cb6cdeeb689fcd9bfbfa3c4e4bb5a96f.json",
+   "baseline": "artifacts/benchmarks/references/35e2e42497e3f3e901c02f79899a6624a164a2eb1103acd0f88def0f5b724621.json",
+   "leader": "artifacts/benchmarks/references/f43f812d58b48a5980df31daee958c2e19537236b2d59c7ea4a1b8e68190fcc6.json"
   },
   "nvfp4-requests": {
-   "target": "/home/philip/BitDraft/artifacts/benchmarks/references/cf63c6e3c9bee518e42ce13607b9b2bb00654c6136fc5aa49264edf9252b0ef6.json",
-   "baseline": "/home/philip/BitDraft/artifacts/benchmarks/references/c86a16faefb64ad1f31793075b7ee089a331284aec917e63287505602517af7a.json",
-   "leader": "/home/philip/BitDraft/artifacts/benchmarks/references/0c5a1b3b6f7fb43b4e611ec58f0cc56724313b9ffa2865cc018b8c2615371493.json"
+   "target": "artifacts/benchmarks/references/cf63c6e3c9bee518e42ce13607b9b2bb00654c6136fc5aa49264edf9252b0ef6.json",
+   "baseline": "artifacts/benchmarks/references/c86a16faefb64ad1f31793075b7ee089a331284aec917e63287505602517af7a.json",
+   "leader": "artifacts/benchmarks/references/0c5a1b3b6f7fb43b4e611ec58f0cc56724313b9ffa2865cc018b8c2615371493.json"
   }
  }
 }

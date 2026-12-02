@@ -4,10 +4,10 @@ from benchmarks.comparison import Comparison
 from benchmarks.coverage import length_band
 from benchmarks.native import file_reference
 from benchmarks.sources import candidate
-from w1a1_eagle.checkpoints.store import Store
-from w1a1_eagle.contracts import Record, record, sequence, string
-from w1a1_eagle.numerical.prompting import Tokenizer
-from w1a1_eagle.records import artifact, canonical, identity, read
+from bitdraft.checkpoints.store import Store
+from bitdraft.contracts import Record, record, sequence, string
+from bitdraft.numerical.prompting import Tokenizer
+from bitdraft.records import artifact, canonical, identity, read
 
 
 def prepare(specification: Path, output: Path) -> Record:

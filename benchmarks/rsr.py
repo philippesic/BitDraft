@@ -1,9 +1,9 @@
 import hashlib
 from pathlib import Path
 
-from w1a1_eagle.checkpoints.store import Store
-from w1a1_eagle.contracts import Record, record, string
-from w1a1_eagle.records import artifact
+from bitdraft.checkpoints.store import Store
+from bitdraft.contracts import Record, record, string
+from bitdraft.records import artifact
 
 RSR_COMMIT = "99bcccded70416839f1ef1fc6d58726c507d1fb9"
 

@@ -5,7 +5,7 @@ import json
 import sys
 from collections import Counter
 from pathlib import Path
-sys.path.insert(0,'/home/philip/BitDraft')
+sys.path.insert(0,'~/BitDraft')
 from benchmarks.comparison import Comparison
 from w1a1_eagle.data import Artifact
 from w1a1_eagle.intent import Intent
@@ -14,7 +14,7 @@ from w1a1_eagle.numerical.captures import validate_capture
 from w1a1_eagle.numerical.corpus import Corpus
 from w1a1_eagle.numerical.diagnostics import Diagnostics
 
-ROOT=Path('/home/philip/BitDraft')
+ROOT=Path('~/BitDraft')
 RECEIPTS=ROOT/'artifacts/receipts/artifact-closeout-20261113'
 results=[]
 for relative in ['artifacts/datasets/train-bank-v8-fp16-01/corpus.json','artifacts/datasets/retained-he4broad-original/corpus.json']:

@@ -1,4 +1,4 @@
-# FP16 feature storage passed the scoped HE4 qualification
+# FP16 feature storage passed the scoped W1_M qualification
 
 FP16 can be used for the authorized supplemental captures from the Qwen3.5-4B Q4KM
 target. It halves feature-array storage while retaining FP32 materialization and training.
@@ -29,7 +29,7 @@ passed the rounding bound; token labels and data roles stayed unchanged.
 This is one seed and 1,024 updates, not lifetime convergence equivalence. The public
 training path, checkpoint retention, GGUF exports and native request path all executed.
 The native timing used one serial block; it does not establish a storage-caused speed
-effect. FP16 here describes teacher-feature files. Both deployed drafters use HE4 formats.
+effect. FP16 here describes teacher-feature files. Both deployed drafters use W1_M formats.
 The NVFP4 target and different architectures require separate qualification.
 
 The first DEV-loss attempt retained all measurements but refused certification because
@@ -61,7 +61,7 @@ All outputs/stops matched. FP16/FP32 throughput was 1.0053, with paired 95% inte
 −0.2750–+0.2526. Every original qualification gate still passed. Earlier executions above
 remain unchanged; serial timing does not establish a storage-caused speed effect.
 Raw results and stratified bootstrap are in
-`/home/philip/BitDraft/artifacts/qualification/precision-canonical-paired.json`.
+`artifacts/qualification/precision-canonical-paired.json`.
 
 ## Artifact disposition
 

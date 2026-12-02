@@ -154,7 +154,7 @@
     "benchmark_full_qualification_authenticated_occurrences": 978,
     "historical_comparison_failures": [
       {
-        "path": "/home/philip/BitDraft/artifacts/qualification/lean-checks/q4km-screen-candidate.json",
+        "path": "artifacts/qualification/lean-checks/q4km-screen-candidate.json",
         "reason": "reference protocol/target/workload differs or is incomplete: baseline",
         "scope": "preserved historical candidate specification; current cached definitions passed separately"
       }

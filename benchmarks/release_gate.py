@@ -6,11 +6,11 @@ from typing import Callable, cast
 from benchmarks.conventions import apply
 from benchmarks.native import file_reference
 from benchmarks.retrain_sources import openhands_call
-from w1a1_eagle.checkpoints.store import Store
-from w1a1_eagle.contracts import Record, integer, record, sequence, string
-from w1a1_eagle.identity import freeze_source, source_identity
-from w1a1_eagle.numerical.prompting import Tokenizer, json_rows, parquet_rows
-from w1a1_eagle.records import artifact, canonical, identity, read
+from bitdraft.checkpoints.store import Store
+from bitdraft.contracts import Record, integer, record, sequence, string
+from bitdraft.identity import freeze_source, source_identity
+from bitdraft.numerical.prompting import Tokenizer, json_rows, parquet_rows
+from bitdraft.records import artifact, canonical, identity, read
 
 FIELDS = {
     "schema",

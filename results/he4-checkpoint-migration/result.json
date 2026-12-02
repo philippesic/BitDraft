@@ -7,7 +7,7 @@
   "cursor": 220095,
   "anchor": 158,
   "sequence": "gsm8k:train-003372",
-  "legacy_sequence": "/home/philip/he4-capture-2080ti/supplemental/captures/shard-0041/004182/capture",
+  "legacy_sequence": "~/he4-capture-2080ti/supplemental/captures/shard-0041/004182/capture",
   "parameter_mismatches": [],
   "optimizer_mismatches": [],
   "updates": 220096,

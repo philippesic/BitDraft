@@ -15,12 +15,12 @@
       "completion_rate": 0.6166666666666667,
       "sources": [
         {
-          "path": "/home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/runs/q4km-calibration-v4/progress.json",
+          "path": "artifacts/benchmarks/agentic-coding-01/runs/q4km-calibration-v4/progress.json",
           "sha256": "d4631491c7833c7f08decfed8f58bcec89c5b6c749b9fe84c647d5663eb19160",
           "bytes": 66087
         },
         {
-          "path": "/home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/runs/q4km-calibration-v5/result.json",
+          "path": "artifacts/benchmarks/agentic-coding-01/runs/q4km-calibration-v5/result.json",
           "sha256": "e1cdb21bfdc789fc565b42c01b0a0ddf939616619202fc1d5fe9774d180f37af",
           "bytes": 453832
         }
@@ -454,12 +454,12 @@
       "completion_rate": 0.6166666666666667,
       "sources": [
         {
-          "path": "/home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/runs/nvfp4-calibration-v4c/progress.json",
+          "path": "artifacts/benchmarks/agentic-coding-01/runs/nvfp4-calibration-v4c/progress.json",
           "sha256": "8351fa0a680bc2b0615c41deeddb6b20f6d50cad0308a58f41f75171efe5c7bd",
           "bytes": 59577
         },
         {
-          "path": "/home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/runs/nvfp4-calibration-v5/result.json",
+          "path": "artifacts/benchmarks/agentic-coding-01/runs/nvfp4-calibration-v5/result.json",
           "sha256": "6141d9e55f4268695d9026db1c67cf7203c4a02c4c72718d84a64a6b6c0a7a9f",
           "bytes": 452786
         }
@@ -891,7 +891,7 @@
   "comparisons": {
     "q4km": {
       "source": {
-        "path": "/home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/runs/q4km-suite-v5/result.json",
+        "path": "artifacts/benchmarks/agentic-coding-01/runs/q4km-suite-v5/result.json",
         "sha256": "887f577543ba412335d4a47293bcef6491ecf0a41252ace49723d4b1cb36cc55"
       },
       "suite": {
@@ -1673,7 +1673,7 @@
     },
     "nvfp4": {
       "source": {
-        "path": "/home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/runs/nvfp4-suite-v5/result.json",
+        "path": "artifacts/benchmarks/agentic-coding-01/runs/nvfp4-suite-v5/result.json",
         "sha256": "d54384dc4a8e373a846e30cd1a614a75bfd228a9bc8f4fb965cb0bc3d20b4850"
       },
       "suite": {
@@ -2455,7 +2455,7 @@
     }
   },
   "freeze": {
-    "path": "/home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/provenance/frozen-v5.json",
+    "path": "artifacts/benchmarks/agentic-coding-01/provenance/frozen-v5.json",
     "bytes": 2680,
     "sha256": "cb8e01f51476349b7e34cf6ba1e0d7c5ce0e77c2c73057c772329793bfcbff99"
   },
@@ -2463,7 +2463,7 @@
   "measurements": {
     "q4km": {
       "source": {
-        "path": "/home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/runs/q4km-suite-v5/result.json",
+        "path": "artifacts/benchmarks/agentic-coding-01/runs/q4km-suite-v5/result.json",
         "bytes": 3875143,
         "sha256": "887f577543ba412335d4a47293bcef6491ecf0a41252ace49723d4b1cb36cc55"
       },
@@ -2481,7 +2481,7 @@
           "slice_projected_raw_seconds": 158.55763597902842,
           "slice_projected_primary_seconds": 157.67716232815292,
           "release": {
-            "path": "/home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/runs/q4km-suite-v5/0-target/release.json",
+            "path": "artifacts/benchmarks/agentic-coding-01/runs/q4km-suite-v5/0-target/release.json",
             "bytes": 30,
             "sha256": "e468240c0e96ee3167a08e50f990d09b851444cef9e489ef49c1f5785de61955"
           }
@@ -2496,7 +2496,7 @@
           "slice_projected_raw_seconds": 121.28342579095624,
           "slice_projected_primary_seconds": 120.48653119604569,
           "release": {
-            "path": "/home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/runs/q4km-suite-v5/0-baseline/release.json",
+            "path": "artifacts/benchmarks/agentic-coding-01/runs/q4km-suite-v5/0-baseline/release.json",
             "bytes": 30,
             "sha256": "e468240c0e96ee3167a08e50f990d09b851444cef9e489ef49c1f5785de61955"
           }
@@ -2511,7 +2511,7 @@
           "slice_projected_raw_seconds": 120.0186421170365,
           "slice_projected_primary_seconds": 119.32007419108413,
           "release": {
-            "path": "/home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/runs/q4km-suite-v5/0-candidate/release.json",
+            "path": "artifacts/benchmarks/agentic-coding-01/runs/q4km-suite-v5/0-candidate/release.json",
             "bytes": 30,
             "sha256": "e468240c0e96ee3167a08e50f990d09b851444cef9e489ef49c1f5785de61955"
           }
@@ -2533,7 +2533,7 @@
     },
     "nvfp4": {
       "source": {
-        "path": "/home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/runs/nvfp4-suite-v5/result.json",
+        "path": "artifacts/benchmarks/agentic-coding-01/runs/nvfp4-suite-v5/result.json",
         "bytes": 3872309,
         "sha256": "d54384dc4a8e373a846e30cd1a614a75bfd228a9bc8f4fb965cb0bc3d20b4850"
       },
@@ -2551,7 +2551,7 @@
           "slice_projected_raw_seconds": 181.93598532886244,
           "slice_projected_primary_seconds": 181.53757296595722,
           "release": {
-            "path": "/home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/runs/nvfp4-suite-v5/0-target/release.json",
+            "path": "artifacts/benchmarks/agentic-coding-01/runs/nvfp4-suite-v5/0-target/release.json",
             "bytes": 30,
             "sha256": "e468240c0e96ee3167a08e50f990d09b851444cef9e489ef49c1f5785de61955"
           }
@@ -2566,7 +2566,7 @@
           "slice_projected_raw_seconds": 125.82411910407245,
           "slice_projected_primary_seconds": 125.42688829102553,
           "release": {
-            "path": "/home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/runs/nvfp4-suite-v5/0-baseline/release.json",
+            "path": "artifacts/benchmarks/agentic-coding-01/runs/nvfp4-suite-v5/0-baseline/release.json",
             "bytes": 30,
             "sha256": "e468240c0e96ee3167a08e50f990d09b851444cef9e489ef49c1f5785de61955"
           }
@@ -2581,7 +2581,7 @@
           "slice_projected_raw_seconds": 125.57078294781968,
           "slice_projected_primary_seconds": 125.2225931637222,
           "release": {
-            "path": "/home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/runs/nvfp4-suite-v5/0-candidate/release.json",
+            "path": "artifacts/benchmarks/agentic-coding-01/runs/nvfp4-suite-v5/0-candidate/release.json",
             "bytes": 30,
             "sha256": "e468240c0e96ee3167a08e50f990d09b851444cef9e489ef49c1f5785de61955"
           }
@@ -2605,55 +2605,55 @@
   "registrations": {
     "q4km": {
       "source": {
-        "path": "/home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/registrations/q4km-v5-all-registered.json",
+        "path": "artifacts/benchmarks/agentic-coding-01/registrations/q4km-v5-all-registered.json",
         "bytes": 2314,
         "sha256": "0fe1f589e3735bb0dc0391c4edce652622cc1ff57324fec676d1f035a2eb42dc"
       },
       "records": {
         "agentic-suite": {
           "specification": {
-            "path": "/home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/candidate-specs/q4km-v5-agentic-suite.json",
+            "path": "artifacts/benchmarks/agentic-coding-01/candidate-specs/q4km-v5-agentic-suite.json",
             "bytes": 4201,
             "sha256": "cc3cb914912fb096cbfe9c5d72c37220620cd9c1a3397e3c7784a93ae38d12c3"
           },
           "references": {
             "target": {
               "bytes": 3746590,
-              "path": "/home/philip/BitDraft/artifacts/benchmarks/references/b81f3ddde034fba1536d87ab4f06b0d4f536a74f8467b58161c31af976e71e71.json",
+              "path": "artifacts/benchmarks/references/b81f3ddde034fba1536d87ab4f06b0d4f536a74f8467b58161c31af976e71e71.json",
               "sha256": "042ed697a415736b630d292e20c86538d938a0d5fd092b1638c1899ab4ff2903"
             },
             "baseline": {
               "bytes": 3747366,
-              "path": "/home/philip/BitDraft/artifacts/benchmarks/references/02e75c0992eda3d39a732c96b24ed11589515b9d2a27e1a1b1fea87abf7dbac3.json",
+              "path": "artifacts/benchmarks/references/02e75c0992eda3d39a732c96b24ed11589515b9d2a27e1a1b1fea87abf7dbac3.json",
               "sha256": "4af01af31bcf144c8581b58f02691e51fbae60aff32c1daafc24bb20eaca4f79"
             },
             "prior-leader": {
               "bytes": 3747482,
-              "path": "/home/philip/BitDraft/artifacts/benchmarks/references/4733ad263f2426a4332c7dbb5c9f2e41830119795517b7d0d7dce0fbe1fcb3ff.json",
+              "path": "artifacts/benchmarks/references/4733ad263f2426a4332c7dbb5c9f2e41830119795517b7d0d7dce0fbe1fcb3ff.json",
               "sha256": "6d9c5f17c1eb311fd693051801176c7cf7d6e40ceb40a2b9eed12236c037585b"
             }
           }
         },
         "agentic-slice": {
           "specification": {
-            "path": "/home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/candidate-specs/q4km-v5-agentic-slice.json",
+            "path": "artifacts/benchmarks/agentic-coding-01/candidate-specs/q4km-v5-agentic-slice.json",
             "bytes": 4197,
             "sha256": "f77674db189d9f49b4851a73c9bf99146ac17dafe7d578aabf87f58a907fe507"
           },
           "references": {
             "target": {
               "bytes": 754286,
-              "path": "/home/philip/BitDraft/artifacts/benchmarks/references/5db389652aba9c8e47691065f05f88aa42f231db9edf367db9a98eb5e98c251b.json",
+              "path": "artifacts/benchmarks/references/5db389652aba9c8e47691065f05f88aa42f231db9edf367db9a98eb5e98c251b.json",
               "sha256": "accefd2a4b5110909466634d19e9496fde8aec10a4f89c8915287c9ca7ad09a5"
             },
             "baseline": {
               "bytes": 754561,
-              "path": "/home/philip/BitDraft/artifacts/benchmarks/references/7ca1dcf6054644efd11ebe6bc306209b952db73e19222c96c94cc9feefcb281a.json",
+              "path": "artifacts/benchmarks/references/7ca1dcf6054644efd11ebe6bc306209b952db73e19222c96c94cc9feefcb281a.json",
               "sha256": "625968009bd4deda3b1443b117227253643ee225ae0fb1488f1350fcb22b997c"
             },
             "prior-leader": {
               "bytes": 754690,
-              "path": "/home/philip/BitDraft/artifacts/benchmarks/references/388e9dc749dbe6dba302cfbde1bf54eeeca8d58e382160ed333ab579dd4e5c3f.json",
+              "path": "artifacts/benchmarks/references/388e9dc749dbe6dba302cfbde1bf54eeeca8d58e382160ed333ab579dd4e5c3f.json",
               "sha256": "bc7f9aadcca9f347bd3bfd82b9beafe0fa8bc9539a096223d4a8d5c017e3c8a1"
             }
           }
@@ -2662,55 +2662,55 @@
     },
     "nvfp4": {
       "source": {
-        "path": "/home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/registrations/nvfp4-v5-all-registered.json",
+        "path": "artifacts/benchmarks/agentic-coding-01/registrations/nvfp4-v5-all-registered.json",
         "bytes": 2316,
         "sha256": "81c34179ffc71541bd1c49a4b00a95185f4b7564fb69a0b8777b1f019ba007b0"
       },
       "records": {
         "agentic-suite": {
           "specification": {
-            "path": "/home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/candidate-specs/nvfp4-v5-agentic-suite.json",
+            "path": "artifacts/benchmarks/agentic-coding-01/candidate-specs/nvfp4-v5-agentic-suite.json",
             "bytes": 4203,
             "sha256": "c87bb260c7c1d87fc88456e3c32a3c6cbf549b9af2830448bd776dea6c7a0b8b"
           },
           "references": {
             "target": {
               "bytes": 3745629,
-              "path": "/home/philip/BitDraft/artifacts/benchmarks/references/ea3a0f56ef055cf515ce0a401cc5164a16fa9383183b4af0eedcc0484baf74b5.json",
+              "path": "artifacts/benchmarks/references/ea3a0f56ef055cf515ce0a401cc5164a16fa9383183b4af0eedcc0484baf74b5.json",
               "sha256": "f228ca5ed0c5f626912bf154dae0a680dec48e6ff04a3e429b9ec19b9ff835f1"
             },
             "baseline": {
               "bytes": 3746466,
-              "path": "/home/philip/BitDraft/artifacts/benchmarks/references/1cee79b9ada5d3214075ee287be5f29c78db47c695ec8d5b3f0f9e19fd5f11e4.json",
+              "path": "artifacts/benchmarks/references/1cee79b9ada5d3214075ee287be5f29c78db47c695ec8d5b3f0f9e19fd5f11e4.json",
               "sha256": "8baec774cb7751e040a0401905d42f102535ffaaede94ed03a4ef5a5ba1beda4"
             },
             "prior-leader": {
               "bytes": 3746626,
-              "path": "/home/philip/BitDraft/artifacts/benchmarks/references/3961d2692ddd26a0e435d37047e8467dde68087f0c9f1142ffa0a7ca063207ef.json",
+              "path": "artifacts/benchmarks/references/3961d2692ddd26a0e435d37047e8467dde68087f0c9f1142ffa0a7ca063207ef.json",
               "sha256": "5687f8d8d875a972764d83091b2472d44d875cf6f967adf9331a107d193a3881"
             }
           }
         },
         "agentic-slice": {
           "specification": {
-            "path": "/home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/candidate-specs/nvfp4-v5-agentic-slice.json",
+            "path": "artifacts/benchmarks/agentic-coding-01/candidate-specs/nvfp4-v5-agentic-slice.json",
             "bytes": 4199,
             "sha256": "c65394162a2d09eb821aa4c89fe827962b016fe1f5ed6bdba0698272515465fc"
           },
           "references": {
             "target": {
               "bytes": 752225,
-              "path": "/home/philip/BitDraft/artifacts/benchmarks/references/47ae53ee17c10f5d711c60b9f42d8a335c6aa19f75f2119dec127e655ce6781f.json",
+              "path": "artifacts/benchmarks/references/47ae53ee17c10f5d711c60b9f42d8a335c6aa19f75f2119dec127e655ce6781f.json",
               "sha256": "1fa318f0bedbd7a804508199706b8a7fc20d5ff0806e9ac381c0bdf04896cb78"
             },
             "baseline": {
               "bytes": 752505,
-              "path": "/home/philip/BitDraft/artifacts/benchmarks/references/667a4b0bd8c0f675f4622db76b96f8fb40c5e39760b116e3505d97d5df13d41b.json",
+              "path": "artifacts/benchmarks/references/667a4b0bd8c0f675f4622db76b96f8fb40c5e39760b116e3505d97d5df13d41b.json",
               "sha256": "ee751e6cf0ce0f72e13f4985abb775932422ed5803a553d90e93b9e7ac4d349e"
             },
             "prior-leader": {
               "bytes": 752609,
-              "path": "/home/philip/BitDraft/artifacts/benchmarks/references/8feeb0e1c5bf7628b453bb139537acb3696b9e746b70be2ea3a75c8147406b7a.json",
+              "path": "artifacts/benchmarks/references/8feeb0e1c5bf7628b453bb139537acb3696b9e746b70be2ea3a75c8147406b7a.json",
               "sha256": "f6aed292ade8dc8fcaf7173fca52a9a5d09e681ce78be4ebf0e8515ff27d89ff"
             }
           }
@@ -2720,133 +2720,133 @@
   },
   "executed_source": {
     "sha256": "a2da8d5b269c5b6d8bdb73c34ab35f131ddff1fa5dd18c07babb948dcfac6e2b",
-    "path": "/home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/executed-sources/a2da8d5b269c5b6d8bdb73c34ab35f131ddff1fa5dd18c07babb948dcfac6e2b"
+    "path": "artifacts/benchmarks/agentic-coding-01/executed-sources/a2da8d5b269c5b6d8bdb73c34ab35f131ddff1fa5dd18c07babb948dcfac6e2b"
   },
   "provenance": {
     "frozen-v5.json": {
-      "path": "/home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/provenance/frozen-v5.json",
+      "path": "artifacts/benchmarks/agentic-coding-01/provenance/frozen-v5.json",
       "bytes": 2680,
       "sha256": "cb8e01f51476349b7e34cf6ba1e0d7c5ce0e77c2c73057c772329793bfcbff99"
     },
     "frozen-v5-provenance-addendum.json": {
-      "path": "/home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/provenance/frozen-v5-provenance-addendum.json",
+      "path": "artifacts/benchmarks/agentic-coding-01/provenance/frozen-v5-provenance-addendum.json",
       "bytes": 764,
       "sha256": "89703b77dddc2e193c4f89982980221cb408e93a350231ef403f0252f256b555"
     },
     "repository-lineage-audit.json": {
-      "path": "/home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/provenance/repository-lineage-audit.json",
+      "path": "artifacts/benchmarks/agentic-coding-01/provenance/repository-lineage-audit.json",
       "bytes": 5490,
       "sha256": "33143b460b2dcf0d4f7d739bed9d24a8802d93f230b2339aea7ccb30a810d839"
     },
     "audit.json": {
-      "path": "/home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/provenance/audit.json",
+      "path": "artifacts/benchmarks/agentic-coding-01/provenance/audit.json",
       "bytes": 136299,
       "sha256": "99729e5ec7378e24d922806697e8b4f716926a127faedf3bc57823660d8d5a65"
     },
     "audit-fullbank.json": {
-      "path": "/home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/provenance/audit-fullbank.json",
+      "path": "artifacts/benchmarks/agentic-coding-01/provenance/audit-fullbank.json",
       "bytes": 136316,
       "sha256": "ef4e12a95efdd9ced6ba8c9b10db64da1aae06264a7ab6bdd40b10064b9da3e5"
     },
     "seed-authentication.json": {
-      "path": "/home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/provenance/seed-authentication.json",
+      "path": "artifacts/benchmarks/agentic-coding-01/provenance/seed-authentication.json",
       "bytes": 160764,
       "sha256": "1ec7a50cb05e92bed6b1486dbf83c022a00fc3c5c088426a8eeca7b2a0102121"
     },
     "history-depth.json": {
-      "path": "/home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/provenance/history-depth.json",
+      "path": "artifacts/benchmarks/agentic-coding-01/provenance/history-depth.json",
       "bytes": 367,
       "sha256": "4c3b365606e5c010d32957291de2fc2e424b482cacb890743799b7ace629bdf9"
     },
     "toolchain-v5.json": {
-      "path": "/home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/provenance/toolchain-v5.json",
+      "path": "artifacts/benchmarks/agentic-coding-01/provenance/toolchain-v5.json",
       "bytes": 1832,
       "sha256": "63117ff89fbbaaee3c3350c7dcb424aa6195993e045719995cc0581761d92e78"
     },
     "confirmation-harness-v4c-access.json": {
-      "path": "/home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/provenance/confirmation-harness-v4c-access.json",
+      "path": "artifacts/benchmarks/agentic-coding-01/provenance/confirmation-harness-v4c-access.json",
       "bytes": 1066,
       "sha256": "fcfbcf1cf4733336ea83c1e6057a9a4ca7aa4ad48ecb03f2cddde5fdb1ed35a8"
     },
     "calibration-v5-plan.json": {
-      "path": "/home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/provenance/calibration-v5-plan.json",
+      "path": "artifacts/benchmarks/agentic-coding-01/provenance/calibration-v5-plan.json",
       "bytes": 8535,
       "sha256": "f530130c9b9b251323de59040b70fca901a75a1557691f1fee88f6ba4fcec777"
     },
     "calibration-v5-outcome.json": {
-      "path": "/home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/provenance/calibration-v5-outcome.json",
+      "path": "artifacts/benchmarks/agentic-coding-01/provenance/calibration-v5-outcome.json",
       "bytes": 225751,
       "sha256": "c8fe852895eadc00e9a8cc739ff4d3e078e165e4749995177ad8ad7fa1f20978"
     },
     "q4km-suite-v5-raw-verification.json": {
-      "path": "/home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/provenance/q4km-suite-v5-raw-verification.json",
+      "path": "artifacts/benchmarks/agentic-coding-01/provenance/q4km-suite-v5-raw-verification.json",
       "bytes": 43107,
       "sha256": "fe10e28105f7c77431ff94c853be60e7ee23214ad53ba2a74b237dd80eb5e078"
     },
     "nvfp4-suite-v5-raw-verification.json": {
-      "path": "/home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/provenance/nvfp4-suite-v5-raw-verification.json",
+      "path": "artifacts/benchmarks/agentic-coding-01/provenance/nvfp4-suite-v5-raw-verification.json",
       "bytes": 43105,
       "sha256": "956267ccaac3efe0dda111fe7a4e0d56c8bbada091bf00746f3cb8b8cb99b37d"
     },
     "allocation-cost.json": {
-      "path": "/home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/provenance/allocation-cost.json",
+      "path": "artifacts/benchmarks/agentic-coding-01/provenance/allocation-cost.json",
       "bytes": 11419,
       "sha256": "c37a6285bfbc80b61e32fc1ac9a2e2867c7b2390d2988abc9b9d5293cb97caf2"
     },
     "candidate-specification-verification.json": {
-      "path": "/home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/provenance/candidate-specification-verification.json",
+      "path": "artifacts/benchmarks/agentic-coding-01/provenance/candidate-specification-verification.json",
       "bytes": 1665,
       "sha256": "8cb79122f4c0e01ccad4e1e0328c380e3d4014fa527f48e98c99bb76e5225049"
     }
   },
   "reproduction": {
     "summarize_panel.py": {
-      "path": "/home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/specs/summarize_panel.py",
+      "path": "artifacts/benchmarks/agentic-coding-01/specs/summarize_panel.py",
       "bytes": 2674,
       "sha256": "f13cb74ff278546ebfe15279ed8d1eef8ba9044fcf1477b700706877594713d4"
     },
     "assemble_result.py": {
-      "path": "/home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/specs/assemble_result.py",
+      "path": "artifacts/benchmarks/agentic-coding-01/specs/assemble_result.py",
       "bytes": 4417,
       "sha256": "da0d08cb2a5c5b263e2aa2836a94156193085af89ec4f6d6e69d3d9e88a87dcc"
     },
     "render_result.py": {
-      "path": "/home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/specs/render_result.py",
+      "path": "artifacts/benchmarks/agentic-coding-01/specs/render_result.py",
       "bytes": 4231,
       "sha256": "533afcaae60c32d8a1e5ab3f36d9ba3ebc74ee3dfc6982bc39634bb90f02c762"
     },
     "figure-requirements.txt": {
-      "path": "/home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/specs/figure-requirements.txt",
+      "path": "artifacts/benchmarks/agentic-coding-01/specs/figure-requirements.txt",
       "bytes": 186,
       "sha256": "e5708547f2896c18ada600ca70cfacbb1cd7d5a833516fb7aa902d5f3ae8b710"
     },
     "audit_lineage.py": {
-      "path": "/home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/specs/audit_lineage.py",
+      "path": "artifacts/benchmarks/agentic-coding-01/specs/audit_lineage.py",
       "bytes": 3355,
       "sha256": "e9d44bba9105f8b513ae30d0b6829b71ec5480ac950ca2928e700ce793d33c94"
     },
     "verify_live_evidence.py": {
-      "path": "/home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/specs/verify_live_evidence.py",
+      "path": "artifacts/benchmarks/agentic-coding-01/specs/verify_live_evidence.py",
       "bytes": 2726,
       "sha256": "145d067144153b9139715d46b89adfa2da2449f1c6f6ce8059a74b5964319855"
     },
     "render_tables.py": {
-      "path": "/home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/specs/render_tables.py",
+      "path": "artifacts/benchmarks/agentic-coding-01/specs/render_tables.py",
       "bytes": 2872,
       "sha256": "ba914b58c29e30ab7cf1d22f1a33d217faa2aeb9f4ae9e107b99d4fe5a28201d"
     },
     "allocation_cost.py": {
-      "path": "/home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/specs/allocation_cost.py",
+      "path": "artifacts/benchmarks/agentic-coding-01/specs/allocation_cost.py",
       "bytes": 1736,
       "sha256": "313d0cb6b83bc5d396c48210c3880561020ae7566ec43374d41d8687ca20453d"
     },
     "close_report.py": {
-      "path": "/home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/specs/close_report.py",
+      "path": "artifacts/benchmarks/agentic-coding-01/specs/close_report.py",
       "bytes": 11353,
       "sha256": "6e547b91a2f4e1a16244e3ad016fc94a949e4ae2a5925949678f61d873fbf755"
     },
     "verify_candidates.py": {
-      "path": "/home/philip/BitDraft/artifacts/benchmarks/agentic-coding-01/specs/verify_candidates.py",
+      "path": "artifacts/benchmarks/agentic-coding-01/specs/verify_candidates.py",
       "bytes": 945,
       "sha256": "3672c8dbfe19248fb9a9f0c56f0b8ab851add617e51aadfd56f55a31a8113daa"
     }

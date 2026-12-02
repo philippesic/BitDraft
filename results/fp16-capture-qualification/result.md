@@ -11,7 +11,7 @@ using three sequences, including an 8,394-token document prompt. Both storage ar
 finite training values and exported through the new producer. Four native requests
 matched target-only tokens and stopping in both arms, with independently reconciled
 native draft counters. Here FP16 describes stored teacher features; both deployed models
-use the same HE4 weight/activation formats.
+use the same W1_M weight/activation formats.
 
 | Probe | F32 features | FP16 features |
 | --- | ---: | ---: |
@@ -41,14 +41,14 @@ production adoption. Earlier 2080 Ti results remain in the
 Unresolved for production adoption. Retain F32 references and run the frozen
 [qualification policy](qualification-policy.json): 64 diverse TRAIN captures, 32 separate
 DEV captures, matched training and the actual short native request panel. Passing this
-qualifies the tested Q4KM target/HE4 recipe only; new targets and architectures need their
+qualifies the tested Q4KM target/W1_M recipe only; new targets and architectures need their
 own checks. Failed and inconclusive checks remain evidence.
 
 ## Evidence and reproduction
 
 [Compact measurements](result.json). Full drivers, inputs, states, exports and raw native
-responses remain under `/home/philip/BitDraft/artifacts/qualification/` and
-`/home/philip/BitDraft/artifacts/benchmarks/precision-pilot-native-02/`. Executed
+responses remain under `artifacts/qualification/` and
+`artifacts/benchmarks/precision-pilot-native-02/`. Executed
 source snapshots are beside each training attempt. Native serving used the complete
 rebuild; artifact identities and commands are retained in the comparison specification.
 The initial capture verification attempt expected serving to omit EOS; the corrected

@@ -87,8 +87,8 @@ def inspect_tree(files: dict[str, str]) -> list[Diagnostic]:
             if dep.split(".")[0] in {"runs", "research", "history", "checkouts", "outputs"}:
                 diagnostics.add(Diagnostic("ARCH_HISTORY", path))
             if (
-                module in {"tools.contracts", "w1a1_eagle.contracts"}
-                and dep != "w1a1_eagle.contracts"
+                module in {"tools.contracts", "bitdraft.contracts"}
+                and dep != "bitdraft.contracts"
                 and (
                     dep.split(".")[0] not in PURE_IMPORTS
                     or dep.split(".")[0] not in sys.stdlib_module_names
@@ -122,7 +122,7 @@ def inspect_tree(files: dict[str, str]) -> list[Diagnostic]:
                 if (
                     call in {"os.getenv", "os.environ.get", "os.environ.copy"}
                     and path != "tools/config.py"
-                    and module != "w1a1_eagle.config"
+                    and module != "bitdraft.config"
                 ):
                     diagnostics.add(Diagnostic("ENV_OWNER", path))
                 if call in {
@@ -139,8 +139,8 @@ def inspect_tree(files: dict[str, str]) -> list[Diagnostic]:
                     "torch.cuda.Event",
                 } and module not in {
                     "benchmarks.measurement",
-                    "w1a1_eagle.clock",
-                    "w1a1_eagle.device",
+                    "bitdraft.clock",
+                    "bitdraft.device",
                 }:
                     diagnostics.add(Diagnostic("TIMING_OWNER", path))
                 if call.startswith("random.") and call != "random.Random":
@@ -193,7 +193,7 @@ def inspect_tree(files: dict[str, str]) -> list[Diagnostic]:
                 isinstance(node, ast.Subscript)
                 and name(node.value) == "os.environ"
                 and path != "tools/config.py"
-                and module != "w1a1_eagle.config"
+                and module != "bitdraft.config"
             ):
                 diagnostics.add(Diagnostic("ENV_OWNER", path))
             if isinstance(node, (ast.If, ast.Match, ast.Dict)) and not module.endswith(

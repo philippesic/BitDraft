@@ -6,7 +6,7 @@ In the November 4 modern 4B/RTX 5080 campaign, learned-small G4/D8 was faster on
 complete heldout requests than the other retained trained activation-family endpoints,
 but remained slower than external DFlash Q4_K_M. G4/D8 means four-bit gate/up inputs
 and eight-bit down inputs with binary feed-forward weights; it is not a uniform
-whole-model four-bit format. These learned-small endpoints are not HE4. Clipping and training choices also differ
+whole-model four-bit format. These learned-small endpoints are not W1_M. Clipping and training choices also differ
 across these endpoints; this is not an isolated causal estimate of activation width.
 
 ## Scope and limitations

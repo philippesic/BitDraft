@@ -11,11 +11,11 @@ from benchmarks.protection import source_names
 from benchmarks.sandbox import Sandbox
 from benchmarks.serving import native_server
 from benchmarks.workflows import execute
-from w1a1_eagle.checkpoints.store import Store
-from w1a1_eagle.contracts import Record, integer, record, sequence, string
-from w1a1_eagle.device import cuda_identity, device_lease
-from w1a1_eagle.identity import freeze_source, source_identity
-from w1a1_eagle.records import artifact, canonical, identity, read, reference
+from bitdraft.checkpoints.store import Store
+from bitdraft.contracts import Record, integer, record, sequence, string
+from bitdraft.device import cuda_identity, device_lease
+from bitdraft.identity import freeze_source, source_identity
+from bitdraft.records import artifact, canonical, identity, read, reference
 
 TRAILER = re.compile(r"\s*[A-Za-z-]+-by:|\s*(?:Change-Id|Cc|Fixes|Closes|Refs):", re.IGNORECASE)
 PERMISSIVE = frozenset({"mit", "apache-2.0", "bsd-3-clause", "bsd-2-clause", "isc"})

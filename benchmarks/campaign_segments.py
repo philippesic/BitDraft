@@ -8,15 +8,15 @@ from benchmarks.references import register
 from benchmarks.reporting import controller_record, interruptions
 from benchmarks.runner import compare
 from benchmarks.statistics import paired
-from w1a1_eagle.checkpoints.store import Store
-from w1a1_eagle.contracts import Record, integer, number, record, sequence, string
-from w1a1_eagle.data import Artifact
-from w1a1_eagle.device import cuda_identity
-from w1a1_eagle.identity import source_identity
-from w1a1_eagle.intent import Intent
-from w1a1_eagle.lifecycle import Journal, Ownership
-from w1a1_eagle.records import artifact, canonical, read, reference
-from w1a1_eagle.supervisor import execute
+from bitdraft.checkpoints.store import Store
+from bitdraft.contracts import Record, integer, number, record, sequence, string
+from bitdraft.data import Artifact
+from bitdraft.device import cuda_identity
+from bitdraft.identity import source_identity
+from bitdraft.intent import Intent
+from bitdraft.lifecycle import Journal, Ownership
+from bitdraft.records import artifact, canonical, read, reference
+from bitdraft.supervisor import execute
 
 
 def prepare(specification: Path) -> tuple[Record, Intent, Comparison]:
@@ -151,7 +151,7 @@ def verify_initial_export(parent: Artifact, drafter: Artifact) -> None:
 
 def preflight(specification: Path) -> Record:
     raw, template, comparison = prepare(specification)
-    from w1a1_eagle.numerical.entry import preflight as training_preflight
+    from bitdraft.numerical.entry import preflight as training_preflight
 
     return {
         "training": training_preflight(artifact(raw["intent"], specification.parent).path),
@@ -179,7 +179,7 @@ def campaign(specification: Path, output: Path) -> Record:
     code = source_identity(Path(__file__).resolve().parents[1])
     admission: Record | None = None
     if not (output / "binding.json").exists():
-        from w1a1_eagle.numerical.entry import preflight
+        from bitdraft.numerical.entry import preflight
 
         admission = preflight(intent_ref.path)
     if template.parent is None:
@@ -226,7 +226,7 @@ def campaign(specification: Path, output: Path) -> Record:
             }
         )
         if not status_path.exists():
-            from w1a1_eagle.numerical.worker import checkpoint_accounting
+            from bitdraft.numerical.worker import checkpoint_accounting
 
             parent_state = Store(template.parent.path.parent).describe(template.parent)
             initial_accounting = checkpoint_accounting(parent_state, template.memory_bytes)

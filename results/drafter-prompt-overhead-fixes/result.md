@@ -26,14 +26,14 @@ and Baseline now beats target-only by 16%.
 
 For each comparison below, every item named matched runtime-v5 exactly:
 
-| Check | Target-only | Baseline | HE4 |
+| Check | Target-only | Baseline | W1_M |
 | --- | --- | --- | --- |
 | Synthetic prompts, 512–16,000 tokens, 96-token answers and 12 cached calls | 17 / 17 rows | 17 / 17 | 17 / 17 |
 | DEV screen, 60 requests + warmup: text, token IDs, stop, prompt and output counts, proposed/accepted | 61 / 61 | 61 / 61 | 61 / 61 |
 | Live DEV tasks: 121 model calls (token IDs, text, cached/evaluated counts, proposed/accepted) | 121 / 121 | 121 / 121 | 121 / 121 |
 | Live DEV tasks: final workspace hash, turns, termination, totals | 12 / 12 | 12 / 12 | 12 / 12 |
 
-The probe totals were 411 proposed / 344 accepted for Baseline and 660 / 220 for HE4 on
+The probe totals were 411 proposed / 344 accepted for Baseline and 660 / 220 for W1_M on
 both runtimes. On the screen they were 5,446 / 3,794 and 6,755 / 3,134. Live totals were
 8,521 / 6,756 and 10,263 / 5,880.
 
@@ -43,7 +43,7 @@ Server `prompt_ms` on synthetic token prompts, median of three repeats; one serv
 cell, all cells run in one lease session. "Host features" is runtime-v6 with the GPU
 handoff disabled (`LLAMA_SPEC_HOST_FEATURES=1`), so it isolates the checkpoint fix.
 
-| Prompt tokens | Target v5 | Target v6 | Baseline v5 | Baseline v6 | Baseline v6, host features | HE4 v5 | HE4 v6 |
+| Prompt tokens | Target v5 | Target v6 | Baseline v5 | Baseline v6 | Baseline v6, host features | W1_M v5 | W1_M v6 |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | 512 | 61.5 | 64.6 | 94.2 | 64.6 | 93.0 | 93.1 | 65.5 |
 | 2,048 | 193.8 | 194.5 | 369.0 | 212.7 | 306.2 | 364.9 | 211.6 |
@@ -55,7 +55,7 @@ handoff disabled (`LLAMA_SPEC_HOST_FEATURES=1`), so it isolates the checkpoint f
 Cached calls, as in live tasks: a context call, then four calls that each append the
 previous 8 generated tokens plus new tokens. Cells are the median of calls 2–4.
 
-| Cached + new tokens | Target v5 | Target v6 | Baseline v5 | Baseline v6 | Baseline v6, host features | HE4 v5 | HE4 v6 |
+| Cached + new tokens | Target v5 | Target v6 | Baseline v5 | Baseline v6 | Baseline v6, host features | W1_M v5 | W1_M v6 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | 4,096 + 32 | 65.1 | 46.1 | 210.1 | 54.6 | 56.2 | 218.9 | 54.5 |
 | 4,096 + 512 | 87.7 | 74.7 | 184.2 | 90.0 | 114.6 | 197.7 | 90.1 |
@@ -77,7 +77,7 @@ Lean DEV screen (60 requests, 128-token caps), server seconds summed over reques
 | --- | ---: | ---: | ---: | ---: |
 | Target-only | 10.5 | 9.8 | 36.0 | 35.3 |
 | Baseline | 19.3 | 10.6 | 25.6 | 24.9 |
-| HE4 | 17.0 | 10.6 | 30.3 | 29.8 |
+| W1_M | 17.0 | 10.6 | 30.3 | 29.8 |
 
 Lean live panel: 12 DEV tool tasks, one round, warmups excluded, runtime-v5 run
 immediately before runtime-v6:
@@ -86,14 +86,14 @@ immediately before runtime-v6:
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
 | Target-only | 89.5 | 83.8 | 14.1 | 10.6 | 66.5 | 65.7 | 8 / 12 both |
 | Baseline | 84.6 | 70.1 | 28.9 | 14.3 | 42.8 | 42.9 | 8 / 12 both |
-| HE4 | 91.4 | 83.9 | 28.5 | 15.8 | 50.1 | 50.2 | 8 / 12 both |
+| W1_M | 91.4 | 83.9 | 28.5 | 15.8 | 50.1 | 50.2 | 8 / 12 both |
 
 The drafters' extra live prompt time over target-only fell from 14.8 to 3.7 s (Baseline)
-and from 14.4 to 5.2 s (HE4). On the screen it fell from 8.8 to 0.8 s and from 6.5 to
+and from 14.4 to 5.2 s (W1_M). On the screen it fell from 8.8 to 0.8 s and from 6.5 to
 0.8 s. The investigation projected Baseline's live model time to fall 16% (259 to about 217 s
 over three repeats of the full panel, target-only unchanged at 257 s). The measured fall
 is 17%. Target-only also fell 6%, because its own checkpoints got cheaper. On runtime-v6
-Baseline is 16% faster than target-only on these tasks, and HE4 is level with
+Baseline is 16% faster than target-only on these tasks, and W1_M is level with
 target-only (83.9 vs 83.8 s), where it was 2% slower on v5. One round on the lean panel
 does not give an interval. The arms ran in sequence, not interleaved.
 
@@ -101,9 +101,9 @@ does not give an interval. The arms ran in sequence, not interleaved.
 
 - **Blocking the host after each drafter injection cost decode time.** The first v6 build
   synchronized the drafter after every feature injection. That was exact, but per-token
-  prediction time rose by a median 1.7% for Baseline and 4.4% for HE4 on the 60 screen
+  prediction time rose by a median 1.7% for Baseline and 4.4% for W1_M on the 60 screen
   requests, since each verification round stalled the host. Replacing it with a GPU event
-  brought HE4 to 0.992 of v5 in a replay of the same requests. The final build's screen
+  brought W1_M to 0.992 of v5 in a replay of the same requests. The final build's screen
   and live prediction times above match v5.
 - **Pinned host memory lost.** Copying 80 MiB into pinned memory took 2.3 ms against
   5 ms into reused pageable memory. But allocating it took 40 ms and freeing it 17 ms,
@@ -172,14 +172,14 @@ would need:
   `checkpoint_warm_buffers_v1` and `device_feature_handoff_v1` in
   [`benchmarks/runtime_edits.py`](../../benchmarks/runtime_edits.py), applied by exact
   match. The build froze code `84724b9a…`; `llama-server` sha256 `1938a8b0…`.
-- Runtime-v5 `llama-server` `c83a7965…`; target `38742092…`; Baseline `83586a63…`; HE4
+- Runtime-v5 `llama-server` `c83a7965…`; target `38742092…`; Baseline `83586a63…`; W1_M
   export `99d2be79…`.
 - Specifications: the lean Q4KM `screen-establish.json` and `live-establish.json`
   unchanged for v5. For v6, the same files with only `source`, `binary` and `libraries`
   replaced.
 - GPU use: about 32 minutes under the project lease between 14:19 and 15:24 on
   2026-11-13. This includes copy benchmarks (2 s), dev smoke runs (5 min), a screen and
-  probe on the intermediate build (6.5 min), the HE4 replay (2 min), final probes
+  probe on the intermediate build (6.5 min), the W1_M replay (2 min), final probes
   (3.5 min), screens (5.5 min) and live runs (10 min).
 
 ## Artifact disposition

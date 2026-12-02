@@ -3,7 +3,7 @@ import tarfile
 from collections import Counter
 from pathlib import Path
 
-ROOT=Path('/home/philip/BitDraft')
+ROOT=Path('~/BitDraft')
 records=[]
 for path in sorted((ROOT/'artifacts/archive').rglob('*')):
     if not path.is_file() or 'development-history' in path.parts or not path.name.endswith(('.tar.gz','.tgz','.tar')):continue

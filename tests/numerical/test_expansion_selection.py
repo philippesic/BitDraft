@@ -6,8 +6,8 @@ from pathlib import Path
 from unittest import mock
 
 from benchmarks import expansion
-from w1a1_eagle.contracts import Record, integer, record, sequence, string
-from w1a1_eagle.records import canonical, identity
+from bitdraft.contracts import Record, integer, record, sequence, string
+from bitdraft.records import canonical, identity
 
 
 class FakeTokenizer:

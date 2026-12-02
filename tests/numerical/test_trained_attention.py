@@ -8,30 +8,30 @@ import numpy as np
 import torch
 from torch.func import functional_call
 
-from tests.numerical.test_model import fixture_corpus, gguf_fixture
-from tests.numerical.test_plain import CFG, MEMORY, baseline_file, payloads, quantizer
-from w1a1_eagle.checkpoints.store import Store
-from w1a1_eagle.clock import Monotonic
-from w1a1_eagle.data import Artifact
-from w1a1_eagle.model import HE4, Layer, Table, k_rounded
-from w1a1_eagle.numerical.corpus import Corpus
-from w1a1_eagle.numerical.export import export_he4
-from w1a1_eagle.numerical.k_tables import (
+from bitdraft.checkpoints.store import Store
+from bitdraft.clock import Monotonic
+from bitdraft.data import Artifact
+from bitdraft.model import W1M, Layer, Table, k_rounded
+from bitdraft.numerical.corpus import Corpus
+from bitdraft.numerical.export import export_w1m
+from bitdraft.numerical.k_tables import (
     plain_tables,
     q4_k_codes,
     q6_k_codes,
     quantizer_binary,
     trained_rows,
 )
-from w1a1_eagle.numerical.weights import load_he4
-from w1a1_eagle.numerical.worker import TensorWorker
-from w1a1_eagle.training import TABLE_GROUP, Budget, Optimization, default_step_sizes
+from bitdraft.numerical.weights import load_w1m
+from bitdraft.numerical.worker import TensorWorker
+from bitdraft.training import TABLE_GROUP, Budget, Optimization, default_step_sizes
+from tests.numerical.test_model import fixture_corpus, gguf_fixture
+from tests.numerical.test_plain import CFG, MEMORY, baseline_file, payloads, quantizer
 
 ATTENTION = ("attn_q", "attn_k", "attn_v", "attn_output")
 
 
-def attention_model(source: Artifact, vocabulary: Artifact, baseline: Artifact) -> HE4:
-    return load_he4(
+def attention_model(source: Artifact, vocabulary: Artifact, baseline: Artifact) -> W1M:
+    return load_w1m(
         source, vocabulary, MEMORY, CFG, None, "baseline-k", baseline, trained_attention=True
     )
 
@@ -71,8 +71,8 @@ class TestTrainedAttention(unittest.TestCase):
             binary = quantizer_binary(built).path
             store = Store(root / "exports")
             with self.assertRaisesRegex(ValueError, "table quantizer"):
-                export_he4(worker, source, vocabulary, store, 8 << 20, 32 << 20)
-            initial = export_he4(worker, source, vocabulary, store, 8 << 20, 32 << 20, binary)
+                export_w1m(worker, source, vocabulary, store, 8 << 20, 32 << 20)
+            initial = export_w1m(worker, source, vocabulary, store, 8 << 20, 32 << 20, binary)
             before = {name: value.detach().clone() for name, value in model.named_parameters()}
             self.assertEqual(
                 worker.run(Monotonic(), Budget(1, 60, 1), lambda: False), "update-budget"
@@ -80,7 +80,7 @@ class TestTrainedAttention(unittest.TestCase):
             after = dict(model.named_parameters())
             for name in trained:
                 self.assertFalse(torch.equal(before[name], after[name]), name)
-            exported = export_he4(worker, source, vocabulary, store, 8 << 20, 32 << 20, binary)
+            exported = export_w1m(worker, source, vocabulary, store, 8 << 20, 32 << 20, binary)
             first, second = payloads(initial.artifact.path), payloads(exported.artifact.path)
             self.assertEqual(set(first), set(second))
             served = plain_tables(model, binary)
@@ -114,7 +114,7 @@ class TestTrainedAttention(unittest.TestCase):
             resumed.restore(state, MEMORY)
             self.assertEqual(resumed.frozen_sha256, worker.frozen_sha256)
             frozen = TensorWorker(
-                load_he4(source, vocabulary, MEMORY, CFG, None, "baseline-k", baseline),
+                load_w1m(source, vocabulary, MEMORY, CFG, None, "baseline-k", baseline),
                 corpus,
                 "frozen",
             )
@@ -130,7 +130,7 @@ class TestTrainedVocabularyRows(unittest.TestCase):
             built = quantizer(root)
             baseline = baseline_file(root, "coded.gguf", source, built)
             rows = (2, 7, 9, 13)
-            model = load_he4(
+            model = load_w1m(
                 source, vocabulary, MEMORY, CFG, None, "baseline-k", baseline, head_rows=rows
             )
             self.assertTrue(torch.equal(model.head_values, model.vocabulary[list(rows)]))
@@ -138,7 +138,7 @@ class TestTrainedVocabularyRows(unittest.TestCase):
             worker = TensorWorker(model, corpus, "rows", optimization=rates())
             binary = quantizer_binary(built).path
             store = Store(root / "exports")
-            initial = export_he4(worker, source, vocabulary, store, 8 << 20, 32 << 20, binary)
+            initial = export_w1m(worker, source, vocabulary, store, 8 << 20, 32 << 20, binary)
             before = model.head_values.detach().clone()
             self.assertEqual(
                 worker.run(Monotonic(), Budget(1, 60, 1), lambda: False), "update-budget"
@@ -152,7 +152,7 @@ class TestTrainedVocabularyRows(unittest.TestCase):
                 embedded = model.embed(torch.tensor([7, 4]))
                 self.assertTrue(torch.equal(embedded[0], model.head_values[1]))
                 self.assertTrue(torch.equal(embedded[1], model.vocabulary[4]))
-            exported = export_he4(worker, source, vocabulary, store, 8 << 20, 32 << 20, binary)
+            exported = export_w1m(worker, source, vocabulary, store, 8 << 20, 32 << 20, binary)
             first = payloads(initial.artifact.path)["output.weight"][1]
             second = payloads(exported.artifact.path)["output.weight"][1]
             width = len(first) // model.vocabulary.shape[0]
@@ -169,7 +169,7 @@ class TestTrainedVocabularyRows(unittest.TestCase):
             self.assertEqual(fields["dflash.vocab_trained_rows"].contents(), list(rows))
             state = worker.checkpoint(Store(root / "states"), MEMORY)
             resumed = TensorWorker(
-                load_he4(
+                load_w1m(
                     source, vocabulary, MEMORY, CFG, None, "baseline-k", baseline, head_rows=rows
                 ),
                 corpus,
@@ -201,7 +201,7 @@ class TestRoundedAttention(unittest.TestCase):
             root = Path(directory)
             source, vocabulary = gguf_fixture(root, CFG, seed=5)
             baseline = baseline_file(root, "coded.gguf", source, quantizer(root))
-            model = load_he4(
+            model = load_w1m(
                 source,
                 vocabulary,
                 MEMORY,
@@ -240,7 +240,7 @@ class TestRoundingRefresh(unittest.TestCase):
             root = Path(directory)
             source, vocabulary = gguf_fixture(root, CFG, seed=5)
             baseline = baseline_file(root, "coded.gguf", source, quantizer(root))
-            model = load_he4(
+            model = load_w1m(
                 source,
                 vocabulary,
                 MEMORY,

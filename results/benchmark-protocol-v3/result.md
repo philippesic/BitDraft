@@ -3,7 +3,7 @@
 The shared benchmark protocol changed in one step, so saved controls were re-recorded
 once. Request policy v3 serves with runtime-v6 (the exact prompt-overhead fixes), drafts
 at depth 3 with exact verification, and turns off the server's unused RAM prompt cache
-(`--cache-ram 0`). Depth 2 had flattered HE4 against Baseline by about 8%
+(`--cache-ram 0`). Depth 2 had flattered W1_M against Baseline by about 8%
 ([depth fairness](../draft-depth-fairness/result.md)). Runtime-v5 had doubled drafter
 prompt time ([fixes](../drafter-prompt-overhead-fixes/result.md)). The RAM cache added
 about 90 ms to every independent request in every arm
@@ -11,7 +11,7 @@ about 90 ms to every independent request in every arm
 
 Every output that should match runtime-v5 did. The rebuilt runtime reproduced target-only
 token IDs, text and stopping on all 198 requests and 12 live tasks of both precisions, and
-reproduced runtime-v5's depth-3 accepted/proposed counts for Baseline, S4 and HE4 220,095
+reproduced runtime-v5's depth-3 accepted/proposed counts for Baseline, S4 and W1_M 220,095
 request by request. New target and Baseline references exist for Q4KM and NVFP4 on all
 four routine cohorts, and S4 is the prior leader on the three request cohorts.
 One exactness gap surfaced: on live tasks S4's trajectory left target-only's on one of 12
@@ -27,7 +27,7 @@ brackets, then acceptance and accepted drafts per round. Live cells are model se
 summed over the 12 tasks (one round, warmups excluded) and completed tasks. Every request
 arm ran once.
 
-| Q4KM | Target-only | Baseline | S4 | HE4 220,095 |
+| Q4KM | Target-only | Baseline | S4 | W1_M 220,095 |
 | --- | ---: | ---: | ---: | ---: |
 | Screen, 60 requests | 148.1 | 202.9 (1.37×) 60.6% / 1.80 | 187.9 (1.27×) 49.1% / 1.45 | |
 | Panel, 120 requests | 174.7 | 250.1 (1.43×) 53.3% / 1.60 | 222.6 (1.27×) 41.4% / 1.24 | 197.5 (1.13×) 31.3% / 0.94 |
@@ -70,7 +70,7 @@ speed ratio to S4 is 0.887, descriptive because the two ran in separate executio
 | Target-only signatures (token IDs, text, stop) against the runtime-v5 target references: screen, panel, harness | Q4KM 60/60, 120/120, 18/18; NVFP4 60/60, 120/120, 18/18 |
 | Live target-only final workspace against the runtime-v5 references | Q4KM 12/12, NVFP4 12/12 |
 | Live target-only per call, tokens and cached/evaluated counts | Q4KM 121/121 against runtime-v6 with the RAM cache and against two runtime-v5 runs; NVFP4 97/97 against runtime-v5 |
-| Depth-3 accepted, proposed and emitted per request against runtime-v5 | Baseline screen 60/60 and panel 120/120, S4 screen 60/60, HE4 220,095 panel 120/120 |
+| Depth-3 accepted, proposed and emitted per request against runtime-v5 | Baseline screen 60/60 and panel 120/120, S4 screen 60/60, W1_M 220,095 panel 120/120 |
 | Drafter request arms against target-only | All identical, both precisions |
 
 **The live divergence.** When a call ends with the end-of-turn token (248046) and that
@@ -155,7 +155,7 @@ python3 build_result.py RESULTS_DIR result.json
   `rejection_eog_boundary_v1`, `checkpoint_warm_buffers_v1`, `device_feature_handoff_v1`;
   `llama-server` `190b49eb…`.
 - Models: Q4KM target `38742092…`, NVFP4 target `5447bdb8…`, Baseline
-  `83586a63…`, S4 export `10ade33a…`, HE4 220,095 export `99d2be79…`.
+  `83586a63…`, S4 export `10ade33a…`, W1_M 220,095 export `99d2be79…`.
 - Workloads: `prepare-checks` reproduced the existing lean workloads byte for byte (screen
   `feaeeae0…`, panel `f25c7504…`, harness `a3308c85…`, live `4c0b0b49…`).
 - New references in `artifacts/benchmarks/references/` (file name prefixes):

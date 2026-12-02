@@ -6,7 +6,7 @@ The learned-head batching audit found activation VJPs scaled by 1/sqrt(valid_dep
 
 ## Scope and limitations
 
-Historical reduced synthetic CPU fixtures, learned A1/A4/A8 or fixed activation variants as specified in each report. No full-size HE4, GPU fit or speed is established.
+Historical reduced synthetic CPU fixtures, learned A1/A4/A8 or fixed activation variants as specified in each report. No full-size W1_M, GPU fit or speed is established.
 
 ## Decision
 

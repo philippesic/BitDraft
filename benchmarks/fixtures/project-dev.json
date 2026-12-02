@@ -4,15 +4,15 @@
     {
       "id": "project-partial-labels",
       "category": "bugfix",
-      "path": "w1a1_eagle/data.py",
+      "path": "bitdraft/data.py",
       "mutations": [
         {
           "old": "width = lengths[index] if lengths else 15",
           "new": "width = 15"
         }
       ],
-      "prompt": "Fix position_count in w1a1_eagle/data.py: partial supervision lengths are being counted as full 15-token windows. Preserve overlap handling and input validation. Inspect relevant context and run tests.",
-      "checks": "from w1a1_eagle.data import position_count\nassert position_count((2,3),(2,1))==2\nassert position_count((0,20))==30\ntry: position_count((1,),(16,))\nexcept ValueError: pass\nelse: raise AssertionError('invalid length admitted')"
+      "prompt": "Fix position_count in bitdraft/data.py: partial supervision lengths are being counted as full 15-token windows. Preserve overlap handling and input validation. Inspect relevant context and run tests.",
+      "checks": "from bitdraft.data import position_count\nassert position_count((2,3),(2,1))==2\nassert position_count((0,20))==30\ntry: position_count((1,),(16,))\nexcept ValueError: pass\nelse: raise AssertionError('invalid length admitted')"
     },
     {
       "id": "project-normalized-alias",
@@ -56,28 +56,28 @@
     {
       "id": "project-reserve-accounting",
       "category": "diagnosis",
-      "path": "w1a1_eagle/capacity.py",
+      "path": "bitdraft/capacity.py",
       "mutations": [
         {
           "old": "< peak + reserve",
           "new": "< peak"
         }
       ],
-      "prompt": "A disk admission check permits allocations that consume the configured reserve. Diagnose w1a1_eagle/capacity.py require, repair the boundary and retain validation of negative inputs.",
-      "checks": "from pathlib import Path\nfrom types import SimpleNamespace\nfrom unittest.mock import patch\nfrom w1a1_eagle.capacity import require\nwith patch('shutil.disk_usage',return_value=SimpleNamespace(free=12)):\n    require(Path('/work'),10,2)\n    try: require(Path('/work'),10,3)\n    except ValueError: pass\n    else: raise AssertionError('reserve ignored')"
+      "prompt": "A disk admission check permits allocations that consume the configured reserve. Diagnose bitdraft/capacity.py require, repair the boundary and retain validation of negative inputs.",
+      "checks": "from pathlib import Path\nfrom types import SimpleNamespace\nfrom unittest.mock import patch\nfrom bitdraft.capacity import require\nwith patch('shutil.disk_usage',return_value=SimpleNamespace(free=12)):\n    require(Path('/work'),10,2)\n    try: require(Path('/work'),10,3)\n    except ValueError: pass\n    else: raise AssertionError('reserve ignored')"
     },
     {
       "id": "project-record-order",
       "category": "diagnosis",
-      "path": "w1a1_eagle/records.py",
+      "path": "bitdraft/records.py",
       "mutations": [
         {
           "old": "sort_keys=True",
           "new": "sort_keys=False"
         }
       ],
-      "prompt": "Equivalent JSON objects produce different identities depending on key insertion order. Diagnose and fix w1a1_eagle/records.py without accepting NaN or changing identity hashing.",
-      "checks": "from w1a1_eagle.records import identity,canonical\nassert identity({'a':1,'b':2})==identity({'b':2,'a':1})\ntry: canonical({'a':float('nan')})\nexcept ValueError: pass\nelse: raise AssertionError('nonfinite admitted')"
+      "prompt": "Equivalent JSON objects produce different identities depending on key insertion order. Diagnose and fix bitdraft/records.py without accepting NaN or changing identity hashing.",
+      "checks": "from bitdraft.records import identity,canonical\nassert identity({'a':1,'b':2})==identity({'b':2,'a':1})\ntry: canonical({'a':float('nan')})\nexcept ValueError: pass\nelse: raise AssertionError('nonfinite admitted')"
     },
     {
       "id": "project-empty-interval",
@@ -95,15 +95,15 @@
     {
       "id": "project-absolute-path",
       "category": "tool-workflow",
-      "path": "w1a1_eagle/checkpoints/store.py",
+      "path": "bitdraft/checkpoints/store.py",
       "mutations": [
         {
           "old": "if path.parent.resolve() != self.root:",
           "new": "if False:"
         }
       ],
-      "prompt": "Inspect Store.atomic in w1a1_eagle/checkpoints/store.py. Restore its owned-root publication boundary. Keep its fsync and atomic replacement behavior. Run the protected checks.",
-      "checks": "from pathlib import Path\nfrom w1a1_eagle.checkpoints.store import Store\ns=Store(Path('/tmp/owned'))\ntry: s.atomic(Path('/tmp/outside.bin'),b'x')\nexcept ValueError: pass\nelse: raise AssertionError('escaped owned root')\ns.atomic(s.root/'inside.bin',b'good')\nassert (s.root/'inside.bin').read_bytes()==b'good' "
+      "prompt": "Inspect Store.atomic in bitdraft/checkpoints/store.py. Restore its owned-root publication boundary. Keep its fsync and atomic replacement behavior. Run the protected checks.",
+      "checks": "from pathlib import Path\nfrom bitdraft.checkpoints.store import Store\ns=Store(Path('/tmp/owned'))\ntry: s.atomic(Path('/tmp/outside.bin'),b'x')\nexcept ValueError: pass\nelse: raise AssertionError('escaped owned root')\ns.atomic(s.root/'inside.bin',b'good')\nassert (s.root/'inside.bin').read_bytes()==b'good' "
     },
     {
       "id": "project-quota-revision",
@@ -169,7 +169,7 @@
           "new": "Obsolete notes."
         }
       ],
-      "prompt": "Read w1a1_eagle/data.py and update WORKFLOW.md to explain the current behavior. Describe full15 versus up-to-15 supervision, the maximum label width of 15 and the shorter tail windows. Preserve the title and run checks.",
+      "prompt": "Read bitdraft/data.py and update WORKFLOW.md to explain the current behavior. Describe full15 versus up-to-15 supervision, the maximum label width of 15 and the shorter tail windows. Preserve the title and run checks.",
       "checks": "from pathlib import Path\nt=Path('/work/WORKFLOW.md').read_text().lower()\nassert t.startswith('# project workflow')\nassert all(x in t for x in ['full15', 'up-to-15', '15'])",
       "followup": "Add an explicit limitation: these documentation checks do not establish deployment performance.",
       "followup_changes": [
@@ -196,7 +196,7 @@
           "new": "Obsolete notes."
         }
       ],
-      "prompt": "Read w1a1_eagle/records.py and update WORKFLOW.md to explain the current behavior. Describe canonical JSON identity, stable key ordering, compact serialization, and rejection of NaN. Preserve the title and run checks.",
+      "prompt": "Read bitdraft/records.py and update WORKFLOW.md to explain the current behavior. Describe canonical JSON identity, stable key ordering, compact serialization, and rejection of NaN. Preserve the title and run checks.",
       "checks": "from pathlib import Path\nt=Path('/work/WORKFLOW.md').read_text().lower()\nassert t.startswith('# project workflow')\nassert all(x in t for x in ['json', 'key', 'nan'])",
       "followup": "Add an explicit limitation: these documentation checks do not establish deployment performance.",
       "followup_changes": [

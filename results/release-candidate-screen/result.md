@@ -204,7 +204,7 @@ prior-leader control until the next leader decision.
 
 ## Evidence and reproduction
 
-All raw evidence lives under `/home/philip/BitDraft/artifacts/feature-validation-01/` (main
+All raw evidence lives under `artifacts/feature-validation-01/` (main
 checkout's ignored `artifacts/`): `pins/references.json`; `intents/`, `arms/*/intent.json`, journals
 and screens; `group0/`, `group3/` (preflights and every paired comparison), `step3/` (runtime-v8
 thinking, sampled and agentic references), `step4/` (trainer profile), `step12/` (long-run preflight

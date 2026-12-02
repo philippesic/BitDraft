@@ -11,9 +11,9 @@ and every optimizer tensor. Loss is 0.12160855531692505; gradient norm is 0.7907
 The comparison found and fixed an attention-cache derivative error: converting directly
 through FP16 also rounded gradients. The retained arithmetic rounds cached values while
 passing gradients through unchanged. A CPU regression test distinguishes these behaviors. The older arithmetic fixture used
-the generic BlockLayer cache cast, which differs from the actual HE4 ComponentLayer.
+the generic BlockLayer cache cast, which differs from the actual W1_M ComponentLayer.
 Its projection characterization is retained; cache gradients now compare with an
-[independently executed HE4 layer](cache-layer-reference.json) using the
+[independently executed W1_M layer](cache-layer-reference.json) using the
 [retained driver](executed-cache-reference.txt). The older fixture stays immutable.
 
 ## Scope and limitations
@@ -34,9 +34,9 @@ hybrid-dataset qualification before adopting either for continued training.
 
 [Compact measured comparison](result.json). Raw checkpoint, original and new drivers,
 original next-update state and migration receipts remain under
-`/home/philip/BitDraft/artifacts/migration/` and
-`/home/philip/BitDraft/artifacts/qualification/`. The original frozen source is
-`/home/philip/BitDraft/artifacts/datasets/retained-he4broad-original/source-update8h-20261110-01`.
+`artifacts/migration/` and
+`artifacts/qualification/`. The original frozen source is
+`artifacts/datasets/retained-he4broad-original/source-update8h-20261110-01`.
 The November12 relocation preserved those source bytes; original driver records keep
 their historical path. Drivers and exact input identities are retained in the external qualification directory.
 Reproduction runs the legacy driver first, then the new driver against the imported state;
@@ -48,7 +48,7 @@ A zero-update export now matches all 118 original tensor payloads and operationa
 metadata. GPU evaluation of export-time exponentials had introduced one-ULP differences
 in 12 gain tensors; CPU FP32 restores original export arithmetic. Training is unchanged.
 Both the failed check and corrected proof remain under
-`/home/philip/BitDraft/artifacts/qualification/original-export-canonical-equivalence.json`.
+`artifacts/qualification/original-export-canonical-equivalence.json`.
 The corrected state/export and producer journal are retained in `original-zero-export-02/`
 there; informational headers differ. This adds export evidence to the update proof above.
 

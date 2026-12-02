@@ -12,7 +12,7 @@
       "target": "target-digest",
       "tokenizer": "tokenizer-digest",
       "template": "template-digest",
-      "family": "HE4",
+      "family": "W1_M",
       "workload": "synthetic-workload-digest",
       "prompts": [
         "synthetic-a",
@@ -66,7 +66,7 @@
       "target": "target-digest",
       "tokenizer": "tokenizer-digest",
       "template": "template-digest",
-      "family": "HE4",
+      "family": "W1_M",
       "workload": "different",
       "prompts": [
         "synthetic-a",

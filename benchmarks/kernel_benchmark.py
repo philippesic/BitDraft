@@ -11,13 +11,13 @@ from benchmarks.kernel_probe import runtime_kernels
 from benchmarks.measurement import now
 from benchmarks.native import file_reference
 from benchmarks.rsr import index_entry, install_rsr, integer_identity
-from w1a1_eagle.checkpoints.store import Store
-from w1a1_eagle.config import native_environment
-from w1a1_eagle.contracts import Record, integer, number, record, sequence, string
-from w1a1_eagle.data import Artifact
-from w1a1_eagle.device import cuda_identity, device_lease
-from w1a1_eagle.numerical.gguf_readback import Reader
-from w1a1_eagle.records import artifact, canonical, read
+from bitdraft.checkpoints.store import Store
+from bitdraft.config import native_environment
+from bitdraft.contracts import Record, integer, number, record, sequence, string
+from bitdraft.data import Artifact
+from bitdraft.device import cuda_identity, device_lease
+from bitdraft.numerical.gguf_readback import Reader
+from bitdraft.records import artifact, canonical, read
 
 VARIANTS = (
     "reference",

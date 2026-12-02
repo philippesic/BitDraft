@@ -1,4 +1,4 @@
-# Continuing HE4 on the same data reduced request throughput
+# Continuing W1_M on the same data reduced request throughput
 
 ## Outcome
 

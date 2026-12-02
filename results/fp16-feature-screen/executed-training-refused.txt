@@ -8,7 +8,7 @@ from w1a1_eagle.data import Artifact, windows
 from w1a1_eagle.numerical.captures import Capture
 from w1a1_eagle.numerical.weights import load_he4
 from w1a1_eagle.numerical.worker import TensorWorker
-root = Path('/home/philip/binary-eagle-benchmark-qualification-20261110')
+root = Path('~/binary-eagle-benchmark-qualification-20261110')
 torch.set_num_threads(4)
 torch.backends.cuda.matmul.allow_tf32 = False
 torch.backends.cudnn.allow_tf32 = False

@@ -10,13 +10,13 @@ from benchmarks.measurement import now
 from benchmarks.native import file_reference
 from benchmarks.protection import source_names
 from benchmarks.token_streams import replay_spans, token_stream
-from w1a1_eagle.checkpoints.store import Store
-from w1a1_eagle.config import native_environment
-from w1a1_eagle.contracts import Record, integer, record, sequence, string
-from w1a1_eagle.device import device_lease
-from w1a1_eagle.identity import freeze_source, source_identity
-from w1a1_eagle.processes import ProcessIdentity
-from w1a1_eagle.records import artifact, canonical, identity, read
+from bitdraft.checkpoints.store import Store
+from bitdraft.config import native_environment
+from bitdraft.contracts import Record, integer, record, sequence, string
+from bitdraft.device import device_lease
+from bitdraft.identity import freeze_source, source_identity
+from bitdraft.processes import ProcessIdentity
+from bitdraft.records import artifact, canonical, identity, read
 
 
 class Replies:
@@ -43,8 +43,8 @@ class Replies:
 
 
 def capture(specification: Path, output: Path) -> Record:
-    from w1a1_eagle.numerical.captures import CaptureSpec, validate_capture
-    from w1a1_eagle.numerical.prompting import Tokenizer, json_rows
+    from bitdraft.numerical.captures import CaptureSpec, validate_capture
+    from bitdraft.numerical.prompting import Tokenizer, json_rows
 
     raw = read(specification)
     if (

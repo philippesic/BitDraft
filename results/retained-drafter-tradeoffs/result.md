@@ -1,10 +1,10 @@
-# Retained HE4 and Csmallbroad states offer tradeoffs, not a baseline win
+# Retained W1_M and Csmallbroad states offer tradeoffs, not a baseline win
 
 ## Outcome
 
-No. On heldout requests HE4 ran 167.06 tok/s, Csmallbroad 168.95 and Baseline 236.67.
-Relative to Baseline, HE4 scored 0.706 [0.690, 0.724] and Csmallbroad 0.714
-[0.696, 0.734]. HE4's GPU forward pass improved 14.88% against H0, and its private
+No. On heldout requests W1_M ran 167.06 tok/s, Csmallbroad 168.95 and Baseline 236.67.
+Relative to Baseline, W1_M scored 0.706 [0.690, 0.724] and Csmallbroad 0.714
+[0.696, 0.734]. W1_M's GPU forward pass improved 14.88% against H0, and its private
 vocabulary adds 341.02 MiB. Both are tradeoff points, not deployment winners.
 
 ## Scope and limitations

@@ -30,7 +30,7 @@
    "build_spec": {
     "schema": 1,
     "bundle": {
-     "path": "/home/philip/BitDraft/artifacts/native/runtime-v1-source.tar.gz",
+     "path": "artifacts/native/runtime-v1-source.tar.gz",
      "sha256": "696db0c12cffa6c041bdfe67ca106576e0a9a75da70ed62a560ca14425f37a85",
      "bytes": 47128955
     },

@@ -3,7 +3,7 @@ import hashlib
 import json
 from pathlib import Path
 
-ROOT = Path('/home/philip/BitDraft')
+ROOT = Path('~/BitDraft')
 QUAL = ROOT / 'artifacts/qualification'
 DEST = ROOT / 'artifacts/archive/development-history'
 RECEIPTS = ROOT / 'artifacts/receipts/artifact-closeout-20261113'

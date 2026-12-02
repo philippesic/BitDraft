@@ -6,9 +6,9 @@ from benchmarks.batched import Prompt, answer_row, answered, divergence
 from benchmarks.replay import banked, checked_metadata, located, request
 from benchmarks.runtime_policy import arguments
 from benchmarks.token_streams import replay_spans, token_stream, verify_tokenization
-from w1a1_eagle.contracts import Record, record
-from w1a1_eagle.data import Artifact, capture_supervision
-from w1a1_eagle.records import canonical, identity, reference
+from bitdraft.contracts import Record, record
+from bitdraft.data import Artifact, capture_supervision
+from bitdraft.records import canonical, identity, reference
 
 PROMPT = [5, 6, 7, 8, 9, 10]
 ANSWER = [11, 12, 13, 14, 15]

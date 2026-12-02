@@ -4,30 +4,30 @@
  "hardware": "index, name, uuid, driver_version, memory.total [MiB]\n0, NVIDIA GeForce RTX 5080, GPU-44ceb8b5-b67a-a317-fee3-f01c9201994e, 617.42, 16303 MiB",
  "inputs": {
   "target": {
-   "path": "/home/philip/BitDraft/artifacts/models/qwen35-4b-q4km.gguf",
+   "path": "artifacts/models/qwen35-4b-q4km.gguf",
    "sha256": "3874209241c9a397e2f62cd3f70f80fd2dfbf0dfccb6838416bdb48a714e8630"
   },
   "server": {
-   "path": "/home/philip/BitDraft/artifacts/native/runtime-v5/build/bin/llama-server",
+   "path": "artifacts/native/runtime-v5/build/bin/llama-server",
    "sha256": "c83a7965756407895146dafd2b1c0fe4a366788e529b6625d90aefb228c02832"
   },
   "workload": {
-   "path": "/home/philip/BitDraft/artifacts/qualification/lean-checks/q4km/requests-workload.json",
+   "path": "artifacts/qualification/lean-checks/q4km/requests-workload.json",
    "sha256": "f25c750415006c383e1f22791fdd56f2b8c2c12a9ea0e1ae33ca03b10491e905"
   },
   "baseline": {
-   "path": "/home/philip/BitDraft/artifacts/models/dflash-4b-q4km.gguf",
+   "path": "artifacts/models/dflash-4b-q4km.gguf",
    "sha256": "83586a63eab58b4ef9dd1d72de667738fcedb289e97d98d01d8df66f23df610f"
   },
   "he4": {
-   "path": "/home/philip/BitDraft/artifacts/qualification/original-zero-export-02/exports/99d2be79f956f6ccde483b960d4a31b939eeda86e4530e813929a3452c14fc1e.bin",
+   "path": "artifacts/qualification/original-zero-export-02/exports/99d2be79f956f6ccde483b960d4a31b939eeda86e4530e813929a3452c14fc1e.bin",
    "sha256": "99d2be79f956f6ccde483b960d4a31b939eeda86e4530e813929a3452c14fc1e"
   },
   "armd": {
-   "path": "/home/philip/BitDraft/artifacts/training/recipe-test-arm-d-01/exports/6a07cd5f30a3279600019f57110e11bc5ac66d356ad623bbc93e9621afe93992.bin",
+   "path": "artifacts/training/recipe-test-arm-d-01/exports/6a07cd5f30a3279600019f57110e11bc5ac66d356ad623bbc93e9621afe93992.bin",
    "sha256": "6a07cd5f30a3279600019f57110e11bc5ac66d356ad623bbc93e9621afe93992"
   },
-  "earlier_panel_runs": "/home/philip/.t3/worktrees/BitDraft/t3-f8f8df23/artifacts/consistency"
+  "earlier_panel_runs": "~/.t3/worktrees/BitDraft/t3-f8f8df23/artifacts/consistency"
  },
  "protocol": {
   "workload": "120-request Q4KM DEV panel, longer caps, greedy, one warmup, empty caches",
@@ -38,100 +38,100 @@
   "timing": "complete = emitted tokens / summed HTTP wall; decode = (emitted - requests) / server predicted_ms",
   "plans": {
    "plan-p1": {
-    "target": "/home/philip/BitDraft/artifacts/models/qwen35-4b-q4km.gguf",
+    "target": "artifacts/models/qwen35-4b-q4km.gguf",
     "context": 32768,
     "binaries": {
-     "v5": "/home/philip/BitDraft/artifacts/native/runtime-v5/build/bin"
+     "v5": "artifacts/native/runtime-v5/build/bin"
     },
-    "workload": "/home/philip/BitDraft/artifacts/qualification/lean-checks/q4km/requests-workload.json",
+    "workload": "artifacts/qualification/lean-checks/q4km/requests-workload.json",
     "runs": [
      {
       "name": "baseline-c-d3-r1",
       "binary": "v5",
-      "drafter": "/home/philip/BitDraft/artifacts/models/dflash-4b-q4km.gguf",
+      "drafter": "artifacts/models/dflash-4b-q4km.gguf",
       "depth": 3,
       "consistent": true
      },
      {
       "name": "he4-c-d2-r0",
       "binary": "v5",
-      "drafter": "/home/philip/BitDraft/artifacts/qualification/original-zero-export-02/exports/99d2be79f956f6ccde483b960d4a31b939eeda86e4530e813929a3452c14fc1e.bin",
+      "drafter": "artifacts/qualification/original-zero-export-02/exports/99d2be79f956f6ccde483b960d4a31b939eeda86e4530e813929a3452c14fc1e.bin",
       "depth": 2,
       "consistent": true
      },
      {
       "name": "armd-c-d3-r0",
       "binary": "v5",
-      "drafter": "/home/philip/BitDraft/artifacts/training/recipe-test-arm-d-01/exports/6a07cd5f30a3279600019f57110e11bc5ac66d356ad623bbc93e9621afe93992.bin",
+      "drafter": "artifacts/training/recipe-test-arm-d-01/exports/6a07cd5f30a3279600019f57110e11bc5ac66d356ad623bbc93e9621afe93992.bin",
       "depth": 3,
       "consistent": true
      },
      {
       "name": "he4-c-d3-r0",
       "binary": "v5",
-      "drafter": "/home/philip/BitDraft/artifacts/qualification/original-zero-export-02/exports/99d2be79f956f6ccde483b960d4a31b939eeda86e4530e813929a3452c14fc1e.bin",
+      "drafter": "artifacts/qualification/original-zero-export-02/exports/99d2be79f956f6ccde483b960d4a31b939eeda86e4530e813929a3452c14fc1e.bin",
       "depth": 3,
       "consistent": true
      },
      {
       "name": "armd-c-d2-r0",
       "binary": "v5",
-      "drafter": "/home/philip/BitDraft/artifacts/training/recipe-test-arm-d-01/exports/6a07cd5f30a3279600019f57110e11bc5ac66d356ad623bbc93e9621afe93992.bin",
+      "drafter": "artifacts/training/recipe-test-arm-d-01/exports/6a07cd5f30a3279600019f57110e11bc5ac66d356ad623bbc93e9621afe93992.bin",
       "depth": 2,
       "consistent": true
      }
     ]
    },
    "plan-p2": {
-    "target": "/home/philip/BitDraft/artifacts/models/qwen35-4b-q4km.gguf",
+    "target": "artifacts/models/qwen35-4b-q4km.gguf",
     "context": 32768,
     "binaries": {
-     "v5": "/home/philip/BitDraft/artifacts/native/runtime-v5/build/bin"
+     "v5": "artifacts/native/runtime-v5/build/bin"
     },
-    "workload": "/home/philip/BitDraft/artifacts/qualification/lean-checks/q4km/requests-workload.json",
+    "workload": "artifacts/qualification/lean-checks/q4km/requests-workload.json",
     "runs": [
      {
       "name": "he4-n-d3-r0",
       "binary": "v5",
-      "drafter": "/home/philip/BitDraft/artifacts/qualification/original-zero-export-02/exports/99d2be79f956f6ccde483b960d4a31b939eeda86e4530e813929a3452c14fc1e.bin",
+      "drafter": "artifacts/qualification/original-zero-export-02/exports/99d2be79f956f6ccde483b960d4a31b939eeda86e4530e813929a3452c14fc1e.bin",
       "depth": 3,
       "consistent": false
      },
      {
       "name": "baseline-c-d2-r1",
       "binary": "v5",
-      "drafter": "/home/philip/BitDraft/artifacts/models/dflash-4b-q4km.gguf",
+      "drafter": "artifacts/models/dflash-4b-q4km.gguf",
       "depth": 2,
       "consistent": true
      },
      {
       "name": "armd-n-d3-r0",
       "binary": "v5",
-      "drafter": "/home/philip/BitDraft/artifacts/training/recipe-test-arm-d-01/exports/6a07cd5f30a3279600019f57110e11bc5ac66d356ad623bbc93e9621afe93992.bin",
+      "drafter": "artifacts/training/recipe-test-arm-d-01/exports/6a07cd5f30a3279600019f57110e11bc5ac66d356ad623bbc93e9621afe93992.bin",
       "depth": 3,
       "consistent": false
      }
     ]
    },
    "plan-p3": {
-    "target": "/home/philip/BitDraft/artifacts/models/qwen35-4b-q4km.gguf",
+    "target": "artifacts/models/qwen35-4b-q4km.gguf",
     "context": 32768,
     "binaries": {
-     "v5": "/home/philip/BitDraft/artifacts/native/runtime-v5/build/bin"
+     "v5": "artifacts/native/runtime-v5/build/bin"
     },
-    "workload": "/home/philip/BitDraft/artifacts/qualification/lean-checks/q4km/requests-workload.json",
+    "workload": "artifacts/qualification/lean-checks/q4km/requests-workload.json",
     "runs": [
      {
       "name": "armd-c-d2-r1",
       "binary": "v5",
-      "drafter": "/home/philip/BitDraft/artifacts/training/recipe-test-arm-d-01/exports/6a07cd5f30a3279600019f57110e11bc5ac66d356ad623bbc93e9621afe93992.bin",
+      "drafter": "artifacts/training/recipe-test-arm-d-01/exports/6a07cd5f30a3279600019f57110e11bc5ac66d356ad623bbc93e9621afe93992.bin",
       "depth": 2,
       "consistent": true
      },
      {
       "name": "armd-c-d3-r1",
       "binary": "v5",
-      "drafter": "/home/philip/BitDraft/artifacts/training/recipe-test-arm-d-01/exports/6a07cd5f30a3279600019f57110e11bc5ac66d356ad623bbc93e9621afe93992.bin",
+      "drafter": "artifacts/training/recipe-test-arm-d-01/exports/6a07cd5f30a3279600019f57110e11bc5ac66d356ad623bbc93e9621afe93992.bin",
       "depth": 3,
       "consistent": true
      }

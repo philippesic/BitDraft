@@ -1,13 +1,13 @@
-# HE4 model and training
+# W1_M model and training
 
-HE4 is the current development candidate, a small drafter trained to predict the
+W1_M is the current development candidate, a small drafter trained to predict the
 next tokens of a fixed target model. Its purpose and historical results are in
 [research context](research.md). Data and label identities are in [data](data.md);
 state and execution behavior are in [execution](execution.md).
 
 ## What the CPU model computes
 
-The implementation is `w1a1_eagle/model.py`. Its default geometry has six layers,
+The implementation is `bitdraft/model.py`. Its default geometry has six layers,
 eight target-feature taps and at most sixteen draft slots. Geometry can be reduced for
 CPU tests; a passing tiny test does not establish full-size behavior.
 
@@ -80,11 +80,11 @@ and train as above.
 ## One optimizer update
 
 An update trains on a group of windows from one sequence, not on one window.
-`HE4.group_hidden` fuses the context once and computes each layer's context keys and
+`W1_M.group_hidden` fuses the context once and computes each layer's context keys and
 values once. Each window attends only to context before its own anchor (with the same
 local-window rule) and to its own block's slots, never another window's slots. All
 windows of one update use the same block size.
-`HE4.forward` remains the single-window path used by diagnostics and evaluation.
+`W1_M.forward` remains the single-window path used by diagnostics and evaluation.
 
 The loss is the mean over the group's windows of each window's position-weighted hard-label
 cross-entropy over its first k−1 labels, including shorter terminal `up-to-15` windows.

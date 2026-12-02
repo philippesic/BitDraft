@@ -5,7 +5,7 @@ import json
 from collections import Counter, defaultdict
 from pathlib import Path
 
-ROOT=Path('/home/philip/BitDraft')
+ROOT=Path('~/BitDraft')
 SUPPORT=ROOT/'artifacts/archive/development-history'
 RESULT=ROOT/'results/historical-output-retirement'
 RECEIPTS=ROOT/'artifacts/receipts/artifact-closeout-20261113'

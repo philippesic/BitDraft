@@ -3,12 +3,12 @@ import hashlib
 import json
 import sys
 from pathlib import Path
-sys.path.insert(0,'/home/philip/BitDraft')
+sys.path.insert(0,'~/BitDraft')
 from benchmarks.comparison import Comparison
 from w1a1_eagle.data import Artifact
 from w1a1_eagle.records import artifact
 
-ROOT=Path('/home/philip/BitDraft')
+ROOT=Path('~/BitDraft')
 RECEIPTS=ROOT/'artifacts/receipts/artifact-closeout-20261113'
 SUPPORT=ROOT/'artifacts/archive/development-history'
 registry=[]; required_full=[]
