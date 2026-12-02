@@ -32,9 +32,8 @@ Not authorized: making the Hugging Face repository public, or retiring the train
 Owner: release thread. Branch `main`.
 
 - **GitHub** `philippesic/BitDraft`: public, Apache-2.0, all branches kept. Tag `v1.0.0`
-  marks the release commit (`f6b91338`). The Release page, description and topics are not set:
-  the token given on 2026-12-01 authenticates but lacks Contents and Administration write on
-  this repository (403). The release text is ready in the thread that made this change.
+  marks the release commit (`f6b91338`). Description and topics set 2026-12-02. The `v1.0.0`
+  Release is a draft, kept unpublished while Hugging Face is private because it links there.
 - **Runtime:** `philippesic/llama.cpp` branch and tag `bitdraft-runtime-v10` (commit
   `65053b3c5`): upstream `792fcf4e7` plus one commit of 32 files. Its tree matches
   `bitdraft-runtime-v10-source.tar.gz` (`3b01f1ab…`) file for file.
@@ -57,6 +56,6 @@ Owner: release thread. Branch `main`.
 ## Next
 
 1. The owner reviews GitHub and Hugging Face.
-2. On the owner's go, make the Hugging Face repository public, and add the GitHub description,
-   topics and Release page.
+2. On the owner's go, make the Hugging Face repository public and publish the draft GitHub
+   Release.
 3. Decide the retention of the training stores.
