@@ -19,7 +19,9 @@ pinned runtime and reproduction route must hold up to outside scrutiny.
   `-np 1`), state the GPU requirement, correct the card wording, keep the file's internal name
   (noted on the card), run the public-route check, and publish the 4-bit control.
 
-Not authorized: making the Hugging Face repository public, or retiring the training stores.
+- 2026-12-02: make the Hugging Face repository public and publish the GitHub Release (done).
+
+Not authorized: retiring the training stores.
 
 ## Done when
 
@@ -32,12 +34,13 @@ Not authorized: making the Hugging Face repository public, or retiring the train
 Owner: release thread. Branch `main`.
 
 - **GitHub** `philippesic/BitDraft`: public, Apache-2.0, all branches kept. Tag `v1.0.0`
-  marks the release commit (`f6b91338`). Description and topics set 2026-12-02. The `v1.0.0`
-  Release is a draft, kept unpublished while Hugging Face is private because it links there.
+  marks the release commit (`f6b91338`). Description, topics and the `v1.0.0` Release published
+  2026-12-02.
 - **Runtime:** `philippesic/llama.cpp` branch and tag `bitdraft-runtime-v10` (commit
   `65053b3c5`): upstream `792fcf4e7` plus one commit of 32 files. Its tree matches
   `bitdraft-runtime-v10-source.tar.gz` (`3b01f1ab…`) file for file.
-- **Hugging Face** `philippesic/Qwen3.5-4B-BitDraft-GGUF`: private. `artifacts/release/stage.sh`
+- **Hugging Face** `philippesic/Qwen3.5-4B-BitDraft-GGUF`: public since 2026-12-02 (commit
+  `68acd65e`, files match `SHA256SUMS`). `artifacts/release/stage.sh`
   stages the `release/` cards, the model file (`5d1f4e76…`), the runtime tarball, the 4-bit
   control (`control/`, `acfb6351…`, with `shortlist.i32` `578d3019…`) and `SHA256SUMS` into
   `artifacts/release/hf-staging/`.
@@ -55,7 +58,4 @@ Owner: release thread. Branch `main`.
 
 ## Next
 
-1. The owner reviews GitHub and Hugging Face.
-2. On the owner's go, make the Hugging Face repository public and publish the draft GitHub
-   Release.
-3. Decide the retention of the training stores.
+1. Decide the retention of the training stores; then close this task.
