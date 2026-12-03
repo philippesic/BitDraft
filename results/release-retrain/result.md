@@ -312,8 +312,8 @@ Retained:
 
 - **Gate and follow-up evidence (about 520 MB of runs and 7.5 MB of calibrations).** The
   per-request rows recompute every interval.
-- **Clean-install checkout and build (449 MB).** Disposable; delete once the release is
-  published.
+- **Clean-install script and logs.** The checkout, extracted runtime and build (449 MB) were
+  deleted on 2026-12-02 after publication; `build.sh` rebuilds them from the published files.
 - **Public route check.** Scripts, logs and per-request outputs (`arm-*.json`) kept; the
   runtime clone and build and the downloaded Unsloth target were deleted after this record
   (rebuildable and re-downloadable).
@@ -323,11 +323,16 @@ Retained:
   `pstack-2080:~/bitdraft-release-backup-20261127/`, together with the stage-97 state.
 - **Control final export.** The gate comparator, needed for attribution follow-ups.
 
-Candidates for retirement after publication, which need the owner's go:
+Kept after publication by the owner's decision (2026-12-02, "for now"); retiring them needs the
+owner's go:
 
 - the candidate's per-stage history in `production-home` (84 GB);
 - the control's per-stage states, streams and features in `control-run` (69 GB);
 - the regenerable shortlist sweep sizes.
+
+Published 2026-12-02: [Hugging Face](https://huggingface.co/philippesic/Qwen3.5-4B-BitDraft-GGUF)
+(public, files match `SHA256SUMS`, including the control export in `control/`) and the GitHub
+[`v1.0.0` Release](https://github.com/philippesic/BitDraft/releases/tag/v1.0.0).
 
 No raw output was retired in this closeout. Earlier retirements during the run are recorded in
 `artifacts/receipts/control-disk-retirement-20261125/` and `…-20261127/`.
