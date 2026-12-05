@@ -8,7 +8,7 @@
 
 [![Model](https://img.shields.io/badge/%F0%9F%A4%97%20Model-Qwen3.5--4B--BitDraft--W1__M-ffcc4d)](https://huggingface.co/philippesic/Qwen3.5-4B-BitDraft-GGUF)
 [![Runtime](https://img.shields.io/badge/runtime-llama.cpp%20fork-3a7bd5)](https://github.com/philippesic/llama.cpp/tree/bitdraft-runtime-v10)
-[![Release](https://img.shields.io/github/v/tag/philippesic/BitDraft?label=release&color=65b78c)](https://github.com/philippesic/BitDraft/tree/v1.0.0)
+[![Release](https://img.shields.io/github/v/tag/philippesic/BitDraft?label=release&color=65b78c)](https://github.com/philippesic/BitDraft/tree/main)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE.txt)
 
 [Results](#results) · [Architecture](#model-architecture) · [Kernel](#the-one-bit-kernel) · [Quick start](#quick-start) · [Repository](#this-repository)
