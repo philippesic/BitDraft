@@ -16,23 +16,27 @@
 </div>
 
 BitDraft trains DFlash-style block drafters whose feed-forward weights are a single bit, and runs
-them on INT8 tensor cores in a llama.cpp fork. The first release, **W1_M** for Qwen3.5-4B, is
-faster than the released DFlash drafter in every scenario of a frozen 1,922-prompt benchmark,
-in a smaller file, and never changes what the target generates.
+them directly on INT8 tensor cores in a llama.cpp fork. On a frozen 1,922-prompt benchmark for
+Qwen3.5-4B, the first release (**W1_M**, 279 MB) matches a same-data 4-bit DFlash control within
+about one acceptance point across all seven scenarios, runs feed-forward layers **2.1× faster**,
+and beats the 4-bit control end-to-end in every scenario (**1.061×** general)—while beating
+llama.cpp's standard 1-bit `IQ1_S` quantization by **1.201×** and the released DFlash drafter in
+every scenario, with byte-identical greedy outputs.
 
-| Speed vs DFlash, general | Speed vs DFlash, tool calls | File size | Feed-forward weights | Greedy outputs |
+| vs same-data 4-bit control | vs llama.cpp `IQ1_S` | vs released DFlash | FFN kernel (4 slots) | File size |
 | :---: | :---: | :---: | :---: | :---: |
-| **1.058×** | **1.271×** | **279 MB** vs 381 MB | **1.03** bits per weight | **byte-identical** to the target |
+| **1.061×** (matched acceptance) | **1.201×** (1.14–1.45×) | **1.058×** general · **1.271×** tools | **136 µs** vs 292 µs (2.1×) | **279 MB** vs 381 MB |
 
 ## Results
 
 On a public benchmark frozen before training (1,922 prompts from SPEED-Bench, SWE-rebench and
-BFCL; RTX 5080, Qwen3.5-4B Q4_K_M, one request at a time), BitDraft W1_M is faster than the
-released DFlash drafter in every scenario. Each cell is speed relative to the released DFlash
-Q4_K_M drafter, with the share of drafted tokens accepted in brackets. Speed is generated tokens
-over summed request seconds. Every drafter ran at draft depth 3, which calibration chose for
-each trained drafter and for `IQ1_S` (the built-in head was not calibrated), and all ran in the
-BitDraft runtime, whose DFlash path includes fixes not in stock llama.cpp.
+BFCL; RTX 5080, Qwen3.5-4B Q4_K_M, one request at a time), BitDraft W1_M is faster than both the
+same-data 4-bit control and the released DFlash drafter in every scenario. Each cell is speed
+relative to the released DFlash Q4_K_M drafter, with the share of drafted tokens accepted in
+brackets. Speed is generated tokens over summed request seconds. Every drafter ran at draft depth
+3, which calibration chose for each trained drafter and for `IQ1_S` (the built-in head was not
+calibrated), and all ran in the BitDraft runtime, whose DFlash path includes fixes not in stock
+llama.cpp.
 
 | Drafter | File | General (880) | Thinking on (320) | Sampled (242 × 3) | Long input (180) | Agentic replay (60) | Tool calls (120) | Unseen tool format (120) |
 | --- | ---: | --- | --- | --- | --- | --- | --- | --- |
@@ -44,24 +48,29 @@ BitDraft runtime, whose DFlash path includes fixes not in stock llama.cpp.
 | 4-bit control (same data) | 381 MB | 0.998× (52%) | 1.008× (69%) | 0.999× (47%) | 0.991× (49%) | 1.071× (74%) | 1.214× (87%) | 1.013× (68%) |
 | **BitDraft W1_M** | **279 MB** | **1.058× (52%)** | **1.080× (70%)** | **1.042× (47%)** | **1.021× (49%)** | **1.083× (76%)** | **1.271× (87%)** | **1.068× (68%)** |
 
+### What drives the speedup
+
+Three separate changes sit behind the numbers above; the controls isolate each one:
+
+| Lever | Measured effect | Notes |
+| --- | --- | --- |
+| **One-bit QAT + INT8 tensor-core kernel (`W1_M`)** | **1.061×** general (**1.011–1.072×** across all 7 scenarios) over the same-data 4-bit control; **−27%** file size | Acceptance stays within ~1 point of the 4-bit control in every scenario (52.1% vs 52.2% general, 70.1% vs 69.1% thinking, 76.3% vs 74.0% agentic, 87.1% vs 87.0% tool calls). |
+| **Vocabulary shortlist (`vocabulary_shortlist_v1`)** | **1.049×** on general requests for released DFlash | A runtime feature any DFlash file can use. Against shortlisted DFlash on general, W1_M is **1.009×** because both retrained models trade ~5 SPEED-Bench acceptance points for +23–25 points on agentic replay and tool calls; other scenarios were not run with shortlisted DFlash. |
+| **100k-prompt target-written retrain** | **+24–25** acceptance points on agentic replay and native tool calls, **−3 to −5** on SPEED-Bench | Applies equally to W1_M and the 4-bit control (which reaches 1.214× on native tool calls). On the unseen ReAct tool format kept out of training, W1_M leads released DFlash by 1.068× and the 4-bit control by 1.053×. |
+
 - **Correctness.** Every greedy output matched the target alone, byte for byte, with
   `GGML_CUDA_DECODE_CONSISTENT=32` as in the quick start; sampled output follows the target's
   own distribution.
 - **4-bit control.** DFlash's own architecture fine-tuned on exactly the same data, from the same
-  start, for the same number of updates and with the same shortlist. BitDraft's lead over it
-  (1.061× on general requests) is what the one-bit format adds. The control had not fully
-  plateaued by its stopping rule at 825,000 updates. It is published in the Hugging Face
-  repository's [`control/`](https://huggingface.co/philippesic/Qwen3.5-4B-BitDraft-GGUF/tree/main/control)
+  start, for the same 825,000 updates and with the same shortlist. It is the apples-to-apples
+  test of the one-bit format. The control had not fully plateaued by its stopping rule at
+  825,000 updates; it is published in the Hugging Face repository's
+  [`control/`](https://huggingface.co/philippesic/Qwen3.5-4B-BitDraft-GGUF/tree/main/control)
   folder so the comparison can be rerun.
-- **Shortlist.** Restricting drafting to a 65,536-token vocabulary shortlist is a runtime
-  feature any DFlash file can use, and it gives most of the general-request lead. BitDraft is
-  1.009× DFlash with the same shortlist; the other scenarios were not run with that arm.
-- **`IQ1_S`.** llama.cpp's standard 1-bit format applied to the released DFlash weights, with an
-  importance matrix from real training-data activations. Plain 1-bit (`Q1_0`) and ternary
-  (`TQ1_0`) versions were slower than no drafter at all.
-- **Tool calls.** Most of the native tool-call gain comes from training on the target's own
-  tool-call format, as the control shows. On the ReAct-style format kept out of training, the
-  lead shrinks to 1.068×.
+- **`IQ1_S`.** llama.cpp's standard 1-bit format applied to the released DFlash weights with an
+  importance matrix from real training-data activations. Post-training quantization still loses
+  10–16 acceptance points and runs **1.14–1.45× slower** than W1_M; plain 1-bit (`Q1_0`) and
+  ternary (`TQ1_0`) versions were slower than no drafter at all.
 
 The [model card](https://huggingface.co/philippesic/Qwen3.5-4B-BitDraft-GGUF) has the 95%
 intervals, NVFP4 and serving numbers; the [result page](results/release-retrain/result.md)
@@ -103,15 +112,31 @@ memory:
    draft slots.
 3. A final step applies the row scale, the input scale and the row offset.
 
-The tensor-core path runs at draft depths 1, 3 and 7 (two, four or eight slots); other depths use
-a DP4A kernel. It needs compute capability 8.0 or newer. On older GPUs that kernel is absent and
-the drafter's guesses are wrong: output stays correct, but drafting only slows the target down.
+### Why a 2.1× FFN speedup becomes ~6% end-to-end
 
-On the RTX 5080, the six feed-forward layers at four draft slots take 136 µs, against 292 µs for
-DFlash's 4-bit tables (weights in cache). In serving, BitDraft spent 0.92 ms drafting per round
-against 1.19 ms for DFlash with the same shortlist (development state, 120-request panel). The
-drafter is a small part of each round; the target's verification dominates. That is why the
-end-to-end lead is a few percent. The kernel source is `ggml/src/ggml-cuda/w1a1.cu` in the
+On the RTX 5080 at draft depth 3 (four slots), drafting is a small fraction of each speculative
+round—the target's verification pass takes about 80% of the round:
+
+| Scope (RTX 5080, depth 3 / 4 slots) | Released DFlash | DFlash + shortlist | BitDraft W1_M | Source |
+| --- | ---: | ---: | ---: | --- |
+| 6-layer feed-forward kernels (weights in cache) | 292 µs | 292 µs | **136 µs** (2.1×) | Kernel benchmark |
+| Total drafter time per round (120-request DEV panel) | 1.58 ms | 1.19 ms | **0.92 ms** (−22% vs shortlisted) | [shortlist-only-table](results/shortlist-only-table/result.md) |
+| Full round (short prompts, runtime-v8 full vocab) | 8.03 ms (1.54 drafter / ~6.5 target) | — | **7.71 ms** (1.20 drafter / ~6.5 target) | [native-linux-references](results/native-linux-references/result.md) |
+
+Because verification dominates at 4B batch-1, cutting drafter FFN latency in half and total
+drafting time by 22% translates to ~6% end-to-end against the matched 4-bit control. The same
+kernel saves a larger share whenever drafting occupies more of the round (faster targets, deeper
+draft depths, larger drafters, or memory-bandwidth-limited hardware).
+
+The tensor-core path in the published `bitdraft-runtime-v10` snapshot runs at draft depths 1, 3
+and 7 (two, four or eight slots), uses a DP4A kernel for other slot counts, and is not guarded
+for older GPUs (so pre-Ampere GPUs emit wrong drafts; outputs stay exact, but drafting slows the
+target down). The updated runtime edit in this repository
+([`benchmarks/runtime_edits.py`](benchmarks/runtime_edits.py), [`native/kernel-imma.cuh`](native/kernel-imma.cuh))
+tiles any batch of `n >= 2` slots in 8-slot chunks (supporting deeper drafts and concurrent
+serving), guards dispatch with `ampere_mma_available`, drops the hardcoded Qwen3.5-4B shape check
+in favour of general `k % 128 == 0` alignment checks, and falls back to the DP4A kernel below
+sm_80. The kernel source is `ggml/src/ggml-cuda/w1a1.cu` in the
 [runtime](https://github.com/philippesic/llama.cpp/tree/bitdraft-runtime-v10).
 
 ## Quick start

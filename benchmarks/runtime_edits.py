@@ -22,10 +22,10 @@ __global__ void __launch_bounds__(SPLIT * 32)
   const int warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
   const int group = lane >> 2, in_group = lane & 3;
   const int64_t row0 = (int64_t)blockIdx.x * 16 + group, row1 = row0 + 8;
-  const bool token_ok = group < n;
-  const int8_t *token_codes = codes + (int64_t)(token_ok ? group : 0) * k;
   int32_t acc[4] = {};
 #if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
+  const bool token_ok = group < n;
+  const int8_t *token_codes = codes + (int64_t)(token_ok ? group : 0) * k;
   for (int64_t base = (int64_t)warp * 4; base < words; base += SPLIT * 4) {
     const uint4 w0 = row0 < m ? *(const uint4 *)(weights + row0 * words + base)
                               : make_uint4(0, 0, 0, 0);
@@ -56,6 +56,11 @@ __global__ void __launch_bounds__(SPLIT * 32)
       }
     }
   }
+#else
+  (void)weights;
+  (void)codes;
+  (void)words;
+  __trap();
 #endif
 #pragma unroll
   for (int i = 0; i < 4; ++i)
@@ -87,8 +92,11 @@ static __global__ void exec_joint_dot(""",
         (
             "ggml/src/ggml-cuda/w1a1.cu",
             r"""    w1ax_integer_dot<<<dim3((unsigned) ((m+3)/4), (unsigned) n), dim3(32, 4), 0, ctx.stream()>>>(""",
-            r"""    if ((n == 2 || n == 4 || n == 8) && m == 2560 && k == 9216 && dst->src[4]) {
-        recovered_imma<4,false><<<(m+15)/16,128,0,ctx.stream()>>>((const uint32_t*)dst->src[0]->data,(const float*)dst->src[1]->data,(const int8_t*)packed,nullptr,(const float*)(packed+layout.scale_offset),m,k,k/32,(float*)dst->data,nullptr,(const float*)dst->src[4]->data,(const float*)(packed+layout.scale_offset+n),n);
+            r"""    if (ampere_mma_available(ggml_cuda_info().devices[ctx.device].cc) && n >= 2 && m > 0 && k > 0 && (k % 128) == 0 && ggml_cuda_is_aligned(dst->src[0], 16) && dst->src[4]) {
+        for (int64_t offset = 0; offset < n; offset += 8) {
+            const int columns = (n - offset) < 8 ? (int) (n - offset) : 8;
+            recovered_imma<4,false><<<(m+15)/16,128,0,ctx.stream()>>>((const uint32_t*)dst->src[0]->data,(const float*)dst->src[1]->data,(const int8_t*)packed+offset*k,nullptr,(const float*)(packed+layout.scale_offset)+offset,m,k,k/32,(float*)dst->data+offset*m,nullptr,(const float*)dst->src[4]->data,(const float*)(packed+layout.scale_offset+n)+offset,columns);
+        }
         CUDA_CHECK(cudaGetLastError());
         return;
     }
@@ -97,14 +105,29 @@ static __global__ void exec_joint_dot(""",
         (
             "ggml/src/ggml-cuda/w1a1.cu",
             r""" exec_joint_dot<<<dim3((m+3)/4,n),dim3(32,4),0,ctx.stream()>>>((const uint32_t*)a->src[0]->data,(const float*)a->src[1]->data,a->src[4]?(const float*)a->src[4]->data:nullptr,(float*)a->data,(const uint32_t*)b->src[0]->data,(const float*)b->src[1]->data,b->src[4]?(const float*)b->src[4]->data:nullptr,(float*)b->data,(const int8_t*)p,(const float*)(p+layout.scale_offset),(const float*)(p+layout.scale_offset+n),m,k);CUDA_CHECK(cudaGetLastError());""",
-            r""" if ((n == 2 || n == 4 || n == 8) && m == 9216 && k == 2560 && a->src[4] && b->src[4]) {
+            r""" if (ampere_mma_available(ggml_cuda_info().devices[ctx.device].cc) && n >= 2 && m > 0 && k > 0 && (k % 128) == 0 && ggml_cuda_is_aligned(a->src[0], 16) && ggml_cuda_is_aligned(b->src[0], 16) && a->src[4] && b->src[4]) {
   for (ggml_tensor * dst : {a,b}) {
-   recovered_imma<4,false><<<(m+15)/16,128,0,ctx.stream()>>>((const uint32_t*)dst->src[0]->data,(const float*)dst->src[1]->data,(const int8_t*)p,nullptr,(const float*)(p+layout.scale_offset),m,k,k/32,(float*)dst->data,nullptr,(const float*)dst->src[4]->data,(const float*)(p+layout.scale_offset+n),n);
+   for (int64_t offset = 0; offset < n; offset += 8) {
+    const int columns = (n - offset) < 8 ? (int) (n - offset) : 8;
+    recovered_imma<4,false><<<(m+15)/16,128,0,ctx.stream()>>>((const uint32_t*)dst->src[0]->data,(const float*)dst->src[1]->data,(const int8_t*)p+offset*(int64_t)k,nullptr,(const float*)(p+layout.scale_offset)+offset,m,k,k/32,(float*)dst->data+offset*(int64_t)m,nullptr,(const float*)dst->src[4]->data,(const float*)(p+layout.scale_offset+n)+offset,columns);
+   }
   }
   CUDA_CHECK(cudaGetLastError());
   return;
  }
  exec_joint_dot<<<dim3((m+3)/4,n),dim3(32,4),0,ctx.stream()>>>((const uint32_t*)a->src[0]->data,(const float*)a->src[1]->data,a->src[4]?(const float*)a->src[4]->data:nullptr,(float*)a->data,(const uint32_t*)b->src[0]->data,(const float*)b->src[1]->data,b->src[4]?(const float*)b->src[4]->data:nullptr,(float*)b->data,(const int8_t*)p,(const float*)(p+layout.scale_offset),(const float*)(p+layout.scale_offset+n),m,k);CUDA_CHECK(cudaGetLastError());""",
+        ),
+        (
+            "ggml/src/ggml-cuda/w1a1.cu",
+            r"""  asm volatile("mma.sync.aligned.m16n8k32.row.col.s32.s8.s8.s32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};" : "+r"(c[0]),"+r"(c[1]),"+r"(c[2]),"+r"(c[3]) : "r"(ar[0]),"r"(ar[1]),"r"(ar[2]),"r"(ar[3]),"r"(br0),"r"(br1));""",
+            r"""#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
+  asm volatile("mma.sync.aligned.m16n8k32.row.col.s32.s8.s8.s32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};" : "+r"(c[0]),"+r"(c[1]),"+r"(c[2]),"+r"(c[3]) : "r"(ar[0]),"r"(ar[1]),"r"(ar[2]),"r"(ar[3]),"r"(br0),"r"(br1));
+#else
+  (void)ar;
+  (void)br0;
+  (void)br1;
+  __trap();
+#endif""",
         ),
     ),
     "kernel_gate_mma_warp_v1": (
@@ -1191,15 +1214,12 @@ void llama_context::set_embeddings_layer_inp(uint32_t lid, bool enable) {
             }
         }
 
-        if (layer_inp_device) {
-            GGML_ASSERT(ubatch.data && ubatch.data->batch_idxs.size() == ubatch.n_tokens);
-            for (uint32_t i = 0; i < ubatch.n_tokens; ++i) {
-                GGML_ASSERT(ubatch.data->batch_idxs[i] == (int32_t) (n_tokens_prev + i) && "device layer inputs need batch-ordered ubatches");
-            }
-        }
-
         // [TAG_EXTRACT_TARGET_EMBEDDINGS]
-        bool extract_all_idxs = extract_layer_inputs(res, n_tokens_prev, ubatch.n_tokens);
+        bool extract_all_idxs = extract_layer_inputs(
+                res,
+                n_tokens_prev,
+                ubatch.n_tokens,
+                ubatch.data ? &ubatch.data->batch_idxs : nullptr);
 
         // extract nextn embeddings before
 """,
@@ -1218,8 +1238,13 @@ bool llama_context::extract_layer_inputs(const llm_graph_result * res, size_t to
             r"""    return n_outputs_max;
 }
 
-bool llama_context::extract_layer_inputs(const llm_graph_result * res, size_t token_offset, size_t n_tokens) {
+bool llama_context::extract_layer_inputs(
+        const llm_graph_result * res,
+        size_t token_offset,
+        size_t n_tokens,
+        const std::vector<int32_t> * batch_idxs) {
     if (layer_inp_device) {
+        GGML_ASSERT(batch_idxs != nullptr && batch_idxs->size() == n_tokens);
         std::vector<uint32_t> lids;
         for (uint32_t il = 0; il < cparams.embeddings_layer_inp.size(); ++il) {
             if (cparams.embeddings_layer_inp[il]) {
@@ -1245,31 +1270,44 @@ bool llama_context::extract_layer_inputs(const llm_graph_result * res, size_t to
             buf_layer_inp_dev.reset(ggml_backend_alloc_ctx_tensors_from_buft(ctx_layer_inp_dev.get(), ggml_backend_get_default_buffer_type(backend)));
             GGML_ASSERT(buf_layer_inp_dev != nullptr && "failed to allocate the device layer input buffer");
 
-            ggml_init_params params_views = { ggml_tensor_overhead() * (LLAMA_MAX_LAYERS + 1), nullptr, true };
+            ggml_init_params params_views = { ggml_tensor_overhead() * 4, nullptr, true };
             ctx_layer_inp_views.reset(ggml_init(params_views));
         }
 
         GGML_ASSERT(t_layer_inp_dev->ne[2] == (int64_t) lids.size());
-        GGML_ASSERT((int64_t) (token_offset + n_tokens) <= n_rows);
-
-        ggml_reset(ctx_layer_inp_views.get());
 
         if (layer_inp_event_pending) {
             ggml_backend_event_wait(backend, layer_inp_event.get());
             layer_inp_event_pending = false;
         }
 
-        for (size_t k = 0; k < lids.size(); ++k) {
-            ggml_tensor * t = res->get_layer_inp((int) lids[k]);
-            GGML_ASSERT(t != nullptr && t->type == GGML_TYPE_F32 && ggml_is_contiguous(t));
-            GGML_ASSERT(t->ne[0] == n_embd_l && ggml_nelements(t) == n_embd_l * (int64_t) n_tokens);
-            GGML_ASSERT(ggml_backend_sched_get_tensor_backend(sched.get(), t) == backend);
+        const size_t row_bytes = t_layer_inp_dev->nb[1];
+        size_t run_beg = 0;
+        while (run_beg < n_tokens) {
+            const int32_t dst_row = (*batch_idxs)[run_beg];
+            size_t run_end = run_beg + 1;
+            while (run_end < n_tokens && (*batch_idxs)[run_end] == dst_row + (int32_t) (run_end - run_beg)) {
+                ++run_end;
+            }
+            const int64_t run_len = (int64_t) (run_end - run_beg);
+            GGML_ASSERT(dst_row >= 0 && (int64_t) dst_row + run_len <= n_rows);
 
-            const size_t offset = k * t_layer_inp_dev->nb[2] + token_offset * t_layer_inp_dev->nb[1];
-            ggml_tensor * dst = ggml_view_4d(ctx_layer_inp_views.get(), t_layer_inp_dev,
-                    t->ne[0], t->ne[1], t->ne[2], t->ne[3], t->nb[1], t->nb[2], t->nb[3], offset);
-            GGML_ASSERT(ggml_backend_view_init(dst) == GGML_STATUS_SUCCESS);
-            ggml_backend_tensor_copy_async(backend, backend, t, dst);
+            for (size_t k = 0; k < lids.size(); ++k) {
+                ggml_tensor * t = res->get_layer_inp((int) lids[k]);
+                GGML_ASSERT(t != nullptr && t->type == GGML_TYPE_F32 && ggml_is_contiguous(t));
+                GGML_ASSERT(t->ne[0] == n_embd_l && ggml_nelements(t) == n_embd_l * (int64_t) n_tokens);
+                GGML_ASSERT(ggml_backend_sched_get_tensor_backend(sched.get(), t) == backend);
+
+                ggml_reset(ctx_layer_inp_views.get());
+                const size_t src_off = run_beg * row_bytes;
+                const size_t dst_off = k * t_layer_inp_dev->nb[2] + (size_t) dst_row * row_bytes;
+                ggml_tensor * src = ggml_view_2d(ctx_layer_inp_views.get(), t, n_embd_l, run_len, row_bytes, src_off);
+                ggml_tensor * dst = ggml_view_2d(ctx_layer_inp_views.get(), t_layer_inp_dev, n_embd_l, run_len, row_bytes, dst_off);
+                GGML_ASSERT(ggml_backend_view_init(src) == GGML_STATUS_SUCCESS);
+                GGML_ASSERT(ggml_backend_view_init(dst) == GGML_STATUS_SUCCESS);
+                ggml_backend_tensor_copy_async(backend, backend, src, dst);
+            }
+            run_beg = run_end;
         }
 
         return false;
@@ -1388,6 +1426,21 @@ bool llama_set_sampler(llama_context * ctx, llama_seq_id seq_id, llama_sampler *
         // !samplers.empty() to check if any samplers are active
         std::map<llama_seq_id, llama_sampler *> samplers;
 
+""",
+        ),
+        (
+            "src/llama-context.h",
+            r"""    // async-copy enabled layer-input tensors (per cparams.output_layer_inp)
+    // from backend into host-side embd_layer_inp buffers
+    bool extract_layer_inputs(const llm_graph_result * res, size_t token_offset, size_t n_tokens);
+""",
+            r"""    // async-copy enabled layer-input tensors (per cparams.output_layer_inp)
+    // from backend into host-side embd_layer_inp buffers
+    bool extract_layer_inputs(
+            const llm_graph_result * res,
+            size_t token_offset,
+            size_t n_tokens,
+            const std::vector<int32_t> * batch_idxs = nullptr);
 """,
         ),
         (

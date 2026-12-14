@@ -17,10 +17,10 @@ __global__ void __launch_bounds__(SPLIT * 32)
   const int warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
   const int group = lane >> 2, in_group = lane & 3;
   const int64_t row0 = (int64_t)blockIdx.x * 16 + group, row1 = row0 + 8;
-  const bool token_ok = group < n;
-  const int8_t *token_codes = codes + (int64_t)(token_ok ? group : 0) * k;
   int32_t acc[4] = {};
 #if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
+  const bool token_ok = group < n;
+  const int8_t *token_codes = codes + (int64_t)(token_ok ? group : 0) * k;
   for (int64_t base = (int64_t)warp * 4; base < words; base += SPLIT * 4) {
     const uint4 w0 = row0 < m ? *(const uint4 *)(weights + row0 * words + base)
                               : make_uint4(0, 0, 0, 0);
@@ -51,6 +51,11 @@ __global__ void __launch_bounds__(SPLIT * 32)
       }
     }
   }
+#else
+  (void)weights;
+  (void)codes;
+  (void)words;
+  __trap();
 #endif
 #pragma unroll
   for (int i = 0; i < 4; ++i)

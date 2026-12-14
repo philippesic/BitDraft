@@ -32,12 +32,14 @@ tags:
 # BitDraft W1_M drafter for Qwen3.5-4B (Q4_K_M)
 
 A speculative-decoding draft model for **Qwen3.5-4B Q4_K_M** with **one-bit feed-forward
-weights**. It is 279 MB, against the released DFlash Q4_K_M drafter's 381 MB. On a public
-benchmark it generates **1.058× faster than the released DFlash drafter** on general requests,
-and is faster in every tested scenario. Against llama.cpp's standard 1-bit quantization
-(`IQ1_S`) of the same DFlash drafter it is **1.201×** faster on general requests, and
-1.14–1.45× across all scenarios. Against a 4-bit (Q4_K_M) DFlash control we fine-tuned on the
-same data for the same number of updates, it is **1.061×** faster.
+weights** (279 MB, against the released DFlash Q4_K_M drafter's 381 MB). On a frozen 1,922-prompt
+public benchmark, it matches the acceptance of a same-data 4-bit (Q4_K_M) DFlash control within
+about one point across all seven scenarios while running **1.061× faster** on general requests
+(1.011–1.072× across all scenarios, with 2.1× faster feed-forward kernels on INT8 tensor cores).
+Against llama.cpp's standard 1-bit quantization (`IQ1_S` with a real importance matrix) of the
+same DFlash drafter it is **1.201×** faster on general requests (1.14–1.45× across all scenarios),
+and against the released DFlash drafter it is **1.058×** faster on general requests (**1.271×** on
+native tool calls) and faster in every tested scenario.
 
 The target checks every drafted token, so the drafter changes only speed: with the setting in
 [Use](#use), greedy output is identical to the target alone, and sampled output follows the

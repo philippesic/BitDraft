@@ -105,10 +105,19 @@ def test_recovered_runtime_uses_qualified_kernel() -> None:
     kernel = source.split("static __global__ void w1a8_sum_codes", 1)[0]
     edits = SOURCE_EDITS["kernel_recovered_imma_v1"]
     assert edits[0][2] == kernel + "\n" + edits[0][1]
-    for _, original, replacement in edits[1:]:
+    assert "__trap();" in edits[0][2]
+    for _, original, replacement in edits[1:3]:
         assert replacement.endswith(original)
-        assert "n == 2 || n == 4 || n == 8" in replacement
+        assert "ampere_mma_available(ggml_cuda_info().devices[ctx.device].cc)" in replacement
+        assert "n >= 2" in replacement
+        assert "offset += 8" in replacement
+        assert "(k % 128) == 0" in replacement
+        assert "ggml_cuda_is_aligned(" in replacement
+        assert "2560" not in replacement and "9216" not in replacement
         assert "recovered_imma<4,false>" in replacement
+    assert "#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800" in edits[3][2]
+    assert "__trap();" in edits[3][2]
+    assert edits[3][1] in edits[3][2]
 
 
 def test_slot_rounding_edit_keeps_the_shared_bound_path_and_applies_once(
