@@ -9,7 +9,7 @@ from tools.contracts import Diagnostic, Record, record, sequence, string
 
 TEXT_SUFFIXES = {".md", ".json", ".lock", ".csv", ".txt", ".svg"}
 HASH_SUFFIXES = {".sh", ".bash", ".toml", ".yaml", ".yml", ".cff", ".ini", ".cfg", ".cmake"}
-NATIVE_SUFFIXES = {".c", ".cc", ".cpp", ".h", ".hpp", ".cu", ".cuh"}
+NATIVE_SUFFIXES = {".c", ".cc", ".cpp", ".h", ".hpp", ".cu", ".cuh", ".metal", ".mm"}
 
 
 def machine_line(text: str) -> bool:

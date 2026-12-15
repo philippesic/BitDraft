@@ -4,6 +4,21 @@ Established conclusions and scoped negative/inconclusive results. Historical
 measurements were imported, not rerun. Read each result before reusing its claims.
 See [closeout specification](docs/results.md).
 
+## Experimental serving paths
+
+### F044: Which Apple projection path is worth integrating?
+
+On M3 Max, packed Metal matched all 18 projections in 1.16 ms at four slots and
+1.64 ms at eight. NEON also matched. The tested Core ML Neural Engine down projection
+lost exactness. These are synthetic-input kernel timings only.
+[Result](results/apple-projections/result.md).
+
+### F043: Do domain Speed Packs justify deeper drafting?
+
+Depth three remained fastest. The 1,000-prompt packs gained 11.8% on ReAct and
+2.9% on llama.cpp over general W1_M in saved single-stream screens. The coding
+4-bit control failed before export. [Result](results/pack-screen/result.md).
+
 ## Current candidate and retained controls
 
 ### F042: Does the retrained one-bit release beat Baseline on the frozen public gate?

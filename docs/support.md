@@ -41,6 +41,11 @@ These are capability boundaries, not new allocations. Active work belongs in `ta
 old pending/active labels do not authorize work. Preserve healthy jobs and verify owners
 before recovery. GPU workers refuse competing compute jobs and take a host lease.
 
+[CPU and Metal projection checks](../results/apple-projections/result.md) cover
+isolated arithmetic on synthetic inputs only. Full Mac serving remains unqualified.
+The [domain pack screen](../results/pack-screen/result.md) uses a separate
+experimental runtime and does not extend the release gate.
+
 ## Reusing historical implementations
 
 [Evidence access](evidence.md) identifies independent archives and remaining raw-input

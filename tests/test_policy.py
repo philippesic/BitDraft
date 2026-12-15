@@ -47,6 +47,11 @@ def test_python_tokens_and_strings() -> None:
 def test_native_strings_and_patch_context() -> None:
     assert scan_file("a.cpp", 'const char *s = R"tag(/* data */)tag";\n', []) == []
     assert scan_file("a.cpp", "int x; // explanation\n", [])
+    for path in ("kernel.metal", "driver.mm"):
+        assert scan_file(path, "int x;\n", []) == []
+        assert scan_file(path, "int x; // explanation\n", []) == [
+            Diagnostic("COMMENT_NATIVE", path)
+        ]
     assert scan_file("a.patch", "--- a/a.py\n+++ b/a.py\n@@ -7 +7 @@\n+x = 1\n", []) == [
         Diagnostic("COMMENT_PATCH", "a.patch")
     ]

@@ -26,7 +26,7 @@ def numerical_classes() -> dict[str, set[str]]:
 
 def run_class(name: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [numerical_python(Path.cwd()), "-B", "-m", "unittest", "-v", name],
+        [numerical_python(Path.cwd()), "-B", "-m", "unittest", "-b", "-v", name],
         env=cpu_environment(),
         check=False,
         text=True,
