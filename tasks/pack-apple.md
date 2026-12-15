@@ -16,6 +16,11 @@ evidence, retire the shared feature cache under the preflight and close the task
 
 ## State
 
+2026-12-15 Philip paused the 5080 and authorized continued Mac work.
+The requested reboot and CUDA check passed. Leave the GPU paused pending
+Philip's go. The [Mac serving screen](../results/metal-serving/result.md)
+finished with an experimental backend and an unresolved greedy output change.
+
 No live job or GPU marker. The [screen](../results/pack-screen/result.md) and
 [Apple and CPU work](../results/apple-projections/result.md) are recorded.
 Codex on main e42e2d0b, boot 6d03feaf-6af0-4a2f-b11d-e02873bce761. Paths below
@@ -29,11 +34,11 @@ The runner used a 5,242,880,000-byte state bound (same-shape ReAct final state
 5,096,586,403), two states, one export and unchanged 1 GiB reserve. The regenerable
 c0/c1 cache temporarily used tmpfs. Both directories are back on disk and verified against
 coding-cache.sha256. No volatile copies remain. Preserve runs/llamacpp-1000-4bit,
-data/llamacpp-1000, writer and control inputs for recovery. No reboot requested or done.
+data/llamacpp-1000, writer and control inputs for recovery.
 
 ## Next
 
-After owner-coordinated host recovery, verify GPU health, allocation, lease and disk
+After Philip resumes 5080 work, verify GPU health, allocation, lease and disk
 headroom (at least 22,129,147,904 bytes for this fresh intent). Check preflight.md,
 the failed Store and source identity. Use a fresh run directory for a restart from zero,
 preserve failed records, and update the evaluation path. Queue via jobwatch, expect

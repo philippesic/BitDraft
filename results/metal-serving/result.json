@@ -1,0 +1,21 @@
+{
+  "sha256": {
+    "qwen35-4b-q4km.gguf": "3874209241c9a397e2f62cd3f70f80fd2dfbf0dfccb6838416bdb48a714e8630",
+    "Qwen3.5-4B-BitDraft-W1_M.gguf": "5d1f4e76c35db1643ad6b85d1f0a257b9e50af11f2de81aa550c5a5b5cad84f4",
+    "Qwen3.5-4B-DFlash-4bit-control-Q4_K_M.gguf": "acfb6351275ea5e735c47758aaa63254805eb720575427aa0b13578244bb2fd9",
+    "shortlist.i32": "578d301972652854765beb3c1b75bf176aa23999f04b6bced283e2436ba6f406",
+    "react_dom16k.pack.gguf": "fd6c53d20bedb616898e43ee588b80b80284fe7b79623fe949614bc3bc00cb29",
+    "eval.tokenized.json": "a02e83f10eb5dcb4636e7a6a471eff11e3239e8c89cefdbae92bbdd79ddb5d7b",
+    "ggml-backend.cpp": "e4587cdb43a5be365995e9609d5a5323dde54ee3ce3f3b5c47e05f0fc1385539",
+    "ggml-metal/ggml-metal-device.m": "260b692b91ca5045c596c386311c230bc13a996a791f549e8ad0dcd1e049f3cb",
+    "ggml-metal/ggml-metal-ops.cpp": "2d9438972bfc71a536a20e27c4fb7bdaa7c81e6b2e53d1f56105aeb006f4ea0d",
+    "ggml-metal/ggml-metal.cpp": "b947a57674f22a978ae08833d9337d06974c8fd523a74ead9afb3da2aaa4f171",
+    "ggml-metal/kernels/misc.metal": "ab7ef16d30dbd0cb8dd26bee13c248795a6a4a97df4b2ac3fcf0b2bef3d1ba61",
+    "build/bin/llama-server": "dbd52d92b8c14be96b89c3624c201aee67903de9141acdb8058f47ca38e3b0e5",
+    "build/bin/libllama-server-impl.dylib": "c5bd01a064725d686acce8335f7365cca9ce5c460d587ce76db8bde6bea91595",
+    "build/bin/libggml-metal.dylib": "4fbd003789e8e5567a5a6b69e999846d3442bb253782d2f62607a2de55602661",
+    "build/bin/libllama.dylib": "d7803cf8fb190a877772fca65f9666edc008cdbade02a3a1e63bd8d181708eff",
+    "screen.py": "66bcfb20688785b407fd1c3cb8e4a2f060b39b754670e7c026ce7b58f9616cf1",
+    "check.cpp": "9e80499b9d61479643e196de6ac430ac77ee0c84c99ba2ef1408d01a21f0a41a"
+  }
+}

@@ -42,7 +42,9 @@ old pending/active labels do not authorize work. Preserve healthy jobs and verif
 before recovery. GPU workers refuse competing compute jobs and take a host lease.
 
 [CPU and Metal projection checks](../results/apple-projections/result.md) cover
-isolated arithmetic on synthetic inputs only. Full Mac serving remains unqualified.
+isolated arithmetic on synthetic inputs only. The [experimental Metal server](../benchmarks/metal/README.md)
+runs on M3 Max. [Greedy output differences](../results/metal-serving/result.md)
+keep Mac serving unqualified.
 The [domain pack screen](../results/pack-screen/result.md) uses a separate
 experimental runtime and does not extend the release gate.
 

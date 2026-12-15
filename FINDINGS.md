@@ -6,6 +6,13 @@ See [closeout specification](docs/results.md).
 
 ## Experimental serving paths
 
+### F045: Does Metal preserve target tokens during drafting?
+
+On M3 Max, all three drafters matched 10/12 ReAct requests with default Metal.
+Using the same vector kernel for short batches gave 12/12 against its own
+target but changed one target response. Keep this path experimental.
+[Result](results/metal-serving/result.md).
+
 ### F044: Which Apple projection path is worth integrating?
 
 On M3 Max, packed Metal matched all 18 projections in 1.16 ms at four slots and
