@@ -6,6 +6,15 @@ See [closeout specification](docs/results.md).
 
 ## Experimental serving paths
 
+### F046: Can BitDraft preserve greedy output on CPU and Metal?
+
+Yes on a 36-prompt DEV screen with selective verification. Both drafters
+matched the original target. Ryzen also needed the same attention reduction
+and cache padding as single-token inference. General drafting helped Ryzen
+but slowed M3 Max Metal. The ReAct pack beat matched four-bit on Metal in
+both orders. The coding ranking reversed.
+[Result](results/serving-followup/result.md).
+
 ### F045: Does Metal preserve target tokens during drafting?
 
 On M3 Max, all three drafters matched 10/12 ReAct requests with default Metal.
@@ -23,8 +32,9 @@ lost exactness. These are synthetic-input kernel timings only.
 ### F043: Do domain Speed Packs justify deeper drafting?
 
 Depth three remained fastest. The 1,000-prompt packs gained 11.8% on ReAct and
-2.9% on llama.cpp over general W1_M in saved single-stream screens. The coding
-4-bit control failed before export. [Result](results/pack-screen/result.md).
+2.9% on llama.cpp over general W1_M in saved single-stream screens. The matched
+coding 4-bit control finished on retry. The coding pack led it by 6.0% in
+decode across separate sessions, with 320/320 exact control requests. [Result](results/pack-screen/result.md).
 
 ## Current candidate and retained controls
 

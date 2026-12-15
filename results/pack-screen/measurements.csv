@@ -1,4 +1,9 @@
 domain,arm,depth,predicted_tokens,predicted_ms,wall_s,decode_tps,e2e_tps,draft_n,draft_n_accepted,exact_matches,exact_total
+llamacpp,control_4bit_retry/dom16k,3,30072,85993.4,93.37,349.7,322.06,32929,18997,64,64
+llamacpp,control_4bit_retry/dom16k,5,30072,106312.4,113.71,282.86,264.45,48171,20341,64,64
+llamacpp,control_4bit_retry/dom16k,7,30072,106944.4,114.44,281.19,262.77,64442,20758,64,64
+llamacpp,control_4bit_retry/dom16k,11,30072,140061.3,147.68,214.71,203.63,99434,20899,64,64
+llamacpp,control_4bit_retry/dom16k,15,30072,177457.3,185.2,169.46,162.37,136711,20794,64,64
 llamacpp,general_4bit,3,30072,89396.0,96.75,336.39,310.83,33789,18712,64,64
 llamacpp,general_4bit,5,30072,112412.6,119.8,267.51,251.01,49901,19992,64,64
 llamacpp,general_4bit,7,30072,113895.8,121.37,264.03,247.77,67429,20330,64,64

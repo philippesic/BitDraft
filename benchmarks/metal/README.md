@@ -56,9 +56,12 @@ extra stores. The final two products round separately. See the
 
 ## Greedy output checks
 
-The [M3 Max screen](../../results/metal-serving/result.md) found differences
+The [initial M3 Max screen](../../results/metal-serving/result.md) found differences
 between the default target and speculative decoding, including the 4-bit control.
-For diagnosis set `BITDRAFT_METAL_STABLE=1` on **both** servers. This routes
+For the narrower follow-up use the [verification installer](../verification/README.md)
+after applying this backend and before building. It leaves the last four prompt
+tokens on the default path when only one output is requested. For the original
+diagnostic set `BITDRAFT_METAL_STABLE=1` on **both** servers. This routes
 contiguous two to four column products through the vector kernel when the
 input is F32 and the matrix is F16, F32, Q8_0, Q4_K, Q5_K or Q6_K. It can
 also affect short prompt batches and change target-only tokens. All three

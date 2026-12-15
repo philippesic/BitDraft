@@ -1,5 +1,9 @@
 #include "ggml.h"
+#ifdef BITDRAFT_VERIFY_CPU
+#include "ggml-cpu.h"
+#else
 #include "ggml-metal.h"
+#endif
 #include "ggml-alloc.h"
 #include "gguf.h"
 #include <algorithm>
@@ -15,7 +19,12 @@ int main(int argc, char **argv) {
         return 2;
     ggml_context *model = nullptr;
     auto file = gguf_init_from_file(argv[1], {false, &model});
+#ifdef BITDRAFT_VERIFY_CPU
+    auto backend = ggml_backend_cpu_init();
+    ggml_backend_cpu_set_n_threads(backend, 4);
+#else
     auto backend = ggml_backend_metal_init();
+#endif
     GGML_ASSERT(file && model && backend);
     std::mt19937 gen(287);
     std::normal_distribution<float> random;

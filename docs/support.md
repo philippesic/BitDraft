@@ -41,12 +41,12 @@ These are capability boundaries, not new allocations. Active work belongs in `ta
 old pending/active labels do not authorize work. Preserve healthy jobs and verify owners
 before recovery. GPU workers refuse competing compute jobs and take a host lease.
 
-[CPU and Metal projection checks](../results/apple-projections/result.md) cover
-isolated arithmetic on synthetic inputs only. The [experimental Metal server](../benchmarks/metal/README.md)
-runs on M3 Max. [Greedy output differences](../results/metal-serving/result.md)
-keep Mac serving unqualified.
-The [domain pack screen](../results/pack-screen/result.md) uses a separate
-experimental runtime and does not extend the release gate.
+[CPU](../benchmarks/cpu/README.md) and [Metal](../benchmarks/metal/README.md)
+serving are experimental. With [selective verification](../benchmarks/verification/README.md)
+both drafters matched the original target across a [36-prompt DEV screen](../results/serving-followup/result.md)
+on Ryzen AVX2 and M3 Max Metal. The CPU configuration disables repacking.
+[Default Metal verification](../results/metal-serving/result.md) can change greedy
+tokens. No cross-platform release qualification follows from these checks.
 
 ## Reusing historical implementations
 

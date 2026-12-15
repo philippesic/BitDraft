@@ -34,5 +34,14 @@
   "artifacts/phase1-speed-packs/runtime-pack/build/bin/libmtmd.so.0.8.0": "33058f0d1bce34968e3dcbbbc815086a379a77f3e0991810e9646fa19f565763",
   "artifacts/phase1-speed-packs/runtime-pack/build/bin/llama-server": "ea173752da151b9cd55c7db4c7d999676d4bc8154c6a0229a285741557e28790",
   "artifacts/phase1-speed-packs/runs/react-1000-4bit/react_control_4bit.gguf": "83df2f5cf9bab8a323105d20eb319326f61df40f6b7f6a2c7259fdd6ff541697",
-  "artifacts/release/hf-staging/Qwen3.5-4B-BitDraft-W1_M.gguf": "5d1f4e76c35db1643ad6b85d1f0a257b9e50af11f2de81aa550c5a5b5cad84f4"
+  "artifacts/release/hf-staging/Qwen3.5-4B-BitDraft-W1_M.gguf": "5d1f4e76c35db1643ad6b85d1f0a257b9e50af11f2de81aa550c5a5b5cad84f4",
+  "artifacts/phase1-speed-packs/runs/llamacpp-1000-retry/intent.json": "503cd26e8af5306bf038e4a95fa0ac52ae0bef21b5582421ea10d2b01f77cb57",
+  "artifacts/phase1-speed-packs/runs/llamacpp-1000-retry/train/states/latest.json": "01abceb7e1678955ba749acc807b01a08119e995bee420efe1ea149cc4d803b1",
+  "artifacts/phase1-speed-packs/runs/llamacpp-1000-retry/train/exports/latest.json": "e45984bfe6252244c99546735e31ea978fd8478d98b3daf9f6e2d4530e7deb06",
+  "artifacts/phase1-speed-packs/runs/llamacpp-1000-retry/train/events.jsonl": "9cccfacca94cda63729dab4a81556defe7d68e8bc95fdf51f0fcbeeaf0674d43",
+  "artifacts/phase1-speed-packs/runs/llamacpp-1000-retry/llamacpp_control_4bit.gguf": "8121f0cfa72f5262e5d5a43d4b0e4d59a89cdbe7b885a16752d9fae3b6295615",
+  "artifacts/phase1-speed-packs/runs/llamacpp-1000-retry/result.json": "33b2f39121cfd40d095fc9435fefd16562115288f1b4b070efea473596e7a383",
+  "artifacts/phase1-speed-packs/scripts/retry.sh": "1776e04de6a5163d5d53c2c9c025a0a55bea689915e58944378ba227ec20f000",
+  "artifacts/phase1-speed-packs/scripts/retry-eval.py": "8067ac1f3d6a184e080f7b0aa1cf316a05690a1ebaab0ac1ba6e6b5a486aa6ae",
+  "artifacts/phase1-speed-packs/evals/llamacpp/control_4bit_retry/dom16k.json": "7bce1f2ae7042b509b5063f093017c054996b0e5f02a29cbce20dd05a8a6295d"
 }
