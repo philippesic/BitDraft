@@ -6,6 +6,15 @@ See [closeout specification](docs/results.md).
 
 ## Experimental serving paths
 
+### F047: Does signed Hadamard improve drafting on the RTX 5080?
+
+[Two-seed research screen](results/5080-research/result.md). After 4,000 updates from
+BF16, rotated W1 accepted 46.1% versus ordinary W1 at 49.9% and four-bit at 61.7%.
+Adapting the release also lost. Early extrapolation missed by 11 points. Keep rotation
+experimental. Compact greedy selection gained 1.33% for W1 and 0.90% for four-bit.
+The llama.cpp pack led its trained four-bit control by 9.1% on 64 prompts. Unmerged
+LoRA trained faster but served slower than the full adaptations on two small panels.
+
 ### F046: Can BitDraft preserve greedy output on CPU and Metal?
 
 Yes on a 36-prompt DEV screen with selective verification. Both drafters
