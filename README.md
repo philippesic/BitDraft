@@ -76,6 +76,8 @@ The [model card](https://huggingface.co/philippesic/Qwen3.5-4B-BitDraft-GGUF) ha
 intervals, NVFP4 and serving numbers; the [result page](results/release-retrain/result.md)
 has per-category numbers, attribution and every limitation.
 
+[Supplementary benchmarks](release/SUPPLEMENT.md) cover repository-specific drafting, coding assistant turns, document processing and Hadamard rotation.
+
 ## Model architecture
 
 W1_M is a DFlash-style block drafter: it reads hidden features from eight layers of the target
@@ -215,19 +217,12 @@ public sources and are not redistributed. Retraining needs the captured training
 The `results/` folder keeps the project's full research record, including negative results
 and older development states. Some older records still use the drafter's earlier name, HE4.
 
-## Status and remaining work
+## Compatibility
 
-BitDraft is a research project. The release is measured on one GPU model (RTX 5080), one target
-(Qwen3.5-4B Q4_K_M) and one request at a time. Not yet measured or done:
-
-- other GPUs (the kernel needs compute capability 8.0+; older GPUs should fall back to a
-  working kernel instead of drafting badly), and concurrent serving;
-- the NVFP4 target beyond general requests (1.061× there, outputs exact);
-- DFlash with the shortlist on tool calls and agentic replay, which would separate the
-  shortlist's share of those leads;
-- other targets: each target needs its own drafter;
-- one-bit attention and vocabulary tables, which the drafter still keeps at 4 bits;
-- merging the runtime changes into upstream llama.cpp.
+The published runtime targets NVIDIA GPUs with compute capability 8.0 or higher.
+The release benchmark used one RTX 5080 and one request at a time. W1_M is
+trained specifically for Qwen3.5-4B. See [runtime support](docs/support.md)
+for tested configurations and limits.
 
 ## Acknowledgements
 

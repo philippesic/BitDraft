@@ -195,6 +195,8 @@ bootstrap 95% intervals over source groups:
   SHA256 `83586a63…`) of
   [z-lab/Qwen3.5-4B-DFlash](https://huggingface.co/z-lab/Qwen3.5-4B-DFlash), run as published.
 
+[Supplementary benchmarks](https://github.com/philippesic/BitDraft/blob/main/release/SUPPLEMENT.md) cover repository-specific drafting, coding assistant turns, document processing and Hadamard rotation.
+
 ## Limitations
 
 - Measured on one GPU model (RTX 5080), one target (Qwen3.5-4B Q4_K_M) and batch-one requests.
