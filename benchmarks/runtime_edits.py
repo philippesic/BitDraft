@@ -3079,4 +3079,387 @@ void llama_context::vocab_shortlist_reset(llama_seq_id seq_id) {
 """,
         ),
     ),
+    "multislot_dflash_v1": (
+        (
+            "src/llama-memory-recurrent.h",
+            r"""    int32_t s_copy(int i) const;
+""",
+            r"""    uint32_t get_n_rs_seq() const;
+
+    int32_t s_copy(int i) const;
+    int32_t s_copy_raw(int i) const;
+""",
+        ),
+        (
+            "src/llama-memory-recurrent.cpp",
+            r"""            std::swap(dst_cell.pos, src_cell.pos);
+            std::swap(dst_cell.src, src_cell.src);
+            std::swap(dst_cell.seq_id, src_cell.seq_id);
+""",
+            r"""            std::swap(dst_cell.pos, src_cell.pos);
+            std::swap(dst_cell.src, src_cell.src);
+            std::swap(dst_cell.seq_id, src_cell.seq_id);
+            std::swap(dst_cell.rs_max, src_cell.rs_max);
+""",
+        ),
+        (
+            "src/llama-memory-recurrent.cpp",
+            r"""int32_t llama_memory_recurrent_context::s_copy(int i) const {
+    const uint32_t cell_idx = i + mem->head;
+    const int32_t  src0     = mem->cells[cell_idx].src0;
+
+    if (mem->n_rs_seq == 0) {
+        return src0;
+    }
+
+    uint32_t idx = 0;
+    if (!mem->cells[cell_idx].seq_id.empty()) {
+        const llama_seq_id seq = *mem->cells[cell_idx].seq_id.begin();
+        if (seq >= 0 && (size_t) seq < mem->rs_idx.size()) {
+            idx = mem->rs_idx[seq];
+            // reset rollback idx
+            mem->rs_idx[seq] = 0;
+        }
+    }
+    return (int32_t)(idx * mem->size) + src0;
+}""",
+            r"""uint32_t llama_memory_recurrent_context::get_n_rs_seq() const {
+    return mem->n_rs_seq;
+}
+
+int32_t llama_memory_recurrent_context::s_copy(int i) const {
+    const uint32_t cell_idx = i + mem->head;
+    const int32_t  src0     = mem->cells[cell_idx].src0;
+
+    if (mem->n_rs_seq == 0) {
+        return src0;
+    }
+
+    uint32_t idx = 0;
+    if (!mem->cells[cell_idx].seq_id.empty()) {
+        const llama_seq_id seq = *mem->cells[cell_idx].seq_id.begin();
+        if (seq >= 0 && (size_t) seq < mem->rs_idx.size()) {
+            idx = mem->rs_idx[seq];
+            // reset rollback idx
+            mem->rs_idx[seq] = 0;
+        }
+    }
+    return (int32_t)(idx * mem->size) + src0;
+}
+
+int32_t llama_memory_recurrent_context::s_copy_raw(int i) const {
+    const uint32_t cell_idx = i + mem->head;
+    return mem->cells[cell_idx].src0;
+}""",
+        ),
+        (
+            "src/llama-graph.h",
+            r"""    ggml_tensor * s_copy_main; // I32 [n_seqs]
+    ggml_tensor * s_copy_tail; // I32 [n_rs - 1]
+""",
+            r"""    ggml_tensor * s_copy_main; // I32 [n_seqs]
+    ggml_tensor * s_copy_tail; // I32 [n_rs - 1]
+    ggml_tensor * s_copy_extra = nullptr; // I32 [n_rs - n_seqs]
+""",
+        ),
+        (
+            "src/llama-graph.h",
+            r"""               uint32_t   rs_size,
+                int32_t   rs_zero,
+            const llm_graph_get_rows_fn & get_state_rows = nullptr) const;
+""",
+            r"""               uint32_t   rs_size,
+                int32_t   rs_zero,
+            const llm_graph_get_rows_fn & get_state_rows = nullptr,
+            ggml_tensor * state_copy_extra = nullptr) const;
+""",
+        ),
+        (
+            "src/llama-graph.cpp",
+            r"""    if (s_copy) {
+        GGML_ASSERT(ggml_backend_buffer_is_host(s_copy->buffer));
+        int32_t * data = (int32_t *) s_copy->data;
+
+        // assuming copy destinations ALWAYS happen ONLY on the cells between head and head+n
+        for (uint32_t i = 0; i < n_rs; ++i) {
+            data[i] = mctx->s_copy(i);
+        }
+    }
+""",
+            r"""    if (s_copy) {
+        GGML_ASSERT(ggml_backend_buffer_is_host(s_copy->buffer));
+        int32_t * data = (int32_t *) s_copy->data;
+
+        // assuming copy destinations ALWAYS happen ONLY on the cells between head and head+n
+        for (uint32_t i = 0; i < n_rs; ++i) {
+            data[i] = mctx->s_copy(i);
+        }
+    }
+    if (s_copy_extra && s_copy_extra->buffer) {
+        const int64_t n_seqs = s_copy_main->ne[0];
+        std::vector<int32_t> extra((size_t) (n_rs - n_seqs));
+        for (int64_t i = n_seqs; i < n_rs; ++i) {
+            extra[(size_t) (i - n_seqs)] = mctx->s_copy_raw((int) i);
+        }
+        ggml_backend_tensor_set(s_copy_extra, extra.data(), 0, extra.size() * sizeof(int32_t));
+    }
+""",
+        ),
+        (
+            "src/llama-graph.cpp",
+            r"""    if (inp_rs->s_copy) {
+        GGML_ASSERT(ggml_backend_buffer_is_host(inp_rs->s_copy->buffer));
+        int32_t * data = (int32_t *) inp_rs->s_copy->data;
+
+        // assuming copy destinations ALWAYS happen ONLY on the cells between head and head+n
+        for (uint32_t i = 0; i < n_rs; ++i) {
+            data[i] = mctx->get_recr()->s_copy(i);
+        }
+    }
+}
+
+bool llm_graph_input_mem_hybrid::can_reuse""",
+            r"""    if (inp_rs->s_copy) {
+        GGML_ASSERT(ggml_backend_buffer_is_host(inp_rs->s_copy->buffer));
+        int32_t * data = (int32_t *) inp_rs->s_copy->data;
+
+        // assuming copy destinations ALWAYS happen ONLY on the cells between head and head+n
+        for (uint32_t i = 0; i < n_rs; ++i) {
+            data[i] = mctx->get_recr()->s_copy(i);
+        }
+    }
+    if (inp_rs->s_copy_extra && inp_rs->s_copy_extra->buffer) {
+        const int64_t n_seqs = inp_rs->s_copy_main->ne[0];
+        std::vector<int32_t> extra((size_t) (n_rs - n_seqs));
+        for (int64_t i = n_seqs; i < n_rs; ++i) {
+            extra[(size_t) (i - n_seqs)] = mctx->get_recr()->s_copy_raw((int) i);
+        }
+        ggml_backend_tensor_set(inp_rs->s_copy_extra, extra.data(), 0, extra.size() * sizeof(int32_t));
+    }
+}
+
+bool llm_graph_input_mem_hybrid::can_reuse""",
+        ),
+        (
+            "src/llama-graph.cpp",
+            r"""    if (inp_rs->s_copy) {
+        GGML_ASSERT(ggml_backend_buffer_is_host(inp_rs->s_copy->buffer));
+        int32_t * data = (int32_t *) inp_rs->s_copy->data;
+
+        // assuming copy destinations ALWAYS happen ONLY on the cells between head and head+n
+        for (uint32_t i = 0; i < n_rs; ++i) {
+            data[i] = mctx->get_recr()->s_copy(i);
+        }
+    }
+}
+
+bool llm_graph_input_mem_hybrid_k::can_reuse""",
+            r"""    if (inp_rs->s_copy) {
+        GGML_ASSERT(ggml_backend_buffer_is_host(inp_rs->s_copy->buffer));
+        int32_t * data = (int32_t *) inp_rs->s_copy->data;
+
+        // assuming copy destinations ALWAYS happen ONLY on the cells between head and head+n
+        for (uint32_t i = 0; i < n_rs; ++i) {
+            data[i] = mctx->get_recr()->s_copy(i);
+        }
+    }
+    if (inp_rs->s_copy_extra && inp_rs->s_copy_extra->buffer) {
+        const int64_t n_seqs = inp_rs->s_copy_main->ne[0];
+        std::vector<int32_t> extra((size_t) (n_rs - n_seqs));
+        for (int64_t i = n_seqs; i < n_rs; ++i) {
+            extra[(size_t) (i - n_seqs)] = mctx->get_recr()->s_copy_raw((int) i);
+        }
+        ggml_backend_tensor_set(inp_rs->s_copy_extra, extra.data(), 0, extra.size() * sizeof(int32_t));
+    }
+}
+
+bool llm_graph_input_mem_hybrid_k::can_reuse""",
+        ),
+        (
+            "src/llama-graph.cpp",
+            r"""    if (inp_rs->s_copy) {
+        GGML_ASSERT(ggml_backend_buffer_is_host(inp_rs->s_copy->buffer));
+        int32_t * data = (int32_t *) inp_rs->s_copy->data;
+
+        // assuming copy destinations ALWAYS happen ONLY on the cells between head and head+n
+        for (uint32_t i = 0; i < n_rs; ++i) {
+            data[i] = mctx->get_recr()->s_copy(i);
+        }
+    }
+}
+
+bool llm_graph_input_mem_hybrid_iswa::can_reuse""",
+            r"""    if (inp_rs->s_copy) {
+        GGML_ASSERT(ggml_backend_buffer_is_host(inp_rs->s_copy->buffer));
+        int32_t * data = (int32_t *) inp_rs->s_copy->data;
+
+        // assuming copy destinations ALWAYS happen ONLY on the cells between head and head+n
+        for (uint32_t i = 0; i < n_rs; ++i) {
+            data[i] = mctx->get_recr()->s_copy(i);
+        }
+    }
+    if (inp_rs->s_copy_extra && inp_rs->s_copy_extra->buffer) {
+        const int64_t n_seqs = inp_rs->s_copy_main->ne[0];
+        std::vector<int32_t> extra((size_t) (n_rs - n_seqs));
+        for (int64_t i = n_seqs; i < n_rs; ++i) {
+            extra[(size_t) (i - n_seqs)] = mctx->get_recr()->s_copy_raw((int) i);
+        }
+        ggml_backend_tensor_set(inp_rs->s_copy_extra, extra.data(), 0, extra.size() * sizeof(int32_t));
+    }
+}
+
+bool llm_graph_input_mem_hybrid_iswa::can_reuse""",
+        ),
+        (
+            "src/llama-graph.cpp",
+            r"""        const llm_graph_get_rows_fn & get_state_rows) const {
+
+    GGML_UNUSED(rs_size);
+    ggml_tensor * states = ggml_reshape_2d(ctx0, s, state_size, s->ne[1]);""",
+            r"""        const llm_graph_get_rows_fn & get_state_rows,
+        ggml_tensor * state_copy_extra) const {
+
+    ggml_tensor * states = ggml_reshape_2d(ctx0, s, state_size, s->ne[1]);""",
+        ),
+        (
+            "src/llama-graph.cpp",
+            r"""    // copy extra states which won't be changed further (between n_seqs and n_rs)
+    ggml_tensor * states_extra = ggml_view_2d(ctx0, states_all, state_size, n_rs - n_seqs, states_all->nb[1], (n_seqs - i0)*states_all->nb[1]);
+    ggml_build_forward_expand(gf,
+        ggml_cpy(ctx0,
+            states_extra,
+            ggml_view_2d(ctx0, s, state_size, (n_rs - n_seqs), s->nb[1], (rs_head + n_seqs)*s->nb[1])));
+
+    return output_states;""",
+            r"""    // copy extra states which won't be changed further (between n_seqs and n_rs)
+    ggml_tensor * states_extra = ggml_view_2d(ctx0, states_all, state_size, n_rs - n_seqs, states_all->nb[1], (n_seqs - i0)*states_all->nb[1]);
+    ggml_build_forward_expand(gf,
+        ggml_cpy(ctx0,
+            states_extra,
+            ggml_view_2d(ctx0, s, state_size, (n_rs - n_seqs), s->nb[1], (rs_head + n_seqs)*s->nb[1])));
+
+    if (state_copy_extra && n_rs > (uint32_t) n_seqs && s->ne[1] > (int64_t) rs_size) {
+        GGML_ASSERT(s->ne[1] % (int64_t) rs_size == 0);
+        const int64_t n_planes = s->ne[1] / (int64_t) rs_size;
+        for (int64_t p = 1; p < n_planes; ++p) {
+            ggml_tensor * plane_p = ggml_view_2d(ctx0, states, state_size, rs_size, states->nb[1], (size_t) p * rs_size * states->nb[1]);
+            ggml_tensor * extra_p = ggml_get_rows(ctx0, plane_p, state_copy_extra);
+            ggml_build_forward_expand(gf,
+                ggml_cpy(ctx0,
+                    extra_p,
+                    ggml_view_2d(ctx0, s, state_size, (n_rs - n_seqs), s->nb[1], ((size_t) p * rs_size + rs_head + n_seqs) * s->nb[1])));
+        }
+    }
+
+    return output_states;""",
+        ),
+        (
+            "src/llama-graph.cpp",
+            r"""    inp->s_copy_main = ggml_view_1d(ctx0, inp->s_copy, n_seqs, 0);
+    inp->s_copy_tail = ggml_view_1d(ctx0, inp->s_copy, n_rs - 1, inp->s_copy->nb[0]);
+""",
+            r"""    inp->s_copy_main = ggml_view_1d(ctx0, inp->s_copy, n_seqs, 0);
+    inp->s_copy_tail = ggml_view_1d(ctx0, inp->s_copy, n_rs - 1, inp->s_copy->nb[0]);
+    if (n_rs > n_seqs && mctx_cur->get_n_rs_seq() > 0) {
+        inp->s_copy_extra = ggml_new_tensor_1d(ctx0, GGML_TYPE_I32, n_rs - n_seqs);
+        ggml_set_input(inp->s_copy_extra);
+        ggml_set_name(inp->s_copy_extra, "rs_s_copy_extra");
+    }
+""",
+        ),
+        (
+            "src/llama-graph.cpp",
+            r"""    return build_rs(s, state_copy, inp->s_copy_main, state_size, n_seqs,
+                    kv_state->get_n_rs(), kv_state->get_head(), kv_state->get_size(), kv_state->get_rs_z(),
+                    get_state_rows);""",
+            r"""    return build_rs(s, state_copy, inp->s_copy_main, state_size, n_seqs,
+                    kv_state->get_n_rs(), kv_state->get_head(), kv_state->get_size(), kv_state->get_rs_z(),
+                    get_state_rows, inp->s_copy_extra);""",
+        ),
+        (
+            "common/speculative.cpp",
+            r"""        // per-seq inclusive batch range (assumes each seq's tokens are contiguous in the batch)
+        std::vector<int32_t> i_batch_beg(n_seq, -1);
+        std::vector<int32_t> i_batch_end(n_seq, -1);
+        for (int32_t k = 0; k < n_tokens; ++k) {
+            const llama_seq_id seq_id = batch_in.tokens[k].seq_id;
+            if (seq_id < 0 || seq_id >= (llama_seq_id) n_seq) {
+                continue;
+            }
+            i_batch_end[seq_id] = k;
+            if (i_batch_beg[seq_id] < 0) {
+                i_batch_beg[seq_id] = k;
+            }
+        }
+
+        auto * ctx_tgt = this->params.ctx_tgt;
+        auto * ctx_dft = this->params.ctx_dft;
+
+        const int32_t n_ubatch = (int32_t) llama_n_ubatch(ctx_dft);
+
+        for (llama_seq_id seq_id = 0; seq_id < (llama_seq_id) n_seq; ++seq_id) {""",
+            r"""        // per-seq inclusive batch range (assumes each seq's tokens are contiguous in the batch)
+        std::vector<int32_t> i_batch_beg(n_seq, -1);
+        std::vector<int32_t> i_batch_end(n_seq, -1);
+        int32_t n_active_seqs = 0;
+        bool all_valid_seqs = true;
+        for (int32_t k = 0; k < n_tokens; ++k) {
+            const llama_seq_id seq_id = batch_in.tokens[k].seq_id;
+            if (seq_id < 0 || seq_id >= (llama_seq_id) n_seq) {
+                all_valid_seqs = false;
+                continue;
+            }
+            if (i_batch_beg[seq_id] < 0) {
+                i_batch_beg[seq_id] = k;
+                ++n_active_seqs;
+            } else {
+                GGML_ASSERT(i_batch_end[seq_id] == k - 1 && "DFlash: non-contiguous sequence tokens in batch");
+            }
+            i_batch_end[seq_id] = k;
+        }
+
+        auto * ctx_tgt = this->params.ctx_tgt;
+        auto * ctx_dft = this->params.ctx_dft;
+
+        const int32_t n_ubatch = (int32_t) llama_n_ubatch(ctx_dft);
+
+        if (features_dev && !is_lilicorr && !has_embeddings && all_valid_seqs && n_active_seqs > 1 &&
+                llama_n_ctx_seq(ctx_dft) == llama_n_ctx(ctx_dft) &&
+                std::getenv("LLAMA_SPEC_PER_SEQ_PROCESS") == nullptr) {
+            const ggml_tensor * src = llama_get_embeddings_layer_inp_device(ctx_tgt);
+            if (!src) {
+                GGML_ABORT("DFlash: target layer inputs not extracted on the device.");
+            }
+            for (int32_t offset = 0; offset < n_tokens; offset += n_ubatch) {
+                const int32_t n_chunk = std::min(n_ubatch, n_tokens - offset);
+                llama_batch_ext * b = batch_dev.get();
+                llama_batch_ext_clear(b);
+                for (int32_t i = 0; i < n_chunk; ++i) {
+                    const auto & tok = batch_in.tokens[offset + i];
+                    const llama_pos p = tok.pos[0];
+                    const llama_pos pos_arr[4] = { p, p, p, 0 };
+                    llama_pos pos_row[GGML_MROPE_SECTIONS] = { 0, 0, 0, 0 };
+                    for (int32_t j = 0; j < batch_inject.n_pos; ++j) {
+                        pos_row[j] = pos_arr[j];
+                    }
+                    const int32_t idx = llama_batch_ext_add_embd_device(b, tok.seq_id);
+                    if (idx < 0 || !llama_batch_ext_set_pos(b, idx, pos_row)) {
+                        GGML_ABORT("DFlash: failed to add batched device feature row %d", i);
+                    }
+                }
+                llama_batch_ext_set_embd_device(b, src, offset);
+                const int32_t rc = llama_process(ctx_dft, LLAMA_PROCESS_TYPE_DECODE, b);
+                if (rc != 0) {
+                    LOG_ERR("%s: llama_process(ctx_dft) batched failed rc=%d (n_tokens=%d, offset=%d)\n",
+                            __func__, rc, (int) n_chunk, (int) offset);
+                    return false;
+                }
+                llama_embeddings_layer_inp_consumed(ctx_tgt, ctx_dft);
+            }
+            return true;
+        }
+
+        for (llama_seq_id seq_id = 0; seq_id < (llama_seq_id) n_seq; ++seq_id) {""",
+        ),
+    ),
 }

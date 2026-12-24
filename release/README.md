@@ -79,36 +79,48 @@ target's own distribution.
 ## Use
 
 You need an NVIDIA GPU with compute capability 8.0 or newer (RTX 30 series, A100 or later;
-tested on an RTX 5080). The one-bit tensor-core kernel does not exist on older GPUs: there the
-drafter's guesses are wrong, so output stays correct but drafting only slows the target down.
+tested on an RTX 5080) for the INT8 tensor-core path; `bitdraft-runtime-v11` falls back to DP4A
+below `sm_80` (earlier `bitdraft-runtime-v10` had no guard on older GPUs).
 
-The file needs the BitDraft llama.cpp runtime (runtime v10): upstream llama.cpp (MIT) at
+The file needs the BitDraft llama.cpp runtime (`bitdraft-runtime-v11`, or `bitdraft-runtime-v10`
+for batch-one reproduction): upstream llama.cpp (MIT) at
 [`792fcf4e7`](https://github.com/ggml-org/llama.cpp/commit/792fcf4e7501972b595d3aeeb85153f9926f6aef)
-plus one commit with BitDraft's DFlash, W1_M kernel and vocabulary-shortlist changes. It is on
-GitHub as the
-[`bitdraft-runtime-v10`](https://github.com/philippesic/llama.cpp/tree/bitdraft-runtime-v10)
-branch, and the identical source tree is in this repository's `runtime/` folder. Build it for
-CUDA (tested: CUDA 13.1, `sm_120a`, RTX 5080) as described in
+plus one commit with BitDraft's DFlash, W1_M kernel, vocabulary-shortlist and multi-slot
+concurrent serving changes. It is on GitHub as the
+[`bitdraft-runtime-v11`](https://github.com/philippesic/llama.cpp/tree/bitdraft-runtime-v11)
+branch, and the identical source tree is in this repository's `runtime/` folder alongside the
+original `v10` release-gate archive. Build it for CUDA (tested: CUDA 13.1, `sm_120a`, RTX 5080) as
+described in
 [`runtime/README.md`](https://huggingface.co/philippesic/Qwen3.5-4B-BitDraft-GGUF/blob/main/runtime/README.md),
 with a Qwen3.5-4B Q4_K_M target such as
 [Unsloth's](https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/blob/main/Qwen3.5-4B-Q4_K_M.gguf),
 then run:
 
+Batch-1 exact greedy serving (byte-identical to target alone):
+
 ```sh
 GGML_CUDA_DECODE_CONSISTENT=32 llama-server -m Qwen3.5-4B-Q4_K_M.gguf -md Qwen3.5-4B-BitDraft-W1_M.gguf \
   --spec-type draft-dflash --spec-draft-n-max 3 --spec-draft-n-min 0 --spec-draft-p-min 0 \
-  -np 1 -ngl 99 -ngld 99 -c 32768 -fa on --jinja
+  -np 1 -kvu -ngl 99 -ngld 99 -c 32768 -fa on --jinja
+```
+
+Concurrent serving (`B = 2..6` mixed, or up to `B = 8` for long outputs; default batched CUDA dispatch):
+
+```sh
+llama-server -m Qwen3.5-4B-Q4_K_M.gguf -md Qwen3.5-4B-BitDraft-W1_M.gguf \
+  --spec-type draft-dflash --spec-draft-n-max 3 --spec-draft-n-min 0 --spec-draft-p-min 0 \
+  -np 4 -kvu -ngl 99 -ngld 99 -c 32768 -fa on --jinja
 ```
 
 - `GGML_CUDA_DECODE_CONSISTENT=32` makes the target check drafts with the same arithmetic it
-  uses for one token at a time, so greedy output is byte-identical to the target alone. It
-  costs 3–7% of speed. Without it, long responses often differ from the target alone after a
-  near-tie token (29 of 40 in a check); the setting changes the target's own text just as
-  often, so neither is more correct. All results below were measured with it.
-- `-np 1` serves one request at a time, as measured; concurrent serving is not measured.
-- Depth 3 (`--spec-draft-n-max 3`) is this drafter's measured best on the RTX 5080. The
-  benchmark also turned the prompt cache off (`--cache-ram 0`) so no request reused another's
-  work.
+  uses for one token at a time, so batch-1 greedy output is byte-identical to the target alone
+  (at 3–7% of speed). For concurrent serving (`-np > 1`), omit it (or set it to `0`): forcing
+  multi-slot verification onto 4-column MMVQ drops the speculative crossover from `B ≈ 6.7` down
+  to `B ≈ 2.6`.
+- `-kvu` (unified KV cache) is required for multi-slot DFlash serving.
+- Depth 3 (`--spec-draft-n-max 3`) is this drafter's measured best for `B = 1..6` on the RTX 5080.
+  The release-gate benchmark also turned the prompt cache off (`--cache-ram 0`) so no request
+  reused another's work.
 
 ## Results
 
@@ -195,13 +207,41 @@ bootstrap 95% intervals over source groups:
   SHA256 `83586a63…`) of
   [z-lab/Qwen3.5-4B-DFlash](https://huggingface.co/z-lab/Qwen3.5-4B-DFlash), run as published.
 
+### Concurrent serving (batch > 1, zero retraining, `bitdraft-runtime-v11`)
+
+Measured on RTX 5080 with Qwen3.5-4B Q4_K_M (`-kvu -fa on -c 32768`, depth 3, default batched
+CUDA dispatch `GGML_CUDA_DECODE_CONSISTENT=0`) on 64 mixed-category DEV prompts (128-token cap,
+two rotated passes) and 32 decode-heavy DEV prompts (512-token cap), with zero retraining of the
+published `W1_M` weights:
+
+| Concurrency `B` | DEV-64 mixed (`128-cap`): Target / DFlash / 4-bit ctl / **W1_M** (tok/s) | `W1_M` vs Target / vs 4-bit | `W1_M` p50 ITL vs Target | DEV-32 decode-heavy (`512-cap`): Target / 4-bit ctl / **W1_M** (tok/s) |
+| ---: | --- | --- | --- | --- |
+| 1 | 198.2 / 278.5 / 289.2 / **302.3** | **1.53×** / **+4.5%** | **2.6** vs 4.6 ms | 209.8 / 299.1 / **314.5** (**1.50×**, +5.1%) |
+| 2 | 331.3 / 385.8 / 394.3 / **416.2** | **1.26×** / **+5.6%** | **3.8** vs 5.2 ms | 370.1 / 438.3 / **464.7** (**1.26×**, **+6.0%**) |
+| 4 | 460.4 / 498.1 / 507.7 / **524.8** | **1.14×** / **+3.4%** | **6.5** vs 7.3 ms | 528.0 / 594.0 / **613.8** (**1.16×**, +3.3%) |
+| 6 | 547.6 / 557.6 / 565.0 / **567.5** | **1.04×** / +0.4% | 9.1 vs 9.2 ms | — |
+| 8 | **620.5** / 580.9 / 572.8 / 583.5 | 0.94× / +1.9% | 11.9 vs **9.9** ms | 737.9 / 743.0 / **763.6** (**1.035×**, +2.8%) |
+| 12 | **677.7** / 577.4 / 577.5 / 568.1 | 0.84× / −1.6% | 16.8 vs **13.6** ms | **812.9** / 769.3 / 775.5 (0.954×, +0.8%) |
+
+- **Crossover:** Speculative decoding beats target-only continuous batching through `B = 6` on
+  short mixed prompts (`B* ≈ 6.7`) and through `B = 8` on decode-heavy 512-cap prompts
+  (`B* ≈ 9.7`), after which target-only wins on both aggregate tok/s and ITL. Under
+  `GGML_CUDA_DECODE_CONSISTENT=32`, the crossover drops to `B* ≈ 2.6`.
+- **Kernel scaling (18 FFN projections, CPU byte-exact):** 8-slot tiled `recovered_imma` beats
+  `Q4_K` (`dc=0` MMVQ→MMQ) at `n = 4` (**2.27×**), `n = 8` (**1.93×**), and `n = 16` (**1.24×**),
+  before `Q4_K` MMQ overtakes at `n = 32` (**0.76×**) and `n = 64` (**0.54×**). Full study and
+  round-time breakdowns are in
+  [`results/multislot-scaling/`](https://github.com/philippesic/BitDraft/blob/main/results/multislot-scaling/result.md).
+
 [Supplementary benchmarks](https://github.com/philippesic/BitDraft/blob/main/release/SUPPLEMENT.md) cover repository-specific drafting, coding assistant turns, document processing and Hadamard rotation.
 
 ## Limitations
 
-- Measured on one GPU model (RTX 5080), one target (Qwen3.5-4B Q4_K_M) and batch-one requests.
-  The NVFP4 target was measured on general requests only. Concurrent serving and other GPUs are
-  not measured.
+- Measured on one GPU model (RTX 5080) and one primary target (Qwen3.5-4B Q4_K_M); NVFP4 was
+  measured on batch-one general requests only. Other GPUs and multi-slot NVFP4 are unmeasured.
+- Concurrent speculative decoding stops beating target-only continuous batching past `B ≈ 6.7` on
+  mixed 128-cap prompts (`B ≈ 9.7` on 512-cap decode-heavy prompts) under `dc=0`, and past
+  `B ≈ 2.6` under `GGML_CUDA_DECODE_CONSISTENT=32`. Disable drafting at high concurrency.
 - The large tool-call gain (1.27×) comes mostly from fine-tuning on the target's native
   tool-call format: the same-data 4-bit control reaches 1.21×. On a tool-call format absent from
   training, this drafter accepts fewer drafts than the released one, and is faster only through

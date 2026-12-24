@@ -6,6 +6,24 @@ See [closeout specification](docs/results.md).
 
 ## Experimental serving paths
 
+### F048: How does BitDraft W1_M scale past batch one on the RTX 5080?
+
+With zero retraining and `bitdraft-runtime-v11` (`multislot_dflash_v1`: recurrent rollback
+`rs_max` swap, `states_extra` snapshot-plane copy, batched multi-slot feature handoff, and
+8-slot tiled `recovered_imma` with `sm_80+` guard), `W1_M` passed 704/704 mixed-length `B=4, 8`
+stress runs (where `v10` aborted on `seq_rm`) and `B=8` disjoint-companion isolation with
+identical tokens and draft counts. On 6-layer FFN kernels (0 / 31.2M CPU float mismatches, locked
+2812–2820 MHz), 8-slot `recovered_imma` leads `Q4_K` (`dc=0` MMVQ→MMQ) at `n=4` (2.27×), `n=8`
+(1.93×) and `n=16` (1.24×) before `Q4_K` MMQ overtakes at `n=32` (0.76×) and `n=64` (0.54×);
+under `dc=32` it peaks at 3.85× (`n=16`). In concurrent serving (`dc=0`, depth 3), `W1_M` widens
+its lead over the same-data 4-bit control from +4.5–5.1% at `B=1` to +5.6–6.0% at `B=2`, keeps
++3.3–3.4% at `B=4`, and beats target-only through `B=6` on mixed 128-cap prompts (`B* ≈ 6.7`) and
+through `B=8` on decode-heavy 512-cap prompts (`763.6` vs `737.9 tok/s`, 1.035× target, +2.8%
+over 4-bit control; `B* ≈ 9.7`), before target-only continuous batching overtakes at higher `B`.
+Enabling `GGML_CUDA_DECODE_CONSISTENT=32` compresses the crossover to `B* ≈ 2.6`. Batched feature
+handoff added +5.98% at `B=4` and +3.26% at `B=8`.
+[Result](results/multislot-scaling/result.md).
+
 ### F047: Does signed Hadamard improve drafting on the RTX 5080?
 
 [Two-seed research screen](results/5080-research/result.md). After 4,000 updates from

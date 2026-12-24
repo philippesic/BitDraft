@@ -116,7 +116,8 @@ static void launch_one(const std::string & variant, Matrix weight, const int8_t 
         else if (n == 2) exec_cross_dot<2><<<dim3((m+3)/4),dim3(32,4),0,stream>>>(weight.weights,weight.scales,q,b,m,k,k/32,output,weight.midpoint,sums,n);
         else if (n == 4) exec_cross_dot<4><<<dim3((m+3)/4),dim3(32,4),0,stream>>>(weight.weights,weight.scales,q,b,m,k,k/32,output,weight.midpoint,sums,n);
         else if (n == 8) exec_cross_dot<8><<<dim3((m+3)/4),dim3(32,4),0,stream>>>(weight.weights,weight.scales,q,b,m,k,k/32,output,weight.midpoint,sums,n);
-        else exec_cross_dot<16><<<dim3((m+3)/4),dim3(32,4),0,stream>>>(weight.weights,weight.scales,q,b,m,k,k/32,output,weight.midpoint,sums,n);
+        else if (n == 16) exec_cross_dot<16><<<dim3((m+3)/4),dim3(32,4),0,stream>>>(weight.weights,weight.scales,q,b,m,k,k/32,output,weight.midpoint,sums,n);
+        else throw std::runtime_error("cross supports at most 16 slots");
     } else if (variant == "mma" || variant == "mma-broadcast" || variant == "mma-warp") {
         for (int offset = 0; offset < n; offset += 8) {
             const int columns = std::min(8,n-offset);
@@ -246,7 +247,7 @@ int main(int argc,char ** argv) {
         const float clip=std::stof(argv[8]);
         const int warmup=std::stoi(argv[9]),repeats=std::stoi(argv[10]),trials=std::stoi(argv[11]);
         const bool joint=std::stoi(argv[12])!=0;
-        if(std::string(argv[13])!="v1" || m<=0 || k<=0 || k%32 || m%16 || (n!=1&&n!=2&&n!=4&&n!=8&&n!=16) || warmup<1 || repeats<1 || trials<1)
+        if(std::string(argv[13])!="v1" || m<=0 || k<=0 || k%32 || m%16 || (n!=1&&n!=2&&n!=4&&n!=8&&n!=16&&n!=32&&n!=64) || warmup<1 || repeats<1 || trials<1)
             throw std::runtime_error("invalid benchmark bounds");
         cudaDeviceProp properties;
         checked(cudaGetDeviceProperties(&properties,0));
