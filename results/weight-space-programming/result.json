@@ -1,0 +1,47 @@
+{
+  "schema": "bitdraft-result-v1",
+  "finding_id": "F050",
+  "date": "2026-12-24",
+  "claim_boundary": "offline_simulator_for_wsp_and_native_llama_server_for_shortlist_variants",
+  "simulator_native_slot_top1_agreement_pct": 97.53,
+  "val_candidates_evaluated": 131,
+  "sealed_test_finalists": 27,
+  "probe_discoveries": {
+    "attn_spike_channels": [0, 850],
+    "attn_max_to_median_rms_ratio": 153.83,
+    "fc_tap_output_energy_share": [0.0031, 0.0105, 0.0156, 0.0272, 0.0779, 0.1403, 0.1956, 0.5298],
+    "fc_max_kurtosis": 249.54
+  },
+  "sealed_test_raw_joint": {
+    "ref_acc_pct": 73.17,
+    "ref_storage_mb": 279.4,
+    "joint_ctrl_all_int2_172mb": {"storage_mb": 171.9, "acc_pct": 61.50, "delta_pts": -11.666},
+    "joint_ctrl_q4trim24k_int2_160mb": {"storage_mb": 160.1, "acc_pct": 63.00, "delta_pts": -10.165},
+    "qatv2_p2_ctrl_joint160": {"storage_mb": 160.1, "acc_pct": 70.33, "delta_pts": -2.831},
+    "joint_wsp_t1_178mb": {"storage_mb": 177.8, "acc_pct": 72.00, "delta_pts": -1.168},
+    "joint_wsp_t2_166mb": {"storage_mb": 166.0, "acc_pct": 71.70, "delta_pts": -1.469},
+    "qatv2_p2_wsp_joint_t2_166": {"storage_mb": 166.0, "acc_pct": 71.95, "delta_pts": -1.211},
+    "joint_wsp_t3_nosq_153mb": {"storage_mb": 153.4, "acc_pct": 70.45, "delta_pts": -2.716},
+    "joint_wsp_t4_nosq_141mb": {"storage_mb": 141.6, "acc_pct": 70.08, "delta_pts": -3.082},
+    "joint_wsp_t5_136mb": {"storage_mb": 136.9, "acc_pct": 69.10, "delta_pts": -4.062}
+  },
+  "sealed_test_fused_single_track": {
+    "ref_acc_pct": 45.25,
+    "vocab_q4k_trim_32k": {"storage_mb": 232.2, "acc_pct": 45.03, "delta_pts": -0.218},
+    "vocab_q4k_trim_24k": {"storage_mb": 220.4, "acc_pct": 44.90, "delta_pts": -0.358},
+    "vocab_q4k_trim_16k": {"storage_mb": 208.7, "acc_pct": 44.49, "delta_pts": -0.759},
+    "wsp_v_24k_6kcore_tp_gptq": {"storage_mb": 207.9, "acc_pct": 44.72, "delta_pts": -0.534},
+    "attn_int2_g128_clip_act": {"storage_mb": 233.8, "acc_pct": 40.16, "delta_pts": -5.092},
+    "qatv2_p1_ctrl_attn_int2": {"storage_mb": 233.8, "acc_pct": 43.03, "delta_pts": -2.226},
+    "wsp_a1_gptq_sq035": {"storage_mb": 234.4, "acc_pct": 43.75, "delta_pts": -1.504},
+    "qatv2_p1_wsp_a1_sq035": {"storage_mb": 234.4, "acc_pct": 44.13, "delta_pts": -1.126},
+    "wsp_r2_a3_combo_50mb": {"storage_mb": 239.3, "acc_pct": 44.67, "delta_pts": -0.587},
+    "wsp_a6_sens_36mb": {"storage_mb": 226.2, "acc_pct": 43.56, "delta_pts": -1.694}
+  },
+  "native_llama_server_dev18": {
+    "release_w1m_65k": {"gguf_mb": 279.4, "decode_tok_s": 347.08, "acc_pct": 42.39, "exact": [18, 18]},
+    "shortlist32k": {"gguf_mb": 232.1, "decode_tok_s": 346.15, "acc_pct": 41.64, "exact": [18, 18]},
+    "shortlist24k": {"gguf_mb": 220.3, "decode_tok_s": 345.22, "acc_pct": 41.31, "exact": [18, 18]},
+    "shortlist16k": {"gguf_mb": 208.4, "decode_tok_s": 337.50, "acc_pct": 39.76, "exact": [18, 18]}
+  }
+}

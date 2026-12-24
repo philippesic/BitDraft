@@ -47,4 +47,6 @@ reliably predict acceptance after a full 825,000-update training run.
 
 [Methods and uncertainty](../results/5080-research/result.md) ·
 [Per-request measurements](../results/5080-research/requests.csv) ·
-[CPU and Metal comparisons](../results/serving-followup/result.md)
+[CPU and Metal comparisons](../results/serving-followup/result.md) ·
+[Exact consistency-mode fixes and tree screen](../results/verification-and-trees/result.md) ·
+[Weight-Space Programming compression study](../results/weight-space-programming/result.md)

@@ -1,0 +1,51 @@
+{
+  "schema": "bitdraft-result-v1",
+  "finding_id": "F049",
+  "date": "2026-12-24",
+  "hardware": "RTX 5080 (16 GiB, CUDA 13.1)",
+  "target": "qwen35-4b-q4km.gguf",
+  "drafter": "Qwen3.5-4B-BitDraft-W1_M.gguf",
+  "pillar1_consistency_fixes": {
+    "dev36_mixed": {
+      "v11_dc32_dec_tok_s": 351.7,
+      "safe_fusion_dec_tok_s": 368.3,
+      "split_kv8_dec_tok_s": 361.3,
+      "v12_default_dec_tok_s": 378.2,
+      "v12_speedup_vs_v11": 1.0753,
+      "dc0_inexact_dec_tok_s": 360.9,
+      "v12_exact_self": [36, 36],
+      "dc0_exact_self": [14, 36]
+    },
+    "dev10_long_4k_16k": {
+      "v11_dc32_dec_tok_s": 301.4,
+      "safe_fusion_dec_tok_s": 313.6,
+      "split_kv8_dec_tok_s": 354.7,
+      "v12_default_dec_tok_s": 368.2,
+      "v12_speedup_vs_v11": 1.2216,
+      "dc0_inexact_dec_tok_s": 353.2,
+      "v12_exact_self": [10, 10],
+      "dc0_exact_self": [4, 10]
+    },
+    "wide_mmvq_depth_sweep_w1m_dev36": {
+      "d3": {"nowide_dec": 376.6, "wide_dec": 376.2, "ratio": 0.9989, "acc_pct": 52.75},
+      "d4": {"nowide_dec": 292.6, "wide_dec": 369.5, "ratio": 1.2628, "acc_pct": 44.99},
+      "d5": {"nowide_dec": 298.6, "wide_dec": 357.8, "ratio": 1.1980, "acc_pct": 38.35},
+      "d7": {"nowide_dec": 285.7, "wide_dec": 310.5, "ratio": 1.0868, "acc_pct": 28.40}
+    }
+  },
+  "kv_quantization_vs_f16_v12": {
+    "f16": {"short_dec": 378.2, "short_acc": 52.63, "long_dec": 368.2, "long_acc": 60.58, "vram_mib": 5742},
+    "q8_0": {"short_dec": 378.7, "short_acc": 53.43, "long_dec": 362.3, "long_acc": 60.90, "vram_mib": 5468},
+    "q4_0": {"short_dec": 348.2, "short_acc": 51.87, "long_dec": 346.6, "long_acc": 56.94, "vram_mib": 5276}
+  },
+  "pillar2_tree_simulation_w1m_d3": {
+    "aligned_rounds": 2204,
+    "linear_d3_tok_per_rnd": 2.574,
+    "ddtree_d3_v4_tok_per_rnd": 2.636,
+    "ddtree_d3_v6_tok_per_rnd": 2.797,
+    "ddtree_d3_v8_tok_per_rnd": 2.881,
+    "ddtree_d3_v12_tok_per_rnd": 2.966,
+    "ddtree_d3_v16_tok_per_rnd": 3.021,
+    "fixed_d3_2x2x2_v15_tok_per_rnd": 2.864
+  }
+}

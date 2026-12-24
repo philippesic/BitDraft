@@ -3462,4 +3462,151 @@ bool llm_graph_input_mem_hybrid_iswa::can_reuse""",
         for (llama_seq_id seq_id = 0; seq_id < (llama_seq_id) n_seq; ++seq_id) {""",
         ),
     ),
+    "decode_consistent_opt_v1": (
+        (
+            "ggml/src/ggml-cuda/common.cuh",
+            r"""static inline int ggml_cuda_decode_consistent_limit() {
+    static const int limit = [] {
+        const char * value = std::getenv("GGML_CUDA_DECODE_CONSISTENT");
+        return value ? std::max(0, std::atoi(value)) : 0;
+    }();
+    return limit;
+}""",
+            r"""static inline int ggml_cuda_decode_consistent_limit() {
+    static const int limit = [] {
+        const char * value = std::getenv("GGML_CUDA_DECODE_CONSISTENT");
+        return value ? std::max(0, std::atoi(value)) : 0;
+    }();
+    return limit;
+}
+
+static inline int ggml_cuda_dc_split_kv() {
+    static const int val = [] {
+        const char * value = std::getenv("GGML_CUDA_DECODE_CONSISTENT_SPLIT_KV");
+        return value ? std::max(1, std::atoi(value)) : 8;
+    }();
+    return val;
+}
+
+static inline bool ggml_cuda_dc_safe_fusion() {
+    static const bool val = [] {
+        const char * value = std::getenv("GGML_CUDA_DECODE_CONSISTENT_SAFE_FUSION");
+        return value == nullptr || std::atoi(value) > 0;
+    }();
+    return val;
+}
+
+static inline bool ggml_cuda_dc_wide_mmvq() {
+    static const bool val = [] {
+        const char * value = std::getenv("GGML_CUDA_DECODE_CONSISTENT_WIDE_MMVQ");
+        return value == nullptr || std::atoi(value) > 0;
+    }();
+    return val;
+}""",
+        ),
+        (
+            "ggml/src/ggml-cuda/fattn-common.cuh",
+            r"""        if (Q->ne[1] <= ggml_cuda_decode_consistent_limit()) {
+            parallel_blocks = 1;
+        }""",
+            r"""        if (Q->ne[1] <= ggml_cuda_decode_consistent_limit()) {
+            parallel_blocks = ggml_cuda_dc_split_kv();
+        }""",
+        ),
+        (
+            "ggml/src/ggml-cuda/mmvq.cu",
+            r"""    if (table_id == MMVQ_PARAMETERS_GENERIC) {
+        switch (ncols_dst) {
+            case 1:
+            case 2:
+            case 3:
+            case 4:
+                return 4;
+            case 5:
+            case 6:
+            case 7:
+            case 8:
+                return 2;
+            default:
+                return 1;
+        }
+    }""",
+            r"""    if (table_id == MMVQ_PARAMETERS_GENERIC) {
+        switch (ncols_dst) {
+            case 1:
+            case 2:
+            case 3:
+            case 4:
+            case 5:
+            case 6:
+            case 7:
+            case 8:
+                return 4;
+            default:
+                return 1;
+        }
+    }""",
+        ),
+        (
+            "ggml/src/ggml-cuda/ggml-cuda.cu",
+            r"""            const int64_t groups = ne11 / 4;
+            const int64_t tail = ne11 % 4;
+            if (groups) {
+                run_group(4, groups, 0);
+            }
+            if (tail) {
+                run_group(tail, 1, 4 * groups);
+            }""",
+            r"""            const int64_t gw = ggml_cuda_dc_wide_mmvq() ? 8 : 4;
+            const int64_t groups = ne11 / gw;
+            const int64_t tail = ne11 % gw;
+            if (groups) {
+                run_group(gw, groups, 0);
+            }
+            if (tail) {
+                run_group(tail, 1, gw * groups);
+            }""",
+        ),
+        (
+            "ggml/src/ggml-cuda/ggml-cuda.cu",
+            r"""    if (ggml_cuda_fusion_disabled()) {
+        return 0;
+    }
+
+    ggml_tensor * node = cgraph->nodes[i];""",
+            r"""    const bool dc_safe_only = ggml_cuda_decode_consistent_limit() > 0 && ggml_cuda_dc_safe_fusion() && !ggml_cuda_env_flag("GGML_CUDA_DISABLE_FUSION");
+    if (ggml_cuda_fusion_disabled() && !dc_safe_only) {
+        return 0;
+    }
+
+    ggml_tensor * node = cgraph->nodes[i];""",
+        ),
+        (
+            "ggml/src/ggml-cuda/ggml-cuda.cu",
+            r"""    // gate + glu + up, with optional scale/bias on both lanes.
+    for (ggml_op op : { GGML_OP_MUL_MAT, GGML_OP_MUL_MAT_ID }) {""",
+            r"""    if (!dc_safe_only) {
+    // gate + glu + up, with optional scale/bias on both lanes.
+    for (ggml_op op : { GGML_OP_MUL_MAT, GGML_OP_MUL_MAT_ID }) {""",
+        ),
+        (
+            "ggml/src/ggml-cuda/ggml-cuda.cu",
+            r"""    if (fused_mul_mat_vec) {
+        return fused_node_count - 1;
+    }
+
+    if (ggml_cuda_can_fuse(cgraph, i, { GGML_OP_RMS_NORM, GGML_OP_MUL, GGML_OP_ROPE, GGML_OP_VIEW, GGML_OP_SET_ROWS }, {})) {""",
+            r"""    if (fused_mul_mat_vec) {
+        return fused_node_count - 1;
+    }
+    }
+
+    if (ggml_cuda_can_fuse(cgraph, i, { GGML_OP_RMS_NORM, GGML_OP_MUL, GGML_OP_ROPE, GGML_OP_VIEW, GGML_OP_SET_ROWS }, {})) {""",
+        ),
+        (
+            "ggml/src/ggml-cuda/ggml-cuda.cu",
+            r"""    if (node->op == GGML_OP_MUL_MAT_ID && cuda_ctx->stream_context().concurrent_events.empty() &&""",
+            r"""    if (!dc_safe_only && node->op == GGML_OP_MUL_MAT_ID && cuda_ctx->stream_context().concurrent_events.empty() &&""",
+        ),
+    ),
 }

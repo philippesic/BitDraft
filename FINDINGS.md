@@ -6,6 +6,42 @@ See [closeout specification](docs/results.md).
 
 ## Experimental serving paths
 
+### F050: Can weight-space programming compress the non-FFN weights of W1_M without losing acceptance?
+
+Offline, yes—and natively, compact frequency-ranked Q4_K shortlists save 47–59 MB today with zero
+new kernels. Using a calibrated PyTorch release simulator (97.53% exact slot top-1 agreement with
+native `llama-server` on both the release GGUF and an exported 16K Q4_K GGUF) and protected
+`PROBE / VAL / TEST` splits (131 `VAL` candidates; 27 preregistered finalists opened once on sealed
+`WSP-TEST`, a WSP-withheld TRAIN subset; zero `heldout24` access), `WSP-PROBE` diagnostics found
+two extreme activation-spike channels in attention (`ch 0`, `ch 850`, up to 154× median RMS),
+per-tap channel-0 spikes plus a 53.0% Tap-7 energy skew in `fc.weight` (Taps 0–3 carry only 5.6%
+combined), Layer-0 V/O sensitivity skew, and false-positive logit contamination from noisy 1-bit
+vocab tails. Protecting those few spike columns in FP16 (~0.75 MB total) with weighted-ALS
+full-Hessian GPTQ and sensitivity/tap-energy bit allocation cut the full drafter offline on sealed
+`raw:test` (`73.17%` ref, `279.4 MB`) to **`166.0 MB` (−40.6% vs W1_M, −56.4% vs DFlash Q4_K_M)** at
+**`71.70%` (−1.47 pts)** zero-QAT and **`71.95%` (−1.21 pts)** after 42 s of matched QAT polish
+(vs `61.50%` uniform-2-bit control and `70.33%` QAT-polished control, non-overlapping 95% CIs),
+and to **`136.9 MB` (−51.0%)** at **`69.10%` (−4.06 pts)**. On native `llama-server` (18 DEV tasks,
+`v12` flags, `18/18` exact outputs), exported `32K` (`232.1 MB`, −47.3 MB) and `24K` (`220.3 MB`,
+−59.1 MB) Q4_K shortlist GGUFs decoded at `346.15` and `345.22 tok/s` vs `347.08 tok/s` for 65K.
+[Result](results/weight-space-programming/result.md).
+
+### F049: Can exact consistency-mode verification run faster, and do KV quantization or draft trees help?
+
+Yes for exact consistency-mode verification; no for batch-1 KV quantization or wide draft trees on
+Qwen3.5-4B. Re-enabling safe non-MatMul fusions (`SAFE_FUSION`), fixed 8-block split-KV
+FlashAttention (`SPLIT_KV=8`), and 8-column 4-warp MMVQ (`WIDE_MMVQ`) in `bitdraft-runtime-v12`
+(`decode_consistent_opt_v1`) lifted `W1_M` exact greedy decode (`GGML_CUDA_DECODE_CONSISTENT=32`,
+RTX 5080) by **+7.5%** on DEV-36 mixed (`351.7 → 378.2 tok/s`, 36/36 exact) and **+22.2%** on
+DEV-10 long 4K–16K (`301.4 → 368.2 tok/s`, 10/10 exact), beating inexact `dc=0` (`360.9` and
+`353.2 tok/s`) and removing the depth-4 cliff (+26.3% at `d=4`, 36/36 exact). Against `F16` KV
+under `v12`, `Q8_0` KV tied short (`1.001×`) and lost long (`0.984×`), while `Q4_0` KV slowed both
+(`0.921×` / `0.942×`) and lost 3.64 acceptance points on long prompts. Top-10 draft-tree simulation
+across 2,204 aligned DEV-36 rounds showed 1-pass DDTree at verify width 8 adds only +11.9%
+tokens/round (`2.574 → 2.881`) against a ~39% verification-latency increase, keeping linear depth-3
+drafting fastest.
+[Result](results/verification-and-trees/result.md).
+
 ### F048: How does BitDraft W1_M scale past batch one on the RTX 5080?
 
 With zero retraining and `bitdraft-runtime-v11` (`multislot_dflash_v1`: recurrent rollback

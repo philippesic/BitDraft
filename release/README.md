@@ -79,17 +79,17 @@ target's own distribution.
 ## Use
 
 You need an NVIDIA GPU with compute capability 8.0 or newer (RTX 30 series, A100 or later;
-tested on an RTX 5080) for the INT8 tensor-core path; `bitdraft-runtime-v11` falls back to DP4A
-below `sm_80` (earlier `bitdraft-runtime-v10` had no guard on older GPUs).
+tested on an RTX 5080) for the INT8 tensor-core path; `bitdraft-runtime-v12` (and `v11`) falls back
+to DP4A below `sm_80` (earlier `bitdraft-runtime-v10` had no guard on older GPUs).
 
-The file needs the BitDraft llama.cpp runtime (`bitdraft-runtime-v11`, or `bitdraft-runtime-v10`
-for batch-one reproduction): upstream llama.cpp (MIT) at
+The file needs the BitDraft llama.cpp runtime (`bitdraft-runtime-v12`, or `v11`/`v10` for
+reproducing earlier studies): upstream llama.cpp (MIT) at
 [`792fcf4e7`](https://github.com/ggml-org/llama.cpp/commit/792fcf4e7501972b595d3aeeb85153f9926f6aef)
-plus one commit with BitDraft's DFlash, W1_M kernel, vocabulary-shortlist and multi-slot
-concurrent serving changes. It is on GitHub as the
-[`bitdraft-runtime-v11`](https://github.com/philippesic/llama.cpp/tree/bitdraft-runtime-v11)
+plus one commit with BitDraft's DFlash, W1_M kernel, vocabulary-shortlist, multi-slot concurrent
+serving, and `v12` exact consistency-mode speedups. It is on GitHub as the
+[`bitdraft-runtime-v12`](https://github.com/philippesic/llama.cpp/tree/bitdraft-runtime-v12)
 branch, and the identical source tree is in this repository's `runtime/` folder alongside the
-original `v10` release-gate archive. Build it for CUDA (tested: CUDA 13.1, `sm_120a`, RTX 5080) as
+archived `v11` and `v10` source tarballs. Build it for CUDA (tested: CUDA 13.1, `sm_120a`, RTX 5080) as
 described in
 [`runtime/README.md`](https://huggingface.co/philippesic/Qwen3.5-4B-BitDraft-GGUF/blob/main/runtime/README.md),
 with a Qwen3.5-4B Q4_K_M target such as
@@ -113,10 +113,12 @@ llama-server -m Qwen3.5-4B-Q4_K_M.gguf -md Qwen3.5-4B-BitDraft-W1_M.gguf \
 ```
 
 - `GGML_CUDA_DECODE_CONSISTENT=32` makes the target check drafts with the same arithmetic it
-  uses for one token at a time, so batch-1 greedy output is byte-identical to the target alone
-  (at 3–7% of speed). For concurrent serving (`-np > 1`), omit it (or set it to `0`): forcing
-  multi-slot verification onto 4-column MMVQ drops the speculative crossover from `B ≈ 6.7` down
-  to `B ≈ 2.6`.
+  uses for one token at a time, so batch-1 greedy output is byte-identical to the target alone. In
+  `bitdraft-runtime-v12`, safe non-MatMul fusion, constant `SPLIT_KV=8` FlashAttention, and
+  8-column 4-warp MMVQ run automatically under `dc=32`, recovering the consistency tax (+7.5% mixed
+  and +22.2% long-context 4K–16K decode vs `v11`; set `GGML_CUDA_DECODE_CONSISTENT_SPLIT_KV=1` for
+  single-block `v10`/`v11` tie-break parity). For concurrent serving (`-np > 1`), omit it (or set
+  it to `0`).
 - `-kvu` (unified KV cache) is required for multi-slot DFlash serving.
 - Depth 3 (`--spec-draft-n-max 3`) is this drafter's measured best for `B = 1..6` on the RTX 5080.
   The release-gate benchmark also turned the prompt cache off (`--cache-ram 0`) so no request
@@ -233,7 +235,21 @@ published `W1_M` weights:
   round-time breakdowns are in
   [`results/multislot-scaling/`](https://github.com/philippesic/BitDraft/blob/main/results/multislot-scaling/result.md).
 
-[Supplementary benchmarks](https://github.com/philippesic/BitDraft/blob/main/release/SUPPLEMENT.md) cover repository-specific drafting, coding assistant turns, document processing and Hadamard rotation.
+[Supplementary benchmarks](https://github.com/philippesic/BitDraft/blob/main/release/SUPPLEMENT.md) cover repository-specific drafting, coding assistant turns, document processing, Hadamard rotation, exact consistency-mode speedups (`v12`), and Weight-Space Programming compression.
+
+### Optional compact shortlist variants (`variants/`)
+
+For deployments prioritizing a smaller drafter file without custom kernels, two optional
+frequency-ranked Q4_K shortlist trims of the unchanged `W1_M` weights live under
+[`variants/`](https://huggingface.co/philippesic/Qwen3.5-4B-BitDraft-GGUF/tree/main/variants)
+(measured on 18 DEV tasks with `bitdraft-runtime-v12`, `dc=32`, `18/18` exact outputs; not rerun on
+the 1,922-prompt release gate):
+
+| File | Size (vs 65K) | DEV-18 decode tok/s | DEV-18 acceptance | Exact outputs |
+| --- | ---: | ---: | ---: | ---: |
+| `Qwen3.5-4B-BitDraft-W1_M.gguf` (65K primary) | 279.4 MB | 347.08 | 42.39% | 18/18 |
+| `variants/Qwen3.5-4B-BitDraft-W1_M-shortlist32k.gguf` | **232.1 MB (−47.3 MB)** | 346.15 (−0.3%) | 41.64% | 18/18 |
+| `variants/Qwen3.5-4B-BitDraft-W1_M-shortlist24k.gguf` | **220.3 MB (−59.1 MB)** | 345.22 (−0.5%) | 41.31% | 18/18 |
 
 ## Limitations
 

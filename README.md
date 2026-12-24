@@ -7,7 +7,7 @@
 **One-bit speculative-decoding drafters for llama.cpp**
 
 [![Model](https://img.shields.io/badge/%F0%9F%A4%97%20Model-Qwen3.5--4B--BitDraft--W1__M-ffcc4d)](https://huggingface.co/philippesic/Qwen3.5-4B-BitDraft-GGUF)
-[![Runtime](https://img.shields.io/badge/runtime-llama.cpp%20fork-3a7bd5)](https://github.com/philippesic/llama.cpp/tree/bitdraft-runtime-v11)
+[![Runtime](https://img.shields.io/badge/runtime-llama.cpp%20fork-3a7bd5)](https://github.com/philippesic/llama.cpp/tree/bitdraft-runtime-v12)
 [![Release](https://img.shields.io/github/v/tag/philippesic/BitDraft?label=release&color=65b78c)](https://github.com/philippesic/BitDraft/tree/main)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE.txt)
 
@@ -94,11 +94,29 @@ scales past `B = 1` on the RTX 5080 (`dc=0`, depth 3, `-kvu`):
   every concurrency level.
 - Past crossover (`B ≥ 8` on short mixed prompts, `B ≥ 12` on 512-cap decode-heavy prompts),
   target-only continuous batching beats all drafters on both aggregate throughput and ITL.
-- Enabling `GGML_CUDA_DECODE_CONSISTENT=32` forces `B × 4` target verification onto 4-column MMVQ
-  and compresses the profitable window to `B* ≈ 2.6`. Full tables, ITL Pareto frontier, and
-  CUPTI round-time breakdowns are in [multislot-scaling](results/multislot-scaling/result.md).
+- Enabling `GGML_CUDA_DECODE_CONSISTENT=32` in `v11` forced `B × 4` target verification onto
+  4-column MMVQ and compressed the profitable window to `B* ≈ 2.6`. Full tables, ITL Pareto
+  frontier, and CUPTI round-time breakdowns are in [multislot-scaling](results/multislot-scaling/result.md).
 
-[Supplementary benchmarks](release/SUPPLEMENT.md) cover repository-specific drafting, coding assistant turns, document processing and Hadamard rotation.
+### Faster exact verification (`bitdraft-runtime-v12`) and compact drafter research
+
+- **Exact consistency-mode speedup (`bitdraft-runtime-v12`):** Re-enabling safe non-MatMul CUDA
+  fusions, constant 8-block split-KV FlashAttention (`SPLIT_KV=8`), and 8-column 4-warp MMVQ under
+  `GGML_CUDA_DECODE_CONSISTENT=32` lifts exact batch-1 `W1_M` decode on RTX 5080 by **+7.5%** on
+  DEV-36 mixed prompts (`351.7 → 378.2 tok/s`, 36/36 exact) and **+22.2%** on DEV-10 long 4K–16K
+  prompts (`301.4 → 368.2 tok/s`, 10/10 exact), beating inexact `dc=0` (`360.9` and `353.2 tok/s`)
+  while eliminating the depth-4 latency cliff (+26.3% at `d=4`). Quantized KV (`Q8_0`/`Q4_0`) and
+  wide draft trees (2,204 aligned rounds simulated) did not improve net batch-1 speed
+  ([verification-and-trees](results/verification-and-trees/result.md)).
+- **Compact shortlist variants & Weight-Space Programming (WSP):** Optional frequency-ranked
+  **32K (`232.1 MB`, −47.3 MB)** and **24K (`220.3 MB`, −59.1 MB)** Q4_K shortlist GGUFs are
+  published under `variants/` on Hugging Face and run natively today (`346.2` / `345.2` vs
+  `347.1 tok/s`, 18/18 exact on DEV-18). Offline, surgical WSP compression of attention, `fc`, and
+  vocab shrinks the full drafter to **166 MB (−41% vs W1_M, −56% vs DFlash)** at `71.7–72.0%` vs
+  `73.2%` sealed-test acceptance, and **137 MB (−51%)** at `69.1%`, without touching the 1-bit FFN
+  ([weight-space-programming](results/weight-space-programming/result.md)).
+
+[Supplementary benchmarks](release/SUPPLEMENT.md) cover repository-specific drafting, coding assistant turns, document processing, Hadamard rotation, exact verification tuning and WSP compression.
 
 ## Model architecture
 
@@ -152,14 +170,16 @@ drafting time by 22% translates to ~6% end-to-end against the matched 4-bit cont
 kernel saves a larger share whenever drafting occupies more of the round (faster targets, deeper
 draft depths, larger drafters, or memory-bandwidth-limited hardware).
 
-The published [`bitdraft-runtime-v11`](https://github.com/philippesic/llama.cpp/tree/bitdraft-runtime-v11)
+The published [`bitdraft-runtime-v12`](https://github.com/philippesic/llama.cpp/tree/bitdraft-runtime-v12)
 runtime ([`benchmarks/runtime_edits.py`](benchmarks/runtime_edits.py), [`native/kernel-imma.cuh`](native/kernel-imma.cuh))
-tiles any batch of `n >= 2` slots in 8-slot chunks, guards dispatch with `ampere_mma_available`
-(falling back to DP4A below `sm_80`), drops the hardcoded Qwen3.5-4B shape check in favour of
-`k % 128 == 0`, fixes hybrid DeltaNet multi-slot rollback isolation, and batches multi-slot DFlash
-feature handoff. The earlier `bitdraft-runtime-v10` snapshot (used for the batch-1 release gate)
-remains archived alongside `v11`. The kernel source is `ggml/src/ggml-cuda/w1a1.cu` in the
-[runtime](https://github.com/philippesic/llama.cpp/tree/bitdraft-runtime-v11).
+adds `decode_consistent_opt_v1` (safe non-MatMul fusion, fixed split-KV=8 FlashAttention, and
+8-column 4-warp MMVQ under `GGML_CUDA_DECODE_CONSISTENT=32`) on top of `v11`'s 8-slot tiled
+`recovered_imma`, `ampere_mma_available` (`sm_80+`) guard with DP4A fallback, general `k % 128 == 0`
+alignment, hybrid DeltaNet multi-slot rollback isolation, and batched multi-slot DFlash feature
+handoff. Earlier `bitdraft-runtime-v11` (multi-slot study) and `bitdraft-runtime-v10` (batch-1
+release gate) snapshots remain archived alongside `v12`. The kernel source is
+`ggml/src/ggml-cuda/w1a1.cu` in the
+[runtime](https://github.com/philippesic/llama.cpp/tree/bitdraft-runtime-v12).
 
 ## Quick start
 
@@ -169,11 +189,12 @@ Stock llama.cpp cannot load the drafter.
 
 1. Build the runtime. It is upstream llama.cpp
    [`792fcf4e7`](https://github.com/ggml-org/llama.cpp/commit/792fcf4e7501972b595d3aeeb85153f9926f6aef)
-   plus [one commit](https://github.com/philippesic/llama.cpp/commits/bitdraft-runtime-v11)
-   with BitDraft's changes (including multi-slot DFlash support), and the build took 2.5–3.5 minutes here:
+   plus [one commit](https://github.com/philippesic/llama.cpp/commits/bitdraft-runtime-v12)
+   with BitDraft's changes (including multi-slot DFlash and `v12` exact consistency-mode speedups),
+   and the build took 2.5–3.5 minutes here:
 
    ```sh
-   git clone --depth 1 --branch bitdraft-runtime-v11 https://github.com/philippesic/llama.cpp bitdraft-runtime
+   git clone --depth 1 --branch bitdraft-runtime-v12 https://github.com/philippesic/llama.cpp bitdraft-runtime
    cmake -S bitdraft-runtime -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
      -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=120a -DCMAKE_UNITY_BUILD=OFF \
      -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=ON \
@@ -183,8 +204,8 @@ Stock llama.cpp cannot load the drafter.
    ```
 
    Set `CMAKE_CUDA_ARCHITECTURES` for your GPU; only `120a` is tested. The same source is on
-   Hugging Face as `runtime/bitdraft-runtime-v11-source.tar.gz` (with `v10` retained for the
-   batch-1 release gate).
+   Hugging Face as `runtime/bitdraft-runtime-v12-source.tar.gz` (with `v11` and `v10` retained for
+   reproducing earlier studies).
 2. Download `Qwen3.5-4B-BitDraft-W1_M.gguf` from
    [Hugging Face](https://huggingface.co/philippesic/Qwen3.5-4B-BitDraft-GGUF) and a Qwen3.5-4B
    Q4_K_M target, for example
@@ -201,13 +222,14 @@ Stock llama.cpp cannot load the drafter.
    ```
 
    `GGML_CUDA_DECODE_CONSISTENT=32` makes the target check drafts with the same arithmetic it
-   uses for one token at a time, so greedy output is byte-identical to the target alone, at
-   3–7% of speed at batch one. Without it, long responses often differ from the target alone after a
-   near-tie token (29 of 40 in a check); the setting changes the target's own text just as
-   often, so neither is more correct. For concurrent serving (`-np 2..6` mixed or `-np 2..8`
-   decode-heavy with `-kvu`), omit `GGML_CUDA_DECODE_CONSISTENT` (or set it to `0`), since
-   `GGML_CUDA_DECODE_CONSISTENT=32` forces multi-slot verification onto 4-column MMVQ and lowers
-   the speculative crossover from `B ≈ 6.7` to `B ≈ 2.6`.
+   uses for one token at a time, so greedy output is byte-identical to the target alone; in
+   `bitdraft-runtime-v12`, safe non-MatMul fusion, fixed split-KV=8, and 8-column 4-warp MMVQ run
+   by default under `dc=32`, recovering the batch-1 consistency tax (+7.5% mixed / +22.2% long vs
+   `v11`; set `GGML_CUDA_DECODE_CONSISTENT_SPLIT_KV=1` for single-block `v10`/`v11` tie-break
+   parity). Without `GGML_CUDA_DECODE_CONSISTENT`, long responses often differ from the target
+   alone after a near-tie token (29 of 40 in a check); the setting changes the target's own text
+   just as often, so neither is more correct. For concurrent serving (`-np 2..6` mixed or `-np 2..8`
+   decode-heavy with `-kvu`), omit `GGML_CUDA_DECODE_CONSISTENT` (or set it to `0`).
 
    With Unsloth's current Q4_K_M, W1_M was 1.029× DFlash on 40 general prompts, against
    1.035× with the measured target on the same prompts, and outputs stayed byte-identical.
@@ -216,7 +238,7 @@ Stock llama.cpp cannot load the drafter.
 
 The repository holds the full pipeline: training data capture, drafter training, GGUF export,
 the benchmark harness that produced every number above, and the evidence for each result.
-The runtime changes live in the [llama.cpp fork](https://github.com/philippesic/llama.cpp/tree/bitdraft-runtime-v11).
+The runtime changes live in the [llama.cpp fork](https://github.com/philippesic/llama.cpp/tree/bitdraft-runtime-v12).
 
 | Task | Guide |
 | --- | --- |
@@ -243,7 +265,7 @@ and older development states. Some older records still use the drafter's earlier
 
 ## Compatibility
 
-The published runtime (`bitdraft-runtime-v11`) targets NVIDIA GPUs with compute capability 8.0 or
+The published runtime (`bitdraft-runtime-v12`) targets NVIDIA GPUs with compute capability 8.0 or
 higher (falling back to DP4A below `sm_80`). The release gate used one RTX 5080 at batch one;
 concurrent serving (`B = 1..12`) is measured on RTX 5080 with Qwen3.5-4B Q4_K_M in
 [multislot-scaling](results/multislot-scaling/result.md). W1_M is trained specifically for
