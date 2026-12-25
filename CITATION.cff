@@ -8,8 +8,8 @@ authors:
 license: Apache-2.0
 repository-code: https://github.com/philippesic/BitDraft
 url: https://huggingface.co/philippesic/Qwen3.5-4B-BitDraft-GGUF
-version: 1.0.0
-date-released: 2026-12-01
+version: 1.2.0
+date-released: 2026-12-25
 keywords:
   - speculative decoding
   - one-bit quantization

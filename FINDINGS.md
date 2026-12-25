@@ -4,6 +4,15 @@ Established conclusions and scoped negative/inconclusive results. Historical
 measurements were imported, not rerun. Read each result before reusing its claims.
 See [closeout specification](docs/results.md).
 
+## Released models
+
+### F051: How much speed does the 166 MB WSP model retain?
+
+The packed model cut W1_M file size 40.6% and kept 95.3% of its general throughput.
+It passed the Q4_K_M release gate, running at 1.007× released DFlash on general prompts,
+1.238× on tools and 0.986× on long inputs. Original W1_M remained faster on all seven.
+[Result](results/wsp-release/result.md).
+
 ## Experimental serving paths
 
 ### F050: Can weight-space programming compress the non-FFN weights of W1_M without losing acceptance?

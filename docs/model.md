@@ -1,10 +1,21 @@
 # W1_M model and training
 
 W1_M is BitDraft's drafter family, a small drafter trained to predict the next tokens of
-a fixed target model. The released drafter is `Qwen3.5-4B-BitDraft-W1_M.gguf`
-([result](../results/release-retrain/result.md)). Its purpose and historical results are in
-[research context](research.md). Data and label identities are in [data](data.md);
-state and execution behavior are in [execution](execution.md).
+a fixed target model. The original [W1_M](../results/release-retrain/result.md) supplies
+the one-bit feed-forward layers for the WSP update.
+
+## W1_M with weight-space programming
+
+The [WSP GGUF](../release/wsp/README.md) retains one sign per feed-forward weight.
+It stores attention in groups of 128 with two to four bits per weight. Half-precision
+corrections protect channels 0 and 850 for queries, plus 177 for keys and values.
+The projection from eight target layers spends more bits on later inputs. Its last
+input keeps the original Q4_K blocks. A 24,576-row Q4_K table serves both input
+lookup and output scoring, with dynamic rows for tokens in the request.
+
+The [CUDA runtime](https://github.com/philippesic/llama.cpp/tree/bitdraft-runtime-v13) reads the packed matrices directly for short drafts.
+Larger inputs use temporary half-precision tiles. The original training graph
+below describes the base model. The release decoder documents the additional WSP layout.
 
 ## What the CPU model computes
 

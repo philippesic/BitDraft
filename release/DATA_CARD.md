@@ -1,7 +1,21 @@
 # Data card: BitDraft W1_M drafter for Qwen3.5-4B
 
-Training data for the [release drafter](README.md). Counts are from the TRAIN bank (`bank-v2`)
-and the production order.
+The [WSP model](README.md) starts from W1_M. The 100,000-prompt counts below describe
+the original training run. The update reused a small subset of retained training records.
+
+## WSP calibration and training
+
+We ranked candidate tokens by their frequency among the target’s greedy predictions on
+987 TRAIN records from the earlier 1,000-record training run. We excluded all 13 GSM8K
+records from that run to avoid differences between the two bank revisions. The remaining
+records had no matching IDs, aliases or groups in the reconstructed public evaluation
+exclusions, and shared no SWE-rebench repository with the evaluation.
+
+From those 987 records we selected 96 fused captures and 64 captures with raw features
+from eight target layers, with distinct source groups. Six lacked enough consecutive
+predictions for training. Calibration used the remaining 92 fused and 62 raw captures.
+The 80 additional optimizer steps used the 62 raw captures to match the original
+drafter’s hidden states. The public evaluation supplied no calibration or training data.
 
 ## Summary
 

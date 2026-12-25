@@ -1,33 +1,23 @@
 # BitDraft W1_M supplementary benchmarks
 
-The [release benchmark](../README.md#results) measures general use across 1,922 prompts.
-These smaller tests ask when a specialized drafter helps and whether a different
-one-bit training method improves acceptance. They use experimental builds and the
-same Qwen3.5-4B Q4_K_M target. The published weights and runtime are unchanged.
+These experiments used the original W1_M before the WSP update. They measure whether
+training a drafter for a specific workload improves performance on that workload.
 
 ## When does specialization help?
 
-Repository-specific training gave the largest gain. On 64 code prompts from
-60 llama.cpp files excluded from pack training, the one-bit pack decoded **9.1%
-faster than the equally trained 4-bit drafter** (95% interval 7.1–11.2%).
-Including prompt processing and local HTTP, throughput rose from 241 to 256 tokens/s.
+| Workload | Prompts | Decode vs specialized 4-bit | Full request vs specialized 4-bit |
+| --- | ---: | ---: | ---: |
+| llama.cpp code | 64 | **1.091×** | **1.064×** |
+| Coding assistant turns | 16 | **1.082×** | **1.029×** |
+| Documents | 16 | 0.990× | 0.993× |
 
-| Workload | General 4-bit | General W1_M | Specialized 4-bit | Specialized W1_M |
-| --- | ---: | ---: | ---: | ---: |
-| llama.cpp code | 320 | 341 | 339 | **370** |
-| Coding assistant turns | 448 | 469 | 447 | **483** |
-| Document questions and summaries | 323 | **328** | 323 | 320 |
+The 95% intervals for decode are 1.071–1.112×, 1.055–1.123× and 0.950–1.024× respectively.
+The document comparison is consistent with a tie. Both drafters got the same domain training
+and token list per workload. Full requests include prompt processing and local HTTP.
 
-Values are decode tokens/s on an RTX 5080, one greedy request at a time, draft
-depth three. All configurations reproduced the target’s tokens. The code packs
-used a 16,384-token shortlist. With that same shortlist alone, general W1_M
-reached 348 tokens/s, so most of the gain came from training.
-
-The other rows use the original 65,536-token shortlist after a smaller list
-hurt document throughput. Each covers only 16 prompts. The coding assistant
-test replayed turns from seven sessions and measured a 1% end-to-end gain over
-general W1_M. It did not measure coding success. On both workloads, rank-eight
-LoRA adapters trained faster but their extra matrix operations slowed decoding.
+The code prompts came from 60 llama.cpp files excluded from training. The assistant
+prompts came from seven sessions. All configurations reproduced the target’s greedy tokens
+on the RTX 5080 at depth three. These tests measure speed only.
 
 ## Does Hadamard rotation improve acceptance?
 
@@ -46,7 +36,4 @@ the measured endpoint by 11 percentage points. These short runs cannot
 reliably predict acceptance after a full 825,000-update training run.
 
 [Methods and uncertainty](../results/5080-research/result.md) ·
-[Per-request measurements](../results/5080-research/requests.csv) ·
-[CPU and Metal comparisons](../results/serving-followup/result.md) ·
-[Exact consistency-mode fixes and tree screen](../results/verification-and-trees/result.md) ·
-[Weight-Space Programming compression study](../results/weight-space-programming/result.md)
+[Per-request measurements](../results/5080-research/requests.csv)

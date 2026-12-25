@@ -1,0 +1,581 @@
+{
+  "candidate": "wsp",
+  "definition": {
+    "bytes": 6508,
+    "sha256": "92eb558ca38acb51e5f6b4b3edc6fa2296324f910ae05fae060237b50d2dc3c8"
+  },
+  "drift": {
+    "acceptance_difference": 0.0,
+    "acceptance_difference_95_interval": {
+      "lower": 0.0,
+      "upper": 0.0
+    },
+    "bootstrap_draws": 2000,
+    "comparison_family": 1,
+    "complete": true,
+    "gaps": [],
+    "groups": 880,
+    "interval_available": true,
+    "margin": 0.00038838109092487194,
+    "scope": "paired source-group bootstrap within fixed category-composition strata; repeats/variants stay together; small cohorts do not establish deployment transfer",
+    "simultaneous_acceptance_difference_interval": {
+      "lower": 0.0,
+      "upper": 0.0
+    },
+    "simultaneous_speed_ratio_interval": {
+      "lower": 0.9997519455557202,
+      "upper": 1.0003883810909249
+    },
+    "speed_ratio": 1.0000725098634806,
+    "speed_ratio_95_interval": {
+      "lower": 0.9997519455557202,
+      "upper": 1.0003883810909249
+    },
+    "strata": {
+      "[('coding', 1)]": 80,
+      "[('humanities', 1)]": 80,
+      "[('math', 1)]": 80,
+      "[('multilingual', 1)]": 80,
+      "[('qa', 1)]": 80,
+      "[('rag', 1)]": 80,
+      "[('reasoning', 1)]": 80,
+      "[('roleplay', 1)]": 80,
+      "[('stem', 1)]": 80,
+      "[('summarization', 1)]": 80,
+      "[('writing', 1)]": 80
+    }
+  },
+  "manifest": {
+    "bytes": 4851,
+    "sha256": "d17541beafaaa37c697ee10072506da6a5477bca570efbd4dad84f2429df2e0f"
+  },
+  "missing_for_release": [],
+  "passed": true,
+  "results": [
+    {
+      "bytes": 598753,
+      "sha256": "35e64a66fd7ff1470b2ae1f625c6fe22465cd00119f69b9e8db0d44609e9b65b"
+    },
+    {
+      "bytes": 708969,
+      "sha256": "b1162ba93113380a85476f06eac66cf3c3f332010ef4ff6919ffe8b4e6dc873e"
+    },
+    {
+      "bytes": 4235128,
+      "sha256": "77c7f6d6de14ae77d7c0a09f3ad94d3218f787a78fcc9c387b2ec9790065e428"
+    },
+    {
+      "bytes": 9999615,
+      "sha256": "06ce515c2c1c19ae09ce77ca86b2daa56cbc8f24cd6b7f722b6f7d85d507cfa0"
+    },
+    {
+      "bytes": 1813437,
+      "sha256": "91421e7fdec5c6bc877cad19890abd20ee24e76095565ca4c01501c51ceb0369"
+    },
+    {
+      "bytes": 2371586,
+      "sha256": "ffe40f5f95c71aad4bb1a5c6d2f13b1e9678abdbe3c8b2f67efc55ae08ca33eb"
+    },
+    {
+      "bytes": 1267757,
+      "sha256": "3d85839632572a264c640467990ee431d13a76e811ec39926ef7f1cfd52fcb7d"
+    },
+    {
+      "bytes": 2528943,
+      "sha256": "9a114cebae3509f3be5ad52444c468399b4fd8d7c03ccd07b1a3dd3b826e0547"
+    }
+  ],
+  "schema": "gate-verdict-result-v2",
+  "transfer_evidence": {
+    "complete": true,
+    "gaps": {
+      "held-out-convention": []
+    },
+    "role": "reported only; not a pass condition"
+  },
+  "verdicts": {
+    "control": {
+      "comparator": "control",
+      "failures": [],
+      "passed": true,
+      "reported_only": [
+        "held-out-convention"
+      ],
+      "scenarios": {
+        "agentic-replay": {
+          "acceptance_difference": -0.00412745598362374,
+          "acceptance_difference_95_interval": {
+            "lower": -0.02251971074896042,
+            "upper": 0.015608898587621933
+          },
+          "bootstrap_draws": 2000,
+          "comparison_family": 1,
+          "groups": 60,
+          "interval_available": true,
+          "scope": "paired source-group bootstrap within fixed category-composition strata; repeats/variants stay together; small cohorts do not establish deployment transfer",
+          "simultaneous_acceptance_difference_interval": {
+            "lower": -0.02251971074896042,
+            "upper": 0.015608898587621933
+          },
+          "simultaneous_speed_ratio_interval": {
+            "lower": 0.9920513382592034,
+            "upper": 0.9993589870302104
+          },
+          "speed_ratio": 0.9953599663122767,
+          "speed_ratio_95_interval": {
+            "lower": 0.9920513382592034,
+            "upper": 0.9993589870302104
+          },
+          "strata": {
+            "[('agentic', 1)]": 60
+          }
+        },
+        "general": {
+          "acceptance_difference": -0.016171759902677496,
+          "acceptance_difference_95_interval": {
+            "lower": -0.017862012283024642,
+            "upper": -0.014394970686057995
+          },
+          "bootstrap_draws": 2000,
+          "comparison_family": 1,
+          "groups": 880,
+          "interval_available": true,
+          "scope": "paired source-group bootstrap within fixed category-composition strata; repeats/variants stay together; small cohorts do not establish deployment transfer",
+          "simultaneous_acceptance_difference_interval": {
+            "lower": -0.017862012283024642,
+            "upper": -0.014394970686057995
+          },
+          "simultaneous_speed_ratio_interval": {
+            "lower": 1.0074713328021523,
+            "upper": 1.0114557661593586
+          },
+          "speed_ratio": 1.0094154282645813,
+          "speed_ratio_95_interval": {
+            "lower": 1.0074713328021523,
+            "upper": 1.0114557661593586
+          },
+          "strata": {
+            "[('coding', 1)]": 80,
+            "[('humanities', 1)]": 80,
+            "[('math', 1)]": 80,
+            "[('multilingual', 1)]": 80,
+            "[('qa', 1)]": 80,
+            "[('rag', 1)]": 80,
+            "[('reasoning', 1)]": 80,
+            "[('roleplay', 1)]": 80,
+            "[('stem', 1)]": 80,
+            "[('summarization', 1)]": 80,
+            "[('writing', 1)]": 80
+          }
+        },
+        "held-out-convention": {
+          "acceptance_difference": -0.014544627807221433,
+          "acceptance_difference_95_interval": {
+            "lower": -0.022735135468418655,
+            "upper": -0.007680209767474411
+          },
+          "bootstrap_draws": 2000,
+          "comparison_family": 1,
+          "groups": 120,
+          "interval_available": true,
+          "scope": "paired source-group bootstrap within fixed category-composition strata; repeats/variants stay together; small cohorts do not establish deployment transfer",
+          "simultaneous_acceptance_difference_interval": {
+            "lower": -0.022735135468418655,
+            "upper": -0.007680209767474411
+          },
+          "simultaneous_speed_ratio_interval": {
+            "lower": 1.0063170546150906,
+            "upper": 1.0188509953395406
+          },
+          "speed_ratio": 1.0130534871401937,
+          "speed_ratio_95_interval": {
+            "lower": 1.0063170546150906,
+            "upper": 1.0188509953395406
+          },
+          "strata": {
+            "[('live_multiple', 1)]": 20,
+            "[('live_simple', 1)]": 20,
+            "[('multiple', 1)]": 20,
+            "[('parallel', 1)]": 20,
+            "[('parallel_multiple', 1)]": 20,
+            "[('simple', 1)]": 20
+          }
+        },
+        "long-input": {
+          "acceptance_difference": -0.018994338892038443,
+          "acceptance_difference_95_interval": {
+            "lower": -0.023921693598302207,
+            "upper": -0.014321802738069267
+          },
+          "bootstrap_draws": 2000,
+          "comparison_family": 1,
+          "groups": 180,
+          "interval_available": true,
+          "scope": "paired source-group bootstrap within fixed category-composition strata; repeats/variants stay together; small cohorts do not establish deployment transfer",
+          "simultaneous_acceptance_difference_interval": {
+            "lower": -0.023921693598302207,
+            "upper": -0.014321802738069267
+          },
+          "simultaneous_speed_ratio_interval": {
+            "lower": 0.9842444746769443,
+            "upper": 0.9906638673327407
+          },
+          "speed_ratio": 0.9875381772284137,
+          "speed_ratio_95_interval": {
+            "lower": 0.9842444746769443,
+            "upper": 0.9906638673327407
+          },
+          "strata": {
+            "[('high_entropy', 1)]": 60,
+            "[('low_entropy', 1)]": 60,
+            "[('mixed', 1)]": 60
+          }
+        },
+        "sampled": {
+          "acceptance_difference": -0.01543978257193973,
+          "acceptance_difference_95_interval": {
+            "lower": -0.017493609914483454,
+            "upper": -0.013439714890718046
+          },
+          "bootstrap_draws": 2000,
+          "comparison_family": 1,
+          "groups": 242,
+          "interval_available": true,
+          "scope": "paired source-group bootstrap within fixed category-composition strata; repeats/variants stay together; small cohorts do not establish deployment transfer",
+          "simultaneous_acceptance_difference_interval": {
+            "lower": -0.017493609914483454,
+            "upper": -0.013439714890718046
+          },
+          "simultaneous_speed_ratio_interval": {
+            "lower": 1.0038407426208598,
+            "upper": 1.00716887758477
+          },
+          "speed_ratio": 1.0055311393362623,
+          "speed_ratio_95_interval": {
+            "lower": 1.0038407426208598,
+            "upper": 1.00716887758477
+          },
+          "strata": {
+            "[('coding', 3)]": 22,
+            "[('humanities', 3)]": 22,
+            "[('math', 3)]": 22,
+            "[('multilingual', 3)]": 22,
+            "[('qa', 3)]": 22,
+            "[('rag', 3)]": 22,
+            "[('reasoning', 3)]": 22,
+            "[('roleplay', 3)]": 22,
+            "[('stem', 3)]": 22,
+            "[('summarization', 3)]": 22,
+            "[('writing', 3)]": 22
+          }
+        },
+        "thinking-on": {
+          "acceptance_difference": -0.004563097099308022,
+          "acceptance_difference_95_interval": {
+            "lower": -0.006536564468929362,
+            "upper": -0.0027192557443185272
+          },
+          "bootstrap_draws": 2000,
+          "comparison_family": 1,
+          "groups": 320,
+          "interval_available": true,
+          "scope": "paired source-group bootstrap within fixed category-composition strata; repeats/variants stay together; small cohorts do not establish deployment transfer",
+          "simultaneous_acceptance_difference_interval": {
+            "lower": -0.006536564468929362,
+            "upper": -0.0027192557443185272
+          },
+          "simultaneous_speed_ratio_interval": {
+            "lower": 1.0229720635802073,
+            "upper": 1.026677626632179
+          },
+          "speed_ratio": 1.02489563646575,
+          "speed_ratio_95_interval": {
+            "lower": 1.0229720635802073,
+            "upper": 1.026677626632179
+          },
+          "strata": {
+            "[('coding', 1)]": 80,
+            "[('math', 1)]": 80,
+            "[('reasoning', 1)]": 80,
+            "[('stem', 1)]": 80
+          }
+        },
+        "tool-calls": {
+          "acceptance_difference": -0.01697074703272894,
+          "acceptance_difference_95_interval": {
+            "lower": -0.02496312982962423,
+            "upper": -0.008810031149542374
+          },
+          "bootstrap_draws": 2000,
+          "comparison_family": 1,
+          "groups": 120,
+          "interval_available": true,
+          "scope": "paired source-group bootstrap within fixed category-composition strata; repeats/variants stay together; small cohorts do not establish deployment transfer",
+          "simultaneous_acceptance_difference_interval": {
+            "lower": -0.02496312982962423,
+            "upper": -0.008810031149542374
+          },
+          "simultaneous_speed_ratio_interval": {
+            "lower": 0.9998038741664664,
+            "upper": 1.009541195304967
+          },
+          "speed_ratio": 1.004704107468255,
+          "speed_ratio_95_interval": {
+            "lower": 0.9998038741664664,
+            "upper": 1.009541195304967
+          },
+          "strata": {
+            "[('live_multiple', 1)]": 20,
+            "[('live_simple', 1)]": 20,
+            "[('multiple', 1)]": 20,
+            "[('parallel', 1)]": 20,
+            "[('parallel_multiple', 1)]": 20,
+            "[('simple', 1)]": 20
+          }
+        }
+      }
+    },
+    "stock": {
+      "claimable_lead": true,
+      "comparator": "stock",
+      "failures": [],
+      "passed": true,
+      "reported_only": [
+        "held-out-convention"
+      ],
+      "scenarios": {
+        "agentic-replay": {
+          "acceptance_difference": 0.22996100444042145,
+          "acceptance_difference_95_interval": {
+            "lower": 0.16350667511261885,
+            "upper": 0.32110281923714756
+          },
+          "bootstrap_draws": 2000,
+          "comparison_family": 1,
+          "groups": 60,
+          "interval_available": true,
+          "scope": "paired source-group bootstrap within fixed category-composition strata; repeats/variants stay together; small cohorts do not establish deployment transfer",
+          "simultaneous_acceptance_difference_interval": {
+            "lower": 0.16350667511261885,
+            "upper": 0.32110281923714756
+          },
+          "simultaneous_speed_ratio_interval": {
+            "lower": 1.050747065413418,
+            "upper": 1.0655340541198286
+          },
+          "speed_ratio": 1.057904067330771,
+          "speed_ratio_95_interval": {
+            "lower": 1.050747065413418,
+            "upper": 1.0655340541198286
+          },
+          "strata": {
+            "[('agentic', 1)]": 60
+          }
+        },
+        "general": {
+          "acceptance_difference": -0.06781193824167953,
+          "acceptance_difference_95_interval": {
+            "lower": -0.0707469399971768,
+            "upper": -0.06458605441736698
+          },
+          "bootstrap_draws": 2000,
+          "comparison_family": 1,
+          "groups": 880,
+          "interval_available": true,
+          "scope": "paired source-group bootstrap within fixed category-composition strata; repeats/variants stay together; small cohorts do not establish deployment transfer",
+          "simultaneous_acceptance_difference_interval": {
+            "lower": -0.0707469399971768,
+            "upper": -0.06458605441736698
+          },
+          "simultaneous_speed_ratio_interval": {
+            "lower": 1.0044830123817563,
+            "upper": 1.0108763924156057
+          },
+          "speed_ratio": 1.007423081441162,
+          "speed_ratio_95_interval": {
+            "lower": 1.0044830123817563,
+            "upper": 1.0108763924156057
+          },
+          "strata": {
+            "[('coding', 1)]": 80,
+            "[('humanities', 1)]": 80,
+            "[('math', 1)]": 80,
+            "[('multilingual', 1)]": 80,
+            "[('qa', 1)]": 80,
+            "[('rag', 1)]": 80,
+            "[('reasoning', 1)]": 80,
+            "[('roleplay', 1)]": 80,
+            "[('stem', 1)]": 80,
+            "[('summarization', 1)]": 80,
+            "[('writing', 1)]": 80
+          }
+        },
+        "held-out-convention": {
+          "acceptance_difference": -0.05402879889274259,
+          "acceptance_difference_95_interval": {
+            "lower": -0.07147725396529692,
+            "upper": -0.04174924824411652
+          },
+          "bootstrap_draws": 2000,
+          "comparison_family": 1,
+          "groups": 120,
+          "interval_available": true,
+          "scope": "paired source-group bootstrap within fixed category-composition strata; repeats/variants stay together; small cohorts do not establish deployment transfer",
+          "simultaneous_acceptance_difference_interval": {
+            "lower": -0.07147725396529692,
+            "upper": -0.04174924824411652
+          },
+          "simultaneous_speed_ratio_interval": {
+            "lower": 1.012442924335481,
+            "upper": 1.0377917329400435
+          },
+          "speed_ratio": 1.0274013746813435,
+          "speed_ratio_95_interval": {
+            "lower": 1.012442924335481,
+            "upper": 1.0377917329400435
+          },
+          "strata": {
+            "[('live_multiple', 1)]": 20,
+            "[('live_simple', 1)]": 20,
+            "[('multiple', 1)]": 20,
+            "[('parallel', 1)]": 20,
+            "[('parallel_multiple', 1)]": 20,
+            "[('simple', 1)]": 20
+          }
+        },
+        "long-input": {
+          "acceptance_difference": -0.06188258782419581,
+          "acceptance_difference_95_interval": {
+            "lower": -0.06673923532673898,
+            "upper": -0.05671286536583986
+          },
+          "bootstrap_draws": 2000,
+          "comparison_family": 1,
+          "groups": 180,
+          "interval_available": true,
+          "scope": "paired source-group bootstrap within fixed category-composition strata; repeats/variants stay together; small cohorts do not establish deployment transfer",
+          "simultaneous_acceptance_difference_interval": {
+            "lower": -0.06673923532673898,
+            "upper": -0.05671286536583986
+          },
+          "simultaneous_speed_ratio_interval": {
+            "lower": 0.9830403734520373,
+            "upper": 0.9893143520531748
+          },
+          "speed_ratio": 0.9861473021288625,
+          "speed_ratio_95_interval": {
+            "lower": 0.9830403734520373,
+            "upper": 0.9893143520531748
+          },
+          "strata": {
+            "[('high_entropy', 1)]": 60,
+            "[('low_entropy', 1)]": 60,
+            "[('mixed', 1)]": 60
+          }
+        },
+        "sampled": {
+          "acceptance_difference": -0.06208482240482888,
+          "acceptance_difference_95_interval": {
+            "lower": -0.06571507627775464,
+            "upper": -0.05823834939266004
+          },
+          "bootstrap_draws": 2000,
+          "comparison_family": 1,
+          "groups": 242,
+          "interval_available": true,
+          "scope": "paired source-group bootstrap within fixed category-composition strata; repeats/variants stay together; small cohorts do not establish deployment transfer",
+          "simultaneous_acceptance_difference_interval": {
+            "lower": -0.06571507627775464,
+            "upper": -0.05823834939266004
+          },
+          "simultaneous_speed_ratio_interval": {
+            "lower": 1.0037951386658392,
+            "upper": 1.0097612542437038
+          },
+          "speed_ratio": 1.0067154039752397,
+          "speed_ratio_95_interval": {
+            "lower": 1.0037951386658392,
+            "upper": 1.0097612542437038
+          },
+          "strata": {
+            "[('coding', 3)]": 22,
+            "[('humanities', 3)]": 22,
+            "[('math', 3)]": 22,
+            "[('multilingual', 3)]": 22,
+            "[('qa', 3)]": 22,
+            "[('rag', 3)]": 22,
+            "[('reasoning', 3)]": 22,
+            "[('roleplay', 3)]": 22,
+            "[('stem', 3)]": 22,
+            "[('summarization', 3)]": 22,
+            "[('writing', 3)]": 22
+          }
+        },
+        "thinking-on": {
+          "acceptance_difference": -0.0519053061507293,
+          "acceptance_difference_95_interval": {
+            "lower": -0.054822201365195555,
+            "upper": -0.04917427227939131
+          },
+          "bootstrap_draws": 2000,
+          "comparison_family": 1,
+          "groups": 320,
+          "interval_available": true,
+          "scope": "paired source-group bootstrap within fixed category-composition strata; repeats/variants stay together; small cohorts do not establish deployment transfer",
+          "simultaneous_acceptance_difference_interval": {
+            "lower": -0.054822201365195555,
+            "upper": -0.04917427227939131
+          },
+          "simultaneous_speed_ratio_interval": {
+            "lower": 1.0327159969049162,
+            "upper": 1.0384685088435603
+          },
+          "speed_ratio": 1.035686388606792,
+          "speed_ratio_95_interval": {
+            "lower": 1.0327159969049162,
+            "upper": 1.0384685088435603
+          },
+          "strata": {
+            "[('coding', 1)]": 80,
+            "[('math', 1)]": 80,
+            "[('reasoning', 1)]": 80,
+            "[('stem', 1)]": 80
+          }
+        },
+        "tool-calls": {
+          "acceptance_difference": 0.23804460916352976,
+          "acceptance_difference_95_interval": {
+            "lower": 0.19926159284352185,
+            "upper": 0.2770794187900759
+          },
+          "bootstrap_draws": 2000,
+          "comparison_family": 1,
+          "groups": 120,
+          "interval_available": true,
+          "scope": "paired source-group bootstrap within fixed category-composition strata; repeats/variants stay together; small cohorts do not establish deployment transfer",
+          "simultaneous_acceptance_difference_interval": {
+            "lower": 0.19926159284352185,
+            "upper": 0.2770794187900759
+          },
+          "simultaneous_speed_ratio_interval": {
+            "lower": 1.2130709111494573,
+            "upper": 1.263990610159648
+          },
+          "speed_ratio": 1.2383685187742828,
+          "speed_ratio_95_interval": {
+            "lower": 1.2130709111494573,
+            "upper": 1.263990610159648
+          },
+          "strata": {
+            "[('live_multiple', 1)]": 20,
+            "[('live_simple', 1)]": 20,
+            "[('multiple', 1)]": 20,
+            "[('parallel', 1)]": 20,
+            "[('parallel_multiple', 1)]": 20,
+            "[('simple', 1)]": 20
+          }
+        }
+      }
+    }
+  }
+}

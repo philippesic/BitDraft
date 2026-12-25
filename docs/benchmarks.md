@@ -1,5 +1,7 @@
 # Benchmarks
 
+The [v1.2 comparison](../results/wsp-release/result.md) measures the packed WSP model, original W1_M and controls on the same public target and runtime v13. Use its measurements for current release comparisons. The [batch study](../results/wsp-release/batch.json) uses separate DEV workloads.
+
 Native runs measure acceptance/speed; loss/top1 diagnose learning. Routine training
 checks execute only the candidate against saved target/baseline/leader records. The
 complete pause must fit 120 seconds every 1800–3600 optimizer seconds; qualify the actual
