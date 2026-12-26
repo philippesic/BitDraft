@@ -155,14 +155,20 @@ class Store:
             latest = record(cast(object, json.loads((self.root / "latest.json").read_text())))
             protected = {str(latest["sha256"]), *pinned}
             available: list[tuple[int, str, dict[str, object]]] = []
-            for path in self.root.glob("*.json"):
-                digest = path.stem
+            names = os.listdir(self.root)
+            manifests = {
+                name.removesuffix(".bin") + ".json" for name in names if name.endswith(".bin")
+            }
+            for name in names:
+                if name not in manifests:
+                    continue
+                digest = name.removesuffix(".json")
                 if len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
                     continue
                 payload = self.root / (digest + ".bin")
                 if not payload.exists():
                     continue
-                metadata = record(cast(object, json.loads(path.read_text())))
+                metadata = record(cast(object, json.loads((self.root / name).read_text())))
                 if (
                     metadata.get("sha256") != digest
                     or metadata.get("config") != latest["config"]

@@ -16,6 +16,8 @@ from bitdraft.numerical.vocabulary_variants import (
     ROWS_TENSOR,
     SHORTLIST_KEY,
     TIED_KEY,
+    differing_rows,
+    rows_only_readback,
     shortlist,
     write_variants,
 )
@@ -382,6 +384,12 @@ class TestFusedLabels(unittest.TestCase):
 
 
 class TestRowsOnly(unittest.TestCase):
+    def test_differences_skip_trained_rows_across_chunks(self) -> None:
+        head = np.zeros((2050, 144), dtype=np.uint8)
+        actual = head.copy()
+        actual[[0, 1023, 1024, 2049], -1] = 255
+        self.assertEqual(differing_rows(actual, head, {0, 1024}), [1023, 2049])
+
     def test_shortlist_only_file_holds_the_export_rows_and_no_full_table(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -421,6 +429,24 @@ class TestRowsOnly(unittest.TestCase):
             self.assertEqual(report["rows_bytes"], 4 * 144)
             self.assertEqual(report["full_table_bytes"], ROWS * 144)
             proof = json.loads((root / "out" / "row-independence.json").read_text())
+            self.assertEqual(
+                proof["export_table_sha256"],
+                hashlib.sha256(original["output.weight"][1]).hexdigest(),
+            )
+            self.assertEqual(
+                record(report["readback"])["rows_sha256"],
+                hashlib.sha256(stored[ROWS_TENSOR][1]).hexdigest(),
+            )
+            head = (
+                np.frombuffer(original["output.weight"][1], dtype=np.uint8)
+                .reshape(ROWS, 144)
+                .copy()
+            )
+            head[7, -1] ^= 1
+            with self.assertRaisesRegex(
+                ValueError, "shortlist-only row 3 differs from export row 7"
+            ):
+                rows_only_readback(produced, (3, 4, 5, 7), head)
             self.assertEqual((proof["rows_checked"], proof["differing_rows"]), (ROWS, 0))
             self.assertFalse((root / "out" / "scratch-rows").exists())
 
@@ -493,7 +519,9 @@ class TestRowsOnly(unittest.TestCase):
                     "rows_only": rows_only(root, 99),
                 },
             )
-            with self.assertRaisesRegex(ValueError, "not independent"):
+            with self.assertRaisesRegex(
+                ValueError, "1 vocabulary rows .*first 2: rows are not independent"
+            ):
                 write_variants(spec, root / "out")
             self.assertFalse((root / "out" / "drafter-shortlist-only.gguf").exists())
             alone = specification(

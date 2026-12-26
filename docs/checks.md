@@ -117,9 +117,12 @@ syntax fails closed. Patches are checked hunk by hunk against their pinned base.
 ## Adding things
 
 - A new test, source file or document needs no checker edit.
-- The full gate runs each test class in `tests/numerical` as its own process, all in
-  parallel, each within 60 s; every test method found there must pass. Give a slow
-  end-to-end scenario its own class rather than lengthening an existing one.
+- The full gate runs each test class in `tests/numerical` as its own process,
+  with up to 16 classes in parallel and 60 s per class. Supervisor scenarios start
+  first because they launch additional workers. An isolated interpreter prepares
+  a temporary dependency bytecode cache for this run. The class processes read
+  it with `-B` and compile project code from source. Every test method found
+  there must pass. Give a slow end-to-end scenario its own class.
 - Add a test to `policy/cpu-tests.toml` only when its removal must fail the gate.
 - A new public command must be declared in `policy/commands.toml`.
 - Prefer local archived evidence (see [evidence access](evidence.md)). An original-repository
@@ -205,3 +208,20 @@ refusal of changed upstream source/licence, and preservation of integer-check
 failures independently of affine byte checks. GPU qualification additionally needs
 real prepared indexes, integer equality and final-byte equality at each slot count;
 the CPU gate alone does not establish kernel correctness or speed.
+
+## Offline agent failure replay
+
+Run from the checkout with the check interpreter on Linux with Git and Bash.
+
+```sh
+.venv/bin/python -c 'from benchmarks.fleet_eval import run; run("base"); run("guided"); run("guarded")'
+.venv/bin/python -c 'from benchmarks.fleet_eval import brief; brief("guided", "dev")'
+```
+
+Edit [the profile](../benchmarks/fleet/guided.toml) to change the sandbox system
+prompt, repository instructions, Claude pointer, skill and tool defaults. Give the
+printed brief alone to a fresh agent. Pass its returned IDs as the second argument to
+`run`, for example `run("guided", "ab")`. Collect both dev and holdout responses
+separately and concatenate before scoring. No model is called by the runner.
+Only tool defaults and supplied choices affect execution. Never evaluate returned text
+as code. See [measurements and gaps](../results/fleet-replay/result.md).

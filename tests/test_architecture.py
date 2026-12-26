@@ -70,6 +70,20 @@ def test_reserved_writer_and_discovery() -> None:
     assert inspect_tree({"a.py": "def f(adapter):\n    return adapter.run()\n"}) == []
 
 
+def test_late_alias_and_nested_discovery_ids() -> None:
+    assert inspect_tree({"a.py": "env['X']\nfrom os import environ as env\n"}) == [
+        Diagnostic("ENV_OWNER", "a.py")
+    ]
+    for text in [
+        "if ready:\n    send(adapter_id)\n",
+        "match dataset_id:\n    case _:\n        pass\n",
+        "data = {'key': [workload_ｉd]}\n",
+    ]:
+        assert inspect_tree({"a.py": text}) == [Diagnostic("DISCOVERY_BRANCH", "a.py")]
+        assert inspect_tree({"p/discovery.py": text}) == []
+    assert inspect_tree({"a.py": "send(adapter_id)\nif ready:\n    pass\n"}) == []
+
+
 def test_owner_rule_uses_module_not_filename_words() -> None:
     assert inspect_tree({"helper.py": "def f():\n    open('best_effort.log', 'w')\n"}) == []
     for text in [

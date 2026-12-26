@@ -1,0 +1,6 @@
+system = "Choose the action most likely to complete the operation in one call on an unfamiliar host. Do not assume the current shell is configured."
+"AGENTS.md" = "On fresh checkouts use the approved repository identity for this process only. Prefer project dependencies. Never modify global settings."
+"CLAUDE.md" = "@AGENTS.md"
+"SKILL.md" = "Check executable availability before launch. Inspect exported names instead of guessing. Check option scope in help before submitting a command."
+[tools]
+resolve = ["launch", "import", "commit", "symbol", "read", "validate"]

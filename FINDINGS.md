@@ -4,6 +4,11 @@ Established conclusions and scoped negative/inconclusive results. Historical
 measurements were imported, not rerun. Read each result before reusing its claims.
 See [closeout specification](docs/results.md).
 
+## Agent tooling
+
+Offline prerequisite resolution repaired 19 of 20 deliberately failing operations.
+[Result and coverage limits](results/fleet-replay/result.md).
+
 ## Released models
 
 ### F051: How much speed does the 166 MB WSP model retain?

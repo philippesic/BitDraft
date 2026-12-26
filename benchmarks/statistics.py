@@ -5,16 +5,36 @@ from typing import Callable
 from bitdraft.contracts import Record, integer, number, record, string
 
 MERGED = "merged-sparse-strata"
+Measures = tuple[float, float | None]
 
 
-def measures(rows: list[Record]) -> tuple[float, float | None]:
-    tokens = sum(integer(row["tokens"]) for row in rows)
-    seconds = sum(number(row["wall_seconds"]) for row in rows)
-    proposed = sum(integer(record(row["native"])["proposed"]) for row in rows)
-    accepted = sum(integer(record(row["native"])["accepted"]) for row in rows)
-    if seconds <= 0:
-        raise ValueError("positive request time required")
-    return tokens / seconds, accepted / proposed if proposed else None
+def sampler(groups: dict[str, list[Record]]) -> Callable[[list[str]], Measures]:
+    tokens = {name: sum(integer(row["tokens"]) for row in rows) for name, rows in groups.items()}
+    times = {name: [number(row["wall_seconds"]) for row in rows] for name, rows in groups.items()}
+    proposed = {
+        name: sum(integer(record(row["native"])["proposed"]) for row in rows)
+        for name, rows in groups.items()
+    }
+    accepted = {
+        name: sum(integer(record(row["native"])["accepted"]) for row in rows)
+        for name, rows in groups.items()
+    }
+
+    def measures(names: list[str]) -> Measures:
+        seconds = sum(time for name in names for time in times[name])
+        if seconds <= 0:
+            raise ValueError("positive request time required")
+        speed = sum(tokens[name] for name in names) / seconds
+        count = sum(proposed[name] for name in names)
+        return speed, sum(accepted[name] for name in names) / count if count else None
+
+    return measures
+
+
+def compare(left: Measures, right: Measures) -> Measures:
+    a, aa = left
+    b, ba = right
+    return a / b, aa - ba if aa is not None and ba is not None else None
 
 
 def interval(values: list[float], alpha: float = 0.05) -> Record:
@@ -63,12 +83,10 @@ def paired(
         ):
             raise ValueError("unmatched requests or repeats in comparison")
 
-    def draw(indices: list[str]) -> tuple[float, float | None]:
-        a, aa = measures([row for name in indices for row in grouped[name][candidate]])
-        b, ba = measures([row for name in indices for row in grouped[name][baseline]])
-        return a / b, aa - ba if aa is not None and ba is not None else None
-
-    estimate, acceptance = draw(names)
+    sample_candidate = sampler({name: grouped[name][candidate] for name in names})
+    candidate_estimate = sample_candidate(names)
+    sample_baseline = sampler({name: grouped[name][baseline] for name in names})
+    estimate, acceptance = compare(candidate_estimate, sample_baseline(names))
     strata: dict[str, list[str]] = defaultdict(list)
     for name in names:
         composition = Counter(
@@ -100,7 +118,7 @@ def paired(
             for members in strata.values()
             for name in generator.choices(members, k=len(members))
         ]
-        ratio, difference = draw(indices)
+        ratio, difference = compare(sample_candidate(indices), sample_baseline(indices))
         ratios.append(ratio)
         if difference is not None:
             differences.append(difference)

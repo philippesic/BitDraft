@@ -177,20 +177,29 @@ class Tables:
         if frequencies is not None:
             ranked = indices([token for token in frequencies.ranked if token < rows], device)
             self.ranks[ranked] = torch.arange(ranked.numel(), device=device)
-        self.one_bit_scale = torch.empty(rows, device=device)
-        self.two_bit_scale = torch.empty(rows, device=device)
-        gram = torch.zeros((width, width), dtype=torch.float64, device=device)
-        for start in range(0, rows, ROW_CHUNK):
-            part = vocabulary[start : start + ROW_CHUNK]
-            self.one_bit_scale[start : start + part.shape[0]] = part.abs().mean(-1)
-            if "2-bit" in settings.tables:
-                self.two_bit_scale[start : start + part.shape[0]] = two_bit_scale(part)
-            if settings.rank:
-                wide = part.double()
-                gram += wide.T @ wide
+        one_bit = bool(settings.one_bit) or "1-bit" in settings.tables
+        two_bit = "2-bit" in settings.tables
+        self.one_bit_scale = torch.empty(rows if one_bit else 0, device=device)
+        self.two_bit_scale = torch.empty(rows if two_bit else 0, device=device)
         self.right = torch.empty((0, width), device=device)
         self.left = torch.empty((rows, 0), device=device)
-        if settings.rank:
+        if not (one_bit or two_bit or settings.rank):
+            return
+        gram = (
+            torch.zeros((width, width), dtype=torch.float64, device=device)
+            if settings.rank
+            else None
+        )
+        for start in range(0, rows, ROW_CHUNK):
+            part = vocabulary[start : start + ROW_CHUNK]
+            if one_bit:
+                self.one_bit_scale[start : start + part.shape[0]] = part.abs().mean(-1)
+            if two_bit:
+                self.two_bit_scale[start : start + part.shape[0]] = two_bit_scale(part)
+            if gram is not None:
+                wide = part.double()
+                gram += wide.T @ wide
+        if gram is not None:
             _, vectors = cast(tuple[Tensor, Tensor], torch.linalg.eigh(gram))
             basis = vectors[:, -settings.rank :].flip(-1).float()
             self.right = basis.T.contiguous().half().float()
@@ -233,8 +242,8 @@ class Tables:
         return converted(
             self.vocabulary[tokens],
             kind,
-            self.one_bit_scale[tokens],
-            self.two_bit_scale[tokens],
+            self.one_bit_scale[tokens] if kind == "1-bit" else self.one_bit_scale,
+            self.two_bit_scale[tokens] if kind == "2-bit" else self.two_bit_scale,
         )
 
 

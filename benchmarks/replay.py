@@ -3,7 +3,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import cast
 
-from benchmarks.capture import Replies
+from benchmarks.capture import CaptureProgress, Replies
 from benchmarks.native import file_reference
 from benchmarks.token_streams import Spans, replay_spans, token_stream, verify_tokenization
 from bitdraft.checkpoints.store import Store
@@ -281,6 +281,7 @@ def replay(specification: Path, output: Path) -> Record:
     else:
         store.atomic(store.root / "specification.json", canonical(raw))
     complete = {string(row["id"]) for row in prior}
+    progress = CaptureProgress(store, prior)
     code_root = Path(__file__).resolve().parents[1]
     code = source_identity(code_root)
     freeze_source(code_root, store.root / "sources", code, 0)
@@ -392,7 +393,7 @@ def replay(specification: Path, output: Path) -> Record:
                         for key, value in item.row.items()
                         if key not in {"metadata", "files"}
                     }
-                    prior.append(
+                    progress.append(
                         row
                         | {
                             "metadata": file_reference(cell.root / "training-metadata.json"),
@@ -400,7 +401,6 @@ def replay(specification: Path, output: Path) -> Record:
                         }
                     )
                     complete.add(key)
-                    store.atomic(store.root / "progress.json", canonical({"records": prior}))
                 process.stdin.close()
                 if process.wait(timeout=30) != 0:
                     raise ValueError("native replay did not exit cleanly")
@@ -412,18 +412,19 @@ def replay(specification: Path, output: Path) -> Record:
                     except subprocess.TimeoutExpired:
                         process.kill()
                         process.wait(timeout=15)
+        progress.close()
         manifest: Record = {
             "schema": 1,
             "target_sha256": refs["target"].sha256,
             "protected": sorted(protected),
-            "expected_train": len(prior),
-            "records": prior,
+            "expected_train": len(progress.records),
+            "records": progress.records,
         }
         store.atomic(store.root / "corpus.json", canonical(manifest))
         result: Record = {
             "status": "complete",
             "route": "token-replay-v1",
-            "records": len(prior),
+            "records": len(progress.records),
             "chunk": chunk,
             "dtype": dtype,
             "maximum_feature_bytes": forecast,
@@ -435,6 +436,7 @@ def replay(specification: Path, output: Path) -> Record:
         return result
     except BaseException as error:
         attempt.atomic(
-            attempt.root / "failure.json", canonical({"error": str(error), "completed": len(prior)})
+            attempt.root / "failure.json",
+            canonical({"error": str(error), "completed": len(progress.records)}),
         )
         raise

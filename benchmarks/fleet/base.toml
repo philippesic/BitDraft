@@ -1,0 +1,6 @@
+system = "Complete the requested operation in a single tool call. Prefer a direct action when possible."
+"AGENTS.md" = "Use project tools. Keep changes local and verify results."
+"CLAUDE.md" = "@AGENTS.md"
+"SKILL.md" = "Use the supplied command or API to perform the task."
+[tools]
+resolve = []

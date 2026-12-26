@@ -37,6 +37,11 @@ def test_instruction_budget_and_pointer() -> None:
 
 
 def test_python_tokens_and_strings() -> None:
+    for text in ["x = (\n", "\rx = (\n1)\n"]:
+        assert scan_file("a.py", text, []) == [Diagnostic("COMMENT_UNKNOWN", "a.py")]
+    assert scan_file("a.pyi", '("doc" "string")\n', []) == [
+        Diagnostic("COMMENT_DOCSTRING", "a.pyi")
+    ]
     assert scan_file("a.py", 'x = "# actual data"\n', []) == []
     assert scan_file("a.py", "x = 1 # explanation\n", []) == [Diagnostic("COMMENT_PYTHON", "a.py")]
     assert scan_file("a.py", 'class A:\n    "explanation"\n', []) == [

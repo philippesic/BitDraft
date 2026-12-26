@@ -18,6 +18,7 @@ IntArray: TypeAlias = "np.ndarray[tuple[int, ...], np.dtype[np.int32]]"
 
 TAPS = (2, 6, 10, 14, 18, 22, 26, 30)
 READERS = 4
+FINITE_BLOCK = 128 * 1024
 TAP_SEMANTICS = "zero_based_pre_block_input_all_tokens"
 FUSED_SEMANTICS = "fused_pre_encoder_norm_v1"
 
@@ -44,10 +45,18 @@ class Capture:
 
 def finite(values: "HalfArray | FloatArray") -> bool:
     if values.dtype == np.float16:
-        half = values.view(np.uint16)
-        return not bool(((half >= 0x7C00) & (half < 0x8000) | (half >= 0xFC00)).any())
-    single = values.view(np.uint32)
-    return not bool(((single >= 0x7F800000) & (single < 0x80000000) | (single >= 0xFF800000)).any())
+        half = values.view(np.uint16).reshape(-1)
+        for start in range(0, half.size, FINITE_BLOCK):
+            chunk16 = half[start : start + FINITE_BLOCK]
+            if bool(((chunk16 >= 0x7C00) & (chunk16 < 0x8000) | (chunk16 >= 0xFC00)).any()):
+                return False
+        return True
+    single = values.view(np.uint32).reshape(-1)
+    for start in range(0, single.size, FINITE_BLOCK):
+        chunk32 = single[start : start + FINITE_BLOCK]
+        if bool(((chunk32 >= 0x7F800000) & (chunk32 < 0x80000000) | (chunk32 >= 0xFF800000)).any()):
+            return False
+    return True
 
 
 def soft_targets(metadata: Record, files: dict[str, Artifact]) -> SoftTargets | None:

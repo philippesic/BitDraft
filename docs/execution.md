@@ -19,7 +19,9 @@ uv run --locked --no-sync --offline python -m bitdraft report OUTPUT
 
 `--json` before/after the subcommand selects structured output. Preflight checks inputs
 on CPU; run prints admission before allocation and a terminal report afterward. Report
-is read-only. Private entries are listed in [commands](../policy/commands.toml).
+is read-only. It verifies the journal through the byte length observed at open and
+discards update and exposure records as it goes. A partial final record still
+requires recovery. Private entries are listed in [commands](../policy/commands.toml).
 
 ## Intent
 

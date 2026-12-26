@@ -99,7 +99,7 @@ def load_table(value: Record, root: Path) -> Table:
     if set(value) != {"name", "scoring"}:
         raise ValueError("each table needs a name and its scoring export")
     name = string(value["name"])
-    if not name or Path(name).name != name:
+    if Path(name).name != name or name in {".", ".."}:
         raise ValueError("table names are single path components")
     exported = artifact(value["scoring"], root)
     exported.verify()

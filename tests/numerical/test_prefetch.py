@@ -22,7 +22,14 @@ from bitdraft.identity import source_identity
 from bitdraft.intent import Intent
 from bitdraft.lifecycle import Journal
 from bitdraft.model import Geometry
-from bitdraft.numerical.captures import Capture, CaptureCache, CaptureSpec, finite, load_capture
+from bitdraft.numerical.captures import (
+    FINITE_BLOCK,
+    Capture,
+    CaptureCache,
+    CaptureSpec,
+    finite,
+    load_capture,
+)
 from bitdraft.numerical.corpus import Corpus
 from bitdraft.numerical.entry import run_leased
 from bitdraft.numerical.worker import TensorWorker
@@ -247,6 +254,23 @@ class TestPrefetch(unittest.TestCase):
         self.assertTrue(finite(mixed))
         mixed[1, 2, 3] = np.inf
         self.assertFalse(finite(mixed))
+
+    def test_finite_scan_checks_block_boundaries_and_tail_without_mutation(self) -> None:
+        for dtype in (np.float16, np.float32):
+            values = np.full((2, FINITE_BLOCK + 1), -np.finfo(dtype).max, dtype=dtype)
+            self.assertTrue(finite(values[:0]))
+            self.assertTrue(finite(values))
+            for index, invalid in (
+                (FINITE_BLOCK - 1, np.inf),
+                (FINITE_BLOCK, -np.inf),
+                (-1, np.nan),
+            ):
+                with self.subTest(dtype=dtype, index=index):
+                    changed = values.copy()
+                    changed.flat[index] = invalid
+                    before = changed.tobytes()
+                    self.assertFalse(finite(changed))
+                    self.assertEqual(changed.tobytes(), before)
 
     def test_authentication_refuses_changes_with_prefetch(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

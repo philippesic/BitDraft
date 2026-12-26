@@ -657,12 +657,12 @@ class W1M(nn.Module):
             or features.ndim != 2
             or features.dtype not in (torch.float16, torch.float32)
             or features.shape != (len(tokens), cfg.hidden if fused else cfg.taps * cfg.hidden)
-            or any(
-                type(token) is not int or not 0 <= token < self.vocabulary.shape[0]
-                for token in tokens
-            )
         ):
             raise ValueError("invalid model inputs")
+        vocabulary_size = self.vocabulary.shape[0]
+        for token in tokens:
+            if type(token) is not int or not 0 <= token < vocabulary_size:
+                raise ValueError("invalid model inputs")
 
     def refresh_rounding(self) -> None:
         for module in self.modules():

@@ -85,7 +85,11 @@ def test_variant_names_and_costs(tmp_path: Path) -> None:
     for bad in ("top", "shortlist-x", "low-rank-256", "one-bit"):
         with pytest.raises(ValueError):
             variant(bad)
-    table = load_table({"name": "candidate", "scoring": reference(export(tmp_path))}, tmp_path)
+    exported = reference(export(tmp_path))
+    for bad_name in (".", "..", "a/b"):
+        with pytest.raises(ValueError, match="single path components"):
+            load_table({"name": bad_name, "scoring": exported}, tmp_path)
+    table = load_table({"name": "candidate", "scoring": exported}, tmp_path)
     assert (table.rows, table.width, table.depth, table.rank, table.row_bytes) == (
         6,
         256,

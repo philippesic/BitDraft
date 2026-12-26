@@ -4,6 +4,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import gguf
 import numpy as np
@@ -43,6 +44,44 @@ class TestScoringArithmetic(unittest.TestCase):
         candidates = torch.tensor([[3, 2], [0, 1]])
         self.assertEqual(rescored(logits, candidates, full).tolist(), [2, 1])
 
+    def test_frequent_only_skips_scales_and_gram_and_filters_ranks(self) -> None:
+        table = torch.empty((5, 16))
+        frequencies = LabelFrequencies("m", (9, 3, 0), (3, 2, 1), 6)
+        for request in (False, True):
+            settings = ScoringSettings(frequent=(1, 2), request_tokens=request)
+            with (
+                patch.object(torch.Tensor, "abs") as absolute,
+                patch.object(torch, "zeros") as zeros,
+            ):
+                tables = Tables(table, settings, frequencies)
+            absolute.assert_not_called()
+            zeros.assert_not_called()
+            self.assertEqual(tables.ranks.tolist(), [1, 6, 6, 0, 6])
+            self.assertEqual(tables.one_bit_scale.numel(), 0)
+            self.assertEqual(tables.two_bit_scale.numel(), 0)
+
+    def test_single_table_matches_mixed_conversion_across_chunks(self) -> None:
+        generator = torch.Generator().manual_seed(11)
+        table = torch.randn((7, 16), generator=generator)
+        hidden = torch.randn((3, 16), generator=generator)
+        tokens = torch.tensor([6, 0, 3, 6])
+        mixed = Tables(table, ScoringSettings(tables=("1-bit", "2-bit")), None)
+        with patch("bitdraft.numerical.vocabulary_scoring.ROW_CHUNK", 3):
+            for kind in ("1-bit", "2-bit"):
+                single = Tables(table, ScoringSettings(tables=(kind,)), None)
+                unused = single.two_bit_scale if kind == "1-bit" else single.one_bit_scale
+                self.assertEqual(unused.numel(), 0)
+                self.assertTrue(
+                    torch.equal(
+                        single.converted_rows(tokens, kind), mixed.converted_rows(tokens, kind)
+                    )
+                )
+                self.assertTrue(
+                    torch.equal(
+                        single.converted_argmax(hidden, kind), mixed.converted_argmax(hidden, kind)
+                    )
+                )
+
     def test_one_bit_scores_follow_the_runtime_integer_pass(self) -> None:
         generator = torch.Generator().manual_seed(5)
         table = torch.randn((40, 64), generator=generator)
@@ -64,6 +103,7 @@ class TestScoringArithmetic(unittest.TestCase):
         self.assertTrue(
             torch.allclose(tables.low_rank_scores(hidden), hidden @ table.T, atol=2e-2, rtol=2e-2)
         )
+        self.assertEqual(tables.one_bit_scale.numel(), 0)
         top = Tables(table, ScoringSettings(rank=1, low_rank=(4,)), None)
         self.assertEqual(tuple(top.left.shape), (50, 1))
 

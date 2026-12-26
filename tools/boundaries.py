@@ -21,6 +21,7 @@ FORBIDDEN = tuple(
 )
 WRITERS = {string(value) for value in sequence(BOUNDARIES["writers"])}
 IO_FREE = {string(value) for value in sequence(BOUNDARIES["io_free"])}
+DISCOVERY_IDS = {"adapter_id", "dataset_id", "workload_id"}
 
 
 def module_name(path: str) -> str:
@@ -35,6 +36,7 @@ def inspect_tree(files: dict[str, str]) -> list[Diagnostic]:
     diagnostics: set[Diagnostic] = set()
     graph: dict[str, set[str]] = {}
     paths: dict[str, str] = {}
+    modules = {module_name(path) for path in files}
     for path, text in sorted(files.items()):
         if not path.endswith(".py"):
             continue
@@ -47,6 +49,8 @@ def inspect_tree(files: dict[str, str]) -> list[Diagnostic]:
             diagnostics.add(Diagnostic("ARCH_SYNTAX", path))
             continue
         aliases: dict[str, str] = {}
+        checks: list[ast.AST] = []
+        uses_discovery_id = False
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 for alias in node.names:
@@ -71,8 +75,16 @@ def inspect_tree(files: dict[str, str]) -> list[Diagnostic]:
                 graph[module].add(base)
                 for alias in node.names:
                     aliases[alias.asname or alias.name] = base + "." + alias.name
-                    if base + "." + alias.name in {module_name(p) for p in files}:
+                    if base + "." + alias.name in modules:
                         graph[module].add(base + "." + alias.name)
+            elif isinstance(node, ast.Name):
+                if node.id in DISCOVERY_IDS:
+                    uses_discovery_id = True
+            elif isinstance(
+                node,
+                (ast.Call, ast.Assign, ast.AugAssign, ast.Subscript, ast.If, ast.Match, ast.Dict),
+            ):
+                checks.append(node)
 
         def name(node: ast.AST) -> str:
             if isinstance(node, ast.Name):
@@ -98,7 +110,7 @@ def inspect_tree(files: dict[str, str]) -> list[Diagnostic]:
             for source, target in FORBIDDEN:
                 if matches(module, source) and matches(dep, target):
                     diagnostics.add(Diagnostic("ARCH_DIRECT", path))
-        for node in ast.walk(tree):
+        for node in checks:
             if isinstance(node, ast.Call):
                 call = name(node.func)
                 if call in {
@@ -196,13 +208,12 @@ def inspect_tree(files: dict[str, str]) -> list[Diagnostic]:
                 and module != "bitdraft.config"
             ):
                 diagnostics.add(Diagnostic("ENV_OWNER", path))
-            if isinstance(node, (ast.If, ast.Match, ast.Dict)) and not module.endswith(
-                ".discovery"
+            if (
+                uses_discovery_id
+                and isinstance(node, (ast.If, ast.Match, ast.Dict))
+                and not module.endswith(".discovery")
             ):
-                if any(
-                    isinstance(n, ast.Name) and n.id in {"adapter_id", "dataset_id", "workload_id"}
-                    for n in ast.walk(node)
-                ):
+                if any(isinstance(n, ast.Name) and n.id in DISCOVERY_IDS for n in ast.walk(node)):
                     diagnostics.add(Diagnostic("DISCOVERY_BRANCH", path))
             if (
                 isinstance(node, ast.If)

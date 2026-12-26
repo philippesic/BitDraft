@@ -1,6 +1,8 @@
 import ast
 import subprocess
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 
 from bitdraft.config import cpu_environment, numerical_python
@@ -24,10 +26,10 @@ def numerical_classes() -> dict[str, set[str]]:
     return classes
 
 
-def run_class(name: str) -> subprocess.CompletedProcess[str]:
+def run_class(name: str, environment: dict[str, str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [numerical_python(Path.cwd()), "-B", "-m", "unittest", "-b", "-v", name],
-        env=cpu_environment(),
+        env=environment,
         check=False,
         text=True,
         stdout=subprocess.PIPE,
@@ -36,13 +38,35 @@ def run_class(name: str) -> subprocess.CompletedProcess[str]:
     )
 
 
+def supervisor_first(name: str) -> bool:
+    return not name.startswith("tests.numerical.test_supervisor.")
+
+
 def test_numerical_profile() -> None:
     classes = numerical_classes()
     assert classes
-    with ThreadPoolExecutor(len(classes)) as pool:
-        results = dict(zip(classes, pool.map(run_class, classes)))
+    environment = cpu_environment()
+    with tempfile.TemporaryDirectory(dir=environment["TMPDIR"]) as cache:
+        subprocess.run(
+            [
+                numerical_python(Path.cwd()),
+                "-I",
+                "-X",
+                f"pycache_prefix={cache}",
+                "-c",
+                "import torch; torch.optim.AdamW([torch.empty(0)])",
+            ],
+            env=environment,
+            check=False,
+            timeout=60,
+        )
+        environment["PYTHONPYCACHEPREFIX"] = cache
+        order = sorted(classes, key=supervisor_first)
+        with ThreadPoolExecutor(max_workers=16) as pool:
+            results = dict(zip(order, pool.map(partial(run_class, environment=environment), order)))
     completed: set[str] = set()
-    for name, result in results.items():
+    for name in classes:
+        result = results[name]
         assert result.returncode == 0 and "OK" in result.stdout, result.stdout
         assert not any(
             word in result.stdout.lower() for word in ("skipped", "expected failures", "unexpected")

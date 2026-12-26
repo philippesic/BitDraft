@@ -1,6 +1,8 @@
 import bisect
 import math
 import random
+from array import array
+from collections.abc import Sequence
 
 from bitdraft.contracts import Record, integer, number, record, sequence, string
 from bitdraft.data import (
@@ -208,10 +210,12 @@ class Corpus:
             for size in self.blocks.sizes
         }
         self.limits = self.block_limits[self.blocks.sizes[-1]]
-        self.order: list[int] = []
-        self.members: list[int] = []
-        self.starts: list[int] = []
-        self.group_slots: list[int] = []
+        self.order = array("Q")
+        self.members = (
+            array("H") if max(len(row.anchors) for row in self.rows) <= 65536 else array("Q")
+        )
+        self.starts = array("Q")
+        self.group_slots = bytearray()
         fixed = self.blocks.fixed
         if fixed is None:
             self.partition()
@@ -263,41 +267,28 @@ class Corpus:
 
     def partition(self) -> None:
         generator = random.Random(self.seed)
-        if self.blocks.fixed is None:
-            self.plan(generator)
-            return
-        start = 0
-        for row, limit in zip(self.rows, self.limits, strict=True):
-            count = len(row.anchors)
-            members = list(range(start, start + count))
-            generator.shuffle(members)
-            parts = math.ceil(count / limit)
-            for part in range(parts):
-                self.starts.append(len(self.members))
-                self.members.extend(members[part * count // parts : (part + 1) * count // parts])
-            start += count
-        self.starts.append(len(self.members))
-        self.order = list(range(self.groups_per_pass))
-        generator.shuffle(self.order)
-
-    def plan(self, generator: random.Random) -> None:
-        start = 0
+        fixed = self.blocks.fixed
         for index, row in enumerate(self.rows):
             count = len(row.anchors)
-            members = list(range(start, start + count))
+            members = list(range(count))
             generator.shuffle(members)
+            start = len(self.members)
+            self.members.fromlist(members)
+            if fixed is not None:
+                parts = math.ceil(count / self.limits[index])
+                for part in range(parts):
+                    self.starts.append(start + part * count // parts)
+                continue
             taken = 0
             while taken < count:
                 slots = self.blocks.draw(generator)
                 remaining = count - taken
                 size = math.ceil(remaining / math.ceil(remaining / self.block_limits[slots][index]))
-                self.starts.append(len(self.members))
-                self.members.extend(members[taken : taken + size])
+                self.starts.append(start + taken)
                 self.group_slots.append(slots)
                 taken += size
-            start += count
+        self.order.extend(range(len(self.starts)))
         self.starts.append(len(self.members))
-        self.order = list(range(len(self.group_slots)))
         generator.shuffle(self.order)
 
     def slots(self, cursor: int) -> int:
@@ -308,34 +299,35 @@ class Corpus:
             return fixed
         return self.group_slots[self.order[cursor % self.groups_per_pass]]
 
-    def locate(self, cursor: int) -> tuple[CaptureRow, tuple[int, ...]]:
+    def _positions(self, cursor: int) -> tuple[CaptureRow, Sequence[int]]:
         if type(cursor) is not int or cursor < 0:
             raise ValueError("nonnegative sampler cursor required")
         if self.task_sampler is not None:
             row_index, positions = self.task_sampler.locate(cursor)
-            row = self.rows[row_index]
-            return row, tuple(row.anchors[position] for position in positions)
+            return self.rows[row_index], positions
         if not self.order:
             self.partition()
         group = self.order[cursor % self.groups_per_pass]
-        members = sorted(self.members[self.starts[group] : self.starts[group + 1]])
-        row_index = bisect.bisect_right(self.ends, members[0])
-        row = self.rows[row_index]
-        offset = self.ends[row_index - 1] if row_index else 0
-        return row, tuple(row.anchors[index - offset] for index in members)
+        start = self.starts[group]
+        row_index = bisect.bisect_right(self.ends, start)
+        return self.rows[row_index], self.members[start : self.starts[group + 1]]
+
+    def locate(self, cursor: int) -> tuple[CaptureRow, tuple[int, ...]]:
+        row, positions = self._positions(cursor)
+        return row, tuple(row.anchors[index] for index in sorted(positions))
 
     def sample(self, cursor: int) -> tuple[Capture, tuple[Supervision, ...]]:
-        row, anchors = self.locate(cursor)
+        row, positions = self._positions(cursor)
         capture = self.cache.get(row.capture)
         if len(capture.windows) != len(row.anchors):
             raise ValueError("admitted and materialized window disagreement")
         windows = []
-        for anchor in anchors:
-            window = capture.windows[bisect.bisect_left(row.anchors, anchor)]
-            if window.anchor != anchor:
+        for index in sorted(positions):
+            window = capture.windows[index]
+            if window.anchor != row.anchors[index]:
                 raise ValueError("admitted and materialized window disagreement")
             windows.append(window)
-        upcoming, _ = self.locate(cursor + 1)
+        upcoming, _ = self._positions(cursor + 1)
         self.cache.prefetch(upcoming.capture)
         return capture, tuple(windows)
 

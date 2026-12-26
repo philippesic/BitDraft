@@ -108,7 +108,7 @@ def main() -> int:
                 maximum_seconds=arguments.attempt_seconds,
             )
         else:
-            report = Journal(arguments.output).report()
+            report = Journal(arguments.output).report(cache_events=False)
         print(json.dumps(report, sort_keys=True) if arguments.as_json else human(report))
         latest = report.get("latest")
         return (

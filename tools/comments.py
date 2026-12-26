@@ -204,11 +204,12 @@ def scan_file(path: str, text: str, exceptions: list[Record]) -> list[Diagnostic
     if suffix in {".py", ".pyi"}:
         code = "COMMENT_PYTHON"
         try:
-            comments = [
-                t.string
-                for t in tokenize.generate_tokens(io.StringIO(text).readline)
-                if t.type == tokenize.COMMENT
-            ]
+            if "#" in text or "\r" in text or "\\\n" in text:
+                comments = [
+                    t.string
+                    for t in tokenize.generate_tokens(io.StringIO(text).readline)
+                    if t.type == tokenize.COMMENT
+                ]
             tree = ast.parse(text)
         except (SyntaxError, tokenize.TokenError, IndentationError):
             return [Diagnostic("COMMENT_UNKNOWN", path)]

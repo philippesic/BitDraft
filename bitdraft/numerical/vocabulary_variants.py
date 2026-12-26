@@ -558,6 +558,18 @@ def table_variants(
         shutil.rmtree(scratch.root, ignore_errors=True)
 
 
+def differing_rows(actual: Bytes, expected: Bytes, excluded: set[int]) -> list[int]:
+    differing: list[int] = []
+    for start in range(0, int(expected.shape[0]), 1024):
+        stop = start + 1024
+        changed = np.any(np.not_equal(actual[start:stop], expected[start:stop]), axis=1)
+        for offset in np.flatnonzero(changed):
+            index = start + int(offset)
+            if index not in excluded:
+                differing.append(index)
+    return differing
+
+
 def rows_only_variant(
     settings: RowsOnlySettings,
     store: Store,
@@ -593,11 +605,11 @@ def rows_only_variant(
             scratch.root / "chunked.bin",
         )
         excluded = set(trained)
-        converted = [index for index in range(rows) if index not in excluded]
-        if not np.array_equal(chunked[converted], head_rows[converted]):
+        if differing_rows(chunked, head_rows, excluded):
             raise ValueError(
                 "the quantizer does not reproduce the export's Q4_K table from this source"
             )
+        del chunked
         single = quantize(
             binary.path,
             source_kind,
@@ -608,15 +620,8 @@ def rows_only_variant(
             scratch.root / "single.bin",
             rows_per_call=1,
         )
-        width = int(head_rows.shape[1])
-        alone, table = single.tobytes(), head_rows.tobytes()
-        differing = [
-            index
-            for index in range(rows)
-            if index not in excluded
-            and alone[index * width : (index + 1) * width]
-            != table[index * width : (index + 1) * width]
-        ]
+        differing = differing_rows(single, head_rows, excluded)
+        del single
         if differing:
             raise ValueError(
                 f"{len(differing)} vocabulary rows converted one at a time differ from the "
@@ -634,7 +639,7 @@ def rows_only_variant(
             "rows_checked": rows - len(trained),
             "trained_rows": len(trained),
             "rows_per_call": 1,
-            "export_table_sha256": hashlib.sha256(head_rows.tobytes()).hexdigest(),
+            "export_table_sha256": hashlib.sha256(head_rows.data).hexdigest(),
             "chunked_rows_equal_export": True,
             "single_rows_equal_export": True,
             "differing_rows": 0,
@@ -726,12 +731,13 @@ def rows_only_readback(path: Path, tokens: tuple[int, ...], head_rows: Bytes) ->
         raise ValueError("the shortlist-only rows have the wrong type or geometry")
     stored = cast(Bytes, raw_bytes(table).reshape(len(tokens), -1))
     width = int(head_rows.shape[1])
-    rows, export = stored.tobytes(), head_rows.tobytes()
+    rows = stored.data.cast("B")
+    export = np.ascontiguousarray(head_rows).data.cast("B")
     for index, token in enumerate(tokens):
         if rows[index * width : (index + 1) * width] != export[token * width : (token + 1) * width]:
             raise ValueError(f"shortlist-only row {index} differs from export row {token}")
     return {
         "rows_compared": len(tokens),
         "byte_identical": True,
-        "rows_sha256": hashlib.sha256(stored.tobytes()).hexdigest(),
+        "rows_sha256": hashlib.sha256(rows).hexdigest(),
     }

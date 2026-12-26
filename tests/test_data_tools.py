@@ -3,16 +3,41 @@ from pathlib import Path
 import pytest
 
 from benchmarks.batched import Prompt, answer_row, answered, divergence
+from benchmarks.capture import CaptureProgress
 from benchmarks.replay import banked, checked_metadata, located, request
 from benchmarks.runtime_policy import arguments
 from benchmarks.token_streams import replay_spans, token_stream, verify_tokenization
-from bitdraft.contracts import Record, record
+from bitdraft.checkpoints.store import Store
+from bitdraft.contracts import Record, record, sequence
 from bitdraft.data import Artifact, capture_supervision
-from bitdraft.records import canonical, identity, reference
+from bitdraft.records import canonical, identity, read, reference
 
 PROMPT = [5, 6, 7, 8, 9, 10]
 ANSWER = [11, 12, 13, 14, 15]
 EOS = 19
+
+
+def test_capture_progress_preserves_canonical_snapshots_across_resume(tmp_path: Path) -> None:
+    store = Store(tmp_path)
+    path = tmp_path / "progress.json"
+    rows: list[Record] = [
+        {"id": "α", "files": [{"sha256": "f" * 64, "path": 'a"]}\nb'}]},
+        {"id": "b", "aliases": [], "metadata": {"score": 0.25, "value": None}},
+        {"id": "c", "files": [], "thinking": True},
+    ]
+    progress = CaptureProgress(store, [])
+    assert not path.exists()
+    for index, row in enumerate(rows):
+        progress.append(row)
+        assert path.read_bytes() == canonical({"records": rows[: index + 1]})
+        if index == 0:
+            progress.close()
+            progress = CaptureProgress(store, [record(v) for v in sequence(read(path)["records"])])
+    with pytest.raises(ValueError):
+        progress.append({"id": "invalid", "score": float("nan")})
+    progress.close()
+    assert progress.records == rows
+    assert path.read_bytes() == canonical({"records": rows})
 
 
 def single_metadata() -> Record:

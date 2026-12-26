@@ -596,6 +596,19 @@ class TestNumerical(unittest.TestCase):
     def tiny_model(self, window: int = 4096) -> tuple[W1M, torch.Tensor]:
         return tiny_model(window)
 
+    def test_check_validates_every_token_against_current_vocabulary(self) -> None:
+        model, features = self.tiny_model()
+        tokens = tuple(range(20))
+        model.check(features, tokens, (0,))
+        for invalid in (False, True, -1, 20):
+            with (
+                self.subTest(token=invalid),
+                self.assertRaisesRegex(ValueError, "invalid model inputs"),
+            ):
+                model.check(features, (*tokens[:-1], invalid), (0,))
+        model.vocabulary = torch.cat((model.vocabulary, model.vocabulary[:1]))
+        model.check(features, (*tokens[:-1], 20), (0,))
+
     def test_group_forward_matches_single_windows(self) -> None:
         for window in (4096, 5):
             model, features = self.tiny_model(window)
@@ -1585,6 +1598,19 @@ class TestNumerical(unittest.TestCase):
             corpus._index(5, 32 * 1024 * 1024, 4, 0)
             self.assertEqual(corpus.limits, (4, 1, 4, 1, 3))
             self.assertEqual((corpus.groups_per_pass, corpus.windows_per_update), (7, 4))
+            self.assertFalse(corpus.members)
+            self.assertEqual(
+                [(corpus.locate(i)[0].prompt.identity, corpus.locate(i)[1]) for i in range(7)],
+                [
+                    ("row-4", (10, 11, 12)),
+                    ("row-1", (10,)),
+                    ("row-2", (10, 18, 20, 21)),
+                    ("row-0", (12, 13, 14)),
+                    ("row-0", (10, 11)),
+                    ("row-2", (11, 16, 17, 19)),
+                    ("row-2", (12, 13, 14, 15)),
+                ],
+            )
             seen: list[tuple[str, int]] = []
             for cursor in range(corpus.groups_per_pass):
                 row, anchors = corpus.locate(cursor)
@@ -1611,6 +1637,16 @@ class TestNumerical(unittest.TestCase):
             corpus._index(5, 32 * 1024 * 1024, 4, 0)
             self.assertEqual(corpus.block_limits[2], (5, 1, 12, 1, 3))
             plan = [(corpus.slots(c), corpus.locate(c)) for c in range(corpus.groups_per_pass)]
+            self.assertEqual(
+                [(slots, row.prompt.identity, anchors) for slots, (row, anchors) in plan],
+                [
+                    (16, "row-4", (10, 11, 12)),
+                    (16, "row-2", (11, 12, 13, 14, 15, 19)),
+                    (2, "row-2", (10, 16, 17, 18, 20, 21)),
+                    (16, "row-1", (10,)),
+                    (16, "row-0", (10, 11, 12, 13, 14)),
+                ],
+            )
             self.assertEqual({slots for slots, _ in plan}, {2, 16})
             seen = []
             for slots, (row, anchors) in plan:
@@ -1624,6 +1660,22 @@ class TestNumerical(unittest.TestCase):
             self.assertEqual(again.group_slots, corpus.group_slots)
             self.assertEqual(again.locate(3), corpus.locate(3))
             self.assertEqual(corpus.slots(corpus.groups_per_pass + 1), corpus.slots(1))
+
+    def test_group_positions_fit_the_largest_row(self) -> None:
+        from dataclasses import replace
+
+        with tempfile.TemporaryDirectory() as directory:
+            corpus = Corpus(fixture_corpus(Path(directory), 4), 5, 32 * 1024 * 1024, 4)
+            template = corpus.rows[0]
+            for count, width in ((65536, 2), (65537, 8)):
+                anchors = tuple(range(100000, 100000 + count))
+                corpus.rows = (replace(template, anchors=anchors),)
+                corpus._index(5, 32 * 1024 * 1024, 4, 0)
+                corpus.locate(0)
+                self.assertEqual(corpus.members.itemsize, width)
+                self.assertEqual(max(corpus.members), count - 1)
+                self.assertEqual(corpus.starts[-1], count)
+                self.assertEqual(corpus.locate(corpus.groups_per_pass), corpus.locate(0))
 
     def test_continuation_keeps_optimizer_and_dataset_exposure_origin(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

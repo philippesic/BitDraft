@@ -101,6 +101,33 @@ def test_journal_integrity_and_truthful_health(tmp_path: Path) -> None:
     assert not missing.exists()
 
 
+def test_streamed_report_verifies_skipped_records_and_preserves_full_replay(tmp_path: Path) -> None:
+    writer = Journal(tmp_path)
+    writer.append({"kind": "started", "attempt": "one"})
+    writer.append({"kind": "terminal", "attempt": "one", "outcome": "failed", "wall_seconds": 2})
+    for kind in ("started", "admission", "worker", "failure", "development-diagnostic"):
+        writer.append({"kind": kind, "attempt": "two"})
+    writer.append({"kind": "exposure", "attempt": "two", "anchors": [345]})
+    reader = Journal(tmp_path)
+    assert reader.report(cache_events=False) == writer.report()
+    assert reader.cache == []
+    assert reader.events() == writer.events()
+    writer.append({"kind": "terminal", "attempt": "two", "outcome": "complete", "wall_seconds": 3})
+    assert reader.report(cache_events=False) == writer.report()
+    assert reader.events() == writer.events()
+    raw = writer.path.read_bytes()
+    for damaged, error in (
+        (raw.replace(b"[345]", b"[346]"), "chain"),
+        (raw.replace(b"[345]", b"[NaN]"), "nonfinite"),
+        (raw.replace(b"[345]", b'[],"anchors":[345]'), "duplicate"),
+        (raw.replace(b"[345]", b"[345]\r"), "partial"),
+        (raw[:-1], "partial"),
+    ):
+        writer.path.write_bytes(damaged)
+        with pytest.raises(ValueError, match=error):
+            Journal(tmp_path).report(cache_events=False)
+
+
 def test_exact_process_control_and_busy_refusal(tmp_path: Path) -> None:
     owner = ProcessIdentity.read(os.getpid())
     assert owner.alive()

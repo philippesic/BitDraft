@@ -153,3 +153,45 @@ def test_closed_retention_preserves_selected_and_valid_recovery(tmp_path: Path) 
     with pytest.raises(ValueError, match="content"):
         old.retire_closed(frozenset(), recovery.artifact)
     assert selected.artifact.path.exists()
+
+
+def test_prune_skips_retired_payload_probes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = Store(tmp_path)
+    parent = store.commit(b"parent", "recipe", 1)
+    old = store.commit(b"old", "recipe", 2)
+    recent = store.commit(b"recent", "recipe", 3)
+    pinned = (parent.artifact.sha256,)
+    assert store.prune(2, pinned) == (old.artifact.sha256,)
+    assert old.artifact.path.with_suffix(".json").exists()
+    latest = store.commit(b"latest", "recipe", 4)
+    exists = Path.exists
+
+    def check(path: Path) -> bool:
+        assert path != old.artifact.path
+        return exists(path)
+
+    monkeypatch.setattr(Path, "exists", check)
+    assert store.prune(2, pinned) == (recent.artifact.sha256,)
+    assert store.describe(parent.artifact) == parent
+    assert store.latest("recipe") == latest
+
+
+def test_prune_requires_live_manifest_and_latest_payload(tmp_path: Path) -> None:
+    store = Store(tmp_path)
+    parent = store.commit(b"parent", "recipe", 1)
+    latest = store.commit(b"latest", "recipe", 2)
+    manifest = parent.artifact.path.with_suffix(".json")
+    original = manifest.read_bytes()
+    manifest.write_text("{}")
+    with pytest.raises(ValueError, match="malformed"):
+        store.prune(1)
+    manifest.write_bytes(original)
+    latest.artifact.path.unlink()
+    with pytest.raises(ValueError, match="latest payload"):
+        store.prune(1)
+    latest.artifact.path.symlink_to(tmp_path / "missing")
+    with pytest.raises(ValueError, match="latest payload"):
+        store.prune(1)
+    assert store.describe(parent.artifact) == parent

@@ -186,6 +186,40 @@ def test_paired_statistics_preserve_groups_and_missing_pairs() -> None:
         paired(rows[:-1], "candidate", "baseline", 100)
 
 
+def test_paired_draws_preserve_request_order_and_weighted_counts() -> None:
+    from benchmarks.statistics import paired
+
+    times = ((0.1, 0.2), (0.3, 0.4), (0.5, 0.6), (0.7, 0.8))
+    rows: list[Record] = [
+        {
+            "arm": arm,
+            "group": str(i),
+            "task": str(i),
+            "rep": rep,
+            "tokens": i + 1 if arm == "candidate" else 2,
+            "wall_seconds": seconds if arm == "candidate" else 1.0,
+            "native": {"proposed": 2 * i, "accepted": i + rep if arm == "candidate" and i else 0},
+        }
+        for i, group in enumerate(times)
+        for rep, seconds in enumerate(group)
+        for arm in ("candidate", "baseline")
+    ]
+    result = paired(rows, "candidate", "baseline", draws=100, family=5)
+    assert result["speed_ratio"] == 10 / sum(t for group in times for t in group)
+    assert result["acceptance_difference"] == 15 / 24
+    assert result["speed_ratio_95_interval"] == {"lower": 2.678571428571429, "upper": 3.0}
+    assert result["simultaneous_speed_ratio_interval"] == {"lower": 8 / 3, "upper": 3.125}
+    assert result["acceptance_difference_95_interval"] == {"lower": 7 / 12, "upper": 0.75}
+    for row in rows:
+        row["native"] = {"proposed": 0, "accepted": 0}
+    fallback = paired(rows, "candidate", "baseline", draws=100)
+    assert fallback["acceptance_difference"] is None
+    assert fallback["acceptance_difference_95_interval"] == {"available": False}
+    rows[0]["wall_seconds"] = float("inf")
+    with pytest.raises(ValueError, match="finite number"):
+        paired(rows, "candidate", "baseline", draws=100)
+
+
 def test_capture_replies_preserve_messages_and_refuse_eof() -> None:
     import os
 

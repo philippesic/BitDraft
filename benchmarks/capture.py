@@ -3,6 +3,7 @@ import os
 import selectors
 import subprocess
 from dataclasses import asdict
+from io import BytesIO
 from pathlib import Path
 from typing import IO, cast
 
@@ -17,6 +18,33 @@ from bitdraft.device import device_lease
 from bitdraft.identity import freeze_source, source_identity
 from bitdraft.processes import ProcessIdentity
 from bitdraft.records import artifact, canonical, identity, read
+
+
+class CaptureProgress:
+    def __init__(self, store: Store, prior: list[Record]) -> None:
+        self.store = store
+        self.records: list[Record] = []
+        self._encoded = BytesIO()
+        self._encoded.write(b'{"records":[')
+        for row in prior:
+            self._encode(row)
+
+    def _encode(self, row: Record) -> None:
+        encoded = canonical(row)
+        if self.records:
+            self._encoded.write(b",")
+        self._encoded.write(encoded)
+        self.records.append(row)
+
+    def append(self, row: Record) -> None:
+        self._encode(row)
+        end = self._encoded.tell()
+        self._encoded.write(b"]}")
+        self.store.atomic(self.store.root / "progress.json", self._encoded.getvalue())
+        self._encoded.seek(end)
+
+    def close(self) -> None:
+        self._encoded.close()
 
 
 class Replies:
@@ -159,6 +187,7 @@ def capture(specification: Path, output: Path) -> Record:
     complete = {string(row["id"]) for row in prior}
     if not complete <= set(selected_ids):
         raise ValueError("capture progress contains unrelated records")
+    progress = CaptureProgress(store, prior)
     code_root = Path(__file__).resolve().parents[1]
     code = source_identity(code_root)
     freeze_source(code_root, store.root / "sources", code, 0)
@@ -301,9 +330,8 @@ def capture(specification: Path, output: Path) -> Record:
                         "metadata": file_reference(cell.root / "training-metadata.json"),
                         "files": files,
                     }
-                    prior.append(result_row)
+                    progress.append(result_row)
                     complete.add(key)
-                    store.atomic(store.root / "progress.json", canonical({"records": prior}))
                 process.stdin.close()
                 if process.wait(timeout=30) != 0:
                     raise ValueError("native capture did not exit cleanly")
@@ -315,17 +343,18 @@ def capture(specification: Path, output: Path) -> Record:
                     except subprocess.TimeoutExpired:
                         process.kill()
                         process.wait(timeout=15)
+        progress.close()
         manifest: Record = {
             "schema": 1,
             "target_sha256": refs["target"].sha256,
             "protected": sorted(protected),
-            "expected_train": len(prior) if selected_role == "train" else 0,
-            "records": prior,
+            "expected_train": len(progress.records) if selected_role == "train" else 0,
+            "records": progress.records,
         }
         store.atomic(store.root / "corpus.json", canonical(manifest))
         result: Record = {
             "status": "complete",
-            "captures": len(prior),
+            "captures": len(progress.records),
             "role": selected_role,
             "dtype": dtype,
             "window_policy": policy,
@@ -337,7 +366,8 @@ def capture(specification: Path, output: Path) -> Record:
         return result
     except BaseException as error:
         attempt.atomic(
-            attempt.root / "failure.json", canonical({"error": str(error), "completed": len(prior)})
+            attempt.root / "failure.json",
+            canonical({"error": str(error), "completed": len(progress.records)}),
         )
         raise
     finally:

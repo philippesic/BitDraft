@@ -1,9 +1,11 @@
 import fcntl
 import hashlib
+import json
 import os
 from dataclasses import asdict
+from io import BytesIO
 from pathlib import Path
-from typing import cast
+from typing import BinaryIO, cast
 
 from bitdraft.checkpoints.store import Store
 from bitdraft.contracts import Record, integer, number, record, string
@@ -22,33 +24,42 @@ class Journal:
         self.previous = "root"
 
     def events(self) -> list[Record]:
+        return self._read(report_only=False)
+
+    def _read(self, *, report_only: bool) -> list[Record]:
         if not self.path.exists():
             return []
         if self.path.stat().st_size == self.length:
             return list(self.cache)
-        if self.path.stat().st_size > 64 * 1024 * 1024:
-            raise ValueError("journal exceeds supported size; preserve and migrate")
-        result, previous = self.decode(self.path.read_bytes())
+        with self.path.open("rb") as source:
+            length = os.fstat(source.fileno()).st_size
+            if length > 64 * 1024 * 1024:
+                raise ValueError("journal exceeds supported size; preserve and migrate")
+            result, previous = self._decode(source, length, report_only=report_only)
+        if report_only:
+            return result
         self.cache = result
-        self.length = self.path.stat().st_size
+        self.length = length
         self.previous = previous
         return list(result)
 
     @staticmethod
     def decode(data: bytes) -> tuple[list[Record], str]:
-        import json
+        return Journal._decode(BytesIO(data), len(data), report_only=False)
 
+    @staticmethod
+    def _decode(source: BinaryIO, remaining: int, *, report_only: bool) -> tuple[list[Record], str]:
+        decoder = json.JSONDecoder(object_pairs_hook=unique, parse_constant=invalid_constant)
         result: list[Record] = []
         previous = "root"
-        for line in data.splitlines(keepends=True):
-            if not line.endswith(b"\n"):
+        sequence = 0
+        while remaining:
+            line = source.readline(remaining)
+            remaining -= len(line)
+            if not line.endswith(b"\n") or line.find(b"\r", 0, -2) != -1:
                 raise ValueError("partial journal tail requires explicit preserved recovery")
-            raw = record(
-                cast(
-                    object,
-                    json.loads(line, object_pairs_hook=unique, parse_constant=invalid_constant),
-                )
-            )
+            text = line.decode(json.detect_encoding(line), "surrogatepass")
+            raw = record(cast(object, decoder.decode(text)))
             if (
                 set(raw) != {"schema", "sequence", "previous", "payload", "sha256"}
                 or type(raw["schema"]) is not int
@@ -58,17 +69,26 @@ class Journal:
             payload = record(raw["payload"])
             envelope: Record = {
                 "schema": 1,
-                "sequence": len(result),
+                "sequence": sequence,
                 "previous": previous,
                 "payload": payload,
             }
             if (
-                integer(raw["sequence"]) != len(result)
+                integer(raw["sequence"]) != sequence
                 or raw["previous"] != previous
                 or raw["sha256"] != identity(envelope)
             ):
                 raise ValueError("journal chain mismatch")
-            result.append(payload)
+            if not report_only or payload.get("kind") in (
+                "started",
+                "terminal",
+                "admission",
+                "worker",
+                "failure",
+                "development-diagnostic",
+            ):
+                result.append(payload)
+            sequence += 1
             previous = string(raw["sha256"])
         return result, previous
 
@@ -140,8 +160,8 @@ class Journal:
             self.previous = identity(envelope)
             self.length = self.path.stat().st_size
 
-    def report(self) -> Record:
-        events = self.events()
+    def report(self, *, cache_events: bool = True) -> Record:
+        events = self._read(report_only=not cache_events)
         terminal = [row for row in events if row.get("kind") == "terminal"]
         started = [row for row in events if row.get("kind") == "started"]
         attempts = len(started)
