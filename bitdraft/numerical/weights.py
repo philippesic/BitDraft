@@ -3,9 +3,10 @@ import math
 import zipfile
 from dataclasses import asdict
 from pathlib import Path
-from typing import Literal, Protocol, Sequence, cast
+from typing import Literal, Protocol, Sequence, TypeAlias, cast
 
 import gguf
+import numpy as np
 import torch
 from torch import Tensor
 
@@ -177,13 +178,13 @@ def exported_tables(model: W1M) -> dict[str, Tensor]:
     return result
 
 
-def decode(
+def checked_inputs(
     source: Artifact,
     vocabulary: Artifact,
     memory_budget_bytes: int,
     geometry: Geometry = Geometry(),
     vocabulary_kinds: frozenset[str] = frozenset({"Q4_K"}),
-) -> tuple[dict[str, Tensor], Tensor, int, tuple[tuple[str, tuple[int, ...], bytes], ...]]:
+) -> tuple[dict[str, TensorRecord], TensorRecord, int]:
     api = cast(GGUF, gguf)
     reader = api.GGUFReader(str(source.path))
     expected = shapes(geometry)
@@ -223,6 +224,91 @@ def decode(
         raise ValueError("model materialization exceeds memory budget")
     source.verify()
     vocabulary.verify()
+    return records, selected, mask
+
+
+def baseline_records(baseline: Artifact) -> dict[str, TensorRecord]:
+    baseline.verify()
+    reader = cast(GGUF, gguf).GGUFReader(str(baseline.path))
+    records = {item.name: item for item in reader.tensors}
+    if len(records) != len(reader.tensors):
+        raise ValueError("duplicate Baseline tensors")
+    return records
+
+
+def baseline_table(
+    records: dict[str, TensorRecord], name: str, shape: tuple[int, ...]
+) -> TensorRecord:
+    item = records.get(name)
+    if item is None or item.tensor_type.name not in {"Q4_K", "Q6_K"}:
+        raise ValueError("Baseline frozen table must be Q4_K or Q6_K: " + name)
+    if tuple(int(v) for v in reversed(item.shape)) != shape:
+        raise ValueError("Baseline frozen table geometry differs: " + name)
+    return item
+
+
+WordArray: TypeAlias = "np.ndarray[tuple[int, ...], np.dtype[np.uint16]]"
+PackedArray: TypeAlias = "np.ndarray[tuple[int, ...], np.dtype[np.uint8]]"
+
+
+def finite_k_scales(item: TensorRecord) -> bool:
+    data = cast(PackedArray, item.data).view(np.float16)
+    if item.tensor_type.name == "Q4_K":
+        scales = data.reshape(-1, 72)[:, :2]
+    elif item.tensor_type.name == "Q6_K":
+        scales = data.reshape(-1, 105)[:, -1:]
+    else:
+        raise ValueError("unsupported K table")
+    return bool(np.isfinite(scales).all())
+
+
+def baseline_fusion(
+    source: Artifact, vocabulary: Artifact, budget: int, geometry: Geometry, baseline: Artifact
+) -> Tensor | None:
+    records, head, _ = checked_inputs(source, vocabulary, budget, geometry)
+    expected = shapes(geometry)
+    for name, item in records.items():
+        if item.tensor_type.name == "F32" and not is_table(name):
+            if not bool(np.isfinite(cast(FloatArray, item.data)).all()):
+                raise ValueError("nonfinite source tensor")
+            continue
+        if item.tensor_type.name != "BF16" or (is_table(name) and expected[name][-1] % 32):
+            return None
+        words = cast(PackedArray, item.data).view(np.uint16).reshape(-1)
+        for start in range(0, words.size, 1048576):
+            magnitude = cast(WordArray, words[start : start + 1048576] & np.uint16(0x7FFF))
+            if bool((magnitude >= 0x7F80).any()):
+                raise ValueError("nonfinite source tensor")
+            if is_table(name) and bool((magnitude > 0x4700).any()):
+                return None
+    if not finite_k_scales(head):
+        raise ValueError("nonfinite vocabulary")
+    frozen = baseline_records(baseline)
+    for name in table_names(geometry):
+        item = baseline_table(frozen, name, expected[name])
+        if not finite_k_scales(item):
+            raise ValueError("nonfinite Baseline frozen operand")
+    fc = frozen["fc.weight"]
+    decoded = cast(GGUF, gguf).dequantize(fc.data, fc.tensor_type).reshape(expected[fc.name])
+    operand = torch.tensor(decoded, dtype=torch.float32)
+    if not bool(torch.isfinite(operand).all()):
+        raise ValueError("nonfinite Baseline frozen operand")
+    return operand
+
+
+def decode(
+    source: Artifact,
+    vocabulary: Artifact,
+    memory_budget_bytes: int,
+    geometry: Geometry = Geometry(),
+    vocabulary_kinds: frozenset[str] = frozenset({"Q4_K"}),
+) -> tuple[dict[str, Tensor], Tensor, int, tuple[tuple[str, tuple[int, ...], bytes], ...]]:
+    api = cast(GGUF, gguf)
+    records, selected, mask = checked_inputs(
+        source, vocabulary, memory_budget_bytes, geometry, vocabulary_kinds
+    )
+    expected = shapes(geometry)
+    vocabulary_shape = tuple(int(v) for v in reversed(selected.shape))
     tensors: dict[str, Tensor] = {}
     codes: list[tuple[str, tuple[int, ...], bytes]] = []
     for name, record in records.items():
@@ -353,23 +439,15 @@ def load_w1m(
         codes = tuple(entry for entry in codes if entry[0] == "output.weight")
     if frozen_baseline is not None:
         parent_frozen_sha256 = frozen_fingerprint(tensors, head, geometry)
-        frozen_baseline.verify()
+        records = baseline_records(frozen_baseline)
         api = cast(GGUF, gguf)
-        baseline = api.GGUFReader(str(frozen_baseline.path))
-        records = {item.name: item for item in baseline.tensors}
-        if len(records) != len(baseline.tensors):
-            raise ValueError("duplicate Baseline tensors")
         replacements = []
         types = []
         for name, shape, data in codes:
             if name == "output.weight":
                 replacements.append((name, shape, data))
                 continue
-            item = records.get(name)
-            if item is None or item.tensor_type.name not in {"Q4_K", "Q6_K"}:
-                raise ValueError("Baseline frozen table must be Q4_K or Q6_K: " + name)
-            if tuple(int(v) for v in reversed(item.shape)) != tuple(tensors[name].shape):
-                raise ValueError("Baseline frozen table geometry differs: " + name)
+            item = baseline_table(records, name, tuple(tensors[name].shape))
             decoded = api.dequantize(item.data, item.tensor_type).reshape(
                 tuple(tensors[name].shape)
             )
@@ -390,12 +468,12 @@ def load_w1m(
             for name in sorted(tensors):
                 if ".ffn_" not in name or name.endswith("norm.weight"):
                     continue
-                item = records.get(name)
-                if item is None or item.tensor_type.name not in {"Q4_K", "Q6_K"}:
+                ffn_record = records.get(name)
+                if ffn_record is None or ffn_record.tensor_type.name not in {"Q4_K", "Q6_K"}:
                     raise ValueError("Baseline feed-forward table must be Q4_K or Q6_K: " + name)
-                if tuple(int(v) for v in reversed(item.shape)) != tuple(tensors[name].shape):
+                if tuple(int(v) for v in reversed(ffn_record.shape)) != tuple(tensors[name].shape):
                     raise ValueError("Baseline feed-forward geometry differs: " + name)
-                feed_forward_types.append((name, item.tensor_type.name))
+                feed_forward_types.append((name, ffn_record.tensor_type.name))
     model = W1M(
         tensors,
         head,

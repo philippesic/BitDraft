@@ -43,7 +43,14 @@ FIELDS = {
     "slot_context",
     "shard_records",
 }
-OPTIONAL = {"decode_consistent", "unified_cache", "server_context", "order_seed", "batch"}
+OPTIONAL = {
+    "decode_consistent",
+    "unified_cache",
+    "server_context",
+    "order_seed",
+    "batch",
+    "context_checkpoints",
+}
 BANDS = (2048, 8192)
 PROVENANCE = (
     "source_key",
@@ -222,6 +229,9 @@ def write_bank(specification: Path, output: Path) -> Record:
     raw = read(specification)
     if not FIELDS <= set(raw) <= FIELDS | OPTIONAL or raw["schema"] != "bank-writing-v1":
         raise ValueError("unsupported bank writing specification")
+    for setting in ("decode_consistent", "unified_cache", "context_checkpoints"):
+        if setting in raw and type(raw[setting]) is not bool:
+            raise ValueError("boolean writer option required: " + setting)
     root = specification.resolve().parent
     binary, helper = artifact(raw["binary"], root), artifact(raw["tokenizer"], root)
     target, bank = artifact(raw["target"], root), artifact(raw["bank"], root)
@@ -298,6 +308,7 @@ def write_bank(specification: Path, output: Path) -> Record:
                 parallel=concurrency,
                 unified_cache=raw.get("unified_cache", False) is True,
                 batch=integer(raw.get("batch", 512)),
+                context_checkpoints=raw.get("context_checkpoints", True) is True,
             ) as port,
         ):
 

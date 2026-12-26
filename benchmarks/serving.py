@@ -65,6 +65,7 @@ def native_server(
     shortlist: Artifact | None = None,
     unified_cache: bool = False,
     batch: int = 512,
+    context_checkpoints: bool = True,
 ) -> Iterator[int]:
     port = port_number()
     drafter = arm.drafter if arm else None
@@ -81,6 +82,8 @@ def native_server(
         unified_cache,
         batch,
     )
+    if not context_checkpoints:
+        argv.extend(["--ctx-checkpoints", "0"])
     environment = native_environment(binary.path.parent)
     if not consistent:
         environment["GGML_CUDA_DECODE_CONSISTENT"] = "0"

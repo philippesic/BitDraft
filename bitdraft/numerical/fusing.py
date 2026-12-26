@@ -24,7 +24,7 @@ from bitdraft.numerical.captures import (
     FloatArray,
     HalfArray,
 )
-from bitdraft.numerical.weights import fusion_identity, load_w1m
+from bitdraft.numerical.weights import baseline_fusion, fusion_identity, load_w1m
 from bitdraft.records import artifact, canonical, read, reference
 from bitdraft.storage import output_path, relocated
 
@@ -54,6 +54,7 @@ class Fusion:
     dtype: Literal["float16", "float32"]
     rows: int
     threshold: float
+    direct_baseline: bool
 
 
 @dataclass
@@ -101,17 +102,17 @@ def fusion_table(raw: Record, base: Path) -> Fusion:
     initialization = artifact(raw["initialization"], base) if "initialization" in raw else None
     source = artifact(raw["source"], base)
     vocabulary = artifact(raw["vocabulary"], base)
-    model = load_w1m(
-        source,
-        vocabulary,
-        integer(raw["memory_bytes"]),
-        geometry,
-        initialization,
-        frozen_format,
-        baseline,
-    )
-    operand = model.fusion.operand.detach().clone()
-    del model
+    budget = integer(raw["memory_bytes"])
+    operand = None
+    if frozen_format == "baseline-k" and baseline is not None and initialization is None:
+        operand = baseline_fusion(source, vocabulary, budget, geometry, baseline)
+    direct_baseline = operand is not None
+    if operand is None:
+        model = load_w1m(
+            source, vocabulary, budget, geometry, initialization, frozen_format, baseline
+        )
+        operand = model.fusion.operand.detach().clone()
+        del model
     sha256 = fusion_identity(operand)
     description: Record = {
         "sha256": sha256,
@@ -130,6 +131,7 @@ def fusion_table(raw: Record, base: Path) -> Fusion:
         cast(Literal["float16", "float32"], raw["fused_dtype"]),
         integer(raw["rows"]),
         number(raw["maximum_relative_l2"]),
+        direct_baseline,
     )
 
 
@@ -393,6 +395,7 @@ def fuse(path: Path, output: Path) -> Record:
     store.atomic(store.root / "measurements.json", canonical({"arrays": measurements}))
     result: Record = {
         "status": "converted",
+        "direct_baseline": fusion.direct_baseline,
         "source": reference(source),
         "corpus_format": "fused-corpus-v1"
         if raw["corpus_format"] == "corpus-v1"

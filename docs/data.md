@@ -185,6 +185,12 @@ and preserve their references. Reusing captures does not make previously seen da
 
 ## Fused storage
 
+For `baseline-k` without an initializer, fusion can decode only the frozen
+`fc.weight` operand. It checks input digests, geometry, source values and packed
+K-table scales before taking this path. Unsupported layouts and out-of-range
+table magnitudes use the full model loader. The conversion receipt records the
+choice as `direct_baseline`.
+
 While the fusion table stays frozen, the drafter only ever reads `fusion(features)`: the
 2,560 values per position after the fusion table and before the encoder normalisation.
 A fused record stores those values (`fused.f16`, or `fused.f32` for qualification) with
@@ -324,6 +330,14 @@ A shard receipt binds the writer definition, selected IDs and shard bytes.
 Resume verifies these receipts and refuses missing or changed files. Completed
 historical shards can still be read by authenticated reference. They cannot resume
 writing without receipts. Throughput is measured across the current session.
+
+Optional `context_checkpoints: false` passes `--ctx-checkpoints 0` to the
+TRAIN writer only. The default preserves the server's checkpoint policy.
+Checkpoint placement can split prefill batches and change generated tokens.
+Check the recorded server invocation, repeat the same frozen requests and
+compare greedy transitions against native replay before scaling. Check sampled
+rows for repeatability separately, since sampling can intentionally differ from
+argmax. `decode_consistent` alone cannot establish trajectory equality.
 
 The writer queues two shards ahead, or enough shards to cover two requests
 per slot for small shards. Results publish in slice order. Each new

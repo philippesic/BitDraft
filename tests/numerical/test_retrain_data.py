@@ -214,7 +214,7 @@ class TestBankWriting(unittest.TestCase):
             tempfile.TemporaryDirectory(prefix="bank-shard-") as directory,
             patch.object(bank_writer, "Tokenizer") as tokenizer,
             patch.object(bank_writer, "device_lease"),
-            patch.object(bank_writer, "native_server"),
+            patch.object(bank_writer, "native_server") as server,
             patch.object(bank_writer, "request") as request,
         ):
             root = Path(directory)
@@ -262,6 +262,7 @@ class TestBankWriting(unittest.TestCase):
                         "seed": 12,
                         "concurrency": 1,
                         "slot_context": 1024,
+                        "context_checkpoints": False,
                         "shard_records": 1,
                     }
                 )
@@ -283,9 +284,16 @@ class TestBankWriting(unittest.TestCase):
             }
             clean = {"tokens": [3, 7], "stop_type": "eos", "generation_settings": settings}
             wrong = clean | {"generation_settings": settings | {"seed": 13}}
+            invalid = root / "invalid.json"
+            for option in ("context_checkpoints", "unified_cache", "decode_consistent"):
+                invalid.write_bytes(canonical(json.loads(spec.read_bytes()) | {option: "false"}))
+                with self.assertRaisesRegex(ValueError, "boolean writer option"):
+                    bank_writer.write_bank(invalid, output)
+                server.assert_not_called()
             request.side_effect = [wrong, clean]
             with self.assertRaisesRegex(ValueError, "setting differs"):
                 bank_writer.write_bank(spec, output)
+            self.assertIs(server.call_args.kwargs["context_checkpoints"], False)
             self.assertEqual(request.call_count, 2)
             request.reset_mock()
             request.side_effect = [clean, clean | {"tokens": [4], "stop_type": "error"}, clean]
