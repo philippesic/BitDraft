@@ -11,6 +11,13 @@ Offline prerequisite resolution repaired 19 of 20 deliberately failing operation
 
 ## Training and evaluation audits
 
+### F053: Can the writer reproduce its own training targets?
+
+Eight-slot generation changed 19 of 25 greedy answers on repeat. With one
+slot, context checkpoints disabled and 32-token replay, all 15,818 greedy
+transitions matched on the pilot. Direct fusion also preserved all 32 feature
+payloads in both timing orders. [Measurements and limits](results/fresh-bank/result.md).
+
 ### F052: What should change before another full QAT run?
 
 Four-slot training could use 42.2% more windows on 987 audited TRAIN records.
