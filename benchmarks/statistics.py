@@ -135,14 +135,20 @@ def paired(
         ratios.append(ratio)
         if difference is not None:
             differences.append(difference)
+
+    def acceptance_interval(alpha: float) -> Record:
+        if acceptance is not None and len(differences) != draws:
+            return {"available": False, "valid_draws": len(differences)}
+        return interval(differences, alpha)
+
     return {
         "groups": len(names),
         "speed_ratio": estimate,
         "acceptance_difference": acceptance,
         "speed_ratio_95_interval": interval(ratios),
-        "acceptance_difference_95_interval": interval(differences),
+        "acceptance_difference_95_interval": acceptance_interval(0.05),
         "simultaneous_speed_ratio_interval": interval(ratios, 0.05 / family),
-        "simultaneous_acceptance_difference_interval": interval(differences, 0.05 / family),
+        "simultaneous_acceptance_difference_interval": acceptance_interval(0.05 / family),
         "comparison_family": family,
         "strata": {key: len(value) for key, value in strata.items()},
         "bootstrap_draws": draws,

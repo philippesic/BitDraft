@@ -29,7 +29,7 @@ from bitdraft.numerical.captures import (
     CaptureCache,
     CaptureSpec,
 )
-from bitdraft.records import artifact, read
+from bitdraft.records import artifact, identity, read, reference
 from bitdraft.sampling import TaskSampler
 from bitdraft.training import MAXIMUM_SLOTS, Blocks, Grouping, Shape
 
@@ -81,11 +81,13 @@ class Corpus:
         self.sampling = sampling
         self.task_sampler: TaskSampler | None = None
         self.fusion: str | None = None
+        self.legacy_views: frozenset[str] = frozenset()
         if replay_view and (
             isinstance(manifest, Dataset) or not fused or blocks.fixed != 4 or sampling is not None
         ):
             raise ValueError("replay view requires direct fused four-slot shuffled training")
         if isinstance(manifest, Dataset):
+            self.dataset = manifest.source.sha256
             if (manifest.fusion is not None) != fused:
                 raise ValueError("declared fused input and dataset feature format differ")
             self.fusion = manifest.fusion
@@ -101,10 +103,15 @@ class Corpus:
         if replay_view:
             if set(raw) != {"schema", "source"} or raw["schema"] != "fused-replay-min3-v1":
                 raise ValueError("expected authenticated minimum-three replay view")
+            self.legacy_views = frozenset({manifest.sha256})
             manifest = artifact(raw["source"], manifest.path.parent)
             manifest.verify()
             raw = read(manifest.path, min(byte_budget // 8, 64 * 1024 * 1024))
+        self.dataset = manifest.sha256
         if fused:
+            self.legacy_views |= frozenset(
+                {identity({"schema": "fused-replay-min3-v1", "source": reference(manifest)})}
+            )
             if (
                 set(raw)
                 != {

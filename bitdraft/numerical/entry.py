@@ -58,15 +58,13 @@ def admission(intent: Intent, corpus: Corpus) -> Record:
             )
         starting_updates = parent.updates
         accounting = checkpoint_accounting(parent, intent.memory_bytes)
-        if (
-            intent.mode == "resume"
-            and accounting is not None
-            and accounting.dataset != intent.corpus.sha256
+        if accounting is not None and (
+            accounting.dataset == corpus.dataset or accounting.dataset in corpus.legacy_views
         ):
-            raise ValueError("resume dataset identity differs from the durable checkpoint")
-        if accounting is not None and accounting.dataset == intent.corpus.sha256:
             prior_labels = accounting.dataset_labels
             known_prior = True
+        elif intent.mode == "resume" and accounting is not None:
+            raise ValueError("resume dataset identity differs from the durable checkpoint")
         elif intent.mode == "resume":
             prior_labels = starting_updates * 15
     schedule = intent.optimization.schedule
@@ -370,7 +368,7 @@ def run_leased(
         model,
         corpus,
         intent.recipe,
-        intent.corpus.sha256,
+        corpus.dataset,
         optimization=intent.optimization,
         blocks=intent.blocks,
         block_slots=corpus.slots,
@@ -395,6 +393,7 @@ def run_leased(
             else "continue"
             if intent.mode == "continue"
             else "branch",
+            legacy_views=corpus.legacy_views,
         )
     phase("restore-complete")
     attempted_updates = [row for row in journal.events() if row.get("kind") == "update-attempt"]

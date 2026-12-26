@@ -2,7 +2,17 @@ import hashlib
 import re
 
 from bitdraft.contracts import Record, record, sequence, string
-from bitdraft.records import canonical, identity
+from bitdraft.data import Artifact
+from bitdraft.records import identity, read
+
+
+def protected_names(ref: Artifact) -> set[str]:
+    ref.verify()
+    values = read(ref.path, 256 * 1024 * 1024)
+    names = {string(v).strip() for v in sequence(values["identities"])}
+    if values.get("schema") != "bank-protection-v1" or not names or "" in names:
+        raise ValueError("invalid prompt bank protection")
+    return names
 
 
 def bank_names(row: Record) -> set[str]:
@@ -38,7 +48,7 @@ def check_tool_families(row: Record) -> None:
 
 def bind_bank_role(row: Record, roles: dict[str, str]) -> None:
     role = string(row["role"])
-    if row.get("source") in {"toolace", "hermes"}:
+    if row.get("source") in {"toolace", "hermes", "glaive"}:
         check_tool_families(row)
     names = source_names(row)
     names.add(string(row["token_sha256"]).strip())
@@ -52,12 +62,14 @@ def source_names(row: Record, rendered: str | None = None) -> set[str]:
     names = bank_names(row) | {string(row.get("source_key")).strip()}
     if "split" in row:
         names.add(string(row["split"]).strip())
+    if "messages" in row:
+        names.add(identity(row["messages"]))
     if rendered is not None:
         names.update(
             (
                 hashlib.sha256(rendered.encode()).hexdigest(),
                 hashlib.sha256(" ".join(rendered.split()).encode()).hexdigest(),
-                hashlib.sha256(canonical(row["messages"])).hexdigest(),
+                identity({"text": rendered}),
             )
         )
     return names

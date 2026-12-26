@@ -6,16 +6,16 @@ from benchmarks.comparison import Comparison, task_scenario
 from benchmarks.runner import prompt_tokens
 from benchmarks.scenarios import PRIMARY, faster_verdict, level2_decision
 from benchmarks.statistics import paired
-from bitdraft.contracts import Record, record, sequence
+from bitdraft.contracts import Record, integer, record, sequence
 from bitdraft.records import canonical, read
-from tests.test_references import evidence
+from tests.test_references import attach_receipts, evidence
 
 
 def scenario(lower: float, upper: float = 1.2) -> Record:
     return {
         "summary": {
-            "candidate": {"correct": True, "completed_tasks": 12},
-            "baseline": {"completed_tasks": 12},
+            arm: {"correct": True, "completed_tasks": 12}
+            for arm in ("candidate", "target", "baseline", "prior-leader")
         },
         "comparisons": {
             "candidate/" + arm: {
@@ -93,6 +93,69 @@ def test_sampled_pairing_keeps_seeds_and_rejects_unmatched_seed() -> None:
         paired(rows, "candidate", "baseline", draws=100)
 
 
+@pytest.mark.parametrize("control", ["baseline", "prior-leader"])
+@pytest.mark.parametrize("panel", ["main", "thinking-on", "sampled"])
+def test_level2_requires_consistent_comparisons(control: str, panel: str) -> None:
+    main = record(scenario(1.01)["comparisons"])
+    slices: Record = {name: scenario(1.01) for name in PRIMARY}
+    table = main if panel == "main" else record(record(slices[panel])["comparisons"])
+    table.pop("candidate/" + control)
+    decision = level2_decision(slices, main, "candidate")
+    assert decision["level3_required"]
+    assert any(control in str(reason) for reason in sequence(decision["reasons"]))
+
+
+def test_level2_allows_no_prior_leader_but_needs_baseline_direction() -> None:
+    main = record(scenario(1.01)["comparisons"])
+    slices: Record = {name: scenario(1.01) for name in PRIMARY}
+    for table in [main, *(record(record(s)["comparisons"]) for s in slices.values())]:
+        table.pop("candidate/prior-leader")
+    for s in slices.values():
+        record(record(s)["summary"]).pop("prior-leader")
+    assert not level2_decision(slices, main, "candidate")["level3_required"]
+    record(main["candidate/baseline"]).pop("speed_ratio")
+    assert level2_decision(slices, main, "candidate")["level3_required"]
+
+
+@pytest.mark.parametrize("control", ["target", "baseline"])
+def test_invalid_control_cannot_clear_level2_or_qualify_speed(control: str) -> None:
+    main = record(scenario(1.01)["comparisons"])
+    slices: Record = {name: scenario(1.01) for name in PRIMARY}
+    record(record(record(slices["agentic-coding"])["summary"])[control])["correct"] = False
+    assert level2_decision(slices, main, "candidate")["level3_required"]
+    assert faster_verdict(slices, "candidate", confirmed=True)["verdict"] == "not-established"
+
+
+def test_sparse_drafts_cannot_promote_a_leader_by_dropping_undefined_draws() -> None:
+    from benchmarks.campaign import leader_resolution
+
+    rows: list[Record] = [
+        {
+            "arm": arm,
+            "group": str(i),
+            "task": str(i),
+            "rep": 0,
+            "tokens": 5,
+            "wall_seconds": 1.0,
+            "native": {
+                "proposed": 3 if i == 0 else 0,
+                "accepted": int(i == 0 and arm == "candidate"),
+            },
+        }
+        for arm in ("candidate", "prior-leader")
+        for i in range(60)
+    ]
+    stats = paired(rows, "candidate", "prior-leader", family=2)
+    result: Record = {"historical_comparisons": {"candidate/prior-leader": stats}}
+    assert stats["acceptance_difference"] == 1 / 3
+    assert stats["speed_ratio_95_interval"] == {"lower": 1.0, "upper": 1.0}
+    assert leader_resolution(result) is None
+    for key in ("acceptance_difference_95_interval", "simultaneous_acceptance_difference_interval"):
+        bounds = record(stats[key])
+        assert bounds["available"] is False
+        assert 0 < integer(bounds["valid_draws"]) < 2000
+
+
 def test_thinking_template_is_explicit_and_legacy_request_unchanged(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -136,6 +199,7 @@ def test_scenario_report_refuses_partial_evidence_and_missing_scenarios(tmp_path
     from bitdraft.contracts import sequence
 
     path = evidence(tmp_path)
+    attach_receipts(path)
     comparison = Comparison.load(path)
     result = read(tmp_path / "result.json")
     validate_panel(comparison, result)
@@ -160,6 +224,66 @@ def test_scenario_report_refuses_partial_evidence_and_missing_scenarios(tmp_path
     output = report(report_spec, tmp_path / "report-output")
     assert record(output["verdict"])["verdict"] == "not-established"
     assert record(record(output["verdict"])["scenarios"])["agentic-coding"] == "missing"
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "drafter",
+        "launch",
+        "command",
+        "workload",
+        "gpu",
+        "missing",
+        "group",
+        "category",
+        "row",
+        "timing",
+        "counts",
+        "progress",
+    ],
+)
+def test_scenario_source_is_bound_before_projection(tmp_path: Path, fault: str) -> None:
+    from benchmarks.native import file_reference
+    from benchmarks.scenario_report import load_panel
+
+    path = evidence(tmp_path)
+    attach_receipts(path)
+    result = tmp_path / "result.json"
+    data = read(result)
+    if fault == "drafter":
+        other = tmp_path / "different"
+        other.write_bytes(b"unmeasured drafter")
+        spec = read(path)
+        record(sequence(spec["arms"])[1])["drafter"] = file_reference(other)
+        path.write_bytes(canonical(spec))
+    elif fault == "launch":
+        record(sequence(data["launches"])[1])["model_sha256"] = "f" * 64
+    elif fault == "command":
+        command = tmp_path / "0-0-baseline" / "command.json"
+        command.write_bytes(canonical(read(command) | {"drafter": None}))
+    elif fault in {"workload", "gpu"}:
+        data[fault + "_sha256"] = "f" * 64
+    elif fault == "missing":
+        data.pop("specification_sha256")
+    elif fault == "row":
+        record(sequence(data["rows"])[-1])["launch"] = 0
+    elif fault == "timing":
+        record(sequence(data["rows"])[-1])["wall_seconds"] = 0.1
+    elif fault == "counts":
+        record(record(sequence(data["rows"])[-1])["native"])["accepted"] = 0
+    elif fault == "progress":
+        (tmp_path / "progress.json").unlink()
+    else:
+        record(sequence(data["rows"])[-1])[fault] = "changed"
+    result.write_bytes(canonical(data))
+    message = (
+        "recorded progress"
+        if fault in {"timing", "counts", "progress"}
+        else "identity|launch|task|source"
+    )
+    with pytest.raises(ValueError, match=message):
+        load_panel({"result": file_reference(result), "comparison": file_reference(path)}, tmp_path)
 
 
 def test_small_development_slice_cannot_establish_level3_coverage(tmp_path: Path) -> None:
@@ -274,6 +398,7 @@ def test_projected_panel_authenticates_full_source_and_registered_arms(tmp_path:
     from benchmarks.scenario_report import load_panel
 
     original = evidence(tmp_path)
+    attach_receipts(original)
     source_result = read(tmp_path / "result.json")
     workload = read(tmp_path / "workload.json")
     selected_task = record(sequence(workload["tasks"])[0])
@@ -459,3 +584,116 @@ def test_merged_admission_keeps_agentic_calibration_and_request_variants(tmp_pat
     sampling = load([task | {"thinking": False} for task in requests], sampled)
     assert sampling.reference_protocol()["policy"] == "native-sampled-request-v3"
     assert sampling.sampling.seeds == (8101, 8102)
+
+
+@pytest.mark.parametrize("layout", ["cached", "prefix", "live"])
+def test_fresh_report_execution_layouts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, layout: str
+) -> None:
+    from contextlib import contextmanager
+    from typing import Iterator
+
+    from benchmarks import runner, workflows
+    from benchmarks.comparison import Arm
+    from benchmarks.measurement_evidence import command_identity
+    from benchmarks.metrics import native_counts
+    from benchmarks.native import file_reference
+    from benchmarks.scenario_report import bind_controls, load_panel
+    from bitdraft.checkpoints.store import Store
+    from tests.test_arm_depths import registered
+
+    path = evidence(tmp_path)
+    raw = read(path)
+    if layout == "cached":
+        refs = {
+            name: registered(tmp_path, path, name)["reference"] for name in ("target", "baseline")
+        }
+        raw.update(
+            references=refs,
+            arms=[{"name": "candidate", "drafter": file_reference(tmp_path / "drafter")}],
+        )
+    else:
+        proto = record(sequence(read(tmp_path / "workload.json")["tasks"])[0])
+        tasks = [
+            proto | {"id": str(i) + "-" + harness, "group": str(i), "harness": harness}
+            for i in range(6 if layout == "prefix" else 4)
+            for harness in ("coding", "minimal", "tools")
+        ]
+        work = tmp_path / "tasks.json"
+        work.write_bytes(canonical({"schema": 1, "tasks": tasks}))
+        raw.update(workload=file_reference(work), tier=layout, repeats=2)
+    selected = tmp_path / "selected.json"
+    selected.write_bytes(canonical(raw))
+    spec = Comparison.load(selected)
+    output = tmp_path / "executed"
+    ports: dict[int, Record] = {}
+
+    @contextmanager
+    def session(
+        comparison: Comparison, arm: Arm, store: Store, managed: bool = False
+    ) -> Iterator[int]:
+        port = 2000 + len(ports)
+        previous = "baseline" if arm.drafter else "target"
+        ports[port] = read(tmp_path / ("0-0-" + previous) / "0-response.json")
+        (store.root / "command.json").write_bytes(
+            canonical(command_identity(comparison, arm, port))
+        )
+        (store.root / "resident-memory.txt").write_text("10")
+        count = len(comparison.tasks) // comparison.block_count()
+        (store.root / "server.log").write_text(
+            "".join(
+                f"#calls(b,g,a) = {i} 0 0, #gen drafts = 0, #acc drafts = 0, #gen tokens = {2 * i}, #acc tokens = {i}\n"
+                for i in range(1, count + 1)
+            )
+        )
+        yield port
+
+    def one_task(
+        port: int, task: Record, sandbox: object, context: int, drafting: bool, kind: str
+    ) -> tuple[Record, list[Record], list[Record]]:
+        reply = ports[port]
+        return (
+            {
+                "tokens": 1,
+                "completed": True,
+                "model_seconds": 0.1,
+                "tool_seconds": 0.1,
+                "wall_seconds": 0.3,
+                "native": native_counts(reply, drafting),
+            },
+            [],
+            [reply],
+        )
+
+    for module in (runner, workflows):
+        monkeypatch.setattr(module, "cuda_identity", lambda: "test GPU")
+        monkeypatch.setattr(module, "session", session)
+    if layout == "live":
+        monkeypatch.setattr(workflows, "execute", one_task)
+        fixtures: dict[str, Record] = {
+            str(t["id"]): {"files": {}, "checks": "pass"} for t in spec.tasks
+        }
+        workflows.live_leased(selected, output, spec, fixtures)
+    else:
+
+        def prompt(port: int, task: Record, cap: int, context: int) -> list[int]:
+            return [9]
+
+        def complete(port: int, route: str, data: Record) -> Record:
+            return ports[port]
+
+        monkeypatch.setattr(runner, "prompt_tokens", prompt)
+        monkeypatch.setattr(runner, "request", complete)
+        runner.compare_leased(selected, output, spec)
+    source, result, cached = load_panel(file_reference(output / "result.json"), tmp_path)
+    assert source == spec
+    assert len(ports) == {"cached": 1, "prefix": 8, "live": 4}[layout]
+    assert len(sequence(result["rows"])) == len(spec.tasks) * spec.repeats * len(spec.arms)
+    known: dict[str, str] = {}
+    bind_controls(known, spec, result, cached)
+    assert known["baseline"] == file_reference(tmp_path / "drafter")["sha256"]
+    for key in ("baseline", "gpu_sha256"):
+        with pytest.raises(ValueError, match="must share"):
+            bind_controls(known | {key: "f" * 64}, spec, result, cached)
+    if layout != "cached":
+        assert registered(output, selected, "baseline")["reused"] is False

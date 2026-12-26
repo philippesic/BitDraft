@@ -303,25 +303,38 @@ def commitpack(path: Path, *, repository_aliases: bool = False) -> Iterator[Reco
     rows = list(json_rows(path))
     parents: dict[str, str] = {}
 
+    def repositories(row: Record) -> list[str]:
+        names = string(row["repos"]).split(",")
+        if repository_aliases:
+            names = [name.strip().lower() for name in names]
+            if not all(names):
+                raise ValueError("repository identity required")
+        return sorted(set(names))
+
     def find(name: str) -> str:
         parents.setdefault(name, name)
-        if parents[name] != name:
-            parents[name] = find(parents[name])
-        return parents[name]
+        while parents[name] != name:
+            parents[name] = parents[parents[name]]
+            name = parents[name]
+        return name
 
     for row in rows:
-        repositories = sorted(set(string(row["repos"]).split(",")))
-        for name in repositories:
-            left, right = find(repositories[0]), find(name)
+        names = repositories(row)
+        for name in names:
+            left, right = find(names[0]), find(name)
             parents[max(left, right)] = min(left, right)
+    components: dict[str, list[str]] = {}
+    if repository_aliases:
+        for name in sorted(parents):
+            components.setdefault(find(name), []).append("repository:" + name)
     for row in rows:
         old = text_field(row["old_contents"])
         if not old.strip():
             continue
         key = string(row["commit"])
         filename = string(row["old_file"])
-        repositories = string(row["repos"]).split(",")
-        group = find(repositories[0])
+        names = repositories(row)
+        group = find(names[0])
         content = (
             "Edit the existing Python file to implement the following change. Return the updated code.\n\nChange:\n"
             + string(row["message"])
@@ -341,8 +354,8 @@ def commitpack(path: Path, *, repository_aliases: bool = False) -> Iterator[Reco
         )
         result["source_license"] = row["license"]
         if repository_aliases:
-            result["aliases"] = ["repository:" + name.strip().lower() for name in repositories]
-            result["split"] = "repository:" + group.strip().lower()
+            result["aliases"] = components[group]
+            result["split"] = "repository:" + group
         yield result
 
 

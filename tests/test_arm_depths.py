@@ -10,7 +10,7 @@ from benchmarks.runtime_policy import arguments
 from benchmarks.serving import server_arguments
 from bitdraft.contracts import Record, record, sequence
 from bitdraft.records import artifact, canonical, identity, read
-from tests.test_references import evidence
+from tests.test_references import attach_receipts, evidence
 
 LEGACY_PROTOCOL = "4139158e13794043edfff59ab5fefa489185b020d25072f436b3b4a6667e405d"
 
@@ -128,6 +128,20 @@ def test_uniform_references_authenticate_unchanged_and_refuse_other_depths(tmp_p
         replace(candidate, depths=(("baseline", 3),)).cached()
 
 
+def test_register_checks_recorded_legacy_model_even_at_the_same_path(tmp_path: Path) -> None:
+    path = evidence(tmp_path)
+    model = tmp_path / "drafter"
+    command = tmp_path / "0-0-baseline" / "command.json"
+    command.write_bytes(canonical(read(command) | {"drafter": file_reference(model)}))
+    assert registered(tmp_path, path, "baseline")["reused"] is False
+    model.write_bytes(b"different")
+    source = read(path)
+    record(sequence(source["arms"])[1])["drafter"] = file_reference(model)
+    path.write_bytes(canonical(source))
+    with pytest.raises(ValueError, match="executed server policy"):
+        registered(tmp_path, path, "baseline", "another")
+
+
 def test_scenario_report_accepts_mixed_depth_panels_and_refuses_other_runtime(
     tmp_path: Path,
 ) -> None:
@@ -137,13 +151,18 @@ def test_scenario_report_accepts_mixed_depth_panels_and_refuses_other_runtime(
     mixed = tmp_path / "mixed"
     uniform.mkdir()
     mixed.mkdir()
-    evidence(uniform)
-    for name in ("specification.json", "result.json"):
-        (mixed / name).write_bytes((uniform / name).read_bytes())
+    attach_receipts(evidence(uniform))
+    evidence(mixed)
+    (mixed / "specification.json").write_bytes((uniform / "specification.json").read_bytes())
     declare(mixed / "specification.json", {"baseline": 4})
+    attach_receipts(mixed / "specification.json")
     specification = tmp_path / "report.json"
 
-    def write(panels: Record) -> None:
+    def write() -> None:
+        panels: Record = {
+            "requests": file_reference(uniform / "result.json"),
+            "screen": file_reference(mixed / "result.json"),
+        }
         specification.write_bytes(
             canonical(
                 {
@@ -156,17 +175,14 @@ def test_scenario_report_accepts_mixed_depth_panels_and_refuses_other_runtime(
             )
         )
 
-    write(
-        {
-            "requests": file_reference(uniform / "result.json"),
-            "screen": file_reference(mixed / "result.json"),
-        }
-    )
+    write()
     output = report(specification, tmp_path / "output")
     panels = record(output["panels"])
     assert record(panels["requests"])["arm_depths"] == {"target": None, "baseline": 2}
     assert record(panels["screen"])["arm_depths"] == {"target": None, "baseline": 4}
     other = read(mixed / "specification.json") | {"context": 32}
     (mixed / "specification.json").write_bytes(canonical(other))
+    attach_receipts(mixed / "specification.json")
+    write()
     with pytest.raises(ValueError, match="must share"):
         report(specification, tmp_path / "refused")

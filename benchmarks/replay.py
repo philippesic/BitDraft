@@ -5,12 +5,12 @@ from typing import cast
 
 from benchmarks.capture import CaptureProgress, Replies
 from benchmarks.native import file_reference
-from benchmarks.protection import bank_names
+from benchmarks.protection import bank_names, protected_names
 from benchmarks.token_streams import Spans, replay_spans, token_stream, verify_tokenization
 from bitdraft.checkpoints.store import Store
 from bitdraft.config import native_environment
 from bitdraft.contracts import Record, integer, record, sequence, string
-from bitdraft.data import Artifact
+from bitdraft.data import Artifact, Ledger, Prompt, optional_topic, prior_use
 from bitdraft.device import device_lease
 from bitdraft.identity import freeze_source, source_identity
 from bitdraft.processes import ProcessIdentity
@@ -40,6 +40,7 @@ class Stream:
     policy: str
     source: Record | None
     target: str
+    origin: Record | None = None
 
 
 def located(
@@ -53,6 +54,7 @@ def located(
     ):
         raise ValueError("unique nonempty replay file identities required")
     protected = {"heldout24"}
+    verified: set[Artifact] = set()
     rows: dict[str, tuple[Record, Artifact, str, bool]] = {}
     for refs, is_bank in ((corpora, False), (banks, True)):
         for ref in refs:
@@ -60,6 +62,13 @@ def located(
             manifest = read(ref.path, 1024 * 1024 * 1024 if is_bank else 64 * 1024 * 1024)
             if manifest.get("schema") != ("token-stream-bank-v1" if is_bank else 1):
                 raise ValueError("unsupported replay input schema")
+            if is_bank and sequence(manifest.get("skipped", [])):
+                raise ValueError("replay refuses a shard with skipped records")
+            if is_bank and "protection" in manifest:
+                binding = artifact(manifest["protection"], ref.path.parent)
+                if binding not in verified:
+                    protected.update(protected_names(binding))
+                    verified.add(binding)
             protected.update(string(v).strip() for v in sequence(manifest["protected"]))
             target = string(manifest["target_sha256"])
             for value in sequence(manifest["records"]):
@@ -67,6 +76,17 @@ def located(
                 name = string(row["id"])
                 if row["role"] != "train":
                     protected.update(bank_names(row))
+                    if is_bank and row.get("source_row") is not None:
+                        source = record(row["source_row"])
+                        if "token_sha256" in source:
+                            protected.add(string(source["token_sha256"]).strip())
+                    if is_bank and "stream" in row:
+                        saved = record(row["stream"])
+                        tokens = sequence(saved["tokens"])
+                        count = integer(saved["prompt_tokens"])
+                        if not 1 <= count <= len(tokens):
+                            raise ValueError("invalid non-TRAIN prompt length")
+                        protected.add(identity({"tokens": tokens[:count]}))
                 if name not in wanted:
                     continue
                 if name in rows:
@@ -75,6 +95,7 @@ def located(
     if set(rows) != wanted:
         raise ValueError("replay selection missing from the authenticated inputs")
     found: dict[str, Stream] = {}
+    prompts: list[Prompt] = []
     for name, (row, ref, target, is_bank) in rows.items():
         names = bank_names(row)
         if row["role"] != "train" or row["ancestry"] != "verified" or names & protected:
@@ -82,7 +103,22 @@ def located(
         item = banked_stream(row, ref) if is_bank else stream(row, ref.path.parent, target)
         if item.target != target:
             raise ValueError("replay target disagrees with its manifest")
+        if identity({"tokens": list(item.tokens[: item.prompt_tokens])}) in protected:
+            raise ValueError("protected tokenized TRAIN prompt")
+        prompts.append(
+            Prompt(
+                name,
+                string(row["source"]),
+                string(row["group"]),
+                optional_topic(row["topic"]),
+                tuple(string(value) for value in sequence(row["aliases"])),
+                "train",
+                string(row["ancestry"]),
+                prior_use(row.get("prior_use", "unknown")),
+            )
+        )
         found[name] = item
+    Ledger(tuple(prompts), frozenset(protected)).admit_training(len(selected))
     return found, protected
 
 
@@ -131,6 +167,7 @@ def banked_stream(row: Record, bank: Artifact) -> Stream:
         string(row.get("window_policy", "full15")),
         source,
         string(value["target_sha256"]),
+        origin,
     )
 
 
@@ -207,14 +244,26 @@ def checked_metadata(
         )
     ):
         raise ValueError("replayed tokens, positions or storage differ from the request")
+    provenance: Record = {
+        "source_metadata": reference(item.metadata),
+        "tokens_sha256": identity({"tokens": list(item.tokens)}),
+    }
+    if item.origin is not None:
+        eog = {integer(value) for value in sequence(metadata["eog_ids"])}
+        answer = item.tokens[item.prompt_tokens :]
+        if not eog or min(eog) < 0 or not eog.isdisjoint(answer):
+            raise ValueError("replayed writer answer has missing or interior EOG")
+        greedy = [integer(v) for v in sequence(metadata["greedy_ids"])]
+        provenance.update(
+            writer=item.origin,
+            differing_tokens=sum(x != y for x, y in zip(answer, greedy[:-1], strict=True)),
+            eos_agreement=greedy[-1] in eog if item.origin["stop_type"] == "eos" else None,
+        )
     return metadata | {
         "window_policy": item.policy,
         "raw_capture": raw,
         "target_sha256": target,
-        "token_replay": {
-            "source_metadata": reference(item.metadata),
-            "tokens_sha256": identity({"tokens": list(item.tokens)}),
-        },
+        "token_replay": provenance,
     }
 
 

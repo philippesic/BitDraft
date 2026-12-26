@@ -16,6 +16,7 @@ from benchmarks.sources import (
 )
 from benchmarks.training_files import approved_file
 from bitdraft.contracts import Record, record, sequence, string
+from bitdraft.json_stream import invalid_constant, unique
 from bitdraft.numerical.prompting import parquet_rows
 from bitdraft.records import identity
 
@@ -297,36 +298,59 @@ TOOLS_BLOCK = re.compile(r"<tools>(.*?)</tools>", re.DOTALL)
 
 def tools_from_system(text: str) -> list[Record]:
     found = [cast(str, m.group(1)) for m in TOOLS_BLOCK.finditer(text)]
+    if len(found) != text.count("<tools>") or len(found) != text.count("</tools>"):
+        return []
     blocks = [block for block in found if block.strip()]
-    body = blocks[0] if blocks else text[text.find("[") :]
-    decoder = json.JSONDecoder()
+    if len(blocks) > 1:
+        return []
+    if blocks:
+        body = blocks[0].strip()
+    else:
+        prefix, start, rest = text.partition("[")
+        if not start or "{" in prefix:
+            return []
+        body = start + rest
+    decoder = json.JSONDecoder(object_pairs_hook=unique, parse_constant=invalid_constant)
+    items: list[object] = []
+    while body:
+        try:
+            value, end = cast(tuple[object, int], decoder.raw_decode(body))
+        except ValueError:
+            return []
+        if isinstance(value, list):
+            if items or (blocks and body[end:].strip()):
+                return []
+            items = sequence(value)
+            break
+        if not blocks or not isinstance(value, dict):
+            return []
+        items.append(value)
+        body = body[end:].strip()
     tools: list[Record] = []
-    body = body.strip()
-    try:
-        value = cast(object, json.loads(body))
-        items: list[object] = (
-            list(cast(list[object], value)) if isinstance(value, list) else [value]
-        )
-    except ValueError:
-        items = []
-        position = 0
-        while True:
-            start = body.find("{", position)
-            if start < 0:
-                break
-            try:
-                item, end = cast(tuple[object, int], decoder.raw_decode(body[start:]))
-            except ValueError:
-                break
-            items.append(item)
-            position = start + end
+    names: set[str] = set()
     for item in items:
-        if isinstance(item, dict):
-            entry = record(item)
-            function = record(entry["function"]) if "function" in entry else entry
-            if "name" in function:
-                tools.append({"type": "function", "function": function})
+        if not isinstance(item, dict):
+            return []
+        entry = record(item)
+        function = entry.get("function", entry)
+        if entry.get("type", "function") != "function" or not isinstance(function, dict):
+            return []
+        name = record(function).get("name")
+        if not isinstance(name, str) or not name.strip() or name.strip() in names:
+            return []
+        names.add(name.strip())
+        tools.append({"type": "function", "function": function})
     return tools
+
+
+def glaive_training(path: Path) -> Iterator[Record]:
+    for row in glaive(path):
+        tools = [record(value) for value in sequence(row["tools"])]
+        names = [record(tool["function"]).get("name") for tool in tools]
+        if not names or not all(isinstance(name, str) and name.strip() for name in names):
+            continue
+        families = tool_families(tools)
+        yield row | {"split": families[0], "aliases": families}
 
 
 def sharegpt_tools(source: str, rows: list[Record]) -> Iterator[Record]:
@@ -445,7 +469,7 @@ ADAPTERS: dict[str, tuple[str, str, str, Callable[[Path], Iterator[Record]]]] = 
         "glaiveai/glaive-function-calling-v2",
         "apache-2.0",
         "e7f4b6456019f5d8bcb991ef0dd67d8ff23221ac",
-        glaive,
+        glaive_training,
     ),
     "govreport": (
         "ccdv/govreport-summarization",

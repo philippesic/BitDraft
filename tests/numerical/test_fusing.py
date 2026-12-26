@@ -19,12 +19,12 @@ from bitdraft.model import W1M, named_projections
 from bitdraft.numerical.calibration import BOUND_CANDIDATES, BOUND_DECADES, calibrate
 from bitdraft.numerical.captures import load_capture
 from bitdraft.numerical.corpus import Corpus
-from bitdraft.numerical.entry import read_corpus
+from bitdraft.numerical.entry import admission, read_corpus
 from bitdraft.numerical.fusing import fuse
 from bitdraft.numerical.mixture import mixture
 from bitdraft.numerical.weights import fusion_identity, load_w1m
 from bitdraft.numerical.worker import TensorWorker
-from bitdraft.records import artifact, canonical, read, reference
+from bitdraft.records import artifact, canonical, identity, read, reference
 from bitdraft.training import Blocks, Budget, Features, Grouping, Sample
 from tests.numerical.test_features import SAMPLE
 from tests.numerical.test_model import (
@@ -302,12 +302,65 @@ class TestFusedStorage(unittest.TestCase):
             )
             path = root / "split.json"
             path.write_bytes(canonical(base))
-            execute_leased(path, root / "physical")
+            first = execute_leased(path, root / "physical")
             events = list(Journal(root / "physical").events())
             worker = next(e for e in events if e["kind"] == "worker")
             self.assertEqual(record(worker["activation"])["attempt_pieces"], 2)
             self.assertEqual(record(worker["activation"])["actual_optimizer_updates"], 1)
             self.assertEqual(record(worker["accounting"])["observed_labels"], 24)
+            parent = Store(root / "physical/states").latest(first.recipe)
+            saved = torch.load(parent.artifact.path, weights_only=True)
+            self.assertEqual(saved["accounting"]["dataset"], ref.sha256)
+            saved["accounting"]["dataset"] = first.corpus.sha256
+            legacy = Store(root / "legacy").commit_with(
+                lambda output: torch.save(saved, output),
+                first.recipe,
+                parent.updates,
+                first.state_bytes,
+            )
+            direct = base | {
+                "corpus": reference(ref),
+                "corpus_format": "fused-corpus-v1",
+                "mode": "continue",
+                "parent": reference(legacy.artifact),
+                "budget": {"updates": 2, "wall_seconds": 60, "attempts": 2, "retries": 0},
+            }
+            second = Intent.parse(direct, root)
+            full = read_corpus(second)
+            with self.assertRaisesRegex(ValueError, "resume requires"):
+                admission(Intent.parse(direct | {"mode": "resume"}, root), full)
+            limit = full.labels_per_update / full.unique_positions
+            strict = record(direct["science_policy"]) | {"max_mean_visits": limit}
+            for mode in ("continue", "branch"):
+                with self.assertRaisesRegex(ValueError, "maximum data-reuse"):
+                    admission(
+                        Intent.parse(direct | {"mode": mode, "science_policy": strict}, root), full
+                    )
+            self.assertEqual(
+                record(admission(second, full)["exposure"])["known_prior_dataset_labels"], 24
+            )
+            path.write_bytes(canonical(direct))
+            execute_leased(path, root / "direct")
+            final = Store(root / "direct/states").latest(second.recipe)
+            accounting = torch.load(final.artifact.path, weights_only=True)["accounting"]
+            self.assertEqual(accounting["dataset"], ref.sha256)
+            self.assertGreater(accounting["dataset_labels"], 24)
+            self.assertEqual(accounting["dataset_labels"], accounting["observed_labels"])
+            reverse = Intent.parse(
+                base
+                | {
+                    "parent": reference(final.artifact),
+                    "mode": "continue",
+                    "budget": {"updates": 3, "wall_seconds": 60, "attempts": 3, "retries": 0},
+                },
+                root,
+            )
+            self.assertEqual(
+                record(admission(reverse, read_corpus(reverse))["exposure"])[
+                    "known_prior_dataset_labels"
+                ],
+                accounting["dataset_labels"],
+            )
             ref.path.write_bytes(ref.path.read_bytes() + b" ")
             with self.assertRaises(ValueError):
                 load(authenticated(view), True)
@@ -472,14 +525,14 @@ class TestFusedStorage(unittest.TestCase):
             repo = "repository:org/shared"
 
             def join(
-                first: Record, second: Record, other: Artifact = right, protected: bool = False
+                first: Record, second: Record, other: Artifact = right, protected: str | None = None
             ) -> None:
                 refs = []
                 for part, changes in ((left, first), (other, second)):
                     raw = read(part.path)
                     row = record(sequence(raw["records"])[0])
                     row.update({"aliases": [], "group": part.path.parent.name} | changes)
-                    raw["protected"] = [repo] if protected and part == other else []
+                    raw["protected"] = [protected] if protected and part == other else []
                     part.path.write_bytes(canonical(raw))
                     refs.append(
                         {"kind": "corpus-v1", "source": reference(authenticated(part.path))}
@@ -508,7 +561,10 @@ class TestFusedStorage(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "tokenized prompt"):
                 join(shared, shared, repeated)
             with self.assertRaisesRegex(ValueError, "protected identity"):
-                join(shared, {}, protected=True)
+                join(shared, {}, protected=repo)
+            for padding in ("", " "):
+                with self.assertRaisesRegex(ValueError, "protected tokenized prompt"):
+                    join({}, {}, protected=padding + identity({"tokens": list(range(3, 11))}))
 
     def test_fused_mixture_and_intent_formats(self) -> None:
         torch.set_num_threads(1)

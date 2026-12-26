@@ -1419,6 +1419,14 @@ class TestNumerical(unittest.TestCase):
                 for name, value in legacy_worker.model.named_parameters():
                     self.assertTrue(torch.equal(value, expected[name]), name)
             first_state = next(iter(state["optimizer"]["state"].values()))
+            square = first_state["exp_avg_sq"]
+            first_state["exp_avg_sq"] = torch.full_like(square, -1)
+            negative = Store(Path(directory) / "negative").commit_with(
+                lambda output: torch.save(state, output), "recipe", 1, 4 * 1024 * 1024
+            )
+            with self.assertRaisesRegex(ValueError, "negative optimizer second moment"):
+                self.fixture_worker("recipe").restore(negative, 8 * 1024 * 1024)
+            first_state["exp_avg_sq"] = square
             first_state["exp_avg"] = torch.zeros((1,))
             malformed = Store(Path(directory) / "malformed").commit_with(
                 lambda output: torch.save(state, output), "recipe", 1, 4 * 1024 * 1024

@@ -1,8 +1,9 @@
 from pathlib import Path
 
 from benchmarks.comparison import Comparison, protocol_covers
+from benchmarks.measurement_evidence import command_identity, verify_source
 from benchmarks.native import file_reference
-from benchmarks.runtime_policy import LIVE_TIERS, arguments, payload
+from benchmarks.runtime_policy import LIVE_TIERS, payload
 from bitdraft.checkpoints.store import Store
 from bitdraft.contracts import Record, integer, record, sequence, string
 from bitdraft.lifecycle import Ownership
@@ -23,6 +24,10 @@ def register(specification: Path, output: Path) -> Record:
     prior = Comparison.load(prior_path)
     prior.verify()
     result = read(result_ref.path, 64 * 1024 * 1024)
+    if {"specification_sha256", "workload_sha256", "gpu_sha256", "launches"} & result.keys():
+        verify_source(prior, result_ref.path.parent, result)
+    if prior.tier == "pilot" and result.get("workflow") is True:
+        raise ValueError("a live pilot lacks a live reference protocol")
     if "protocol" in result and result["protocol"] != prior.reference_protocol():
         raise ValueError("source result executed a different runtime/request policy")
     name, rep = string(raw["arm"]), integer(raw["rep"])
@@ -80,18 +85,11 @@ def register(specification: Path, output: Path) -> Record:
 
     def command(cell: Path) -> None:
         path = cell / "command.json"
-        argv = [string(value) for value in sequence(read(path)["argv"])]
+        saved = read(path)
+        argv = [string(value) for value in sequence(saved["argv"])]
         port = int(argv[argv.index("--port") + 1])
-        if argv != arguments(
-            prior.binary.path,
-            prior.target.path,
-            arm.drafter.path if arm.drafter else None,
-            prior.context,
-            prior.depth_of(name),
-            port,
-            speculation=prior.speculation_of(name),
-            shortlist=prior.shortlist_path(name),
-        ):
+        expected = command_identity(prior, arm, port)
+        if not 0 < port < 65536 or any(expected.get(k) != v for k, v in saved.items()):
             raise ValueError("executed server policy differs from requested reference protocol")
         receipts.append(file_reference(path))
 

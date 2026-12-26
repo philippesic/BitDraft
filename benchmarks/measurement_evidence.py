@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from benchmarks.comparison import Arm, Comparison
-from benchmarks.coverage import reported_band
+from benchmarks.coverage import reported_band, selection_order
 from benchmarks.metrics import (
     native_counts,
     server_seconds,
@@ -9,11 +9,47 @@ from benchmarks.metrics import (
     valid_sample,
     verify_generation,
 )
-from benchmarks.runtime_policy import payload
+from benchmarks.runtime_policy import LIVE_TIERS, payload
 from benchmarks.serving import server_arguments
+from bitdraft.checkpoints.store import Store
 from bitdraft.contracts import Record, integer, number, record, sequence, string
 from bitdraft.data import Artifact
 from bitdraft.records import canonical, identity, read, reference
+
+
+def execution_blocks(
+    spec: Comparison,
+) -> list[tuple[int, int, tuple[Record, ...], tuple[Arm, ...], int]]:
+    count = spec.block_count()
+    grouped = count > 1
+    ordered = tuple(sorted(spec.tasks, key=selection_order)) if grouped else spec.tasks
+    blocks: list[tuple[int, int, tuple[Record, ...], tuple[Arm, ...], int]] = []
+    for rep in range(spec.repeats):
+        for group in range(count):
+            shift = (rep + group) % len(spec.arms)
+            arms = spec.arms[shift:] + spec.arms[:shift]
+            blocks.extend(
+                (rep, group, ordered[group::count], arms, seed) for seed in spec.sampling.seeds
+            )
+    return blocks
+
+
+def save_inputs(specification: Path, spec: Comparison, store: Store) -> Record:
+    saved = store.root / "specification.json"
+    store.atomic(saved, specification.read_bytes())
+    store.atomic(store.root / "workload.json", spec.workload.path.read_bytes())
+    digest = Artifact.capture(saved).sha256
+    if (
+        Comparison.load(specification) != spec
+        or Artifact.capture(specification).sha256 != digest
+        or Artifact.capture(store.root / "workload.json").sha256 != spec.workload.sha256
+    ):
+        raise ValueError("comparison inputs changed before launch")
+    return {
+        "specification_sha256": digest,
+        "workload_sha256": spec.workload.sha256,
+        "gpu_sha256": Artifact.capture(store.root / "gpu.txt").sha256,
+    }
 
 
 def cell_name(spec: Comparison, rep: int, group: int, seed: int, arm: Arm) -> str:
@@ -21,10 +57,9 @@ def cell_name(spec: Comparison, rep: int, group: int, seed: int, arm: Arm) -> st
     return f"{rep}-{group}-{sampled}{arm.name}"
 
 
-def launch(spec: Comparison, arm: Arm, folder: Path, port: int) -> Record:
-    command = read(folder / "command.json")
+def command_identity(spec: Comparison, arm: Arm, port: int) -> Record:
     shortlist = spec.shortlist_of(arm.name)
-    expected = {
+    return {
         "argv": server_arguments(spec, arm, port),
         "binary": reference(spec.binary),
         "target": reference(spec.target),
@@ -32,7 +67,11 @@ def launch(spec: Comparison, arm: Arm, folder: Path, port: int) -> Record:
         "decode_consistent": "32",
         **({"shortlist": reference(shortlist)} if shortlist else {}),
     }
-    if not 0 < port < 65536 or canonical(command) != canonical(expected):
+
+
+def launch(spec: Comparison, arm: Arm, folder: Path, port: int) -> Record:
+    command = read(folder / "command.json")
+    if not 0 < port < 65536 or canonical(command) != canonical(command_identity(spec, arm, port)):
         raise ValueError("native launch differs from comparison")
     return {
         "arm": arm.name,
@@ -50,6 +89,59 @@ def measurement(position: int, index: int, query: Record, response: Record) -> R
         "request_sha256": identity(query),
         "response_sha256": identity(response),
     }
+
+
+def verify_source(spec: Comparison, folder: Path, result: Record) -> None:
+    if (
+        result.get("specification_sha256") != Artifact.capture(folder / "specification.json").sha256
+        or result.get("workload_sha256") != spec.workload.sha256
+        or Artifact.capture(folder / "workload.json").sha256 != spec.workload.sha256
+        or result.get("gpu_sha256") != Artifact.capture(folder / "gpu.txt").sha256
+        or result.get("protocol") != spec.reference_protocol()
+    ):
+        raise ValueError("measurement source identity mismatch")
+    live = spec.tier in LIVE_TIERS or (spec.tier == "pilot" and result.get("workflow") is True)
+    launches = sequence(result.get("launches", []))
+    rows = sequence(result["rows"])
+    position = offset = 0
+    for rep, group, tasks, arms, seed in execution_blocks(spec):
+        for arm in arms:
+            if position >= len(launches) or offset + len(tasks) > len(rows):
+                raise ValueError("incomplete source measurements")
+            cell = folder / (
+                f"{rep}-{arm.name}" if live else cell_name(spec, rep, group, seed, arm)
+            )
+            receipt = record(launches[position])
+            if canonical(receipt) != canonical(
+                launch(spec, arm, cell, integer(receipt.get("port")))
+            ):
+                raise ValueError("measurement launch identity mismatch")
+            for index, task in enumerate(tasks, spec.warmups):
+                row = record(rows[offset])
+                if (
+                    row.get("arm") != arm.name
+                    or row.get("task") != task["id"]
+                    or row.get("group") != task["group"]
+                    or row.get("category") != task["category"]
+                    or integer(row.get("rep")) != rep
+                    or integer(row.get("launch")) != position
+                    or (
+                        not live
+                        and (
+                            integer(row.get("order_group")) != group
+                            or integer(row.get("seed")) != seed
+                            or integer(row.get("request_index")) != index
+                        )
+                    )
+                ):
+                    raise ValueError("measurement task or launch identity mismatch")
+                offset += 1
+            position += 1
+    if position != len(launches) or offset != len(rows):
+        raise ValueError("unexpected source measurements")
+    progress = folder / "progress.json"
+    if not progress.is_file() or Artifact.capture(progress).sha256 != identity({"rows": rows}):
+        raise ValueError("source rows differ from recorded progress")
 
 
 def verify_response(

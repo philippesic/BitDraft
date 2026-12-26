@@ -9,8 +9,10 @@ from benchmarks.native import file_reference
 from benchmarks.references import register
 from benchmarks.runner import historical_comparisons
 from benchmarks.runtime_policy import arguments, payload
+from benchmarks.serving import server_arguments
 from bitdraft.contracts import Record, record, sequence
-from bitdraft.records import artifact, canonical, read
+from bitdraft.data import Artifact
+from bitdraft.records import artifact, canonical, identity, read, reference
 
 
 def evidence(root: Path) -> Path:
@@ -108,6 +110,7 @@ def evidence(root: Path) -> Path:
                     "task": str(i),
                     "group": str(i),
                     "category": "code",
+                    "length_band": 0,
                     "arm": arm,
                     "rep": 0,
                     "correct": True,
@@ -136,6 +139,46 @@ def evidence(root: Path) -> Path:
         )
     )
     return root / "specification.json"
+
+
+def attach_receipts(path: Path) -> None:
+    root = path.parent
+    spec = Comparison.load(path)
+    result = read(root / "result.json")
+    launches: list[Record] = []
+    for position, arm in enumerate(spec.arms):
+        cell = root / ("0-0-" + arm.name)
+        command: Record = {
+            "argv": server_arguments(spec, arm, 12345),
+            "binary": reference(spec.binary),
+            "target": reference(spec.target),
+            "drafter": reference(arm.drafter) if arm.drafter else None,
+            "decode_consistent": "32",
+        }
+        (cell / "command.json").write_bytes(canonical(command))
+        launches.append(
+            {
+                "arm": arm.name,
+                "cell": cell.name,
+                "port": 12345,
+                "model_sha256": (arm.drafter or spec.target).sha256,
+                "command_sha256": identity(command),
+            }
+        )
+        for row in map(record, sequence(result["rows"])):
+            if row["arm"] == arm.name:
+                row.update(
+                    launch=position, order_group=0, seed=8101, request_index=int(str(row["task"]))
+                )
+    result.update(
+        **spec.result_metadata(),
+        launches=launches,
+        specification_sha256=Artifact.capture(path).sha256,
+        workload_sha256=spec.workload.sha256,
+        gpu_sha256=Artifact.capture(root / "gpu.txt").sha256,
+    )
+    (root / "progress.json").write_bytes(canonical({"rows": result["rows"]}))
+    (root / "result.json").write_bytes(canonical(result))
 
 
 def test_references_deduplicate_validate_raw_and_preserve_historical_scope(tmp_path: Path) -> None:

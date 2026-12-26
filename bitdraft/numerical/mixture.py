@@ -105,4 +105,6 @@ def mixture(
         prior_names.update(current_names)
         prefixes.update(current_prefixes)
         rows.extend(selected)
+    if prefixes & {name.strip() for name in protected}:
+        raise ValueError("protected tokenized prompt in mixture")
     return Dataset(manifest, target, tuple(rows), frozenset(protected), metadata_bytes, fusion)

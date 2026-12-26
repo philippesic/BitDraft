@@ -2,25 +2,27 @@ import gzip
 import json
 import tempfile
 import unittest
+from collections import Counter
 from pathlib import Path
 from typing import cast
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from benchmarks import bank_writer, retrain_bank, retrain_sources
 from benchmarks.bank_writer import balanced
 from benchmarks.conventions import apply
 from benchmarks.long_projects import ProtectedCode
-from benchmarks.protection import source_names, tool_families
+from benchmarks.protection import bind_bank_role, source_names, tool_families
 from benchmarks.release_gate import object_types
+from benchmarks.replay import located
 from benchmarks.retrain_bank import matching_quota, normalized, text_fingerprints
 from benchmarks.retrain_sources import chat_label, prompt_messages, tools_from_system
-from benchmarks.sources import OASST2_AMBIGUOUS_PII
+from benchmarks.sources import OASST2_AMBIGUOUS_PII, glaive
 from benchmarks.staged import stage_ids
 from benchmarks.token_streams import verified_shard
 from benchmarks.training_files import TRAINING_FILES, verify_companion
-from bitdraft.contracts import Record, record
+from bitdraft.contracts import Record, record, sequence, string
 from bitdraft.data import Artifact
-from bitdraft.records import canonical, identity, reference
+from bitdraft.records import artifact, canonical, identity, read, reference
 
 TOOLS: list[Record] = [
     {
@@ -93,6 +95,33 @@ class RetrainDataTest(unittest.TestCase):
         assert [str(record(t["function"])["name"]) for t in tools_from_system(prose)] == ["d"]
         bare = 'Use: [{"type": "function", "function": {"name": "c"}}]'
         assert len(tools_from_system(bare)) == 1
+        assert len(tools_from_system(bare + ' Return {"name": "ignored"}')) == 1
+        for broken in (
+            '[{"name":"a"}, {"name":',
+            '<tools>{"name":"a"} {"name":}</tools>',
+            '<tools>[{"name":"a"}]',
+            '[{"name":" "}]',
+            '[{"name":"a","name":"b"}]',
+            '[{"name":"a"},{"name":"a"}]',
+            '[{"name":"nested","type":"object"}]',
+            '{"parameters":[{"name":"nested"}]}',
+            '[{"parameter_name":"param"}] Output [{"name":"nested","type":"object"}]',
+        ):
+            assert not tools_from_system(broken)
+
+    def test_glaive_skips_a_nameless_function(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "tools.json"
+            definitions: list[Record] = [{"parameters": {}}, {"name": "valid", "parameters": {}}]
+            rows = [
+                {"system": json.dumps(function), "chat": "USER: Question\n\nASSISTANT: Response"}
+                for function in definitions
+            ]
+            path.write_bytes(canonical(rows))
+            self.assertEqual(len(list(glaive(path))), 2)
+            selected = list(retrain_sources.glaive_training(path))
+            self.assertEqual(len(selected), 1)
+            self.assertEqual(selected[0]["source_key"], "1")
 
     def test_bfcl_types_become_json_schema(self) -> None:
         converted = object_types(
@@ -264,6 +293,10 @@ class TestBankWriting(unittest.TestCase):
             tokenizer.return_value.template_sha256 = "t"
             tokenizer.return_value.tokenize.return_value = (1, 2)
             bank = root / "bank.jsonl"
+            protected = root / "protection.json"
+            protected.write_bytes(
+                canonical({"schema": "bank-protection-v1", "identities": ["heldout24", "reserved"]})
+            )
             row = {
                 "source": "gsm8k",
                 "source_sha256": next(iter(TRAINING_FILES["gsm8k"])),
@@ -275,6 +308,7 @@ class TestBankWriting(unittest.TestCase):
                 "category": "reasoning",
                 "thinking": False,
                 "messages": [],
+                "protection": reference(Artifact.capture(protected)),
                 "tools": [],
                 "input_tokens": 2,
                 "token_sha256": identity({"tokens": [1, 2]}),
@@ -352,6 +386,17 @@ class TestBankWriting(unittest.TestCase):
             self.assertEqual(result, bank_writer.write_bank(spec, output))
             self.assertEqual(request.call_count, 7)
             self.assertEqual(stage_ids(output), (result["shards"], result["row_ids"]))
+            shards, ids = stage_ids(output)
+            bundle = tuple(artifact(entry, output) for entry in shards)
+            self.assertEqual(located((), tuple(ids), bundle)[1], {"heldout24", "reserved"})
+            writer_copy = output / "protection.json"
+            saved = writer_copy.read_bytes()
+            writer_copy.write_bytes(saved.replace(b"reserved", b"modified"))
+            with self.assertRaisesRegex(ValueError, "mismatch"):
+                located((), tuple(ids), bundle)
+            with self.assertRaisesRegex(ValueError, "protection"):
+                bank_writer.write_bank(spec, output)
+            writer_copy.write_bytes(saved)
             receipt = path.with_suffix(".receipt")
             original = receipt.read_bytes()
             receipt.unlink()
@@ -448,6 +493,96 @@ class TestBankWriting(unittest.TestCase):
 
 
 class TestProtectedText(unittest.TestCase):
+    def test_glaive_binds_tool_families_for_retraining(self) -> None:
+        row: Record = {"source": "glaive", "tools": TOOLS, "messages": HISTORY}
+        with patch.object(retrain_sources, "glaive", return_value=[row]):
+            adapted = next(retrain_sources.glaive_training(Path("fixture")))
+        self.assertEqual(adapted["aliases"], tool_families(TOOLS))
+        roles: dict[str, str] = {}
+        for role in ("train", "dev"):
+            item = adapted | {
+                "id": role,
+                "group": role,
+                "source_key": role,
+                "token_sha256": role,
+                "role": role,
+                "messages": [{"role": "user", "content": role}],
+            }
+            if role == "train":
+                bind_bank_role(item, roles)
+            else:
+                with self.assertRaisesRegex(ValueError, "crosses"):
+                    bind_bank_role(item, roles)
+
+    def test_protection_before_tool_and_thinking_changes(self) -> None:
+        row: Record = {
+            "id": "a",
+            "group": "g",
+            "source_key": "one",
+            "category": "tools",
+            "messages": HISTORY,
+            "tools": TOOLS,
+        }
+        raw: Record = {
+            "thinking": {"tools": 1.0},
+            "output_caps": {"default": 16},
+            "conventions": ["json"],
+            "sampled": {"share": 0.0},
+        }
+        helper = Mock()
+        helper.render.side_effect = lambda messages, tools, thinking: (
+            "changed" if thinking else "original"
+        )
+        helper.tokenize.side_effect = lambda rendered: (1,) if rendered == "original" else (2,)
+        for key in (
+            identity(HISTORY),
+            identity({"text": "original"}),
+            identity({"tokens": [1]}),
+            identity({"text": "changed"}),
+        ):
+            rejected: Counter[str] = Counter()
+            self.assertIsNone(
+                retrain_bank.finalize(row, raw, 0, helper, 32, {key}, set(), rejected)
+            )
+            self.assertEqual(rejected["protected"], 1)
+        selected = retrain_bank.finalize(row, raw, 0, helper, 32, set(), set(), Counter())
+        self.assertIsNotNone(selected)
+
+    def test_sensitive_tool_definitions_and_arguments(self) -> None:
+        rows: tuple[Record, ...] = (
+            {"tools": [{"function": {"description": "test@example.org"}}], "messages": []},
+            {
+                "messages": [
+                    {"role": "assistant", "tool_calls": [{"arguments": {"to": "test@example.org"}}]}
+                ]
+            },
+        )
+        for row in rows:
+            self.assertTrue(retrain_bank.sensitive_text(row))
+
+    def test_commitpack_reserves_transitive_repository_identity(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "repos.jsonl"
+            rows = [
+                {
+                    "repos": repo,
+                    "old_contents": "text",
+                    "commit": str(i),
+                    "old_file": "x.py",
+                    "message": "edit",
+                    "license": "mit",
+                }
+                for i, repo in enumerate(("a/repo, B/repo", "b/repo,c/repo", "c/repo,d/repo"))
+            ]
+            path.write_bytes(b"".join(canonical(row) + b"\n" for row in rows))
+            first, second, last = retrain_sources.edit_requests(path)
+            self.assertEqual(first["split"], second["split"])
+            self.assertEqual(first["aliases"], last["aliases"])
+            self.assertEqual(first["aliases"], ["repository:" + name + "/repo" for name in "abcd"])
+            for row in (first, second, last):
+                for end in ("repository:a/repo", "repository:d/repo"):
+                    self.assertIn(end, source_names(row))
+
     def test_tool_split_preserves_individual_functions(self) -> None:
         def bundle(names: str) -> Record:
             row: Record = {
@@ -619,6 +754,15 @@ class TestProtectedText(unittest.TestCase):
                     Artifact.capture(root / "out" / "bank.jsonl"), "train", 0
                 )
                 self.assertEqual(len(selected), 1)
+                protection = artifact(result["protection"], root)
+                protection.verify()
+                dev_rows = bank_writer.bank_rows(
+                    Artifact.capture(root / "out" / "bank.jsonl"), "dev", 0
+                )
+                self.assertTrue(
+                    source_names(dev_rows[0])
+                    <= {string(v) for v in sequence(read(protection.path)["identities"])}
+                )
                 sample = record(selected[0]["sampling"])
                 digest = identity({"value": ["sampling-seed", selected[0]["id"]], "seed": 0})
                 self.assertEqual(sample["seed"], int(digest[:8], 16) & 0x7FFFFFFF)

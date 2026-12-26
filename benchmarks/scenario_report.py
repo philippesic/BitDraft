@@ -2,12 +2,29 @@ from dataclasses import replace
 from pathlib import Path
 
 from benchmarks.comparison import Comparison, protocol_covers, routine_sampled, task_scenario
+from benchmarks.measurement_evidence import verify_source
 from benchmarks.scenarios import faster_verdict, level2_decision, scenario_report
 from benchmarks.statistics import paired
 from bitdraft.checkpoints.store import Store
 from bitdraft.contracts import Record, integer, record, sequence, string
 from bitdraft.identity import source_identity
 from bitdraft.records import artifact, canonical, read
+
+
+def bind_controls(
+    known: dict[str, str], spec: Comparison, data: Record, cached: dict[str, Record]
+) -> None:
+    current = {"gpu_sha256": string(data["gpu_sha256"])}
+    models = {arm.name: arm.drafter.sha256 for arm in spec.arms if arm.drafter is not None}
+    for name in ("baseline", "prior-leader"):
+        if name in models:
+            current[name] = models[name]
+        elif name in cached:
+            current[name] = string(record(cached[name]["drafter"])["sha256"])
+    for control, digest in current.items():
+        if known.setdefault(control, digest) != digest:
+            label = "GPU and driver" if control == "gpu_sha256" else control
+            raise ValueError("report panels must share the same " + label + " identity")
 
 
 def report(specification: Path, output: Path) -> Record:
@@ -28,8 +45,10 @@ def report(specification: Path, output: Path) -> Record:
     model_identities: set[str] = set()
     groups_seen: set[str] = set()
     main_comparisons: Record = {}
+    controls: dict[str, str] = {}
     for name, value in record(raw["panels"]).items():
         spec, result, cached = load_panel(value, root)
+        bind_controls(controls, spec, result, cached)
         identities.add(spec.runtime_identity())
         selected_arm = next((arm for arm in spec.arms if arm.name == candidate), None)
         if selected_arm is None or selected_arm.drafter is None:
@@ -95,6 +114,7 @@ def report(specification: Path, output: Path) -> Record:
             confirmed_spec, measured, confirmed_cached = load_panel(
                 record(panel)["evidence"], confirmation.path.parent
             )
+            bind_controls(controls, confirmed_spec, measured, confirmed_cached)
             if (
                 confirmed_spec.role != "confirmation"
                 or confirmed_cached
@@ -135,6 +155,7 @@ def report(specification: Path, output: Path) -> Record:
         "level": level,
         "candidate": candidate,
         "candidate_sha256": next(iter(model_identities)),
+        "control_identities": controls,
         "panels": panels,
         "primary_scenarios": scenarios,
         "verdict": verdict if level == 3 else None,
@@ -158,6 +179,7 @@ def load_panel(value: object, root: Path) -> tuple[Comparison, Record, dict[str,
     source = Comparison.load(source_ref.path.parent / "specification.json")
     source.verify()
     validate_panel(source, result)
+    verify_source(source, source_ref.path.parent, result)
     if not projected:
         return source, result, source.cached()
     comparison_ref = artifact(descriptor["comparison"], root)
@@ -217,7 +239,7 @@ def load_panel(value: object, root: Path) -> tuple[Comparison, Record, dict[str,
 
 
 def validate_panel(spec: Comparison, result: Record) -> None:
-    if result.get("status") != "complete" or result.get("diagnostic", False):
+    if spec.diagnostic or result.get("status") != "complete" or result.get("diagnostic", False):
         raise ValueError("scenario reports require complete clean results")
     if result.get("protocol", spec.reference_protocol()) != spec.reference_protocol():
         raise ValueError("result protocol differs from its specification")

@@ -604,6 +604,8 @@ class TensorWorker:
         reference: StateRef,
         memory_budget_bytes: int,
         mode: Literal["resume", "branch", "continue"] = "resume",
+        *,
+        legacy_views: frozenset[str] = frozenset(),
     ) -> None:
         with self.lock:
             self.ready = False
@@ -617,6 +619,8 @@ class TensorWorker:
             state, saved_accounting = read_checkpoint(reference, memory_budget_bytes)
             accounting = saved_accounting if saved_accounting is not None else Accounting()
             dataset = self.accounting.dataset
+            if accounting.dataset in legacy_views:
+                accounting.dataset = dataset
             if (
                 mode == "resume"
                 and accounting.dataset is not None
@@ -754,6 +758,8 @@ class TensorWorker:
                         or field.dtype != optimizer_parameter.dtype
                     ):
                         raise ValueError("optimizer moment geometry mismatch")
+                    if key == "exp_avg_sq" and bool((field < 0).any()):
+                        raise ValueError("negative optimizer second moment")
                 for field in fields.values():
                     if torch.is_tensor(field) and not bool(torch.isfinite(field).all()):
                         raise ValueError("nonfinite optimizer state")

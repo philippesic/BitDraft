@@ -44,9 +44,23 @@ CONTACT = re.compile(
 )
 
 
+def sensitive_field(value: object) -> bool:
+    if isinstance(value, str):
+        return CONTACT.search(value) is not None
+    if isinstance(value, dict):
+        return any(sensitive_field(k) or sensitive_field(v) for k, v in record(value).items())
+    if isinstance(value, list):
+        return any(sensitive_field(v) for v in sequence(value))
+    return False
+
+
 def sensitive_text(row: Record) -> bool:
+    if sensitive_field(row.get("tools")):
+        return True
     for item in sequence(row["messages"]):
         message = record(item)
+        if sensitive_field(message.get("tool_calls")):
+            return True
         text = message.get("content")
         if not isinstance(text, str):
             continue
@@ -164,12 +178,21 @@ def finalize(
         raise ValueError("positive output cap required")
     messages = [record(v) for v in sequence(row["messages"])]
     tools = [record(v) for v in sequence(row["tools"])]
+    names = source_names(row) | text_fingerprints(row)
     convention = "native"
     if tools:
         choices = [string(v) for v in sequence(raw["conventions"])]
         if not choices or any(choice not in CONVENTIONS or choice == "react" for choice in choices):
             raise ValueError("TRAIN conventions exclude the held-out ReAct convention")
         convention = choices[bucket(["convention", row["id"]], seed) % len(choices)]
+    if convention != "native" or thinking:
+        try:
+            original = tokenizer.render(messages, tools, thinking=False)
+            names.update(source_names(row, original))
+            names.add(identity({"tokens": list(tokenizer.tokenize(original))}))
+        except TemplateRefused:
+            pass
+    if tools:
         messages, tools = apply(convention, messages, tools)
     try:
         rendered = tokenizer.render(messages, tools, thinking=thinking)
@@ -181,7 +204,9 @@ def finalize(
         rejected["template_or_length"] += 1
         return None
     digest = identity({"tokens": list(tokens)})
-    if digest in protected or source_names(row | {"messages": messages}, rendered) & protected:
+    names.update(source_names(row | {"messages": messages}, rendered))
+    names.add(digest)
+    if names & protected:
         rejected["protected"] += 1
         return None
     if digest in seen:
@@ -197,6 +222,9 @@ def finalize(
             "seed": seeded_value(["sampling-seed", row["id"]], seed) & 0x7FFFFFFF,
         }
     result = dict(row) | {
+        "aliases": sorted(
+            names - {string(row["id"]), string(row["group"]), string(row["source_key"])}
+        ),
         "messages": messages,
         "tools": tools,
         "convention": convention,
@@ -258,7 +286,7 @@ def select_retrain(specification: Path, output: Path) -> Record:
         ref = artifact(value, root)
         ref.verify()
         protected.update(
-            string(v) for v in sequence(read(ref.path, 256 * 1024 * 1024)["identities"])
+            string(v).strip() for v in sequence(read(ref.path, 256 * 1024 * 1024)["identities"])
         )
     gate_paths: list[Path] = []
     for value in sequence(raw["gate"]):
@@ -348,7 +376,9 @@ def select_retrain(specification: Path, output: Path) -> Record:
                         break
                     family = string(row.get("split", row["group"]))
                     families = {family} | {
-                        name for name in source_names(row) if name.startswith("tool-function:")
+                        name
+                        for name in source_names(row)
+                        if name.startswith(("tool-function:", "repository:"))
                     }
                     if families & reserved_families:
                         rejected["reserved_family"] += 1
@@ -382,10 +412,16 @@ def select_retrain(specification: Path, output: Path) -> Record:
     roles: dict[str, str] = {}
     for row in selected:
         bind_bank_role(row, roles)
+    protected.update(key for key, role in roles.items() if role == "dev")
+    protection = store.root / "protection.json"
+    store.atomic(
+        protection, canonical({"schema": "bank-protection-v1", "identities": sorted(protected)})
+    )
+    binding = file_reference(protection) | {"path": protection.name}
     bank = store.root / "bank.jsonl"
     with bank.open("wb") as sink:
         for row in selected:
-            sink.write(canonical(row) + b"\n")
+            sink.write(canonical(row | {"protection": binding}) + b"\n")
     summary: Record = {
         "schema": "retrain-bank-result-v1",
         "records": len(selected),
@@ -399,6 +435,7 @@ def select_retrain(specification: Path, output: Path) -> Record:
         "sampled": sum("sampling" in row for row in selected),
         "conventions": dict(Counter(string(row["convention"]) for row in selected)),
         "bank": file_reference(bank),
+        "protection": file_reference(protection),
         "code_sha256": source_identity(code_root),
     }
     store.atomic(store.root / "result.json", canonical(summary))

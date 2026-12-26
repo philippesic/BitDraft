@@ -12,6 +12,8 @@ compact WSP candidate separately if neither dominates. Keep the FFN binary.
 high-confidence screening on the local 5080 and Astra and Neon reviews.
 The overnight allocation is complete. The 40-hour plan and full QAT remain
 proposals. Philip wants to take part in the next training decision.
+Later on 2026-12-26 Philip asked for two more review rounds. These cover
+the saved evidence and fixes on CPU. No further GPU allocation is active.
 
 On 2026-12-25 Philip requested a swarm audit and material cleanup. Keep
 runtime v14 local. No use of heldout24 or aliases in training, calibration or
@@ -25,15 +27,19 @@ proposal. A full QAT decision comes after the integrated 5080 rehearsal below.
 
 ## State
 
-2026-12-26. Codex on main completed the overnight screen. No active
-allocation or timing marker. The [initial audit](../results/qat-readiness/result.md)
-and cleanup preceded these measurements.
+2026-12-26. The overnight screen and two follow-up reviews with Astra and
+Neon are complete. No active allocation or timing marker. The
+[initial audit](../results/qat-readiness/result.md) and cleanup preceded
+these measurements. Keep the local CPU rechecks in `artifacts/review-1226/`
+through the next training decision.
 
 - [F053](../results/fresh-bank/result.md) pins the 1,000 TRAIN and 1,081
   curated DEV bank and a separate 100 authored diagnostics. Freeze the writer
   to one slot, no context checkpoints and 32-token replay for this setup.
-  The 928-row slice agreed on all 279,284 greedy transitions. Historical
-  exclusions remain incomplete. Keep the three near-duplicates in the
+  The 928-row slice agreed on all 279,284 greedy transitions. The reviews
+  found one malformed sampled ToolACE TRAIN prompt and an email pattern in
+  one unscored SWE DEV tool argument. Historical exclusions remain incomplete.
+  Keep the three near-duplicates in the
   32-row rehearsal reserve out of any independent calibration.
 - [F054](../results/four-slot-screen/result.md) covers a planned GPU restart
   and both four-bit passes on two seeds. No large shared regression appeared
@@ -56,6 +62,11 @@ to retain them for FC and WSP tests or keep a stratified subset and verify
 replay before authorized retirement. No shared data deletion is planned.
 
 ## Next
+
+Before reuse, rebuild the bank and affected agentic DEV slices with the
+corrected selector. Refill quotas, freeze the new protection file, verify
+separation and repeat writer agreement on the changed inputs. Preserve the
+old bank for reproducing the pilot.
 
 Decide on the matched binary A–D experiment below and its disk budget.
 Keep full15, AdamW and cosine as the control. Separate the effect of

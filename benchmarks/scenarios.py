@@ -134,9 +134,11 @@ def faster_verdict(scenarios: Record, candidate: str, confirmed: bool = False) -
             continue
         values = record(scenarios[scenario])
         comparisons = record(values["comparisons"])
+        summaries = record(values["summary"])
         passed = True
         available = True
         for control in ("target", "baseline"):
+            passed &= record(summaries.get(control, {})).get("correct") is True
             comparison = record(comparisons.get(candidate + "/" + control, {}))
             bounds = record(comparison.get("speed_ratio_95_interval", {}))
             if "lower" not in bounds:
@@ -144,10 +146,10 @@ def faster_verdict(scenarios: Record, candidate: str, confirmed: bool = False) -
                 continue
             lower = number(bounds["lower"])
             passed &= lower > 1 if control == "target" else lower >= 1
-        summary = record(record(values["summary"]).get(candidate, {}))
+        summary = record(summaries.get(candidate, {}))
         passed &= summary.get("correct") is True
         if scenario == "agentic-coding":
-            baseline_summary = record(record(values["summary"]).get("baseline", {}))
+            baseline_summary = record(summaries.get("baseline", {}))
             if "completed_tasks" not in summary or "completed_tasks" not in baseline_summary:
                 available = False
             else:
@@ -168,23 +170,42 @@ def faster_verdict(scenarios: Record, candidate: str, confirmed: bool = False) -
     }
 
 
+def speed_direction(comparison: Record) -> bool | None:
+    ratio = comparison.get("speed_ratio", comparison.get("historical_speed_ratio"))
+    return number(ratio) < 1 if ratio is not None else None
+
+
 def level2_decision(slices: Record, main_panel: Record, candidate: str) -> Record:
     reasons: list[str] = [
         name + ": missing Level 2 scenario" for name in PRIMARY if name not in slices
     ]
-    if not main_panel:
-        reasons.append("missing broader-request comparison")
+    controls = ["baseline"]
+    prior = candidate + "/prior-leader"
+    if prior in main_panel or any(
+        prior in record(record(value)["comparisons"]) for value in slices.values()
+    ):
+        controls.append("prior-leader")
+    directions = {
+        control: speed_direction(record(main_panel.get(candidate + "/" + control, {})))
+        for control in controls
+    }
+    for control, direction in directions.items():
+        if direction is None:
+            reasons.append("missing broader-request comparison against " + control)
     timing_unresolved: list[str] = []
     for scenario, value in slices.items():
         summaries = record(record(value).get("summary", {}))
+        if record(summaries.get("target", {})).get("correct") is not True:
+            reasons.append(scenario + ": invalid or unavailable target output")
         candidate_summary = record(summaries.get(candidate, {}))
         if candidate_summary.get("correct") is not True:
             reasons.append(scenario + ": invalid or unavailable candidate output")
-        if scenario == "agentic-coding":
-            for control in ("baseline", "prior-leader"):
-                other = record(summaries.get(control, {}))
-                if not other and control == "prior-leader":
-                    continue
+        comparisons = record(record(value)["comparisons"])
+        for control in controls:
+            other = record(summaries.get(control, {}))
+            if other.get("correct") is not True:
+                reasons.append(scenario + ": invalid or unavailable output for " + control)
+            if scenario == "agentic-coding":
                 if "completed_tasks" not in candidate_summary or "completed_tasks" not in other:
                     reasons.append(
                         scenario + ": completion comparison unavailable against " + control
@@ -193,12 +214,9 @@ def level2_decision(slices: Record, main_panel: Record, candidate: str) -> Recor
                     other["completed_tasks"]
                 ):
                     reasons.append(scenario + ": fewer completed tasks than " + control)
-        comparisons = record(record(value)["comparisons"])
-        for control in ("baseline", "prior-leader"):
             key = candidate + "/" + control
             comparison = record(comparisons.get(key, {}))
             bounds = record(comparison.get("speed_ratio_95_interval", {}))
-            main = record(main_panel.get(key, {}))
             acceptance = record(comparison.get("acceptance_difference_95_interval", {}))
             if "upper" not in bounds and "upper" in acceptance and number(acceptance["upper"]) < 0:
                 reasons.append(
@@ -206,19 +224,14 @@ def level2_decision(slices: Record, main_panel: Record, candidate: str) -> Recor
                 )
             if "upper" in bounds and number(bounds["upper"]) < 1:
                 reasons.append(scenario + ": slower than " + control + " beyond interval")
-            comparison_ratio = comparison.get(
-                "speed_ratio", comparison.get("historical_speed_ratio")
-            )
-            main_ratio = main.get("speed_ratio", main.get("historical_speed_ratio"))
+            direction = speed_direction(comparison)
             if comparison and "upper" not in bounds:
                 timing_unresolved.append(
                     scenario + ": no paired timing interval against " + control
                 )
-            if (
-                comparison_ratio is not None
-                and main_ratio is not None
-                and ((number(comparison_ratio) < 1) != (number(main_ratio) < 1))
-            ):
+            if direction is None:
+                reasons.append(scenario + ": missing comparison against " + control)
+            elif directions[control] is not None and direction != directions[control]:
                 reasons.append(
                     scenario + ": direction disagrees with main panel against " + control
                 )

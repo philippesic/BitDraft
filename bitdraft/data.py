@@ -162,7 +162,7 @@ class Prompt:
         if alias.startswith("repository:"):
             return True
         return (
-            self.source in {"hermes", "toolace"}
+            self.source in {"hermes", "toolace", "glaive"}
             and re.fullmatch(r"tool-function:[0-9a-f]{64}", alias) is not None
             and any(re.fullmatch(r"tool-schema:[0-9a-f]{64}", a.strip()) for a in self.aliases)
         )

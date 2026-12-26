@@ -8,7 +8,7 @@ from typing import cast
 
 from benchmarks.measurement import now, request
 from benchmarks.metrics import verify_generation
-from benchmarks.protection import bind_bank_role
+from benchmarks.protection import bind_bank_role, protected_names
 from benchmarks.retrain_sources import validate_source
 from benchmarks.runtime_policy import payload
 from benchmarks.serving import native_server
@@ -26,7 +26,7 @@ from bitdraft.device import device_lease
 from bitdraft.identity import freeze_source, source_identity
 from bitdraft.json_stream import invalid_constant, unique
 from bitdraft.numerical.prompting import Tokenizer
-from bitdraft.records import artifact, canonical, identity, read
+from bitdraft.records import artifact, canonical, identity, read, reference
 
 FIELDS = {
     "schema",
@@ -105,9 +105,17 @@ def stream_aliases(row: Record) -> list[str]:
 
 
 def bank_rows(bank: Artifact, role: str, seed: int, order_seed: int | None = None) -> list[Record]:
+    return load_bank(bank, role, seed, order_seed)[0]
+
+
+def load_bank(
+    bank: Artifact, role: str, seed: int, order_seed: int | None
+) -> tuple[list[Record], set[str]]:
+    bank.verify()
     rows: list[Record] = []
     seen: set[str] = set()
     roles: dict[str, str] = {}
+    protection: Record | None = None
     with bank.path.open() as source:
         for line in source:
             row = record(
@@ -118,6 +126,11 @@ def bank_rows(bank: Artifact, role: str, seed: int, order_seed: int | None = Non
             )
             name = string(row["id"])
             bind_bank_role(row, roles)
+            declared = record(row["protection"]) if "protection" in row else None
+            if not seen:
+                protection = declared
+            elif protection != declared:
+                raise ValueError("bank rows disagree on protection")
             if name in seen:
                 raise ValueError("invalid or duplicate bank identity")
             seen.add(name)
@@ -125,6 +138,12 @@ def bank_rows(bank: Artifact, role: str, seed: int, order_seed: int | None = Non
                 validate_training_row(row)
             if row["role"] == role:
                 rows.append(row)
+    protected = {"heldout24"} | {name for name, origin in roles.items() if origin == "dev"}
+    if protection is not None:
+        external = protected_names(artifact(protection, bank.path.parent))
+        if not protected <= external or any(roles.get(name) == "train" for name in external):
+            raise ValueError("bank roles disagree with selection protection")
+        protected.update(external)
     if role == "train" and rows:
         prompts = tuple(
             Prompt(
@@ -139,11 +158,11 @@ def bank_rows(bank: Artifact, role: str, seed: int, order_seed: int | None = Non
             )
             for row in rows
         )
-        Ledger(prompts, frozenset()).admit_training(len(prompts))
+        Ledger(prompts, frozenset(protected)).admit_training(len(prompts))
     if order_seed is not None:
-        return balanced(rows, order_seed)
+        return balanced(rows, order_seed), protected
     keyed = [(identity({"id": row["id"], "seed": seed}), index) for index, row in enumerate(rows)]
-    return [rows[index] for _, index in sorted(keyed)]
+    return [rows[index] for _, index in sorted(keyed)], protected
 
 
 def validate_training_row(row: Record) -> None:
@@ -273,7 +292,8 @@ def write_bank(specification: Path, output: Path) -> Record:
     ):
         raise ValueError("bank writing generates bounded TRAIN slices only")
     order_seed = integer(raw["order_seed"]) if "order_seed" in raw else None
-    rows = bank_rows(bank, role, seed, order_seed)[first : first + count]
+    rows, protected = load_bank(bank, role, seed, order_seed)
+    rows = rows[first : first + count]
     if len(rows) != count:
         raise ValueError("bank slice extends past the TRAIN rows")
     if output.exists() and read(output / "specification.json") != raw:
@@ -285,6 +305,14 @@ def write_bank(specification: Path, output: Path) -> Record:
         freeze_source(code_root, store.root / "sources", code, 0)
         store.atomic(store.root / "specification.json", canonical(raw))
     shards = Store(store.root / "shards")
+    protection = store.root / "protection.json"
+    payload_bytes = canonical({"schema": "bank-protection-v1", "identities": sorted(protected)})
+    if protection.exists():
+        if protection.read_bytes() != payload_bytes:
+            raise ValueError("writer protection differs from its bank")
+    else:
+        store.atomic(protection, payload_bytes)
+    protection_ref = reference(Artifact.capture(protection))
     bindings: dict[Path, str] = {}
     pending: list[tuple[int, Path, list[Record]]] = []
     for index, start in enumerate(range(0, count, shard_records)):
@@ -370,6 +398,7 @@ def write_bank(specification: Path, output: Path) -> Record:
                                 "schema": "token-stream-bank-v1",
                                 "target_sha256": target.sha256,
                                 "protected": ["heldout24"],
+                                "protection": protection_ref,
                                 "records": records,
                                 "provenance": {
                                     string(item["id"]): provenance(item) for item in batch

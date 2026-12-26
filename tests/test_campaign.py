@@ -6,7 +6,7 @@ import pytest
 
 from benchmarks.campaign import select
 from benchmarks.comparison import Arm, Comparison
-from benchmarks.runner import execution_blocks
+from benchmarks.measurement_evidence import execution_blocks
 from bitdraft.contracts import Record, record
 from bitdraft.data import Artifact, position_count
 

@@ -208,6 +208,19 @@ def test_replay_refuses_retokenised_streams_and_records_identity(tmp_path: Path)
         if accepted:
             found, _ = located((), ("row",), (Artifact.capture(bank),))
             assert found["row"].tokens == tokens
+            writer = found["row"]
+            checked = checked_metadata(writer, helper, "float16", 32, "a" * 64, {"path": "x"})
+            provenance = record(checked["token_replay"])
+            assert provenance["writer"] == stream["origin"]
+            assert provenance["differing_tokens"] == 0 and provenance["eos_agreement"] is True
+            for eog in ([], [ANSWER[0]]):
+                with pytest.raises(ValueError, match="EOG"):
+                    checked_metadata(writer, helper | {"eog_ids": eog}, "float16", 32, "a" * 64, {})
+            alternate = helper | {"greedy_ids": [EOS, *ANSWER[1:], 42]}
+            counts = record(
+                checked_metadata(writer, alternate, "float16", 32, "a" * 64, {})["token_replay"]
+            )
+            assert counts["differing_tokens"] == 1 and counts["eos_agreement"] is False
             guard = tmp_path / "guard.json"
             guard.write_bytes(canonical(read(bank) | {"records": [], "protected": ["row-group"]}))
             for paths in ((guard, bank), (bank, guard)):
@@ -223,8 +236,51 @@ def test_replay_refuses_retokenised_streams_and_records_identity(tmp_path: Path)
             )
             with pytest.raises(ValueError, match="TRAIN"):
                 located((), ("row",), (Artifact.capture(bank), Artifact.capture(guard)))
+            other = bank_record | {
+                "id": "other",
+                "group": "other-group",
+                "role": "dev",
+                "stream": stream | {"id": "other"},
+            }
+            for omit in ("stream", "source_row"):
+                dev_guard = {key: value for key, value in other.items() if key != omit}
+                guard.write_bytes(canonical(read(bank) | {"records": [dev_guard]}))
+                for paths in ((guard, bank), (bank, guard)):
+                    with pytest.raises(ValueError, match="protected tokenized"):
+                        located((), ("row",), tuple(Artifact.capture(path) for path in paths))
+            other.update(role="train", aliases=["same"])
+            guard.write_bytes(
+                canonical(read(bank) | {"records": [other, bank_record | {"aliases": ["same"]}]})
+            )
+            with pytest.raises(ValueError, match="duplicate training"):
+                located((), ("row", "other"), (Artifact.capture(guard),))
             with pytest.raises(ValueError, match="ambiguous"):
                 located((corpus,), ("row",), (Artifact.capture(bank),))
+            protection = tmp_path / "protection.json"
+            for name in ("row-group", identity({"tokens": PROMPT})):
+                protection.write_bytes(
+                    canonical({"schema": "bank-protection-v1", "identities": [name]})
+                )
+                guard.write_bytes(
+                    canonical(
+                        read(bank)
+                        | {"records": [], "protection": reference(Artifact.capture(protection))}
+                    )
+                )
+                for paths in ((guard, bank), (bank, guard)):
+                    with pytest.raises(ValueError, match="TRAIN"):
+                        located((), ("row",), tuple(Artifact.capture(path) for path in paths))
+            protection.write_bytes(protection.read_bytes().replace(b"identities", b"identitiez"))
+            with pytest.raises(ValueError, match="artifact content"):
+                located((), ("row",), (Artifact.capture(bank), Artifact.capture(guard)))
+            guard.write_bytes(canonical(read(bank) | {"skipped": ["missing"]}))
+            with pytest.raises(ValueError, match="skipped"):
+                located((), ("row",), (Artifact.capture(guard),))
+            guard.write_bytes(
+                canonical(read(bank) | {"records": [bank_record | {"prior_use": "invalid"}]})
+            )
+            with pytest.raises(ValueError, match="prior-use"):
+                located((), ("row",), (Artifact.capture(guard),))
             bank.write_bytes(canonical(read(bank) | {"target_sha256": "e" * 64}))
             with pytest.raises(ValueError, match="target"):
                 located((), ("row",), (Artifact.capture(bank),))

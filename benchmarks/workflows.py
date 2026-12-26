@@ -5,6 +5,7 @@ from typing import cast
 
 from benchmarks.comparison import Comparison
 from benchmarks.measurement import now, request
+from benchmarks.measurement_evidence import launch, save_inputs
 from benchmarks.metrics import (
     native_counts,
     reconcile,
@@ -103,7 +104,8 @@ def live_leased(
     code_root = Path(__file__).resolve().parents[1]
     code = source_identity(code_root)
     freeze_source(code_root, store.root / "sources", code, 0)
-    store.atomic(store.root / "specification.json", specification.read_bytes())
+    inputs = save_inputs(specification, spec, store)
+    launches: list[Record] = []
     rows: list[Record] = []
     arm_elapsed: Record = {}
     cached = spec.cached()
@@ -126,6 +128,8 @@ def live_leased(
                 cell = Store(store.root / (str(rep) + "-" + arm.name))
                 responses: list[Record] = []
                 with session(spec, arm, cell) as port:
+                    position = len(launches)
+                    launches.append(launch(spec, arm, cell.root, port))
                     for index in range(spec.warmups):
                         warm = Store(cell.root / ("warmup-" + str(index)))
                         task = spec.tasks[0]
@@ -190,6 +194,7 @@ def live_leased(
                                     if key in task
                                 },
                                 "rep": rep,
+                                "launch": position,
                                 "correct": references.get(name) == fingerprint,
                                 "state_sha256": fingerprint,
                             }
@@ -208,10 +213,10 @@ def live_leased(
         depths = spec.arm_depths()
         result: Record = {
             "status": "complete",
-            "protocol": spec.reference_protocol(),
-            "arm_depths": depths,
-            "role": spec.role,
-            "tier": spec.tier,
+            **spec.result_metadata(),
+            **inputs,
+            "workflow": True,
+            "launches": launches,
             "rows": rows,
             "elapsed_seconds": now() - began_panel,
             "arm_elapsed_seconds": arm_elapsed,

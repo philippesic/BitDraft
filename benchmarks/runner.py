@@ -3,10 +3,16 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import cast
 
-from benchmarks.comparison import SCREENS, Arm, Comparison, Sampling, task_scenario
-from benchmarks.coverage import reported_band, selection_order
+from benchmarks.comparison import SCREENS, Comparison, Sampling, task_scenario
+from benchmarks.coverage import reported_band
 from benchmarks.measurement import deadline, now, request
-from benchmarks.measurement_evidence import cell_name, launch, measurement
+from benchmarks.measurement_evidence import (
+    cell_name,
+    execution_blocks,
+    launch,
+    measurement,
+    save_inputs,
+)
 from benchmarks.metrics import (
     native_counts,
     reconcile,
@@ -23,7 +29,6 @@ from benchmarks.serving import session
 from benchmarks.statistics import against_baseline, paired, partitions
 from bitdraft.checkpoints.store import Store
 from bitdraft.contracts import Record, integer, record, sequence, string
-from bitdraft.data import Artifact
 from bitdraft.device import cuda_identity, device_lease
 from bitdraft.identity import freeze_source, source_identity
 from bitdraft.processes import ProcessIdentity
@@ -47,23 +52,6 @@ def compare(specification: Path, output: Path) -> Record:
         return compare_leased(specification, output, spec)
 
 
-def execution_blocks(
-    spec: Comparison,
-) -> list[tuple[int, int, tuple[Record, ...], tuple[Arm, ...], int]]:
-    count = spec.block_count()
-    grouped = count > 1
-    ordered = tuple(sorted(spec.tasks, key=selection_order)) if grouped else spec.tasks
-    blocks: list[tuple[int, int, tuple[Record, ...], tuple[Arm, ...], int]] = []
-    for rep in range(spec.repeats):
-        for group in range(count):
-            shift = (rep + group) % len(spec.arms)
-            arms = spec.arms[shift:] + spec.arms[:shift]
-            blocks.extend(
-                (rep, group, ordered[group::count], arms, seed) for seed in spec.sampling.seeds
-            )
-    return blocks
-
-
 def compare_leased(
     specification: Path, output: Path, spec: Comparison, managed_group: bool = False
 ) -> Record:
@@ -73,20 +61,11 @@ def compare_leased(
     code_root = Path(__file__).resolve().parents[1]
     code_identity = source_identity(code_root)
     freeze_source(code_root, store.root / "sources", code_identity, 0)
-    store.atomic(store.root / "specification.json", specification.read_bytes())
-    store.atomic(store.root / "workload.json", spec.workload.path.read_bytes())
+    inputs = save_inputs(specification, spec, store)
     store.atomic(
         store.root / "owner.json",
         canonical(cast(Record, asdict(ProcessIdentity.read(os.getpid())))),
     )
-    if Comparison.load(specification) != spec:
-        raise ValueError("comparison changed before launch")
-    specification_hash = Artifact.capture(store.root / "specification.json").sha256
-    if (
-        Artifact.capture(specification).sha256 != specification_hash
-        or Artifact.capture(store.root / "workload.json").sha256 != spec.workload.sha256
-    ):
-        raise ValueError("comparison inputs changed before launch")
     launches: list[Record] = []
     rows: list[Record] = []
     arm_elapsed = {arm.name: 0.0 for arm in spec.arms}
@@ -241,9 +220,7 @@ def compare_leased(
         result: Record = {
             "status": "complete",
             **spec.result_metadata(),
-            "specification_sha256": specification_hash,
-            "workload_sha256": spec.workload.sha256,
-            "gpu_sha256": Artifact.capture(store.root / "gpu.txt").sha256,
+            **inputs,
             "launches": launches,
             "rows": rows,
             "historical_references": {name: value["reference"] for name, value in cached.items()},
