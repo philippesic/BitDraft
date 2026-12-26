@@ -21,7 +21,7 @@ from benchmarks.token_streams import (
 )
 from bitdraft.checkpoints.store import Store
 from bitdraft.contracts import Record, integer, number, record, sequence, string
-from bitdraft.data import Artifact
+from bitdraft.data import Artifact, Ledger, Prompt
 from bitdraft.device import device_lease
 from bitdraft.identity import freeze_source, source_identity
 from bitdraft.json_stream import invalid_constant, unique
@@ -96,6 +96,14 @@ def balanced(rows: list[Record], seed: int) -> list[Record]:
     return [rows[index] for _, _, index in sorted(placed)]
 
 
+def stream_aliases(row: Record) -> list[str]:
+    aliases = [string(value).strip() for value in sequence(row.get("aliases", []))]
+    key = string(row["source_key"]).strip()
+    if key not in aliases:
+        aliases.append(key)
+    return aliases
+
+
 def bank_rows(bank: Artifact, role: str, seed: int, order_seed: int | None = None) -> list[Record]:
     rows: list[Record] = []
     seen: set[str] = set()
@@ -117,6 +125,20 @@ def bank_rows(bank: Artifact, role: str, seed: int, order_seed: int | None = Non
                 validate_training_row(row)
             if row["role"] == role:
                 rows.append(row)
+    if role == "train" and rows:
+        prompts = tuple(
+            Prompt(
+                string(row["id"]),
+                string(row["source"]),
+                string(row["group"]),
+                None,
+                tuple(stream_aliases(row)),
+                "train",
+                string(row["ancestry"]),
+            )
+            for row in rows
+        )
+        Ledger(prompts, frozenset()).admit_training(len(prompts))
     if order_seed is not None:
         return balanced(rows, order_seed)
     keyed = [(identity({"id": row["id"], "seed": seed}), index) for index, row in enumerate(rows)]
@@ -185,16 +207,12 @@ def stream_row(item: Item, response: Record, eog: frozenset[int], target: str) -
         "bank_row_sha256": identity(row),
         "thinking": row["thinking"] is True,
     }
-    aliases = [string(value).strip() for value in sequence(row.get("aliases", []))]
-    key = string(row["source_key"]).strip()
-    if key not in aliases:
-        aliases.append(key)
     return {
         "id": row["id"],
         "source": row["source"],
         "group": row["group"],
         "topic": row["category"],
-        "aliases": aliases,
+        "aliases": stream_aliases(row),
         "role": row["role"],
         "ancestry": row["ancestry"],
         "prior_use": row.get("prior_use", "unknown"),

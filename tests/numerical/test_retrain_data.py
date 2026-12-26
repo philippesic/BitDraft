@@ -174,6 +174,25 @@ class TestBankWriting(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "crosses|protected"):
                     bank_writer.bank_rows(Artifact.capture(bank), "train", 3)
 
+    def test_training_aliases_checked_before_writing_shards(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            bank = Path(directory) / "bank.jsonl"
+            row = {
+                "source": "toolace",
+                "ancestry": "verified",
+                "role": "train",
+                "source_key": "original",
+                "aliases": ["tool-function:" + "f" * 64, "tool-schema:" + "a" * 64],
+            }
+            a = row | {"id": "a", "group": "one", "token_sha256": "one"}
+            b = row | {"id": "b", "group": "two", "token_sha256": "two", "source_key": "new"}
+            bank.write_bytes(canonical(a) + b"\n" + canonical(b) + b"\n")
+            with self.assertRaisesRegex(ValueError, "duplicate training"):
+                bank_writer.bank_rows(Artifact.capture(bank), "train", 3)
+            b["aliases"] = ["tool-function:" + "f" * 64, "tool-schema:" + "b" * 64]
+            bank.write_bytes(canonical(a) + b"\n" + canonical(b) + b"\n")
+            self.assertEqual(len(bank_writer.bank_rows(Artifact.capture(bank), "train", 3)), 2)
+
     def test_invalid_train_provenance_cannot_be_promoted(self) -> None:
         with (
             tempfile.TemporaryDirectory() as directory,

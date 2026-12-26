@@ -301,7 +301,8 @@ to those system messages. This filter cannot establish absence of sensitive cont
 
 Hermes and ToolACE split by tool bundle. Each function definition is also
 reserved as an alias, so overlapping bundles cannot share a function across roles.
-DEV gets at most one item per split family. Before changing tool conventions,
+Distinct TRAIN bundles can share a function. Identical bundles, prompt IDs and
+content aliases still collide. DEV gets at most one item per split family. Before changing tool conventions,
 the selector compares individual user turns and full requests against selected
 DEV text, including earlier DEV draws. For SWE it compares issue descriptions and
 session content without shared OpenHands instructions. Exact source and prompt

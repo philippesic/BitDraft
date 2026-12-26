@@ -1,5 +1,6 @@
 import hashlib
 import os
+import re
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -157,6 +158,15 @@ class Prompt:
         object.__setattr__(self, "topic", optional_topic(self.topic))
         prior_use(self.prior_use)
 
+    def family_alias(self, alias: str) -> bool:
+        if alias.startswith("repository:"):
+            return True
+        return (
+            self.source in {"hermes", "toolace"}
+            and re.fullmatch(r"tool-function:[0-9a-f]{64}", alias) is not None
+            and any(re.fullmatch(r"tool-schema:[0-9a-f]{64}", a.strip()) for a in self.aliases)
+        )
+
 
 @dataclass(frozen=True)
 class CaptureSpec:
@@ -267,16 +277,15 @@ class Ledger:
                 + str(observed)
                 + "; metadata integrity does not waive training-origin policy"
             )
-        identities = {p.identity.strip(): p.identity for p in selected}
+        identities = {p.identity.strip(): (p.identity, False) for p in selected}
         if len(identities) != len(selected):
             raise ValueError("duplicate training identity")
         for prompt in selected:
             for raw_alias in prompt.aliases:
                 alias = raw_alias.strip()
-                if alias.startswith("repository:") and alias not in identities:
-                    continue
-                previous = identities.setdefault(alias, prompt.identity)
-                if previous != prompt.identity:
+                family = prompt.family_alias(alias)
+                previous, shared = identities.setdefault(alias, (prompt.identity, family))
+                if previous != prompt.identity and not (family and shared):
                     raise ValueError(
                         "duplicate training identity or alias: "
                         + previous

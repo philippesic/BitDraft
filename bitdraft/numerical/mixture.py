@@ -31,7 +31,7 @@ def mixture(
     rows: list[CaptureRow] = []
     protected: set[str] = {"heldout24"}
     prior_names: set[str] = set()
-    prior_repositories: set[str] = set()
+    prior_families: set[str] = set()
     prefixes: set[str] = set()
     metadata_bytes = manifest.size * 16
     for value in components:
@@ -76,14 +76,14 @@ def mixture(
         if observed_target != target:
             raise ValueError("mixture target identities differ")
         current_names: set[str] = set()
-        current_repositories: set[str] = set()
+        current_families: set[str] = set()
         current_prefixes: set[str] = set()
         for row in selected:
             current_names.update((row.prompt.identity.strip(), row.prompt.group.strip()))
             for raw_alias in row.prompt.aliases:
                 alias = raw_alias.strip()
-                if alias.startswith("repository:"):
-                    current_repositories.add(alias)
+                if row.prompt.family_alias(alias):
+                    current_families.add(alias)
                 else:
                     current_names.add(alias)
             metadata = read(row.capture.metadata.path)
@@ -94,14 +94,14 @@ def mixture(
             current_prefixes.add(prefix)
         if (
             current_names & prior_names
-            or current_names & prior_repositories
-            or current_repositories & prior_names
+            or current_names & prior_families
+            or current_families & prior_names
             or current_prefixes & prefixes
         ):
             raise ValueError(
                 "duplicate source identity or tokenized prompt across mixture components"
             )
-        prior_repositories.update(current_repositories)
+        prior_families.update(current_families)
         prior_names.update(current_names)
         prefixes.update(current_prefixes)
         rows.extend(selected)

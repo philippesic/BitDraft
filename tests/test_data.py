@@ -103,6 +103,28 @@ def test_training_repository_is_shared_but_never_crosses_roles_or_protection() -
             Ledger((a, duplicate), frozenset()).admit_training(2)
 
 
+def test_tool_definitions_are_families_only_with_distinct_bundles() -> None:
+    function = "tool-function:" + "a" * 64
+    first = "tool-schema:" + "1" * 64
+    second = "tool-schema:" + "2" * 64
+    a = Prompt("a", "toolace", "one", None, (first, function), "train", "verified")
+    b = replace(a, identity="b", group="two", aliases=(second, function))
+    assert Ledger((a, b), frozenset()).admit_training(2) == (a, b)
+    with pytest.raises(ValueError, match="protected"):
+        Ledger((a, b), frozenset({function}))
+    with pytest.raises(ValueError, match="alias"):
+        Ledger((a, replace(b, role="dev")), frozenset())
+    for duplicate in (
+        replace(b, aliases=a.aliases),
+        replace(b, identity=function),
+        replace(b, aliases=(function,)),
+        replace(b, source="other"),
+    ):
+        for pair in ((a, duplicate), (duplicate, a)):
+            with pytest.raises(ValueError, match="duplicate training"):
+                Ledger(pair, frozenset()).admit_training(2)
+
+
 def test_window_boundaries_and_eog() -> None:
     tokens = tuple(range(32))
     positions = tuple(range(31))

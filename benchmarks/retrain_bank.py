@@ -337,7 +337,7 @@ def select_retrain(specification: Path, output: Path) -> Record:
     filled: dict[str, Record] = {}
     seen: set[str] = set()
     try:
-        dev_families: set[str] = set()
+        reserved_families: set[str] = set()
         withheld = ProtectedCode([])
         for role in ("dev", "train"):
             for cell, quota in sorted(quotas[role].items()):
@@ -350,7 +350,7 @@ def select_retrain(specification: Path, output: Path) -> Record:
                     families = {family} | {
                         name for name in source_names(row) if name.startswith("tool-function:")
                     }
-                    if families & dev_families:
+                    if families & reserved_families:
                         rejected["reserved_family"] += 1
                         continue
                     comparisons = comparison_texts(row)
@@ -362,9 +362,11 @@ def select_retrain(specification: Path, output: Path) -> Record:
                         continue
                     final["order"] = taken
                     if role == "dev":
-                        dev_families.update(families)
+                        reserved_families.update(families)
                         for content in comparisons:
                             withheld.add(content)
+                    elif family.startswith("tool-schema:"):
+                        reserved_families.add(family)
                     selected.append(final)
                     taken += 1
                 filled[role + ":" + cell] = {
