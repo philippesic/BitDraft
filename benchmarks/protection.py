@@ -1,7 +1,8 @@
 import hashlib
+import re
 
-from bitdraft.contracts import Record, sequence, string
-from bitdraft.records import canonical
+from bitdraft.contracts import Record, record, sequence, string
+from bitdraft.records import canonical, identity
 
 
 def bank_names(row: Record) -> set[str]:
@@ -12,8 +13,33 @@ def bank_names(row: Record) -> set[str]:
     }
 
 
+def tool_families(tools: list[Record]) -> list[str]:
+    return [
+        "tool-schema:" + identity({"tools": sorted(tools, key=identity)}),
+        *sorted({"tool-function:" + identity(tool) for tool in tools}),
+    ]
+
+
+def check_tool_families(row: Record) -> None:
+    aliases = {string(v).strip() for v in sequence(row.get("aliases", []))}
+    split = string(row.get("split", ""))
+    if (
+        not re.fullmatch(r"tool-schema:[0-9a-f]{64}", split)
+        or split not in aliases
+        or not any(re.fullmatch(r"tool-function:[0-9a-f]{64}", name) for name in aliases)
+    ):
+        raise ValueError("missing tool bundle or function identities")
+    tools = [record(v) for v in sequence(row.get("tools", []))]
+    if tools or row.get("convention") == "native":
+        expected = tool_families(tools)
+        if not tools or split != expected[0] or not aliases.issuperset(expected):
+            raise ValueError("native tool identities disagree with the bank")
+
+
 def bind_bank_role(row: Record, roles: dict[str, str]) -> None:
     role = string(row["role"])
+    if row.get("source") in {"toolace", "hermes"}:
+        check_tool_families(row)
     names = source_names(row)
     names.add(string(row["token_sha256"]).strip())
     if "heldout24" in names or role not in {"train", "dev"}:

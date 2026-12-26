@@ -302,7 +302,12 @@ to those system messages. This filter cannot establish absence of sensitive cont
 Hermes and ToolACE split by tool bundle. Each function definition is also
 reserved as an alias, so overlapping bundles cannot share a function across roles.
 Distinct TRAIN bundles can share a function. Identical bundles, prompt IDs and
-content aliases still collide. DEV gets at most one item per split family. Before changing tool conventions,
+content aliases still collide. DEV gets at most one item per split family.
+Bank readers require the bundle and function aliases on Hermes and ToolACE
+rows. Native rows retain the original tool objects, so the reader recomputes
+their hashes. JSON and Markdown conventions can discard original fields,
+so readers check the saved identities and rely on the pinned selection for
+their contents. Before changing tool conventions,
 the selector compares individual user turns and full requests against selected
 DEV text, including earlier DEV draws. For SWE it compares issue descriptions and
 session content without shared OpenHands instructions. Exact source and prompt
@@ -321,7 +326,8 @@ original banks to audit separation.
 of the bank's TRAIN rows in seeded order, with parallel server slots. It refuses a row whose
 prompt no longer tokenizes to the recorded tokens, and writes resumable shards
 (`shards/streams-NNNNN.json`, `token-stream-bank-v1`) of corpus-shaped rows plus per-row
-provenance. New shards keep repository aliases. Multiple TRAIN rows can share
+provenance. Before slicing the bank, the writer checks all TRAIN aliases and prior-use
+classifications against corpus admission. New shards keep repository aliases. Multiple TRAIN rows can share
 one repository, but it cannot cross roles or appear in a protection set. Replay
 combines protections across inputs before admitting any row. Training protects
 IDs, groups and aliases, including `heldout24` even if a manifest omits it.

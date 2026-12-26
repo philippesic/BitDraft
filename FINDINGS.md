@@ -11,13 +11,26 @@ Offline prerequisite resolution repaired 19 of 20 deliberately failing operation
 
 ## Training and evaluation audits
 
+### F055: What does WSP shortlist size buy on fresh DEV?
+
+Deriving rows at startup saved 35.39 MB with matching per-request counts.
+Increasing to 65,536 rows added about one acceptance point on both panels,
+with flat speed. Reranking 24,576 rows reversed direction between panels.
+[Measurements and provenance limits](results/wsp-dev-shortlists/result.md).
+
+### F054: Do three-label windows improve four-bit acceptance?
+
+Across two shuffles and 60 matched families, the expanded pass gained
+0.11 percentage points at cap 512, adjusted interval −0.21 to +0.41.
+Update time increased 24%. Keep full15 as the control.
+[Exposure, restart and paired comparisons](results/four-slot-screen/result.md).
+
 ### F053: Can the writer reproduce its own training targets?
 
 Eight-slot generation changed 19 of 25 greedy answers on repeat. With one
 slot, context checkpoints disabled and 32-token replay, all 15,818 greedy
 transitions matched on the pilot and all 279,284 on the larger slice.
-Direct fusion also preserved all 32 feature
-payloads in both timing orders. [Measurements and limits](results/fresh-bank/result.md).
+Direct fusion preserved all 32 feature payloads in both timing orders. [Measurements and limits](results/fresh-bank/result.md).
 
 ### F052: What should change before another full QAT run?
 

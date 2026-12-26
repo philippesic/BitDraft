@@ -21,7 +21,7 @@ from benchmarks.token_streams import (
 )
 from bitdraft.checkpoints.store import Store
 from bitdraft.contracts import Record, integer, number, record, sequence, string
-from bitdraft.data import Artifact, Ledger, Prompt
+from bitdraft.data import Artifact, Ledger, Prompt, prior_use
 from bitdraft.device import device_lease
 from bitdraft.identity import freeze_source, source_identity
 from bitdraft.json_stream import invalid_constant, unique
@@ -135,6 +135,7 @@ def bank_rows(bank: Artifact, role: str, seed: int, order_seed: int | None = Non
                 tuple(stream_aliases(row)),
                 "train",
                 string(row["ancestry"]),
+                prior_use(row.get("prior_use", "unknown")),
             )
             for row in rows
         )
@@ -215,7 +216,7 @@ def stream_row(item: Item, response: Record, eog: frozenset[int], target: str) -
         "aliases": stream_aliases(row),
         "role": row["role"],
         "ancestry": row["ancestry"],
-        "prior_use": row.get("prior_use", "unknown"),
+        "prior_use": prior_use(row.get("prior_use", "unknown")),
         "window_policy": "full15",
         "source_row": source,
         "stream": token_stream(

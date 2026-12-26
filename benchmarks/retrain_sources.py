@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 from typing import Callable, Iterator, cast
 
+from benchmarks.protection import tool_families
 from benchmarks.sources import (
     candidate,
     commitpack,
@@ -347,11 +348,9 @@ def sharegpt_tools(source: str, rows: list[Record]) -> Iterator[Record]:
             continue
         key = identity({source: messages, "tools": tools})
         item = candidate(source, key, key, "tools", "tool_request", messages, tools)
-        item["split"] = "tool-schema:" + identity({"tools": sorted(tools, key=identity)})
-        item["aliases"] = [
-            item["split"],
-            *sorted({"tool-function:" + identity(tool) for tool in tools}),
-        ]
+        families = tool_families(tools)
+        item["split"] = families[0]
+        item["aliases"] = families
         yield item
 
 

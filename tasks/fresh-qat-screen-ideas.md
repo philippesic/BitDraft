@@ -8,15 +8,15 @@ compact WSP candidate separately if neither dominates. Keep the FFN binary.
 
 ## Authorized
 
-2026-12-26. Philip authorized overnight data and benchmark work, fixes and high
-confidence screening. [Current status and scope](overnight-qat.md) supersede the
-earlier planning-only status below. The 40-hour envelope and full QAT remain proposals.
+2026-12-26. Philip authorized overnight data and benchmark work, fixes,
+high-confidence screening on the local 5080 and Astra and Neon reviews.
+The overnight allocation is complete. The 40-hour plan and full QAT remain
+proposals. Philip wants to take part in the next training decision.
 
-On 2026-12-25 Philip asked for a swarm audit, bounded tests and a plan. The next
-decision is whether to implement and run the first screen. No training campaign,
-release, external upload or shared infrastructure change is authorized by this note.
-Keep runtime v14 local. No use of heldout24 or aliases in training, calibration or
-selection. Keep public gates and confirmation material out of selection too.
+On 2026-12-25 Philip requested a swarm audit and material cleanup. Keep
+runtime v14 local. No use of heldout24 or aliases in training, calibration or
+selection. Keep public gates and confirmation material out of selection.
+No release, external upload or shared infrastructure change is authorized.
 
 ## Done when
 
@@ -25,52 +25,44 @@ proposal. A full QAT decision comes after the integrated 5080 rehearsal below.
 
 ## State
 
-2026-12-25. Philip authorized material fixes and removal of obsolete paths
-before any screens. Codex completed an initial pass with deletion targets
-reviewed by Gemini Neon. No GPU allocation, candidate screens or QAT run.
+2026-12-26. Codex on main completed the overnight screen. No active
+allocation or timing marker. The [initial audit](../results/qat-readiness/result.md)
+and cleanup preceded these measurements.
 
-- [Data](../docs/data.md#retrain-bank) now checks permitted sources and revisions,
-  individual turns, roles, complete quotas, generation settings, shard identities
-  and supervision boundaries. Fresh selections change PG19 length choice,
-  OASST tree filtering and sampled seeds. Replay still reads all four historical
-  TRAIN shards. It cannot restore missing provenance from old rows.
-- [Training](../docs/execution.md#block-sizes-and-position-weights) counts
-  499,011 reachable positions for the audited four-slot sample. The older count
-  of 623,847 describes stored positions. CPU checks preserved the reference
-  update and Adam state. Archived experiments with DEV-derived weights, round
-  weights, gradual precision or single-product arithmetic require older source.
-- [Evaluation](../docs/benchmarks.md#public-release-gate) now checks authenticated
-  v3 verdict inputs. The preserved v13 results reproduce the original decision.
-  V1 training campaigns, the old runtime patches, standalone GPU microbenchmarks,
-  round simulator, historical profiler and owner-policy report are retired.
-  [Pre-cleanup source](https://github.com/philippesic/BitDraft/tree/94c79bff21251fe1c9cec7078bfcc71406fa8828)
-  also retains the import and storage probes.
+- [F053](../results/fresh-bank/result.md) pins the 1,000 TRAIN and 1,081
+  curated DEV bank and a separate 100 authored diagnostics. Freeze the writer
+  to one slot, no context checkpoints and 32-token replay for this setup.
+  The 928-row slice agreed on all 279,284 greedy transitions. Historical
+  exclusions remain incomplete. Keep the three near-duplicates in the
+  32-row rehearsal reserve out of any independent calibration.
+- [F054](../results/four-slot-screen/result.md) covers a planned GPU restart
+  and both four-bit passes on two seeds. No large shared regression appeared
+  on triage. Three-label admission added about a quarter more update time
+  with an unresolved +0.11 point acceptance change at cap 512.
+- [F055](../results/wsp-dev-shortlists/result.md) covers matched startup
+  derivation, 65,536-row and reranked WSP screens in both orders. Carry
+  the larger derived option for acceptance and the original W1_M speed
+  reference. Verify new shortlist provenance before packaging.
+- General DEV (320 families), specialist panels, thinking, sampled and
+  the public gate were not scored for these decisions. The original
+  TRAIN set and release artifacts remain intact.
 
-The remaining work in section 0 is qualification on the chosen source files,
-model and serving stack. Run the checks again on real outputs before promotion.
-The historical results below describe their original code.
-
-Codex coordinated the review on main at `94c79bff` with independent Gemini Neon
-and specialist audits. [F052 and the measurements](../results/qat-readiness/result.md)
-cover the tests and limitations. No new model was trained. The old 1,000-prompt
-shard is useful for diagnosis. Its 987 audited rows describe one historical recipe.
-The intended target and training distribution still need to be pinned.
-
-The audit is closed. Codex and Gemini Neon have very high confidence in the
-screening plan. Acceptance gains and end-to-end speed are open questions.
-The local review and compute receipts are in
-`artifacts/qat-readiness-20261225/`. Jobwatch 771–779 used 532.4 seconds of
-the 600-second diagnostic allocation. The marker is gone. There is no active
-training allocation. Keep the entire shared pilot bank through the last
-verified consumer, then apply the existing retention process.
-
-**Recommended first bet.** Fix what can invalidate a comparison. Spend two short
-four-bit passes checking for shared damage. Then measure four-slot supervision
-and the optimizer's unit of work together on binary weights. Test the activation
-outliers and fixed-code WSP training before changing the model's shape.
-Keep AdamW and cosine as the control.
+Local evidence in `artifacts/overnight-1226/` occupies about 193 GiB. Keep
+the original streams, fusion, raw feature captures, training states, inputs
+and supporting records through the next screen decision. About 76 GiB was
+free at closeout with a 60 GiB reserve. Price storage again before further
+fits. The main raw features account for 86,098,247,680 bytes. Decide whether
+to retain them for FC and WSP tests or keep a stratified subset and verify
+replay before authorized retirement. No shared data deletion is planned.
 
 ## Next
+
+Decide on the matched binary A–D experiment below and its disk budget.
+Keep full15, AdamW and cosine as the control. Separate the effect of
+admission from update grouping. Avoid spending a full QAT run on the
+expanded pool based on the four-bit pilot. Rebuild calibration from
+independent TRAIN inputs, and qualify the actual binary export and serving
+path before proceeding to a larger experiment.
 
 **Suggested ceiling for screening on one 5080.** Price each stage again after
 the first rehearsal. These are spending limits to consider, not measured costs
@@ -178,7 +170,7 @@ reserve at most 20 GB for eight-tap F16 TRAIN features from 128–256 stratified
 prompts including 16K. Enforce bytes first. Keep the rest fused. Re-capture
 from authenticated streams if a later FC test outgrows this subset.
 
-**Before A–D, run a cheap four-bit check.** On the same target, bank and head,
+**Four-bit check completed in [F054](../results/four-slot-screen/result.md).** On the same target, bank and head,
 compare untouched stock, a single pass of A and a single pass of the full
 three-label pool with balanced updates near 58 windows. Start at the
 [prior control's](../results/one-bit-attribution/result.md#control-step-size)

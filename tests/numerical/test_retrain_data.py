@@ -10,7 +10,7 @@ from benchmarks import bank_writer, retrain_bank, retrain_sources
 from benchmarks.bank_writer import balanced
 from benchmarks.conventions import apply
 from benchmarks.long_projects import ProtectedCode
-from benchmarks.protection import source_names
+from benchmarks.protection import source_names, tool_families
 from benchmarks.release_gate import object_types
 from benchmarks.retrain_bank import matching_quota, normalized, text_fingerprints
 from benchmarks.retrain_sources import chat_label, prompt_messages, tools_from_system
@@ -182,6 +182,7 @@ class TestBankWriting(unittest.TestCase):
                 "ancestry": "verified",
                 "role": "train",
                 "source_key": "original",
+                "split": "tool-schema:" + "a" * 64,
                 "aliases": ["tool-function:" + "f" * 64, "tool-schema:" + "a" * 64],
             }
             a = row | {"id": "a", "group": "one", "token_sha256": "one"}
@@ -189,9 +190,31 @@ class TestBankWriting(unittest.TestCase):
             bank.write_bytes(canonical(a) + b"\n" + canonical(b) + b"\n")
             with self.assertRaisesRegex(ValueError, "duplicate training"):
                 bank_writer.bank_rows(Artifact.capture(bank), "train", 3)
+            b["split"] = "tool-schema:" + "b" * 64
             b["aliases"] = ["tool-function:" + "f" * 64, "tool-schema:" + "b" * 64]
             bank.write_bytes(canonical(a) + b"\n" + canonical(b) + b"\n")
             self.assertEqual(len(bank_writer.bank_rows(Artifact.capture(bank), "train", 3)), 2)
+
+            invalid: tuple[Record, ...] = (
+                {"aliases": []},
+                {"aliases": [b["split"]]},
+                {"split": a["split"]},
+                {"prior_use": "historical_train"},
+                {"role": "dev", "aliases": []},
+            )
+            for change in invalid:
+                bank.write_bytes(canonical(b | change) + b"\n")
+                with self.assertRaises(ValueError):
+                    bank_writer.bank_rows(Artifact.capture(bank), "train", 3)
+            tools: list[Record] = [{"type": "function", "function": {"name": "example"}}]
+            expected = tool_families(tools)
+            native = b | {"tools": tools, "convention": "native"}
+            bank.write_bytes(canonical(native) + b"\n")
+            with self.assertRaisesRegex(ValueError, "native tool"):
+                bank_writer.bank_rows(Artifact.capture(bank), "train", 3)
+            valid = native | {"split": expected[0], "aliases": expected}
+            bank.write_bytes(canonical(valid) + b"\n")
+            self.assertEqual(len(bank_writer.bank_rows(Artifact.capture(bank), "train", 3)), 1)
 
     def test_invalid_train_provenance_cannot_be_promoted(self) -> None:
         with (
