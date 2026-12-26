@@ -49,10 +49,12 @@ def unpack_bundle(bundle: Path, destination: Path, maximum: int) -> None:
                 or not relative.parts
                 or relative.parts[0] not in {"source", "compat-include"}
                 or member.name in seen
-                or not member.isfile()
+                or not (member.isfile() or member.isdir())
             ):
                 raise ValueError("native bundle must contain unique regular source/header files")
             seen.add(member.name)
+            if member.isdir():
+                continue
             total += member.size
             if total > maximum:
                 raise ValueError("native source bundle exceeds unpacked budget")
@@ -66,6 +68,55 @@ def unpack_bundle(bundle: Path, destination: Path, maximum: int) -> None:
             path.chmod(0o755 if member.mode & 0o111 else 0o644)
     if not (destination / "source/CMakeLists.txt").is_file():
         raise ValueError("native bundle lacks the complete source root")
+
+
+def local_runtime(root: Path, output: Path) -> Record:
+    source = (root / "source").resolve(strict=True)
+    build_root = (root / "build").resolve(strict=True)
+    cache = build_root / "CMakeCache.txt"
+    settings = cache.read_text().splitlines()
+    if (
+        f"CMAKE_HOME_DIRECTORY:INTERNAL={source}" not in settings
+        or f"CMAKE_CACHEFILE_DIR:INTERNAL={build_root}" not in settings
+    ):
+        raise ValueError("CMake cache does not identify the local source and build")
+
+    def git(*args: str) -> str:
+        return subprocess.run(
+            ["git", "--no-optional-locks", "-C", str(source), *args],
+            check=True,
+            stdout=subprocess.PIPE,
+            text=True,
+            timeout=120,
+        ).stdout.strip()
+
+    if git("rev-parse", "--show-toplevel") != str(source) or git(
+        "status", "--porcelain", "--untracked-files=all"
+    ):
+        raise ValueError("a clean runtime checkout is required")
+    commit = git("rev-parse", "HEAD")
+    binaries = build_root / "bin"
+    server = binaries / "llama-server"
+    libraries = sorted(binaries.glob("lib*.so*"))
+    files = [path for path in libraries if path.is_file() and not path.is_symlink()]
+    if server.is_symlink() or not files or any(path.resolve() not in files for path in libraries):
+        raise ValueError("runtime libraries must resolve to local regular files")
+    artifacts = [file_reference(path) for path in [server, *files]]
+    output.mkdir(parents=True, exist_ok=False)
+    store = Store(output)
+    bundle = store.root / "source.tar.gz"
+    git("archive", "--format=tar.gz", "--prefix=source/", "-o", str(bundle), commit)
+    result: Record = {
+        "status": "observed",
+        "source_checkout": str(source),
+        "source_commit": commit,
+        "source_bundle": file_reference(bundle),
+        "cmake_cache": file_reference(cache),
+        "artifacts": artifacts,
+        "qualification": "Existing binaries inventoried independently of source. Build provenance and serving behavior unverified.",
+    }
+    store.atomic(store.root / "runtime.json", canonical(result))
+    return result
 
 
 def build(specification: Path, output: Path) -> Record:

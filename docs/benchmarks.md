@@ -374,6 +374,10 @@ Training CPU preflight is in [execution](execution.md). Neither grants authority
 [`native-comparison-v1`](../benchmarks/comparison.py) binds build/server/libs, target,
 arms, workload, repeats/warmups, context/depth, role and tier. References use `path`,
 `sha256`, `bytes`, relative to the specification or absolute. Fresh control runs start with `target`; cached runs execute speculative arms only.
+For fresh greedy request comparisons with custom arm names, set `paired_control`
+to a measured drafter name. The pooled and per-harness `paired_against_baseline`
+tables then compare the other drafters against it. Without that field the runner
+looks for `baseline`, then `stock`, and leaves those tables empty if neither exists.
 Keep external baselines and candidates distinct. Server/libs must match their build.
 Role `train` is accepted only for a fresh `screen` tier without saved references or
 calibration. A seen-prompt check measures training exposure only. Every
@@ -928,7 +932,7 @@ The release gate is defined in
 [release-gate-v1.json](../benchmarks/definitions/release-gate-v1.json): SPEED-Bench
 qualitative and throughput splits, 60 SWE-rebench OpenHands repositories reserved from TRAIN,
 and BFCL v3 tool calls, each at a pinned revision. `prepare-gate` (schema
-`release-gate-prepare-v1`) refuses masked SPEED-Bench prompts (resolve them first with
+`release-gate-prepare-v2`) refuses masked SPEED-Bench prompts (resolve them first with
 NVIDIA Model-Optimizer's `specdec_bench/prepare_data.py`), and writes `workloads/*.json`
 (role `confirmation`, at most 440 tasks per file), `gate-texts.jsonl` for decontamination,
 and `gate-exclusions.json` with the reserved repositories and every gate item. Agentic
@@ -937,25 +941,41 @@ would match every trajectory. Comparisons run these files with `tier: gate`, whi
 role `confirmation`, no cached references and, for sampled requests, three seeds at
 temperature 0.7 and top-p 0.9 with native verifier qualification.
 
-Use `gate-verdict SPEC OUTPUT` with `schema` set to `gate-verdict-v3`. Supply the
+The v2 preparation takes the same inputs as v1. It alternates the category-sorted
+general tasks between two files, giving each 40 prompts per category. It preserves
+all 880 tasks and leaves the other files unchanged. Preparation and verdict both
+check the definition and eight exact file hashes against the
+[frozen roster](../benchmarks/gate_roster.py). The v1 preparation still produces
+the original contiguous splits. Earlier verdicts, including the v13 results, remain
+historical. A fresh decision requires new runs on v2. Relabeling old results
+cannot supply the missing measurements.
+
+Use `gate-verdict SPEC OUTPUT` with `schema` set to `gate-verdict-v4`. Supply the
 `definition`, the prepared workload `manifest`, the `candidate` arm name and a
 `comparators` map from `stock` and/or `control` to distinct measured arm names.
 Use artifact references with `path`, `sha256` and `bytes` for all files.
 
 - Each entry of `results` pairs a `comparison` specification with its native
-  `result` file. Include both general splits. Preserve the runner's neighboring
-  `specification.json` and `gpu.txt`, plus the inputs referenced by the comparison.
+  `result` file. Include both general splits and reverse the full order of the
+  speculative arms between them. Keep target first in each. Preserve the runner's
+  `specification.json`, `workload.json`, `gpu.txt`, comparison inputs and each
+  session's `command.json`, `measurements.json`, requests and responses.
 - Set `drift` to null for a partial verdict. For release, provide the two stock
   arm names as `first` and `second` and a `results` list in the same format,
-  one pair per general split. Reverse their order across the two comparisons.
-- To upgrade v2, reference the original comparisons and individual drift results.
-  The pooled drift rows alone lack the evidence needed for these checks.
+  one pair per general split. Run only target and the two stock copies, reversing
+  the copies between splits. The interval compares earlier against later execution
+  on each split, regardless of the names. Adjacent stock slots cannot measure
+  every effect of wider session spacing.
 
 The verdict verifies comparison inputs, completed protocols, runtime, GPU, code
 identity, sampler qualification, drafter files and serving policies across panels.
-It checks target-only and drift outputs and requires measured proposals in each
-draft session. Every primary and guardrail task must appear exactly once per arm
-and seed, with seed 8101 for greedy requests and 9201, 9202 and 9203 for sampled
+It resolves ordered launches to command arguments and model hashes, checks the
+saved session row digests and replays request, native response, timing field,
+counter and greedy equality checks for every measured row. These records detect
+mismatched evidence. They cannot recreate elapsed HTTP time or authenticate a
+coordinated rewrite of all records. Target-only and drift outputs are checked.
+Every draft session requires measured proposals. Every primary and guardrail task
+must appear exactly once per arm and seed, with seed 8101 for greedy requests and 9201, 9202 and 9203 for sampled
 requests. The held-out convention is reported separately. [F052](../results/qat-readiness/result.md#evaluation)
 records the historical validation gaps.
 

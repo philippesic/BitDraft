@@ -49,9 +49,11 @@ def interval(values: list[float], alpha: float = 0.05) -> Record:
     }
 
 
-def against_baseline(rows: list[Record]) -> Record:
+def against_baseline(rows: list[Record], control: str | None = None) -> Record:
     names = {string(row["arm"]) for row in rows}
-    baseline = "baseline" if "baseline" in names else "stock"
+    if control is not None and (control not in names or control == "target"):
+        raise ValueError("paired control must name a measured drafter")
+    baseline = control or ("baseline" if "baseline" in names else "stock")
     if baseline not in names:
         return {}
     candidates = sorted(names - {"target", baseline})

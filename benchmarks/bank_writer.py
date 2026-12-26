@@ -48,6 +48,7 @@ BANDS = (2048, 8192)
 PROVENANCE = (
     "source_key",
     "source_sha256",
+    "source_license",
     "category",
     "subtype",
     "convention",
@@ -105,6 +106,8 @@ def bank_rows(bank: Artifact, role: str, seed: int, order_seed: int | None = Non
             if name in seen:
                 raise ValueError("invalid or duplicate bank identity")
             seen.add(name)
+            if row["role"] == "train":
+                validate_training_row(row)
             if row["role"] == role:
                 rows.append(row)
     if order_seed is not None:
@@ -113,22 +116,27 @@ def bank_rows(bank: Artifact, role: str, seed: int, order_seed: int | None = Non
     return [rows[index] for _, index in sorted(keyed)]
 
 
-def prepared(row: Record, tokenizer: Tokenizer, default_seed: int) -> Item:
-    validate_source(row)
+def validate_training_row(row: Record) -> None:
     if (
         row["role"] != "train"
-        or row.get("inherited_role") == "dev"
-        or row.get("ancestry", "verified") != "verified"
+        or row.get("inherited_role", "train") != "train"
+        or row.get("ancestry") != "verified"
         or (
-            row["source"] == "swe-rebench"
+            row.get("source") in {"swe-rebench", "commitpack"}
             and (
                 not string(row.get("split")).startswith("repository:")
                 or row["split"] not in sequence(row.get("aliases", []))
             )
         )
-        or type(row["thinking"]) is not bool
-        or integer(row["output_cap"]) < 1
     ):
+        raise ValueError("invalid TRAIN bank row")
+
+
+def prepared(row: Record, tokenizer: Tokenizer, default_seed: int) -> Item:
+    bind_bank_role(row, {})
+    validate_training_row(row)
+    validate_source(row)
+    if type(row["thinking"]) is not bool or integer(row["output_cap"]) < 1:
         raise ValueError("invalid TRAIN bank row")
     messages = [record(v) for v in sequence(row["messages"])]
     tools = [record(v) for v in sequence(row["tools"])]
@@ -158,6 +166,8 @@ def prepared(row: Record, tokenizer: Tokenizer, default_seed: int) -> Item:
 
 
 def stream_row(item: Item, response: Record, eog: frozenset[int], target: str) -> Record:
+    bind_bank_role(item.row, {})
+    validate_training_row(item.row)
     answer, stopped = answer_tokens(response, eog, item.cap)
     tokens = item.prompt + answer
     row = item.row
@@ -168,14 +178,18 @@ def stream_row(item: Item, response: Record, eog: frozenset[int], target: str) -
         "bank_row_sha256": identity(row),
         "thinking": row["thinking"] is True,
     }
+    aliases = [string(value).strip() for value in sequence(row.get("aliases", []))]
+    key = string(row["source_key"]).strip()
+    if key not in aliases:
+        aliases.append(key)
     return {
         "id": row["id"],
         "source": row["source"],
         "group": row["group"],
         "topic": row["category"],
-        "aliases": [string(value) for value in sequence(row.get("aliases", []))],
+        "aliases": aliases,
         "role": row["role"],
-        "ancestry": "verified",
+        "ancestry": row["ancestry"],
         "prior_use": row.get("prior_use", "unknown"),
         "window_policy": "full15",
         "source_row": source,

@@ -1,4 +1,5 @@
 import hashlib
+import re
 from collections import Counter
 from itertools import islice
 from pathlib import Path
@@ -9,6 +10,8 @@ from benchmarks.long_projects import ProtectedCode
 from benchmarks.native import file_reference
 from benchmarks.protection import bind_bank_role, source_names
 from benchmarks.retrain_sources import validate_source
+from benchmarks.sources import OASST2_AMBIGUOUS_PII
+from benchmarks.training_files import approved_file, verify_companion
 from bitdraft.checkpoints.store import Store
 from bitdraft.contracts import Record, integer, number, record, sequence, string
 from bitdraft.identity import freeze_source, source_identity
@@ -33,6 +36,12 @@ FIELDS = {
     "maximum_input_tokens",
 }
 SOURCE_FIELDS = {"kind", "artifact", "repository", "revision", "license", "limit"}
+
+
+CONTACT = re.compile(
+    r"[\w.+-]{1,64}@[\w.-]{1,255}\.[a-zA-Z]{2,}|-----BEGIN (?:RSA |OPENSSH |EC )?PRIVATE KEY"
+    r"|\b(?:sk-|ghp_|github_pat_|AKIA)[a-zA-Z0-9_-]{16,}"
+)
 
 
 def text_of(row: Record) -> str:
@@ -170,12 +179,16 @@ def candidates(raw: Record, root: Path) -> Iterator[tuple[Record, Record]]:
             raise ValueError("unsupported retrain source fields")
         adapter = validate_source(source)
         ref = artifact(source["artifact"], root)
+        kind = string(source["kind"])
+        approved_file(kind, ref.sha256)
         ref.verify()
+        verify_companion(kind, ref.path.parent)
         limit = integer(source["limit"])
         if limit < 1:
             raise ValueError("positive retrain source limit required")
         for row in islice(adapter(ref.path), limit):
             yield source, row
+        verify_companion(kind, ref.path.parent)
 
 
 def first(item: tuple[str, Record]) -> str:
@@ -232,6 +245,7 @@ def select_retrain(specification: Path, output: Path) -> Record:
     rejected: Counter[str] = Counter()
     offered: Counter[str] = Counter()
     available: Counter[str] = Counter()
+    pii_before = OASST2_AMBIGUOUS_PII.get()
     for source, row in candidates(raw, root):
         offered[string(source["kind"])] += 1
         names = source_names(row) | text_fingerprints(row)
@@ -246,6 +260,9 @@ def select_retrain(specification: Path, output: Path) -> Record:
         keys = {normalized(text), *(normalized(turn) for turn in user_turns(row))}
         if keys & texts:
             rejected["duplicate_text"] += 1
+            continue
+        if CONTACT.search(text):
+            rejected["contact_or_secret"] += 1
             continue
         if keys & gate_exact or gate.matches(text):
             rejected["gate_overlap"] += 1
@@ -280,17 +297,28 @@ def select_retrain(specification: Path, output: Path) -> Record:
     filled: dict[str, Record] = {}
     seen: set[str] = set()
     try:
-        for role in ("train", "dev"):
+        dev_families: set[str] = set()
+        for role in ("dev", "train"):
+            withheld = ProtectedCode([text_of(row) for row in selected])
             for cell, quota in sorted(quotas[role].items()):
                 pool = sorted(pools.get((role, cell), []), key=first)
                 taken = 0
                 for _, row in pool:
                     if taken >= quota:
                         break
+                    family = string(row.get("split", row["group"]))
+                    if family in dev_families:
+                        rejected["reserved_family"] += 1
+                        continue
+                    if role == "train" and withheld.matches(text_of(row)):
+                        rejected["dev_overlap"] += 1
+                        continue
                     final = finalize(row, raw, seed, tokenizer, maximum, protected, seen, rejected)
                     if final is None:
                         continue
                     final["order"] = taken
+                    if role == "dev":
+                        dev_families.add(family)
                     selected.append(final)
                     taken += 1
                 filled[role + ":" + cell] = {
@@ -316,6 +344,7 @@ def select_retrain(specification: Path, output: Path) -> Record:
         "train": sum(row["role"] == "train" for row in selected),
         "dev": sum(row["role"] == "dev" for row in selected),
         "offered": dict(offered),
+        "ambiguous_pii_trees": OASST2_AMBIGUOUS_PII.get() - pii_before,
         "rejected": dict(rejected),
         "cells": filled,
         "thinking": sum(row["thinking"] is True for row in selected),

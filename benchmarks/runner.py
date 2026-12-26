@@ -6,6 +6,7 @@ from typing import cast
 from benchmarks.comparison import SCREENS, Arm, Comparison, Sampling, task_scenario
 from benchmarks.coverage import reported_band, selection_order
 from benchmarks.measurement import deadline, now, request
+from benchmarks.measurement_evidence import cell_name, launch, measurement
 from benchmarks.metrics import (
     native_counts,
     reconcile,
@@ -22,6 +23,7 @@ from benchmarks.serving import session
 from benchmarks.statistics import against_baseline, paired, partitions
 from bitdraft.checkpoints.store import Store
 from bitdraft.contracts import Record, integer, record, sequence, string
+from bitdraft.data import Artifact
 from bitdraft.device import cuda_identity, device_lease
 from bitdraft.identity import freeze_source, source_identity
 from bitdraft.processes import ProcessIdentity
@@ -77,6 +79,15 @@ def compare_leased(
         store.root / "owner.json",
         canonical(cast(Record, asdict(ProcessIdentity.read(os.getpid())))),
     )
+    if Comparison.load(specification) != spec:
+        raise ValueError("comparison changed before launch")
+    specification_hash = Artifact.capture(store.root / "specification.json").sha256
+    if (
+        Artifact.capture(specification).sha256 != specification_hash
+        or Artifact.capture(store.root / "workload.json").sha256 != spec.workload.sha256
+    ):
+        raise ValueError("comparison inputs changed before launch")
+    launches: list[Record] = []
     rows: list[Record] = []
     arm_elapsed = {arm.name: 0.0 for arm in spec.arms}
     cached = spec.cached()
@@ -93,20 +104,13 @@ def compare_leased(
     try:
         for rep, group, selected, arms, seed in execution_blocks(spec):
             for arm in arms:
-                cell = Store(
-                    store.root
-                    / (
-                        str(rep)
-                        + "-"
-                        + str(group)
-                        + "-"
-                        + (str(seed) + "-" if spec.sampling.temperature else "")
-                        + arm.name
-                    )
-                )
+                cell = Store(store.root / cell_name(spec, rep, group, seed, arm))
+                start = len(rows)
+                position = len(launches)
                 responses: list[Record] = []
                 began_arm = now()
                 with session(spec, arm, cell, managed_group) as port:
+                    launches.append(launch(spec, arm, cell.root, port))
                     tasks = [selected[i % len(selected)] for i in range(spec.warmups)] + list(
                         selected
                     )
@@ -162,6 +166,7 @@ def compare_leased(
                         row: Record | None = None
                         if index >= spec.warmups:
                             row = {
+                                **measurement(position, index, query, response),
                                 "rep": rep,
                                 "seed": seed,
                                 "order_group": group,
@@ -196,6 +201,11 @@ def compare_leased(
                             raise ValueError(
                                 "greedy token/text/stopping mismatch: " + arm.name + "/" + key
                             )
+                if spec.tier in {"gate", "pilot"} and spec.repeats == 1 and not cached:
+                    cell.atomic(
+                        cell.root / "measurements.json",
+                        canonical({"rows_sha256": identity(rows[start:])}),
+                    )
                 arm_elapsed[arm.name] += now() - began_arm
                 if arm.drafter:
                     reconcile((cell.root / "server.log").read_text(), responses, spec.warmups)
@@ -231,6 +241,10 @@ def compare_leased(
         result: Record = {
             "status": "complete",
             **spec.result_metadata(),
+            "specification_sha256": specification_hash,
+            "workload_sha256": spec.workload.sha256,
+            "gpu_sha256": Artifact.capture(store.root / "gpu.txt").sha256,
+            "launches": launches,
             "rows": rows,
             "historical_references": {name: value["reference"] for name, value in cached.items()},
             "historical_comparisons": historical_comparisons(rows, cached),
@@ -256,7 +270,7 @@ def compare_leased(
             ),
             "paired_against_baseline": {}
             if spec.sampling.temperature or cached
-            else against_baseline(rows),
+            else against_baseline(rows, spec.paired_control),
             "by_harness": partitions(
                 all_rows,
                 "harness",
@@ -272,7 +286,7 @@ def compare_leased(
                     ),
                     "paired_against_baseline": {}
                     if spec.sampling.temperature or cached
-                    else against_baseline(values),
+                    else against_baseline(values, spec.paired_control),
                     "historical_comparisons": historical_comparisons(
                         [row for row in values if row["arm"] not in cached], cached
                     )

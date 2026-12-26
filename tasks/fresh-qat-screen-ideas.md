@@ -8,6 +8,10 @@ compact WSP candidate separately if neither dominates. Keep the FFN binary.
 
 ## Authorized
 
+2026-12-26. Philip authorized overnight data and benchmark work, fixes and high
+confidence screening. [Current status and scope](overnight-qat.md) supersede the
+earlier planning-only status below. The 40-hour envelope and full QAT remain proposals.
+
 On 2026-12-25 Philip asked for a swarm audit, bounded tests and a plan. The next
 decision is whether to implement and run the first screen. No training campaign,
 release, external upload or shared infrastructure change is authorized by this note.
@@ -22,7 +26,7 @@ proposal. A full QAT decision comes after the integrated 5080 rehearsal below.
 ## State
 
 2026-12-25. Philip authorized material fixes and removal of obsolete paths
-before any screens. Codex completed the implementation with deletion targets
+before any screens. Codex completed an initial pass with deletion targets
 reviewed by Gemini Neon. No GPU allocation, candidate screens or QAT run.
 
 - [Data](../docs/data.md#retrain-bank) now checks permitted sources and revisions,

@@ -269,6 +269,21 @@ Book excerpts use a deterministic choice among lengths that fit each book.
 The OASST adapter checks the full reply tree for deleted or rejected messages,
 PII labels and toxicity flags. Only the root prompt can enter the bank.
 
+The [file registry](../benchmarks/training_files.py) pins the accepted shard digests for
+each adapter. Extend the registry only after verifying the upstream revision, split,
+licence and actual bytes. The SWE tool definitions and OASST TRAIN membership
+table are pinned companions. Keep them beside the input as `tools.json` and
+`train.parquet` respectively. OASST admits only trees in the TRAIN table, skipping
+ambiguous PII labels. CommitPack keeps permissively licensed Python edits,
+repository aliases and the original file licence. Selection excludes obvious email
+and credential patterns. This filter cannot establish absence of sensitive content.
+
+A tool schema determines its TRAIN or DEV group. DEV gets at most one item per
+split family. The selector renders DEV first and checks raw TRAIN texts against
+its shingle index. It records counts for quota shortfalls and rejected overlaps.
+For a new writer run, require verified ancestry, source key and approved file
+digest. Preserve historical streams for diagnostics.
+
 Selection requires an audited adapter, repository, licence and revision, nonempty
 exclusion and gate identities, and complete quotas. It checks individual user turns
 as well as full prompt text. Independently verify upstream provenance and licence

@@ -17,8 +17,7 @@ from bitdraft.data import Artifact
 from bitdraft.device import cuda_identity
 from bitdraft.identity import source_identity
 from bitdraft.lifecycle import Journal, Ownership
-from bitdraft.numerical.entry import preflight, run
-from bitdraft.numerical.export import export_w1m
+from bitdraft.numerical.entry import export_drafter, preflight, run
 from bitdraft.numerical.worker import TensorWorker
 from bitdraft.records import artifact, canonical, read, reference
 from bitdraft.supervisor import execute
@@ -218,20 +217,24 @@ class Evaluations:
             ]
             if publications:
                 state = worker.checkpoint(
-                    Store(self.training / "states"), self.template.state_bytes
-                )
-                exported = export_w1m(
-                    worker,
-                    self.template.source,
-                    self.template.vocabulary,
-                    Store(self.training / "exports"),
+                    Store(self.training / "states", self.template.disk_reserve_bytes),
                     self.template.state_bytes,
-                    self.template.memory_bytes,
                 )
+                exported = export_drafter(
+                    worker,
+                    self.template,
+                    Store(self.training / "exports", self.template.disk_reserve_bytes),
+                )
+                self.status.update(
+                    latest_state=reference(state.artifact),
+                    latest_drafter=reference(exported.artifact),
+                )
+                self.save()
                 self.check(worker, state, exported.artifact, self.finished(worker))
             else:
                 state = worker.checkpoint(
-                    Store(self.training / "states"), self.template.state_bytes
+                    Store(self.training / "states", self.template.disk_reserve_bytes),
+                    self.template.state_bytes,
                 )
                 self.check(
                     worker,

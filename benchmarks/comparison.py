@@ -56,6 +56,7 @@ class Comparison:
     depths: tuple[tuple[str, int], ...] = ()
     speculation: tuple[tuple[str, str], ...] = ()
     shortlists: tuple[tuple[str, Artifact], ...] = ()
+    paired_control: str | None = None
 
     @classmethod
     def load(cls, path: Path) -> "Comparison":
@@ -71,6 +72,7 @@ class Comparison:
                 "depths",
                 "speculation",
                 "shortlists",
+                "paired_control",
             }
             != {
                 "schema",
@@ -368,6 +370,17 @@ class Comparison:
             for name, _ in shortlists
         ):
             raise ValueError("a per-arm shortlist requires a measured draft-dflash arm")
+        control = string(raw["paired_control"]) if "paired_control" in raw else None
+        if control is not None and (
+            control not in measured
+            or len(measured) < 2
+            or references
+            or sampling.temperature
+            or tier in LIVE_TIERS
+        ):
+            raise ValueError(
+                "paired_control requires fresh greedy comparisons with two measured drafters"
+            )
         return cls(
             artifact(raw["source"], root),
             artifact(raw["binary"], root),
@@ -389,6 +402,7 @@ class Comparison:
             depths,
             speculation,
             shortlists,
+            control,
         )
 
     def depth_of(self, name: str) -> int:
@@ -465,6 +479,7 @@ class Comparison:
     def result_metadata(self) -> Record:
         return {
             "protocol": self.reference_protocol(),
+            "paired_control": self.paired_control,
             "arm_depths": self.arm_depths(),
             "diagnostic": self.diagnostic,
             "sampled": self.sampling.temperature > 0,

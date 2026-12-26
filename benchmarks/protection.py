@@ -14,10 +14,8 @@ def bank_names(row: Record) -> set[str]:
 
 def bind_bank_role(row: Record, roles: dict[str, str]) -> None:
     role = string(row["role"])
-    names = bank_names(row)
-    names.add(string(row["token_sha256"]))
-    if "split" in row:
-        names.add(string(row["split"]).strip())
+    names = source_names(row)
+    names.add(string(row["token_sha256"]).strip())
     if "heldout24" in names or role not in {"train", "dev"}:
         raise ValueError("protected identity or unsupported bank role")
     if any(roles.setdefault(name, role) != role for name in names):
@@ -25,7 +23,9 @@ def bind_bank_role(row: Record, roles: dict[str, str]) -> None:
 
 
 def source_names(row: Record, rendered: str | None = None) -> set[str]:
-    names = bank_names(row) | {string(row["source_key"]).strip()}
+    names = bank_names(row) | {string(row.get("source_key")).strip()}
+    if "split" in row:
+        names.add(string(row["split"]).strip())
     if rendered is not None:
         names.update(
             (

@@ -2,6 +2,7 @@ import ast
 import json
 import re
 import tarfile
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Iterator, cast
 
@@ -298,7 +299,7 @@ def qasper_member(path: Path, member_name: str, inherited: str | None) -> Iterat
         yield result
 
 
-def commitpack(path: Path) -> Iterator[Record]:
+def commitpack(path: Path, *, repository_aliases: bool = False) -> Iterator[Record]:
     rows = list(json_rows(path))
     parents: dict[str, str] = {}
 
@@ -339,6 +340,9 @@ def commitpack(path: Path) -> Iterator[Record]:
             [{"role": "user", "content": content}],
         )
         result["source_license"] = row["license"]
+        if repository_aliases:
+            result["aliases"] = ["repository:" + name.strip().lower() for name in repositories]
+            result["split"] = "repository:" + group.strip().lower()
         yield result
 
 
@@ -360,16 +364,28 @@ def math_problems(path: Path) -> Iterator[Record]:
         yield result
 
 
+OASST2_AMBIGUOUS_PII = ContextVar("oasst2_ambiguous_pii", default=0)
+
+
+def pii_flagged(value: object) -> bool:
+    if isinstance(value, dict):
+        value = record(value).get("value")
+    if value is None:
+        OASST2_AMBIGUOUS_PII.set(OASST2_AMBIGUOUS_PII.get() + 1)
+        return True
+    return number(value) > 0
+
+
 def oasst2_flagged(row: Record) -> bool:
     if row.get("labels") is not None:
         labels = record(row["labels"])
-        if "pii" in labels:
-            pii = labels["pii"]
-            if number(record(pii)["value"] if isinstance(pii, dict) else pii) > 0:
-                return True
+        if "pii" in labels and pii_flagged(labels["pii"]):
+            return True
         names, values = sequence(labels.get("name") or []), sequence(labels.get("value") or [])
+        if len(names) != len(values) and "pii" in names:
+            return pii_flagged(None)
         if any(
-            name == "pii" and number(value) > 0 for name, value in zip(names, values, strict=True)
+            name == "pii" and pii_flagged(value) for name, value in zip(names, values, strict=True)
         ):
             return True
     if row.get("detoxify") is not None:

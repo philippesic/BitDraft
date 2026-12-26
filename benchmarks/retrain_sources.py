@@ -6,12 +6,14 @@ from typing import Callable, Iterator, cast
 
 from benchmarks.sources import (
     candidate,
+    commitpack,
     glaive,
     oasst2_flagged,
     qasper,
     text_field,
     ultrachat_label,
 )
+from benchmarks.training_files import approved_file
 from bitdraft.contracts import Record, record, sequence, string
 from bitdraft.numerical.prompting import parquet_rows
 from bitdraft.records import identity
@@ -54,6 +56,8 @@ def chat_label(text: str) -> tuple[str, str]:
         return label
     if len(text) > 6000:
         return "documents", "pasted_document"
+    if re.match(r"^(?:who|what|where|when|why|how|explain|describe|compare)\b", text, re.I):
+        return "conversation", "question"
     return "conversation", "open_request"
 
 
@@ -84,7 +88,7 @@ def nemotron(path: Path) -> Iterator[Record]:
 
 def wildchat(path: Path) -> Iterator[Record]:
     for row in parquet_rows(path):
-        if row.get("toxic") is True or row.get("redacted") is True:
+        if row.get("toxic") is not False or row.get("redacted") is not False:
             continue
         turns = [record(v) for v in sequence(row["conversation"])]
         if not turns or turns[0]["role"] != "user":
@@ -136,6 +140,22 @@ def oasst2_trees(path: Path) -> Iterator[Record]:
             yield candidate(
                 "oasst2", key, key, category, subtype, [{"role": "user", "content": text}]
             )
+
+
+def oasst_training(path: Path) -> Iterator[Record]:
+    trees = {
+        string(row["message_tree_id"])
+        for row in parquet_rows(path.parent / "train.parquet", ["message_tree_id"])
+    }
+    for row in oasst2_trees(path):
+        if row["source_key"] in trees:
+            yield row
+
+
+def edit_requests(path: Path) -> Iterator[Record]:
+    for row in commitpack(path, repository_aliases=True):
+        if row["source_license"] in {"mit", "apache-2.0", "bsd-3-clause", "bsd-2-clause", "isc"}:
+            yield row
 
 
 def aya(path: Path) -> Iterator[Record]:
@@ -326,7 +346,9 @@ def sharegpt_tools(source: str, rows: list[Record]) -> Iterator[Record]:
         if not tools:
             continue
         key = identity({source: messages, "tools": tools})
-        yield candidate(source, key, key, "tools", "tool_request", messages, tools)
+        item = candidate(source, key, key, "tools", "tool_request", messages, tools)
+        item["split"] = "tool-schema:" + identity({"tools": sorted(tools, key=identity)})
+        yield item
 
 
 def json_list(path: Path) -> list[Record]:
@@ -404,6 +426,12 @@ def swe_rebench(path: Path) -> Iterator[Record]:
 
 
 ADAPTERS: dict[str, tuple[str, str, str, Callable[[Path], Iterator[Record]]]] = {
+    "commitpack": (
+        "bigcode/commitpackft",
+        "mit",
+        "fc56fe33c030c6daa414c2b112c932b8eed085e6",
+        edit_requests,
+    ),
     "aya": (
         "CohereLabs/aya_dataset",
         "apache-2.0",
@@ -439,7 +467,7 @@ ADAPTERS: dict[str, tuple[str, str, str, Callable[[Path], Iterator[Record]]]] = 
         "OpenAssistant/oasst2",
         "apache-2.0",
         "179dd21fc55192153d94adb0e0ce8f69e222bf75",
-        oasst2_trees,
+        oasst_training,
     ),
     "orca-math": (
         "microsoft/orca-math-word-problems-200k",
@@ -505,4 +533,6 @@ def validate_source(row: Record) -> Callable[[Path], Iterator[Record]]:
         or row.get("revision") != entry[2]
     ):
         raise ValueError("unaudited retrain source or revision: " + kind)
+    if "source" in row:
+        approved_file(kind, string(row.get("source_sha256")))
     return entry[3]

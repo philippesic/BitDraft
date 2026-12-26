@@ -2,7 +2,9 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from benchmarks import gate_roster
 from benchmarks.comparison import Comparison, task_scenario
+from benchmarks.measurement_evidence import verify_panel
 from benchmarks.statistics import paired
 from bitdraft.checkpoints.store import Store
 from bitdraft.contracts import Record, integer, number, record, sequence, string
@@ -46,6 +48,7 @@ def scenarios(definition: Record) -> tuple[list[str], list[str]]:
 
 
 def roster(manifest: Record, definition: Record, root: Path) -> dict[str, frozenset[str]]:
+    gate_roster.require_roster(manifest, definition)
     if string(record(manifest["definition"])["sha256"]) != string(definition["sha256"]):
         raise ValueError("the workload manifest belongs to a different gate definition")
     expected: dict[str, set[str]] = {}
@@ -255,7 +258,10 @@ class Evidence:
             order = tuple(arm.name for arm in spec.arms if arm.name in names)
             if len(order) != len(names):
                 raise ValueError("gate role missing from the measured arms")
-            orders.add(order)
+            if all(task["scenario"] == PRIMARY for task in spec.tasks):
+                if drift and len(spec.arms) != 3:
+                    raise ValueError("drift requires exactly two speculative arms")
+                orders.add(tuple(arm.name for arm in spec.arms[1:]))
             for arm in spec.arms:
                 if arm.drafter is None:
                     continue
@@ -272,6 +278,7 @@ class Evidence:
                 raise ValueError("gate roles require distinct drafter files")
             panel = [record(row) for row in sequence(data["rows"])]
             validate_rows(spec, panel)
+            verify_panel(spec, result.path.parent, comparison, data, panel)
             rows.extend(panel)
             sources.append(
                 {
@@ -282,16 +289,16 @@ class Evidence:
             )
         if not sources:
             raise ValueError("gate comparisons required")
-        if drift and orders != {tuple(names), tuple(reversed(names))}:
-            raise ValueError("drift requires both arm orders across the general splits")
+        if len(orders) != 2 or any(tuple(reversed(order)) not in orders for order in orders):
+            raise ValueError("both arm orders required across the general splits")
         return rows, sources
 
 
 def gate_verdict(specification: Path, output: Path) -> Record:
     raw = read(specification)
-    if set(raw) != FIELDS or raw["schema"] != "gate-verdict-v3":
+    if set(raw) != FIELDS or raw["schema"] != "gate-verdict-v4":
         raise ValueError(
-            "gate-verdict-v3 requires authenticated comparison/result pairs for each workload and drift split"
+            "gate-verdict-v4 requires authenticated comparison/result pairs for each workload and drift split"
         )
     root = specification.resolve().parent
     definition_ref = checked(raw["definition"], root)
@@ -311,6 +318,11 @@ def gate_verdict(specification: Path, output: Path) -> Record:
         raise ValueError("comparators are stock and/or control")
     arms = [candidate, *(string(name) for name in comparators.values())]
     rows, sources = evidence.load(raw["results"], arms)
+    if (
+        "stock" in comparators
+        and evidence.arms[string(comparators["stock"])][0] != gate_roster.STOCK
+    ):
+        raise ValueError("stock comparator differs from frozen Baseline")
     gaps = coverage(rows, ["target", *arms], expected)
     verdicts = {
         kind: judge(rows, candidate, string(name), RULES[kind], guardrails, reported)
@@ -336,7 +348,13 @@ def gate_verdict(specification: Path, output: Path) -> Record:
         if any(evidence.arms[name] != evidence.arms[stock_name] for name in pair):
             raise ValueError("drift arms must repeat the stock model and serving policy")
         drift_gaps = coverage(drift_rows, ["target", *pair], {PRIMARY: expected[PRIMARY]})
-        drift = ({} if drift_gaps else paired(drift_rows, pair[0], pair[1])) | {
+        positions = [
+            {**row, "arm": "earlier" if integer(row["launch"]) == 1 else "later"}
+            for row in drift_rows
+            if row["arm"] != "target"
+        ]
+        drift = ({} if drift_gaps else paired(positions, "earlier", "later")) | {
+            "ratio": "earlier/later",
             "results": drift_sources,
             "first": pair[0],
             "second": pair[1],
@@ -356,12 +374,13 @@ def gate_verdict(specification: Path, output: Path) -> Record:
     elif record(verdicts.get("stock", {})).get("claimable_lead") is not True:
         missing.append("a general lead above the measured session drift")
     result: Record = {
-        "schema": "gate-verdict-result-v3",
+        "schema": "gate-verdict-result-v4",
         "definition": definition,
         "manifest": reference(manifest_ref),
         "results": sources,
         "candidate": candidate,
         "verdicts": verdicts,
+        "drafter_sha256": {name: policy[0] for name, policy in evidence.arms.items()},
         "drift": drift,
         "transfer_evidence": {
             "complete": not any(transfer.values()),

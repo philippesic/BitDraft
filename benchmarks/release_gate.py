@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Callable, cast
 
 from benchmarks.conventions import apply
+from benchmarks.gate_roster import balanced_general, require_roster
 from benchmarks.native import file_reference
 from benchmarks.retrain_sources import openhands_call
 from bitdraft.checkpoints.store import Store
@@ -106,7 +107,10 @@ def bfcl_rows(path: Path) -> list[Record]:
 
 def prepare_gate(specification: Path, output: Path) -> Record:
     raw = read(specification)
-    if set(raw) != FIELDS or raw["schema"] != "release-gate-prepare-v1":
+    if set(raw) != FIELDS or raw["schema"] not in {
+        "release-gate-prepare-v1",
+        "release-gate-prepare-v2",
+    }:
         raise ValueError("unsupported release gate preparation specification")
     if output.exists():
         raise ValueError("release gate output must be new")
@@ -174,7 +178,8 @@ def prepare_gate(specification: Path, output: Path) -> Record:
                     "speed-bench-qualitative",
                 )
             )
-    workloads["general"] = general
+    balanced = raw["schema"] == "release-gate-prepare-v2"
+    workloads["general"] = balanced_general(general) if balanced else general
     workloads["thinking-on"] = thinking
     workloads["sampled"] = sampled
 
@@ -342,7 +347,7 @@ def prepare_gate(specification: Path, output: Path) -> Record:
     }
     store.atomic(store.root / "gate-exclusions.json", canonical(exclusions))
     result: Record = {
-        "schema": "release-gate-prepared-v1",
+        "schema": "release-gate-prepared-v2" if balanced else "release-gate-prepared-v1",
         "definition": file_reference(definition.path),
         "workloads": files,
         "sizes": sizes,
@@ -360,5 +365,7 @@ def prepare_gate(specification: Path, output: Path) -> Record:
         ],
         "code_sha256": source_identity(code_root),
     }
+    if balanced:
+        require_roster(result, file_reference(definition.path))
     store.atomic(store.root / "result.json", canonical(result))
     return result

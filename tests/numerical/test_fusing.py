@@ -315,6 +315,54 @@ class TestFusedStorage(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "frozen fusion table"):
                 tables.group_hidden(capture.features, capture.tokens, (windows[0].anchor,), 4, True)
 
+    def test_mixture_alias_collisions(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            left = eight_tap_corpus(root / "left", "left", (20,), 3)
+            right = eight_tap_corpus(root / "right", "right", (20,), 10)
+            repeated = eight_tap_corpus(root / "repeat", "repeat", (20,), 3)
+            manifest = root / "mixture.json"
+            repo = "repository:org/shared"
+
+            def join(
+                first: Record, second: Record, other: Artifact = right, protected: bool = False
+            ) -> None:
+                refs = []
+                for part, changes in ((left, first), (other, second)):
+                    raw = read(part.path)
+                    row = record(sequence(raw["records"])[0])
+                    row.update({"aliases": [], "group": part.path.parent.name} | changes)
+                    raw["protected"] = [repo] if protected and part == other else []
+                    part.path.write_bytes(canonical(raw))
+                    refs.append(
+                        {"kind": "corpus-v1", "source": reference(authenticated(part.path))}
+                    )
+                manifest.write_bytes(
+                    canonical(
+                        {
+                            "schema": "corpus-mixture-v1",
+                            "target_sha256": "a" * 64,
+                            "components": refs,
+                        }
+                    )
+                )
+                mixture(authenticated(manifest), 3, BUDGET, HIDDEN)
+
+            shared: Record = {"aliases": [repo]}
+            join(shared, {"aliases": [" " + repo]})
+            collisions: tuple[Record, ...] = ({"group": repo}, {"aliases": [" left-0 "]})
+            for collision in collisions:
+                with self.assertRaisesRegex(ValueError, "duplicate source"):
+                    join(shared, collision)
+            with self.assertRaisesRegex(ValueError, "duplicate source"):
+                join({"group": repo}, shared)
+            with self.assertRaisesRegex(ValueError, "duplicate source"):
+                join({"aliases": ["common"]}, {"aliases": ["common "]})
+            with self.assertRaisesRegex(ValueError, "tokenized prompt"):
+                join(shared, shared, repeated)
+            with self.assertRaisesRegex(ValueError, "protected identity"):
+                join(shared, {}, protected=True)
+
     def test_fused_mixture_and_intent_formats(self) -> None:
         torch.set_num_threads(1)
         with tempfile.TemporaryDirectory() as directory:
@@ -324,6 +372,11 @@ class TestFusedStorage(unittest.TestCase):
                 eight_tap_corpus(root / f"part-{index}", f"part{index}", (20, 26), 7 * index + 3)
                 for index in range(2)
             ]
+            for index, part in enumerate(components):
+                raw = read(part.path)
+                record(sequence(raw["records"])[0])["aliases"] = ["repository:org/shared"]
+                part.path.write_bytes(canonical(raw))
+                components[index] = authenticated(part.path)
             mixed = root / "mixture.json"
             mixed.write_bytes(
                 canonical(
@@ -353,6 +406,10 @@ class TestFusedStorage(unittest.TestCase):
             self.assertEqual((dataset.fusion, len(dataset.rows)), (identity, 4))
             plain = mixture(authenticated(mixed), 3, BUDGET, HIDDEN)
             self.assertIsNone(plain.fusion)
+            for joined in (plain, dataset):
+                self.assertEqual(
+                    sum("repository:org/shared" in row.prompt.aliases for row in joined.rows), 2
+                )
             loaded = Corpus(dataset, 3, BUDGET, HIDDEN, shape=LOADER_GEOMETRY, fused=True)
             self.assertEqual(loaded.count, Corpus(plain, 3, BUDGET, HIDDEN).count)
             with self.assertRaisesRegex(ValueError, "feature format"):

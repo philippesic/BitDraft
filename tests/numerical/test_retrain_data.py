@@ -1,3 +1,4 @@
+import gzip
 import json
 import tempfile
 import unittest
@@ -11,8 +12,10 @@ from benchmarks.conventions import apply
 from benchmarks.release_gate import object_types
 from benchmarks.retrain_bank import matching_quota, normalized, text_fingerprints
 from benchmarks.retrain_sources import chat_label, prompt_messages, tools_from_system
+from benchmarks.sources import OASST2_AMBIGUOUS_PII
 from benchmarks.staged import stage_ids
 from benchmarks.token_streams import verified_shard
+from benchmarks.training_files import TRAINING_FILES, verify_companion
 from bitdraft.contracts import Record, record
 from bitdraft.data import Artifact
 from bitdraft.records import canonical, identity, reference
@@ -141,14 +144,26 @@ class TestBankWriting(unittest.TestCase):
             bank = Path(directory) / "bank.jsonl"
             train = {
                 "id": "one",
+                "source": "gsm8k",
+                "source_key": "first-key",
+                "ancestry": "verified",
                 "group": "a",
                 "aliases": ["repository:shared"],
                 "role": "train",
                 "token_sha256": "first",
             }
-            dev = {"id": "two", "group": "b", "role": "dev", "token_sha256": "second"}
+            dev = {
+                "source_key": "second-key",
+                "id": "two",
+                "group": "b",
+                "role": "dev",
+                "token_sha256": "second",
+            }
             for collision in (
                 {"group": "a"},
+                {"source_key": " first-key "},
+                {"source_key": " repository:shared "},
+                {"aliases": [" first-key "]},
                 {"aliases": [" repository:shared "]},
                 {"token_sha256": "first"},
                 {"split": "heldout24"},
@@ -156,6 +171,41 @@ class TestBankWriting(unittest.TestCase):
                 bank.write_bytes(canonical(train) + b"\n" + canonical(dev | collision) + b"\n")
                 with self.assertRaisesRegex(ValueError, "crosses|protected"):
                     bank_writer.bank_rows(Artifact.capture(bank), "train", 3)
+
+    def test_invalid_train_provenance_cannot_be_promoted(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(bank_writer, "Tokenizer") as tokenizer,
+        ):
+            bank = Path(directory) / "bank.jsonl"
+            base: Record = {
+                "id": "one",
+                "source": "gsm8k",
+                "group": "a",
+                "role": "train",
+                "token_sha256": "digest",
+            }
+            for fields in (
+                {"source_key": "clean"},
+                {"source_key": "clean", "ancestry": "unknown"},
+                {"source_key": " heldout24 ", "ancestry": "verified"},
+                {"ancestry": "verified"},
+            ):
+                row = base | fields
+                bank.write_bytes(canonical(row) + b"\n")
+                with self.subTest(fields=fields):
+                    with self.assertRaises(ValueError):
+                        bank_writer.bank_rows(Artifact.capture(bank), "train", 3)
+                    with self.assertRaises(ValueError):
+                        bank_writer.prepared(row, tokenizer.return_value, 3)
+                    with self.assertRaises(ValueError):
+                        bank_writer.stream_row(
+                            bank_writer.Item(row, (1, 2), 3, 0.0, 1.0, 42),
+                            {"stop_type": "eos", "tokens": [5, 6, 7]},
+                            frozenset({7}),
+                            "target",
+                        )
+            tokenizer.return_value.render.assert_not_called()
 
     def test_interrupted_writer_reuses_only_verified_shards(self) -> None:
         with (
@@ -172,6 +222,8 @@ class TestBankWriting(unittest.TestCase):
             bank = root / "bank.jsonl"
             row = {
                 "source": "gsm8k",
+                "source_sha256": next(iter(TRAINING_FILES["gsm8k"])),
+                "ancestry": "verified",
                 "repository": "openai/gsm8k",
                 "license": "mit",
                 "revision": "740312add88f781978c0658806c59bc2815b9866",
@@ -187,7 +239,7 @@ class TestBankWriting(unittest.TestCase):
             }
             bank.write_bytes(
                 b"".join(
-                    canonical(row | {"id": name, "group": name}) + b"\n"
+                    canonical(row | {"id": name, "group": name, "source_key": name}) + b"\n"
                     for name in ("a", "b", "c", "d", "e")
                 )
             )
@@ -270,6 +322,9 @@ class TestBankWriting(unittest.TestCase):
             "category": "agentic",
             "group": "a",
             "aliases": ["repository:one"],
+            "source_key": "issue-1",
+            "split": "repository:one",
+            "ancestry": "verified",
             "role": "train",
             "thinking": False,
             "token_sha256": identity({"tokens": [1, 2]}),
@@ -279,7 +334,7 @@ class TestBankWriting(unittest.TestCase):
         stream = bank_writer.stream_row(
             item, {"stop_type": "eos", "tokens": [5, 6, 7]}, frozenset({7}), "target"
         )
-        self.assertEqual(stream["aliases"], ["repository:one"])
+        self.assertEqual(stream["aliases"], ["repository:one", "issue-1"])
         self.assertEqual(record(stream["stream"])["supervised_spans"], [[1, 3]])
         with self.assertRaisesRegex(ValueError, "stop reason"):
             bank_writer.stream_row(
@@ -298,6 +353,26 @@ class TestBankWriting(unittest.TestCase):
             {"detoxify": {"toxicity": 0.8}},
         ):
             self.assertTrue(retrain_sources.flagged_tree({"replies": [{}, {"replies": [flagged]}]}))
+
+    def test_oasst_null_pii_quarantines_only_affected_trees(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "trees.jsonl.gz"
+            labels = [
+                {"pii": None},
+                {"pii": {"value": None, "count": 0}},
+                {"name": ["pii"], "value": [None]},
+                {"name": ["pii"], "value": None},
+                {"pii": 1},
+                {"pii": 0},
+            ]
+            with gzip.open(path, "wt") as sink:
+                for index, label in enumerate(labels):
+                    prompt = {"lang": "en", "text": "Hello", "replies": [{"labels": label}]}
+                    sink.write(json.dumps({"message_tree_id": str(index), "prompt": prompt}) + "\n")
+            before = OASST2_AMBIGUOUS_PII.get()
+            rows = list(retrain_sources.oasst2_trees(path))
+            self.assertEqual([row["source_key"] for row in rows], ["5"])
+            self.assertEqual(OASST2_AMBIGUOUS_PII.get() - before, 4)
 
     def test_audited_sources_and_book_lengths(self) -> None:
         source: Record = {
@@ -337,6 +412,27 @@ class TestProtectedText(unittest.TestCase):
         self.assertIn(hashlib.sha256("How many apples are left?".encode()).hexdigest(), prints)
         self.assertNotIn(hashlib.sha256(b"ignore").hexdigest(), prints)
         self.assertNotIn(hashlib.sha256(b"four").hexdigest(), prints)
+
+    def test_retrain_files_and_companions_are_pinned(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "train.parquet"
+            source.write_bytes(b"unapproved test rows")
+            repo, license_name, revision, _ = retrain_sources.ADAPTERS["gsm8k"]
+            row = {
+                "kind": "gsm8k",
+                "repository": repo,
+                "license": license_name,
+                "revision": revision,
+                "limit": 10,
+                "artifact": reference(Artifact.capture(source)),
+            }
+            with self.assertRaisesRegex(ValueError, "unapproved training file"):
+                list(retrain_bank.candidates({"sources": [row]}, root))
+            (root / "tools.json").write_text("[]")
+            for kind in ("swe-rebench", "oasst2-trees"):
+                with self.assertRaisesRegex(ValueError, "unapproved training companion"):
+                    verify_companion(kind, root)
 
     def test_selection_rejects_hidden_overlap_duplicate_tokens_and_shortages(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -402,6 +498,7 @@ class TestProtectedText(unittest.TestCase):
                 )
             ]
             with (
+                patch.dict(TRAINING_FILES, {"nemotron": {str(gate["sha256"]): "fixture"}}),
                 patch.object(retrain_sources, "parquet_rows", return_value=candidates),
                 patch.object(retrain_bank, "Tokenizer") as tokenizer,
             ):
@@ -410,7 +507,7 @@ class TestProtectedText(unittest.TestCase):
                 helper.render.side_effect = lambda messages, tools, thinking: messages[-1][
                     "content"
                 ]
-                helper.tokenize.side_effect = lambda value: (1, 2) if value != "unique" else (2, 3)
+                helper.tokenize.side_effect = lambda value: (1, 2) if value == "repeat" else (2, 3)
                 save("select", spec)
                 result = retrain_bank.select_retrain(root / "select", root / "out")
                 self.assertEqual((result["train"], result["dev"]), (1, 1))

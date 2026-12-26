@@ -91,6 +91,7 @@ def native_server(
                 "argv": argv,
                 "binary": reference(binary),
                 "target": reference(target),
+                "drafter": reference(drafter) if drafter else None,
                 **({"shortlist": reference(shortlist)} if shortlist is not None else {}),
                 "decode_consistent": environment["GGML_CUDA_DECODE_CONSISTENT"],
             }

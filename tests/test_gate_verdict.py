@@ -1,14 +1,25 @@
+import hashlib
 import json
 import random
+import shutil
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
 
-from benchmarks.comparison import Comparison
+from benchmarks import gate_roster, runner
+from benchmarks.comparison import Arm, Comparison
 from benchmarks.gate_verdict import RULES, gate_verdict, judge
+from benchmarks.measurement_evidence import cell_name, launch, measurement, verify_panel
+from benchmarks.metrics import native_counts, server_seconds
 from benchmarks.native import file_reference
-from bitdraft.contracts import Record, record, sequence, string
-from bitdraft.records import read
+from benchmarks.runtime_policy import payload
+from benchmarks.serving import server_arguments
+from bitdraft.checkpoints.store import Store
+from bitdraft.contracts import Record, integer, record, sequence, string
+from bitdraft.data import Artifact
+from bitdraft.records import identity, read, reference
 
 GUARDRAILS = ["thinking-on", "sampled", "long-input", "agentic-replay", "tool-calls"]
 REPORTED = ["held-out-convention"]
@@ -131,7 +142,11 @@ def write(path: Path, value: object) -> dict[str, object]:
 
 
 def panel(speed: float = 1.05) -> list[Record]:
-    return gate({"general": {"candidate": speed, "baseline": 1.0, "control": 1.0}})
+    return [
+        row
+        for row in gate({"general": {"candidate": speed, "baseline": 1.0, "control": 1.0}})
+        if int(string(row["task"]).split("-")[-1]) < 6
+    ]
 
 
 def split(row: Record) -> str:
@@ -139,11 +154,9 @@ def split(row: Record) -> str:
     return string(row["task"])[:2] + name if name == "general" else name
 
 
-def inputs(
-    tmp: Path, data: list[Record], drift: list[Record] | None, roster: list[Record] | None = None
-) -> Record:
+def workload_tasks(data: list[Record]) -> dict[str, dict[str, Record]]:
     tasks: dict[str, dict[str, Record]] = {}
-    for row in roster if roster is not None else data:
+    for row in data:
         tasks.setdefault(split(row), {})[string(row["task"])] = {
             "id": row["task"],
             "scenario": row["scenario"],
@@ -153,12 +166,134 @@ def inputs(
             "output_cap": 256,
             "messages": [{"role": "user", "content": "question"}],
         }
+    return tasks
+
+
+def tiny_gate(monkeypatch: pytest.MonkeyPatch) -> None:
+    hashes: dict[str, str] = {}
+    for name, items in workload_tasks(panel()).items():
+        workload: Record = {"schema": 1, "tasks": list(items.values())}
+        hashes[name] = hashlib.sha256(json.dumps(workload).encode()).hexdigest()
+    monkeypatch.setattr(gate_roster, "WORKLOADS", hashes)
+    monkeypatch.setattr(gate_roster, "STOCK", hashlib.sha256(b'"baseline"').hexdigest())
+
+
+def fixture_verdict(specification: Path, output: Path) -> Record:
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        tiny_gate(monkeypatch)
+        return gate_verdict(specification, output)
+
+
+def measured(folder: Path, spec: Comparison, values: list[Record]) -> Record:
+    shutil.copyfile(spec.workload.path, folder / "workload.json")
+    rows: list[Record] = []
+    launches: list[Record] = []
+    sampling = spec.sampling
+    for seed in sampling.seeds:
+        for arm in spec.arms:
+            cell = folder / cell_name(spec, 0, 0, seed, arm)
+            cell.mkdir(exist_ok=True)
+            write(
+                cell / "command.json",
+                {
+                    "argv": server_arguments(spec, arm, 9000),
+                    "target": reference(spec.target),
+                    "binary": reference(spec.binary),
+                    "drafter": reference(arm.drafter) if arm.drafter else None,
+                    "decode_consistent": "32",
+                },
+            )
+            position = len(launches)
+            launches.append(launch(spec, arm, cell, 9000))
+            start = len(rows)
+            for index, task in enumerate(spec.tasks, spec.warmups):
+                row = next(
+                    (
+                        v
+                        for v in values
+                        if v["seed"] == seed and v["task"] == task["id"] and v["arm"] == arm.name
+                    ),
+                    None,
+                )
+                if row is None:
+                    continue
+                query = payload(
+                    [index],
+                    integer(task["output_cap"]),
+                    sampling.temperature,
+                    sampling.top_p,
+                    sampling.top_k,
+                    sampling.min_p,
+                    seed,
+                )
+                response: Record = {
+                    "tokens": [1] * 200,
+                    "content": "text",
+                    "stop_type": "eos",
+                    "truncated": False,
+                    "stopping_word": "",
+                    "tokens_predicted": 200,
+                    "tokens_evaluated": 1,
+                    "timings": {
+                        "predicted_n": 200,
+                        "prompt_ms": 5,
+                        "predicted_ms": 10,
+                        **({"draft_n": 100, "draft_n_accepted": 60} if arm.drafter else {}),
+                    },
+                    "generation_settings": {
+                        **query,
+                        "ignore_eos": False,
+                        "grammar": "",
+                        "repeat_penalty": 1,
+                        "frequency_penalty": 0,
+                        "presence_penalty": 0,
+                        "dynatemp_range": 0,
+                        "speculative.types": "draft-dflash" if arm.drafter else "none",
+                    },
+                }
+                write(cell / f"{index}-request.json", query)
+                write(cell / f"{index}-response.json", response)
+                rows.append(
+                    {
+                        **row,
+                        **measurement(position, index, query, response),
+                        "input_tokens": 1,
+                        "length_band": 0,
+                        "stop_type": "eos",
+                        "cap_hit": False,
+                        "native": native_counts(response, bool(arm.drafter)),
+                        **server_seconds([response]),
+                    }
+                )
+            write(cell / "measurements.json", {"rows_sha256": identity(rows[start:])})
+    return {
+        "rows": rows,
+        "launches": launches,
+        "workload_sha256": spec.workload.sha256,
+        "gpu_sha256": file_reference(folder / "gpu.txt")["sha256"],
+        "specification_sha256": file_reference(folder / "specification.json")["sha256"],
+    }
+
+
+def inputs(
+    tmp: Path,
+    data: list[Record],
+    drift: list[Record] | None,
+    roster: list[Record] | None = None,
+    reverse: bool = True,
+) -> Record:
+    tasks = workload_tasks(roster if roster is not None else data)
     workloads = {
         name: write(tmp / f"workload-{name}.json", {"schema": 1, "tasks": list(items.values())})
         for name, items in tasks.items()
     }
     manifest = write(
-        tmp / "manifest.json", {"definition": file_reference(DEFINITION), "workloads": workloads}
+        tmp / "manifest.json",
+        {
+            "schema": "release-gate-prepared-v2",
+            "definition": file_reference(DEFINITION),
+            "workloads": workloads,
+        },
     )
     binary = write(tmp / "llama-server", "server")
     lib = write(tmp / "lib.so", "library")
@@ -181,7 +316,7 @@ def inputs(
         (folder / "gpu.txt").write_text("gpu")
         names = ["baseline", "baseline-again"] if is_drift else ARMS
         arms: list[Record] = [{"name": "target", "drafter": None}]
-        for arm in reversed(names) if name == "b-general" else names:
+        for arm in reversed(names) if name == "b-general" and (is_drift or reverse) else names:
             arms.append({"name": arm, "drafter": write(tmp / arm, arm.removesuffix("-again"))})
         spec: Record = {
             "schema": "native-comparison-v1",
@@ -222,13 +357,13 @@ def inputs(
                 "status": "complete",
                 "code_sha256": "f" * 64,
                 "historical_references": {},
-                "rows": targets + selected,
+                **measured(folder, Comparison.load(path), targets + selected),
             },
         )
         return {"comparison": comparison, "result": result}
 
     return {
-        "schema": "gate-verdict-v3",
+        "schema": "gate-verdict-v4",
         "definition": file_reference(DEFINITION),
         "manifest": manifest,
         "results": [run(name, data) for name in sorted({split(row) for row in data})],
@@ -253,12 +388,12 @@ def verdict(
 ) -> Record:
     spec = inputs(tmp, data, drift, roster) | {"comparators": comparators}
     (tmp / "spec.json").write_text(json.dumps(spec))
-    return gate_verdict(tmp / "spec.json", tmp / "out")
+    return fixture_verdict(tmp / "spec.json", tmp / "out")
 
 
 def drift_rows(ratio: float) -> list[Record]:
-    return rows("general", {"baseline": ratio, "baseline-again": 1.0}, prefix="a-") + rows(
-        "general", {"baseline": ratio, "baseline-again": 1.0}, prefix="b-"
+    return rows("general", {"baseline": ratio, "baseline-again": 1.0}, tasks=6, prefix="a-") + rows(
+        "general", {"baseline": 1.0, "baseline-again": ratio}, tasks=6, prefix="b-"
     )
 
 
@@ -286,24 +421,18 @@ def test_a_missing_comparator_or_drift_run_blocks_the_release(tmp_path: Path) ->
 def test_an_omitted_general_file_or_task_fails_the_verdict(tmp_path: Path) -> None:
     data = panel()
     partial = [row for row in data if not string(row["task"]).startswith("b-general")]
-    result = verdict(tmp_path, partial, BOTH, drift_rows(1.0), roster=data)
-    stock = record(record(result["verdicts"])["stock"])
-    assert result["passed"] is False
-    assert any("incomplete general" in failure for failure in failures(stock))
+    with pytest.raises(ValueError, match="both arm orders"):
+        verdict(tmp_path, partial, BOTH, drift_rows(1.0), roster=data)
     one = [row for row in data if not (row["arm"] == "control" and row["task"] == "tool-calls-3")]
-    result = verdict(tmp_path, one, BOTH, drift_rows(1.0), roster=data)
-    control = record(record(result["verdicts"])["control"])
-    assert control["passed"] is False
-    assert any("incomplete tool-calls" in failure for failure in failures(control))
+    with pytest.raises(ValueError, match="incomplete gate execution"):
+        verdict(tmp_path, one, BOTH, drift_rows(1.0), roster=data)
 
 
 def test_sampled_rows_need_all_three_frozen_seeds(tmp_path: Path) -> None:
     data = panel()
     two = [row for row in data if row["seed"] != 9203]
-    result = verdict(tmp_path, two, BOTH, drift_rows(1.0), roster=data)
-    assert result["passed"] is False
-    stock = record(record(result["verdicts"])["stock"])
-    assert any("wrong seeds" in failure for failure in failures(stock))
+    with pytest.raises(ValueError, match="incomplete gate execution"):
+        verdict(tmp_path, two, BOTH, drift_rows(1.0), roster=data)
 
 
 def test_drift_is_two_sided(tmp_path: Path) -> None:
@@ -319,7 +448,7 @@ def test_drift_is_two_sided(tmp_path: Path) -> None:
 
 def test_incomplete_transfer_evidence_is_reported_not_failed(tmp_path: Path) -> None:
     data = panel()
-    held = [row for row in data if row["task"] != "held-out-convention-0"]
+    held = [row for row in data if row["scenario"] != "held-out-convention"]
     result = verdict(tmp_path, held, BOTH, drift_rows(1.0), roster=data)
     assert result["passed"] is True
     assert record(result["transfer_evidence"])["complete"] is False
@@ -328,7 +457,7 @@ def test_incomplete_transfer_evidence_is_reported_not_failed(tmp_path: Path) -> 
 @pytest.mark.parametrize(
     ("fault", "message"),
     [
-        ("legacy", "gate-verdict-v3"),
+        ("legacy", "gate-verdict-v4"),
         ("stock-as-control", "distinct speculative"),
         ("candidate-as-control", "distinct speculative"),
         ("same-drift", "distinct speculative"),
@@ -336,12 +465,12 @@ def test_incomplete_transfer_evidence_is_reported_not_failed(tmp_path: Path) -> 
         ("wrong-protocol", "comparison protocol"),
         ("fallback", "fallback-only"),
         ("incorrect-target", "invalid gate output"),
-        ("no-target", "incomplete general"),
-        ("matched-repeat", "wrong seeds or repetitions"),
+        ("no-target", "incomplete gate execution"),
+        ("matched-repeat", "incomplete gate execution"),
         ("same-model", "distinct drafter files"),
-        ("wrong-model", "serving policy"),
+        ("wrong-model", "input identity"),
         ("unqualified", "artifact"),
-        ("same-order", "both arm orders"),
+        ("same-order", "input identity"),
         ("wrong-hash", "artifact"),
     ],
 )
@@ -354,7 +483,7 @@ def test_invalid_release_receipts(tmp_path: Path, fault: str, message: str) -> N
     data = read(result)
     values = [record(row) for row in sequence(data["rows"])]
     if fault == "legacy":
-        spec["schema"] = "gate-verdict-v2"
+        spec["schema"] = "gate-verdict-v3"
     elif fault.endswith("-as-control"):
         spec["comparators"] = BOTH | {
             "control": "candidate" if fault.startswith("candidate") else "baseline"
@@ -395,12 +524,164 @@ def test_invalid_release_receipts(tmp_path: Path, fault: str, message: str) -> N
         result.write_text("{}")
     path = tmp_path / "spec.json"
     write(path, spec)
-    if fault in {"no-target", "matched-repeat"}:
-        response = gate_verdict(path, tmp_path / "out")
-        assert not response["passed"]
-        assert any(
-            message in error for error in failures(record(record(response["verdicts"])["stock"]))
-        )
+    with pytest.raises(ValueError, match=message):
+        fixture_verdict(path, tmp_path / "out")
+
+
+def test_swapping_every_drafter_specification_cannot_relabel_results(tmp_path: Path) -> None:
+    spec = inputs(tmp_path, panel(), drift_rows(1.0))
+    for value in sequence(spec["results"]):
+        pair = record(value)
+        path = Path(string(record(pair["comparison"])["path"]))
+        comparison = read(path)
+        arms = {string(record(a)["name"]): record(a) for a in sequence(comparison["arms"])}
+        candidate, control = arms["candidate"], arms["control"]
+        candidate["drafter"], control["drafter"] = control["drafter"], candidate["drafter"]
+        pair["comparison"] = write(path, comparison)
+    write(tmp_path / "spec.json", spec)
+    with pytest.raises(ValueError, match="input identity"):
+        fixture_verdict(tmp_path / "spec.json", tmp_path / "out")
+
+
+def test_shortened_matching_workload_and_results_cannot_pass(tmp_path: Path) -> None:
+    shortened = [r for r in panel() if r["task"] != "tool-calls-0"]
+    with pytest.raises(ValueError, match="frozen balanced gate roster"):
+        verdict(tmp_path, shortened, BOTH, drift_rows(1.0))
+
+
+def test_primary_must_reverse_even_with_valid_drift(tmp_path: Path) -> None:
+    spec = inputs(tmp_path, panel(), drift_rows(1.0), reverse=False)
+    write(tmp_path / "spec.json", spec)
+    with pytest.raises(ValueError, match="both arm orders"):
+        fixture_verdict(tmp_path / "spec.json", tmp_path / "out")
+
+
+@pytest.mark.parametrize(
+    ("fault", "reason"),
+    [
+        ("command", "native launch"),
+        ("order", "gate measurement differs"),
+        ("timing", "saved session measurements"),
+        ("response", "invalid native gate response"),
+        ("mismatch", "greedy output differs"),
+        ("request", "gate request differs"),
+        ("server-time", "gate measurement differs"),
+        ("hash", "gate measurement differs"),
+    ],
+)
+def test_measurements_resolve_to_raw_evidence(tmp_path: Path, fault: str, reason: str) -> None:
+    spec = inputs(tmp_path, panel(), drift_rows(1.0))
+    pair = record(sequence(spec["results"])[0])
+    path = Path(string(record(pair["result"])["path"]))
+    data = read(path)
+    rows = sequence(data["rows"])
+    cell = path.parent / "0-0-candidate"
+    response = cell / "1-response.json"
+    if fault == "command":
+        write(cell / "command.json", read(cell / "command.json") | {"drafter": None})
+    elif fault == "order":
+        rows[0], rows[1] = rows[1], rows[0]
+    elif fault == "timing":
+        record(rows[0])["wall_seconds"] = 0.2
+    elif fault == "response":
+        write(response, read(response) | {"stop_type": "limit"})
+    elif fault == "mismatch":
+        write(response, read(response) | {"content": "wrong output"})
+    elif fault == "request":
+        query = cell / "1-request.json"
+        write(query, read(query) | {"seed": 99})
+    elif fault == "server-time":
+        record(rows[0])["server_prediction_seconds"] = 42.0
     else:
-        with pytest.raises(ValueError, match=message):
-            gate_verdict(path, tmp_path / "out")
+        record(rows[0])["response_sha256"] = "a" * 64
+    pair["result"] = write(path, data)
+    write(tmp_path / "spec.json", spec)
+    with pytest.raises(ValueError, match=reason):
+        fixture_verdict(tmp_path / "spec.json", tmp_path / "out")
+
+
+def test_position_drift_does_not_cancel_when_names_reverse(tmp_path: Path) -> None:
+    drift = drift_rows(1.0)
+    for row in drift:
+        early = (split(row) == "a-general") == (row["arm"] == "baseline")
+        row["wall_seconds"] = 1.0 if early else 1.025
+    result = verdict(tmp_path, panel(1.015), BOTH, drift)
+    assert result["passed"] is False
+    assert record(result["drift"])["speed_ratio"] == pytest.approx(1.025)
+    assert record(result["drift"])["margin"] == pytest.approx(0.025)
+
+
+def test_runner_produces_verifiable_ordered_receipts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixture = inputs(tmp_path, panel(), None)
+    pair = record(sequence(fixture["results"])[0])
+    path = Path(string(record(pair["comparison"])["path"]))
+    raw = read(path)
+    write(path, raw | {"paired_control": "missing"})
+    with pytest.raises(ValueError, match="paired_control"):
+        Comparison.load(path)
+    write(path, raw | {"paired_control": "control"})
+    spec = Comparison.load(path)
+    calls: list[str] = []
+
+    @contextmanager
+    def simulated_session(
+        comparison: Comparison, arm: Arm, cell: Store, managed: bool
+    ) -> Iterator[int]:
+        assert not managed
+        calls.append(arm.name)
+        shutil.copyfile(path.parent / cell.root.name / "command.json", cell.root / "command.json")
+        (cell.root / "resident-memory.txt").write_text("100")
+        (cell.root / "server.log").write_text(
+            "".join(
+                f"#calls(b,g,a) = {i} 0 0, #gen drafts = 1, #acc drafts = 1, #gen tokens = {100 * i}, #acc tokens = {60 * i}\n"
+                for i in range(1, 1 + comparison.warmups + len(comparison.tasks))
+            )
+        )
+        yield 9000
+
+    def reply(port: int, route: str, query: Record) -> Record:
+        assert route == "completion"
+        index = integer(sequence(query["prompt"])[0])
+        return read(path.parent / f"0-0-{calls[-1]}" / f"{index}-response.json")
+
+    def tokens(port: int, task: Record, cap: int, context: int) -> list[object]:
+        return [spec.tasks.index(task) + 1]
+
+    monkeypatch.setattr(runner, "session", simulated_session)
+    monkeypatch.setattr(runner, "request", reply)
+    monkeypatch.setattr(runner, "prompt_tokens", tokens)
+    monkeypatch.setattr(runner, "cuda_identity", lambda: "simulated")
+
+    def simulated_identity(root: Path) -> str:
+        return "f" * 64
+
+    def simulated_snapshot(root: Path, destination: Path, expected: str, reserve: int) -> Path:
+        return destination
+
+    monkeypatch.setattr(runner, "source_identity", simulated_identity)
+    monkeypatch.setattr(runner, "freeze_source", simulated_snapshot)
+    output = tmp_path / "run"
+    data = runner.compare_leased(path, output, spec)
+    assert calls == ["target", "candidate", "baseline", "control"]
+    assert set(record(data["paired_against_baseline"])) == {"baseline", "candidate"}
+    assert data["paired_control"] == "control"
+    measured_rows = [record(row) for row in sequence(data["rows"])]
+    verify_panel(spec, output, Artifact.capture(path), read(output / "result.json"), measured_rows)
+
+
+def test_balanced_general_keeps_each_prompt_once_and_splits_each_category_evenly() -> None:
+    tasks: list[Record] = [
+        {"category": category, "id": 80 * category + index}
+        for category in range(11)
+        for index in range(80)
+    ]
+    ordered = gate_roster.balanced_general(tasks)
+    assert ordered[:440] == tasks[::2]
+    assert ordered[440:] == tasks[1::2]
+    for split_tasks in (ordered[:440], ordered[440:]):
+        assert all(
+            sum(task["category"] == category for task in split_tasks) == 40
+            for category in range(11)
+        )

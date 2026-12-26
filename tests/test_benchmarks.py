@@ -194,6 +194,10 @@ def test_paired_statistics_preserve_groups_and_missing_pairs() -> None:
         summaries = against_baseline(rotated)
         if alias == "other":
             assert summaries == {}
+            explicit = against_baseline(rotated, control=alias)
+            assert record(explicit["candidate"])["speed_ratio"] == 2
+            with pytest.raises(ValueError, match="measured drafter"):
+                against_baseline(rotated, control="absent")
         else:
             assert set(summaries) == {"candidate"}
             assert record(summaries["candidate"])["speed_ratio"] == 2

@@ -1,6 +1,6 @@
 from collections import Counter
 from pathlib import Path
-from typing import Iterator
+from typing import Callable, Iterator
 
 from benchmarks.coverage import (
     FULL,
@@ -27,7 +27,7 @@ def input_rows(raw: Record, root: Path) -> Iterator[Record]:
         ref = artifact(source["artifact"], root)
         ref.verify()
         kind = string(source["kind"])
-        adapters = {
+        adapters: dict[str, Callable[[Path], Iterator[Record]]] = {
             "ultrachat": ultrachat,
             "glaive": glaive,
             "qasper": qasper,
