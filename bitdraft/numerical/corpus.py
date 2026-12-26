@@ -3,6 +3,7 @@ import math
 import random
 from array import array
 from collections.abc import Sequence
+from dataclasses import replace
 
 from bitdraft.contracts import Record, integer, number, record, sequence, string
 from bitdraft.data import (
@@ -55,12 +56,22 @@ class Corpus:
         fused: bool = False,
         *,
         replay_view: bool = False,
+        logical_windows: int | None = None,
     ) -> None:
         if type(byte_budget) is not int or byte_budget < 1 or type(seed) is not int or seed < 0:
             raise ValueError("positive memory budget and nonnegative seed required")
         self.shape: Shape = Geometry(hidden=hidden) if shape is None else shape
         if self.shape.hidden != hidden:
             raise ValueError("corpus feature width and model geometry differ")
+        if logical_windows is not None and (
+            type(logical_windows) is not int
+            or not 1 <= logical_windows <= 128
+            or blocks.fixed != 4
+            or not fused
+            or sampling is not None
+        ):
+            raise ValueError("logical windows require shuffled four-slot fused training")
+        self.logical_windows = logical_windows
         self.grouping = grouping
         self.blocks = blocks
         if blocks.sizes[-1] > self.shape.slots:
@@ -226,7 +237,11 @@ class Corpus:
         self.seed = seed
         self.block_limits = {
             size: tuple(
-                min(len(row.anchors), self.grouping.windows(self.shape, row.anchors[-1], size))
+                min(
+                    len(row.anchors),
+                    self.logical_windows
+                    or self.grouping.windows(self.shape, row.anchors[-1], size),
+                )
                 if row.anchors
                 else 1
                 for row in self.rows
@@ -366,6 +381,9 @@ class Corpus:
             windows.append(window)
         upcoming, _ = self._positions(cursor + 1)
         self.cache.prefetch(upcoming.capture)
+        if self.logical_windows is not None:
+            limit = self.grouping.windows(self.shape, row.anchors[-1], self.slots(cursor))
+            capture = replace(capture, piece_limit=limit)
         return capture, tuple(windows)
 
     def exposure(self, updates: int) -> dict[str, int | float]:

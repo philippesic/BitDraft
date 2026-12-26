@@ -57,11 +57,11 @@ class Samples(Protocol):
     def sample(self, cursor: int) -> tuple[Capture, tuple[Supervision, ...]]: ...
 
 
-def label_weights(lengths: tuple[int, ...]) -> Tensor:
+def label_weights(lengths: tuple[int, ...], total_windows: int | None = None) -> Tensor:
     normalized = {}
     for length in set(lengths):
         weights = torch.exp(-torch.arange(length) / 7)
-        normalized[length] = weights / weights.sum() / len(lengths)
+        normalized[length] = weights / weights.sum() / (total_windows or len(lengths))
     return torch.cat([normalized[length] for length in lengths])
 
 
@@ -112,6 +112,9 @@ class TensorWorker:
         )
         self.model = model
         self.samples = samples
+        self.pieces = 0
+        self.split_steps = 0
+        self.max_pieces = 0
         self.identity = identity
         self.updates = 0
         self.cursor = 0
@@ -386,7 +389,7 @@ class TensorWorker:
             raise ValueError("nonfinite post-update state")
 
     def label_tensors(
-        self, windows: tuple[Supervision, ...], size: int
+        self, windows: tuple[Supervision, ...], size: int, total_windows: int | None = None
     ) -> tuple[Tensor, Tensor, Tensor]:
         device = self.model.vocabulary.device
         lengths = tuple(min(len(window.labels), size - 1) for window in windows)
@@ -402,13 +405,14 @@ class TensorWorker:
         ]
         rows = torch.tensor(indices, device=device)
         labels = torch.tensor(targets, dtype=torch.int64, device=device)
-        return rows, labels, label_weights(lengths).to(device)
+        return rows, labels, label_weights(lengths, total_windows).to(device)
 
     def group_loss(
         self,
         capture: Capture,
         windows: tuple[Supervision, ...],
         slots: int | None = None,
+        total_windows: int | None = None,
     ) -> Tensor:
         if not windows or any(not window.labels for window in windows):
             raise ValueError("an update requires supervised windows")
@@ -425,7 +429,7 @@ class TensorWorker:
             size,
             capture.fusion is not None,
         )
-        rows, labels, weights = self.label_tensors(windows, size)
+        rows, labels, weights = self.label_tensors(windows, size, total_windows)
         targets = labels.shape[0]
         soft = self.soft_rows(capture, windows, size) if self.soft_weight > 0 else None
         selected = hidden.view(-1, hidden.shape[-1]).index_select(0, rows)
@@ -483,7 +487,19 @@ class TensorWorker:
         projections = [module for module in self.model.modules() if isinstance(module, Projection)]
         self.optimizer.zero_grad(set_to_none=True)
         try:
-            loss = self.group_loss(capture, windows, slots)
+            pieces = 1
+            if capture.piece_limit is None:
+                loss = self.group_loss(capture, windows, slots)
+            else:
+                limit = capture.piece_limit
+                if type(limit) is not int or limit < 1 or self.model.block(slots) != 4:
+                    raise ValueError("physical splits require a positive limit and four slots")
+                pieces = math.ceil(len(windows) / limit)
+                loss = self.group_loss(capture, windows[:limit], slots, len(windows))
+                for start in range(limit, len(windows), limit):
+                    loss = loss + self.group_loss(
+                        capture, windows[start : start + limit], slots, len(windows)
+                    )
         finally:
             if telemetry is not None:
                 telemetry.detach()
@@ -517,6 +533,9 @@ class TensorWorker:
         self.verify_frozen()
         if capture.features._version != feature_version:
             raise ValueError("teacher features changed during an update")
+        self.pieces += pieces
+        self.split_steps += int(pieces > 1)
+        self.max_pieces = max(self.max_pieces, pieces)
         self.optimizer_updates += 1
         self.updates += 1
         self.cursor += 1

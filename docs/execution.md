@@ -164,6 +164,17 @@ corpus's longest sequence, which backward keeps. It gives 9.5 GiB for the frozen
 20 at 4,100 and 4 at the longest sequence (13,470); see
 [grouped updates](../results/grouped-updates/result.md).
 
+For shuffled four-slot training on a single fused corpus or the minimum-three
+view, optional `logical_windows` (1 to 128) caps the number of windows from one
+trajectory per optimizer step independently of context length. It enters the
+recipe identity. The existing activation rule still bounds each physical piece.
+An uneven last piece uses the same per-window weight as earlier pieces. The
+worker accumulates their gradients, then clips and advances Adam and the schedule
+once for the entire group. A checkpoint records only completed logical steps.
+The worker activation record counts pieces, split steps and maximum pieces
+within that attempt. Short trajectories and remainders still produce smaller
+groups. This option does not guarantee equal step weights across prompts.
+
 Without `sampling`, each pass shuffles every sequence's windows with the seed, splits
 them into near-equal groups within that sequence's limit, then shuffles the groups. Every
 window appears once per pass; passes repeat the same order. With random block sizes the

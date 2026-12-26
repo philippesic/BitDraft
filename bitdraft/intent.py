@@ -213,6 +213,7 @@ class Intent:
                 "trained_tables",
                 "cpu_threads",
                 "grouping",
+                "logical_windows",
                 "optimization",
                 "blocks",
                 "features",
@@ -316,6 +317,16 @@ class Intent:
             )
         if "grouping" in raw:
             grouping(raw["grouping"])
+        if "logical_windows" in raw and (
+            not 1 <= integer(raw["logical_windows"]) <= 128
+            or raw.get("corpus_format") not in {"fused-corpus-v1", "fused-replay-min3-v1"}
+            or "blocks" not in raw
+            or blocks(raw["blocks"]).fixed != 4
+            or "sampling" in raw
+        ):
+            raise ValueError(
+                "logical windows require shuffled four-slot fused training and a cap of 1 to 128"
+            )
         table_step = (
             "optimization" in raw and TABLE_GROUP in optimization(raw["optimization"]).step_sizes
         )
@@ -496,6 +507,10 @@ class Intent:
         )
 
     @property
+    def logical_windows(self) -> int | None:
+        return integer(self.raw["logical_windows"]) if "logical_windows" in self.raw else None
+
+    @property
     def grouping(self) -> Grouping:
         return grouping(self.raw["grouping"]) if "grouping" in self.raw else Grouping()
 
@@ -626,6 +641,7 @@ class Intent:
                 else self.initialization.sha256,
                 "cpu_threads": self.cpu_threads,
                 "grouping": cast(Record, asdict(self.grouping)),
+                **({"logical_windows": self.logical_windows} if self.logical_windows else {}),
                 "optimization": cast(Record, asdict(self.optimization)),
                 "blocks": self.blocks.encode(),
                 **(

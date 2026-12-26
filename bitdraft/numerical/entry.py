@@ -109,6 +109,7 @@ def admission(intent: Intent, corpus: Corpus) -> Record:
         if intent.plain_feed_forward
         else "W1_M W1A4/A8/Q4_K weighted CE using each capture’s declared supervision policy",
         "grouping": cast(Record, asdict(intent.grouping)),
+        **({"logical_windows": intent.logical_windows} if intent.logical_windows else {}),
         "optimization": cast(Record, asdict(intent.optimization)),
         "blocks": intent.blocks.encode(),
         **({"trained_tables": True} if intent.trained_tables else {}),
@@ -229,6 +230,7 @@ def read_corpus(intent: Intent) -> Corpus:
         intent.blocks,
         intent.fused_input,
         replay_view=intent.raw.get("corpus_format") == "fused-replay-min3-v1",
+        logical_windows=intent.logical_windows,
     )
 
 
@@ -732,6 +734,15 @@ def run_leased(
             "export": exported.artifact.sha256,
             "activation": {
                 "actual_optimizer_updates": worker.optimizer_updates,
+                **(
+                    {
+                        "attempt_pieces": worker.pieces,
+                        "attempt_split_steps": worker.split_steps,
+                        "attempt_max_pieces": worker.max_pieces,
+                    }
+                    if intent.logical_windows
+                    else {}
+                ),
                 "training_device": model.vocabulary.device.type,
                 "peak_cuda_allocated_bytes": torch.cuda.max_memory_allocated()
                 if model.vocabulary.device.type == "cuda"

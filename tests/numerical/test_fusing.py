@@ -19,6 +19,7 @@ from bitdraft.model import W1M, named_projections
 from bitdraft.numerical.calibration import BOUND_CANDIDATES, BOUND_DECADES, calibrate
 from bitdraft.numerical.captures import load_capture
 from bitdraft.numerical.corpus import Corpus
+from bitdraft.numerical.entry import read_corpus
 from bitdraft.numerical.fusing import fuse
 from bitdraft.numerical.mixture import mixture
 from bitdraft.numerical.weights import fusion_identity, load_w1m
@@ -246,6 +247,67 @@ class TestFusedStorage(unittest.TestCase):
                 load(authenticated(view), False)
             with self.assertRaises(ValueError):
                 load(authenticated(view), True, 5)
+            logical = Corpus(
+                authenticated(view),
+                3,
+                BUDGET,
+                HIDDEN,
+                shape=LOADER_GEOMETRY,
+                blocks=Blocks({4: 1.0}),
+                fused=True,
+                replay_view=True,
+                grouping=Grouping(1),
+                logical_windows=11,
+            )
+            self.assertEqual(logical.groups_per_pass, 3)
+            self.assertEqual(logical.windows_per_update, 11)
+            anchors: list[int] = []
+            for i in range(logical.groups_per_pass):
+                capture, windows = logical.sample(i)
+                self.assertEqual(capture.piece_limit, 4)
+                self.assertEqual(len(windows), 8)
+                anchors.extend(w.anchor for w in windows)
+            self.assertEqual(sorted(anchors), list(after.anchors))
+            self.assertIsNone(variant.sample(0)[0].piece_limit)
+            (root / "fixture").mkdir()
+            loaded = loader_fixture(root / "fixture")
+            base: Record = dict(
+                loaded.intent,
+                corpus=reference(authenticated(view)),
+                corpus_format="fused-replay-min3-v1",
+                blocks={"slots": {"4": 1.0}, "position_weights": "decay"},
+            )
+            intent = Intent.parse(base | {"logical_windows": 11}, root)
+            self.assertNotEqual(intent.recipe, Intent.parse(base, root).recipe)
+            self.assertEqual(read_corpus(intent).groups_per_pass, 3)
+            for value in (True, 0, 129, "4"):
+                with self.assertRaises(ValueError):
+                    Intent.parse(base | {"logical_windows": value}, root)
+            base.pop("initialization")
+            base.update(
+                source=reference(source),
+                vocabulary=reference(vocab),
+                grouping={
+                    "max_windows": 1,
+                    "activation_bytes": 1024**3,
+                    "device_bytes": 4 * 1024**3,
+                },
+                logical_windows=11,
+                optimization=row_optimization(),
+                science_policy={
+                    "id": "synthetic-fixture-only",
+                    "min_unique_positions": 1,
+                    "max_mean_visits": 12,
+                },
+            )
+            path = root / "split.json"
+            path.write_bytes(canonical(base))
+            execute_leased(path, root / "physical")
+            events = list(Journal(root / "physical").events())
+            worker = next(e for e in events if e["kind"] == "worker")
+            self.assertEqual(record(worker["activation"])["attempt_pieces"], 2)
+            self.assertEqual(record(worker["activation"])["actual_optimizer_updates"], 1)
+            self.assertEqual(record(worker["accounting"])["observed_labels"], 24)
             ref.path.write_bytes(ref.path.read_bytes() + b" ")
             with self.assertRaises(ValueError):
                 load(authenticated(view), True)

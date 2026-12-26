@@ -37,6 +37,7 @@ class Capture:
     windows: tuple[Supervision, ...]
     fusion: str | None = None
     soft: SoftTargets | None = None
+    piece_limit: int | None = None
 
     @property
     def bytes(self) -> int:

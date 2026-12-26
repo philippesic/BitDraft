@@ -8,7 +8,7 @@ import struct
 import tempfile
 import tomllib
 import unittest
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import cast
 
@@ -1189,6 +1189,33 @@ class TestNumerical(unittest.TestCase):
             blocks=blocks,
             block_slots=None if sizes is None else lambda cursor: sizes[cursor % len(sizes)],
         )
+
+    def test_physical_pieces_share_one_mean_and_adam_step(self) -> None:
+        reference = self.fixture_worker("reference")
+        capture, _ = reference.samples.sample(0)
+        windows = tuple(TailWindow("fixture", i, (i + 1, i + 2, i + 3)) for i in range(1, 8))
+        capture = replace(capture, windows=windows)
+        expected = reference.update(capture, windows, 4)
+        for limit, count in [(1, 7), (3, 3), (7, 1)]:
+            split = self.fixture_worker("split")
+            actual = split.update(replace(capture, piece_limit=limit), windows, 4)
+            self.assertAlmostEqual(expected, actual, places=5)
+            self.assertEqual(
+                (split.pieces, split.max_pieces, split.split_steps), (count, count, int(count > 1))
+            )
+            self.assertEqual((split.updates, split.optimizer_updates, split.cursor), (1, 1, 1))
+            self.assertAlmostEqual(split.last_gradient_norm, reference.last_gradient_norm, places=5)
+            for a, b in zip(reference.model.parameters(), split.model.parameters(), strict=True):
+                if a.grad is not None:
+                    torch.testing.assert_close(a.grad, b.grad, atol=1e-6, rtol=1e-4)
+                    for field in ("exp_avg", "exp_avg_sq", "step"):
+                        torch.testing.assert_close(
+                            reference.optimizer.state[a][field],
+                            split.optimizer.state[b][field],
+                            atol=1e-6,
+                            rtol=1e-4,
+                        )
+                torch.testing.assert_close(a, b, atol=1e-5, rtol=1e-4)
 
     def test_decay_weights_normalize_each_window(self) -> None:
         lengths = (3, 15, 1, 3, 15)
