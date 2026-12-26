@@ -2,6 +2,7 @@ import hashlib
 import json
 import sys
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -127,14 +128,18 @@ def test_public_capture_and_training_use_local_default_and_explicit_output(
     monkeypatch.setattr(storage, "project_root", lambda: tmp_path)
     observed: list[Path] = []
 
-    def capture_fixture(spec: Path, output: Path) -> dict[str, str]:
+    def capture_fixture(spec: Path, output: Path) -> Record:
         assert spec.name == "new-capture.json"
         output.mkdir(parents=True)
         (output / "fixture.json").write_text('{"status":"captured"}')
         observed.append(output)
         return {"status": "fixture-only"}
 
-    monkeypatch.setattr(benchmark_cli, "capture", capture_fixture)
+    monkeypatch.setitem(
+        benchmark_cli.COMMANDS,
+        "capture",
+        replace(benchmark_cli.COMMANDS["capture"], run=capture_fixture),
+    )
     monkeypatch.setattr(sys, "argv", ["benchmarks", "--frozen", "capture", "new-capture.json"])
     assert benchmark_cli.main() == 0
     assert observed[-1].parent == tmp_path / "artifacts/datasets"

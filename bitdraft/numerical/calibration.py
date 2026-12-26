@@ -8,20 +8,19 @@ import torch
 from torch import Tensor
 from torch.nn import functional as functional
 
-from bitdraft.contracts import Record, number, record
+from bitdraft.contracts import Record
 from bitdraft.model import (
     W1M,
     Layer,
     Projection,
     named_projections,
     slot_rounding,
-    soft_weight,
 )
 from bitdraft.numerical.captures import CaptureCache
 from bitdraft.numerical.corpus import Corpus
 from bitdraft.numerical.weights import Array
 from bitdraft.records import canonical
-from bitdraft.training import Features, Sample, StartCheck
+from bitdraft.training import Features, Sample
 
 BOUND_CANDIDATES = 240
 BOUND_DECADES = 3.0
@@ -251,7 +250,6 @@ def calibrate(
     features: Features,
     slots: int,
     byte_budget: int,
-    soft: bool,
 ) -> Record:
     selection = select(corpus, sample, byte_budget)
     fit_midpoint = features.midpoint == "learned"
@@ -271,9 +269,7 @@ def calibrate(
             del sources
             for name, projection in stage:
                 source = projection.latent_sign.detach()
-                fitted: Record = (
-                    {} if soft else fit_rows(projection, inputs, source, fit_midpoint, slots)
-                )
+                fitted = fit_rows(projection, inputs, source, fit_midpoint, slots)
                 tables[name] = {**bound_record(projection), **fitted}
             del inputs
     digest = hashlib.sha256()
@@ -299,94 +295,10 @@ def calibrate(
                 if slot_rounding(model)
                 else {}
             ),
-            "scale": not soft,
-            "midpoint": fit_midpoint and not soft,
+            "scale": True,
+            "midpoint": fit_midpoint,
             "gain": False,
         },
         "values_sha256": digest.hexdigest(),
         "tables": tables,
-    }
-
-
-def relative_errors(
-    module: Projection, inputs: list[Tensor], temperature: float, block: int
-) -> Record:
-    errors: list[Tensor] = []
-    skipped = 0
-    with torch.no_grad():
-        source = module.latent_sign.detach()
-        weight = soft_weight(source, module.scale.detach().clamp_min(0), temperature)
-        for value in inputs:
-            values = rounded_values(module, value, block).reshape(-1, value.shape[-1])
-            soft = (
-                functional.linear(values, weight)
-                + values.sum(-1, keepdim=True) * module.midpoint.detach()
-            )
-            public = functional.linear(values, source)
-            reference = public.double().square().sum(-1).sqrt()
-            difference = (soft - public).double().square().sum(-1).sqrt()
-            nonzero = reference > 0
-            skipped += int((~nonzero).sum())
-            errors.append(difference[nonzero] / reference[nonzero])
-    joined = torch.cat(errors)
-    if not joined.numel():
-        raise ValueError("start check has no nonzero public outputs")
-    return {
-        "max_relative_error": float(joined.max()),
-        "mean_relative_error": float(joined.mean()),
-        "rows": int(joined.numel()),
-        "zero_rows": skipped,
-    }
-
-
-def start_check(
-    model: W1M,
-    corpus: Corpus,
-    check: StartCheck,
-    temperature: float,
-    slots: int,
-    byte_budget: int,
-) -> Record:
-    selection = select(corpus, check.sample, byte_budget)
-    named = named_projections(model)
-    for _, module in named:
-        module.temperature = temperature
-    tables: Record = {}
-    worst = 0.0
-    try:
-        for prefix, (gate, up, down) in layer_projections(model):
-            shared, separate = recorded_inputs(model, selection, slots, [gate, down])
-            for name, module, inputs in (
-                (prefix + "gate", gate, shared),
-                (prefix + "up", up, shared),
-                (prefix + "down", down, separate),
-            ):
-                measured = relative_errors(module, inputs, temperature, slots)
-                worst = max(worst, number(measured["max_relative_error"]))
-                tables[name] = measured
-            del shared, separate
-    finally:
-        for _, module in named:
-            module.temperature = None
-    means = [number(record(value)["mean_relative_error"]) for value in tables.values()]
-    passed = all(
-        number(record(value)["max_relative_error"]) <= check.max_relative_error
-        and number(record(value)["mean_relative_error"]) <= check.mean_relative_error
-        for value in tables.values()
-    )
-    return {
-        "kind": "gradual-precision-start-check",
-        "temperature": temperature,
-        "sample": selection.record,
-        "slots": slots,
-        "metric": "per input row: L2 norm of (soft table - public table) output over L2 norm of"
-        " public table output, same rounded input codes",
-        "tolerance": {
-            "max_relative_error": check.max_relative_error,
-            "mean_relative_error": check.mean_relative_error,
-        },
-        "max_relative_error": worst,
-        "worst_mean_relative_error": max(means),
-        "tables": tables,
-        "passed": passed,
     }

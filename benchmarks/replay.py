@@ -5,6 +5,7 @@ from typing import cast
 
 from benchmarks.capture import CaptureProgress, Replies
 from benchmarks.native import file_reference
+from benchmarks.protection import bank_names
 from benchmarks.token_streams import Spans, replay_spans, token_stream, verify_tokenization
 from bitdraft.checkpoints.store import Store
 from bitdraft.config import native_environment
@@ -42,89 +43,79 @@ class Stream:
 
 
 def located(
-    corpora: tuple[Artifact, ...], selected: tuple[str, ...]
+    corpora: tuple[Artifact, ...], selected: tuple[str, ...], banks: tuple[Artifact, ...] = ()
 ) -> tuple[dict[str, Stream], set[str]]:
     wanted = set(selected)
+    if (
+        not wanted
+        or len(wanted) != len(selected)
+        or any(name in {".", ".."} or Path(name).name != name for name in selected)
+    ):
+        raise ValueError("unique nonempty replay file identities required")
+    protected = {"heldout24"}
+    rows: dict[str, tuple[Record, Artifact, str, bool]] = {}
+    for refs, is_bank in ((corpora, False), (banks, True)):
+        for ref in refs:
+            ref.verify()
+            manifest = read(ref.path, 1024 * 1024 * 1024 if is_bank else 64 * 1024 * 1024)
+            if manifest.get("schema") != ("token-stream-bank-v1" if is_bank else 1):
+                raise ValueError("unsupported replay input schema")
+            protected.update(string(v).strip() for v in sequence(manifest["protected"]))
+            target = string(manifest["target_sha256"])
+            for value in sequence(manifest["records"]):
+                row = record(value)
+                name = string(row["id"])
+                if row["role"] != "train":
+                    protected.update(bank_names(row))
+                if name not in wanted:
+                    continue
+                if name in rows:
+                    raise ValueError("replay selection is ambiguous across inputs")
+                rows[name] = row, ref, target, is_bank
+    if set(rows) != wanted:
+        raise ValueError("replay selection missing from the authenticated inputs")
     found: dict[str, Stream] = {}
-    protected_all: set[str] = {"heldout24"}
-    for ref in corpora:
-        ref.verify()
-        corpus = read(ref.path, 64 * 1024 * 1024)
-        if corpus.get("schema") != 1:
-            raise ValueError("token replay reads eight-tap corpus-v1 manifests")
-        protected = {"heldout24", *(string(v) for v in sequence(corpus["protected"]))}
-        protected_all.update(protected)
-        for value in sequence(corpus["records"]):
-            row = record(value)
-            name = string(row["id"])
-            if name not in wanted:
-                continue
-            if name in found:
-                raise ValueError("replay selection is ambiguous across corpora")
-            if (
-                row["role"] != "train"
-                or {
-                    name,
-                    string(row["group"]),
-                    *(string(v) for v in sequence(row["aliases"])),
-                }
-                & protected
-            ):
-                raise ValueError("token replay admits unprotected TRAIN records only")
-            found[name] = stream(row, ref.path.parent, string(corpus["target_sha256"]))
-    return found, protected_all
-
-
-def banked(
-    banks: tuple[Artifact, ...], selected: tuple[str, ...]
-) -> tuple[dict[str, Stream], set[str]]:
-    wanted = set(selected)
-    found: dict[str, Stream] = {}
-    protected_all: set[str] = {"heldout24"}
-    for ref in banks:
-        ref.verify()
-        bank = read(ref.path, 64 * 1024 * 1024)
-        if bank.get("schema") != "token-stream-bank-v1":
-            raise ValueError("token replay reads token-stream-bank-v1 manifests")
-        protected = {"heldout24", *(string(v) for v in sequence(bank["protected"]))}
-        protected_all.update(protected)
-        for value in sequence(bank["records"]):
-            row = record(value)
-            name = string(row["id"])
-            if name not in wanted:
-                continue
-            if name in found:
-                raise ValueError("replay selection is ambiguous across inputs")
-            if (
-                row["role"] != "train"
-                or {
-                    name,
-                    string(row["group"]),
-                    *(string(v) for v in sequence(row["aliases"])),
-                }
-                & protected
-            ):
-                raise ValueError("token replay admits unprotected TRAIN records only")
-            found[name] = banked_stream(row, ref)
-    return found, protected_all
+    for name, (row, ref, target, is_bank) in rows.items():
+        names = bank_names(row)
+        if row["role"] != "train" or row["ancestry"] != "verified" or names & protected:
+            raise ValueError("token replay admits unprotected verified TRAIN records only")
+        item = banked_stream(row, ref) if is_bank else stream(row, ref.path.parent, target)
+        if item.target != target:
+            raise ValueError("replay target disagrees with its manifest")
+        found[name] = item
+    return found, protected
 
 
 def banked_stream(row: Record, bank: Artifact) -> Stream:
     value = record(row["stream"])
     tokens = tuple(integer(v) for v in sequence(value["tokens"]))
-    spans = tuple(
-        (integer(sequence(span)[0]), integer(sequence(span)[1]))
-        for span in sequence(value["supervised_spans"])
-    )
+    prompt = integer(value["prompt_tokens"])
+    source = record(row["source_row"]) if row.get("source_row") is not None else None
+    spans = ((prompt - 1, len(tokens) - 1),)
     if (
         value.get("schema") != "token-stream-v1"
         or value.get("id") != row["id"]
         or identity({"tokens": list(tokens)}) != value.get("tokens_sha256")
-        or not spans
-        or spans[-1][1] >= len(tokens)
+        or not 1 <= prompt <= len(tokens)
+        or value["supervised_spans"] != [list(span) for span in spans]
+        or any(token < 0 for token in tokens)
+        or (source is not None and integer(source["input_tokens"]) != prompt)
+        or (source is not None and source.get("template_sha256") != value["template_sha256"])
+        or (source is not None and (source.get("thinking") is True) != value["thinking"])
     ):
         raise ValueError("token stream record identity mismatch")
-    source = record(row["source_row"]) if row.get("source_row") is not None else None
+    origin = record(value["origin"])
+    if origin.get("route") not in {"bank-writing-v1", "batched-writing-v1"}:
+        raise ValueError("token stream origin identity mismatch")
+    stop = origin.get("stop_type")
+    cap = integer(origin.get("output_cap", len(tokens) - prompt))
+    if (
+        stop not in {"eos", "limit"}
+        or origin.get("truncated", False) is not False
+        or len(tokens) - prompt > cap
+        or (stop == "limit" and len(tokens) - prompt != cap)
+    ):
+        raise ValueError("invalid recorded answer termination")
     verify_tokenization(tokens, source)
     return Stream(
         {
@@ -136,7 +127,7 @@ def banked_stream(row: Record, bank: Artifact) -> Stream:
         bank,
         tokens,
         spans,
-        integer(value["prompt_tokens"]),
+        prompt,
         string(row.get("window_policy", "full15")),
         source,
         string(value["target_sha256"]),
@@ -152,8 +143,18 @@ def stream(row: Record, root: Path, target: str) -> Stream:
     for value in sequence(row["files"]):
         ref = artifact(value, root)
         if ref.path.name == "source.json":
+            if source is not None:
+                raise ValueError("ambiguous replay source record")
             ref.verify()
             source = read(ref.path)
+    if source is not None:
+        if "supervised_spans" in source:
+            if source["supervised_spans"] != metadata.get("supervised_spans") or integer(
+                source["input_tokens"]
+            ) != len(tokens):
+                raise ValueError("session spans differ from source")
+        elif "input_tokens" in source and integer(source["input_tokens"]) != spans[0][0] + 1:
+            raise ValueError("prompt length differs from source")
     verify_tokenization(tokens, source)
     return Stream(
         row,
@@ -191,6 +192,7 @@ def checked_metadata(
     if (
         tuple(integer(v) for v in sequence(metadata["input_tokens"])) != item.tokens
         or tuple(integer(v) for v in sequence(metadata["logit_positions"])) != positions
+        or integer(metadata["prompt_tokens"]) != item.prompt_tokens
         or metadata.get("feature_dtype") != dtype
         or metadata.get("supervised_spans") != [list(span) for span in item.spans]
         or record(metadata.get("replay", {})).get("chunk") != chunk
@@ -235,8 +237,6 @@ def replay(specification: Path, output: Path) -> Record:
     if not {"libggml-cpu", "libggml-cuda"} <= set(names):
         raise ValueError("explicit CPU/CUDA backend identities required")
     selected = tuple(string(value) for value in sequence(raw["ids"]))
-    if not selected or len(set(selected)) != len(selected):
-        raise ValueError("unique nonempty replay selection required")
     dtype, context = string(raw["feature_dtype"]), integer(raw["context"])
     chunk, limit = integer(raw["chunk"]), integer(raw["capture_limit_bytes"])
     soft = integer(raw.get("soft_targets", 0))
@@ -245,17 +245,10 @@ def replay(specification: Path, output: Path) -> Record:
     if dtype not in {"float16", "float32"} or not 1024 <= context <= 32768 or not 1 <= chunk <= 512:
         raise ValueError("invalid replay storage, context or chunk")
     streams, protected = located(
-        tuple(artifact(v, root) for v in sequence(raw.get("corpora", []))), selected
+        tuple(artifact(v, root) for v in sequence(raw.get("corpora", []))),
+        selected,
+        tuple(artifact(v, root) for v in sequence(raw.get("streams", []))),
     )
-    from_banks, bank_protected = banked(
-        tuple(artifact(v, root) for v in sequence(raw.get("streams", []))), selected
-    )
-    if set(streams) & set(from_banks):
-        raise ValueError("replay selection is ambiguous across inputs")
-    streams.update(from_banks)
-    protected.update(bank_protected)
-    if set(streams) != set(selected):
-        raise ValueError("replay selection missing from the authenticated inputs")
     if any(item.target != refs["target"].sha256 for item in streams.values()):
         raise ValueError("replay target differs from the records' capture target")
     forecast = sum(
@@ -275,9 +268,19 @@ def replay(specification: Path, output: Path) -> Record:
                 record(v)
                 for v in sequence(read(store.root / "progress.json", 64 * 1024 * 1024)["records"])
             ]
+        if tuple(string(row["id"]) for row in prior) != selected[: len(prior)]:
+            raise ValueError("replay progress differs from the selection")
         for row in prior:
+            item = streams[string(row["id"])]
+            if any(row.get(k) != v for k, v in item.row.items() if k not in {"metadata", "files"}):
+                raise ValueError("replay progress differs from the selected record")
             for value in (row["metadata"], *sequence(row["files"])):
                 artifact(value, store.root).verify()
+            metadata = read(artifact(row["metadata"], store.root).path)
+            if metadata != checked_metadata(
+                item, metadata, dtype, chunk, item.target, record(metadata["raw_capture"]), soft
+            ):
+                raise ValueError("replay progress metadata differs from the selected record")
     else:
         store.atomic(store.root / "specification.json", canonical(raw))
     complete = {string(row["id"]) for row in prior}

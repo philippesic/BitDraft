@@ -260,22 +260,42 @@ assigns DEV by a seeded bucket of the group, or of the repository for agentic se
 category quotas in seeded order, and fixes per row the thinking mode, output cap, sampling
 (temperature, top-p, seed) and tool-call convention (native, JSON or Markdown; ReAct is held
 out for evaluation). Each kept row records its rendered token hash, template, licence and
-source revision. Candidate pools are bounded at twice each quota.
+source revision. Sampled seeds use 31 bits of the hash of prompt identity and
+bank seed. The 1,000 buckets for selecting a sampling policy no longer limit its
+generation seeds. Selection and writing both check the full bank for TRAIN/DEV
+collisions before writing a slice. Candidate pools are bounded by cell quota plus headroom.
 
-For another bank, verify the source allowlist, licence and actual counts independently.
-The selector can emit a partial result with shortages. Check normalized user turns
-as well as rendered prompts. A short exact overlap can escape the full-prompt check
-behind a system prefix. Keep a cross-shard index of protected IDs, groups and aliases.
-The writer removes `repository:` aliases from stream rows, so use the original bank
-to verify repository separation. [F052](../results/qat-readiness/result.md) documents
-the synthetic failure cases and the limits of the historical evidence.
+Book excerpts use a deterministic choice among lengths that fit each book.
+The OASST adapter checks the full reply tree for deleted or rejected messages,
+PII labels and toxicity flags. Only the root prompt can enter the bank.
+
+Selection requires an audited adapter, repository, licence and revision, nonempty
+exclusion and gate identities, and complete quotas. It checks individual user turns
+as well as full prompt text. Independently verify upstream provenance and licence
+before admitting new sources. The [F052 audit](../results/qat-readiness/result.md)
+describes the historical gaps. Old streams may lack repository aliases. Use their
+original banks to audit separation.
 
 `benchmarks write-bank` (schema `bank-writing-v1`) generates the target's answers for a slice
 of the bank's TRAIN rows in seeded order, with parallel server slots. It refuses a row whose
 prompt no longer tokenizes to the recorded tokens, and writes resumable shards
 (`shards/streams-NNNNN.json`, `token-stream-bank-v1`) of corpus-shaped rows plus per-row
-provenance. Requests stream across shards without waiting at shard boundaries, and each shard
-is written as soon as its rows finish. Optional `decode_consistent: false` serves without
+provenance. New shards keep repository aliases. Multiple TRAIN rows can share
+one repository, but it cannot cross roles or appear in a protection set. Replay
+combines protections across inputs before admitting any row. Training protects
+IDs, groups and aliases, including `heldout24` even if a manifest omits it.
+
+The writer checks the returned generation settings, stop reason, terminal tokens and cap. Skips fail the run.
+A shard receipt binds the writer definition, selected IDs and shard bytes.
+Resume verifies these receipts and refuses missing or changed files. Completed
+historical shards can still be read by authenticated reference. They cannot resume
+writing without receipts. Throughput is measured across the current session.
+
+The writer queues two shards ahead, or enough shards to cover two requests
+per slot for small shards. Results publish in slice order. Each new
+`bank-writing-result-v2` binds shard references and row order. Staging verifies
+those references against the separate receipts. Historical V1 references remain
+readable with their original checks. Optional `decode_consistent: false` serves without
 single-token arithmetic for small batches, `unified_cache: true` shares one KV pool of
 `server_context` tokens among the slots, and `batch` sets the server's logical batch (default
 512). On the 5080, 32 slots with both options gave about

@@ -1,20 +1,31 @@
 import json
-from concurrent.futures import ThreadPoolExecutor
+from collections import deque
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
+from itertools import islice
 from pathlib import Path
 from typing import cast
 
 from benchmarks.measurement import now, request
-from benchmarks.native import file_reference
+from benchmarks.metrics import verify_generation
+from benchmarks.protection import bind_bank_role
+from benchmarks.retrain_sources import validate_source
 from benchmarks.runtime_policy import payload
 from benchmarks.serving import native_server
-from benchmarks.token_streams import token_stream
+from benchmarks.token_streams import (
+    answer_tokens,
+    publish_shard,
+    shard_binding,
+    token_stream,
+    verified_shard,
+)
 from bitdraft.checkpoints.store import Store
 from bitdraft.contracts import Record, integer, number, record, sequence, string
 from bitdraft.data import Artifact
 from bitdraft.device import device_lease
 from bitdraft.identity import freeze_source, source_identity
-from bitdraft.numerical.prompting import TemplateRefused, Tokenizer
+from bitdraft.json_stream import invalid_constant, unique
+from bitdraft.numerical.prompting import Tokenizer
 from bitdraft.records import artifact, canonical, identity, read
 
 FIELDS = {
@@ -36,6 +47,7 @@ OPTIONAL = {"decode_consistent", "unified_cache", "server_context", "order_seed"
 BANDS = (2048, 8192)
 PROVENANCE = (
     "source_key",
+    "source_sha256",
     "category",
     "subtype",
     "convention",
@@ -78,9 +90,21 @@ def balanced(rows: list[Record], seed: int) -> list[Record]:
 
 def bank_rows(bank: Artifact, role: str, seed: int, order_seed: int | None = None) -> list[Record]:
     rows: list[Record] = []
+    seen: set[str] = set()
+    roles: dict[str, str] = {}
     with bank.path.open() as source:
         for line in source:
-            row = record(cast(object, json.loads(line)))
+            row = record(
+                cast(
+                    object,
+                    json.loads(line, object_pairs_hook=unique, parse_constant=invalid_constant),
+                )
+            )
+            name = string(row["id"])
+            bind_bank_role(row, roles)
+            if name in seen:
+                raise ValueError("invalid or duplicate bank identity")
+            seen.add(name)
             if row["role"] == role:
                 rows.append(row)
     if order_seed is not None:
@@ -90,12 +114,30 @@ def bank_rows(bank: Artifact, role: str, seed: int, order_seed: int | None = Non
 
 
 def prepared(row: Record, tokenizer: Tokenizer, default_seed: int) -> Item:
+    validate_source(row)
+    if (
+        row["role"] != "train"
+        or row.get("inherited_role") == "dev"
+        or row.get("ancestry", "verified") != "verified"
+        or (
+            row["source"] == "swe-rebench"
+            and (
+                not string(row.get("split")).startswith("repository:")
+                or row["split"] not in sequence(row.get("aliases", []))
+            )
+        )
+        or type(row["thinking"]) is not bool
+        or integer(row["output_cap"]) < 1
+    ):
+        raise ValueError("invalid TRAIN bank row")
     messages = [record(v) for v in sequence(row["messages"])]
     tools = [record(v) for v in sequence(row["tools"])]
     rendered = tokenizer.render(messages, tools, thinking=row["thinking"] is True)
     tokens = tokenizer.tokenize(rendered)
     if (
-        identity({"tokens": list(tokens)}) != row["token_sha256"]
+        not tokens
+        or len(tokens) != integer(row["input_tokens"])
+        or identity({"tokens": list(tokens)}) != row["token_sha256"]
         or tokenizer.template_sha256 != row["template_sha256"]
     ):
         raise ValueError("bank prompt no longer tokenizes to its recorded tokens")
@@ -103,6 +145,8 @@ def prepared(row: Record, tokenizer: Tokenizer, default_seed: int) -> Item:
     if sampling is None:
         return Item(row, tokens, integer(row["output_cap"]), 0.0, 1.0, default_seed)
     chosen = record(sampling)
+    if number(chosen["temperature"]) <= 0 or not 0 < number(chosen["top_p"]) <= 1:
+        raise ValueError("invalid sampling parameters")
     return Item(
         row,
         tokens,
@@ -113,21 +157,15 @@ def prepared(row: Record, tokenizer: Tokenizer, default_seed: int) -> Item:
     )
 
 
-def answered(response: Record, eog: frozenset[int]) -> tuple[tuple[int, ...], bool]:
-    answer = tuple(integer(v) for v in sequence(response["tokens"]))
-    if answer and answer[-1] in eog:
-        return answer[:-1], True
-    return answer, string(response.get("stop_type", "")) == "eos"
-
-
 def stream_row(item: Item, response: Record, eog: frozenset[int], target: str) -> Record:
-    answer, stopped = answered(response, eog)
+    answer, stopped = answer_tokens(response, eog, item.cap)
     tokens = item.prompt + answer
     row = item.row
     source: Record = {
         "input_tokens": len(item.prompt),
         "token_sha256": row["token_sha256"],
         "template_sha256": row["template_sha256"],
+        "bank_row_sha256": identity(row),
         "thinking": row["thinking"] is True,
     }
     return {
@@ -135,11 +173,7 @@ def stream_row(item: Item, response: Record, eog: frozenset[int], target: str) -
         "source": row["source"],
         "group": row["group"],
         "topic": row["category"],
-        "aliases": [
-            alias
-            for alias in sequence(row.get("aliases", []))
-            if not string(alias).startswith("repository:")
-        ],
+        "aliases": [string(value) for value in sequence(row.get("aliases", []))],
         "role": row["role"],
         "ancestry": "verified",
         "prior_use": row.get("prior_use", "unknown"),
@@ -155,6 +189,8 @@ def stream_row(item: Item, response: Record, eog: frozenset[int], target: str) -
             {
                 "route": "bank-writing-v1",
                 "stop_type": "eos" if stopped else "limit",
+                "truncated": False,
+                "output_cap": item.cap,
                 "temperature": item.temperature,
                 "top_p": item.top_p,
                 "seed": item.seed,
@@ -163,20 +199,12 @@ def stream_row(item: Item, response: Record, eog: frozenset[int], target: str) -
     }
 
 
-def shard_matches(path: Path, expected: list[str]) -> bool:
-    shard = read(path, 1024 * 1024 * 1024)
-    written = [string(record(row)["id"]) for row in sequence(shard["records"])]
-    skipped = {string(value) for value in sequence(shard["skipped"])}
-    return skipped <= set(expected) and written == [
-        value for value in expected if value not in skipped
-    ]
-
-
 def provenance(row: Record) -> Record:
     return {key: row[key] for key in PROVENANCE if key in row}
 
 
 def write_bank(specification: Path, output: Path) -> Record:
+    began = now()
     raw = read(specification)
     if not FIELDS <= set(raw) <= FIELDS | OPTIONAL or raw["schema"] != "bank-writing-v1":
         raise ValueError("unsupported bank writing specification")
@@ -198,6 +226,7 @@ def write_bank(specification: Path, output: Path) -> Record:
         or not 1024 <= slot_context <= 65536
         or not 1 <= shard_records <= 4096
         or not eog
+        or min(eog) < 0
     ):
         raise ValueError("bank writing generates bounded TRAIN slices only")
     order_seed = integer(raw["order_seed"]) if "order_seed" in raw else None
@@ -213,6 +242,32 @@ def write_bank(specification: Path, output: Path) -> Record:
         freeze_source(code_root, store.root / "sources", code, 0)
         store.atomic(store.root / "specification.json", canonical(raw))
     shards = Store(store.root / "shards")
+    bindings: dict[Path, str] = {}
+    pending: list[tuple[int, Path, list[Record]]] = []
+    for index, start in enumerate(range(0, count, shard_records)):
+        path = shards.root / ("streams-" + str(index).zfill(5) + ".json")
+        batch = rows[start : start + shard_records]
+        bindings[path] = shard_binding(raw, code, [string(row["id"]) for row in batch])
+        if path.exists():
+            verified_shard(path, bindings[path])
+        else:
+            pending.append((index, path, batch))
+    if set(shards.root.glob("streams-*.json")) - set(bindings):
+        raise ValueError("unexpected shards in writer output")
+    if (store.root / "result.json").exists():
+        result = read(store.root / "result.json")
+        if (
+            result.get("schema") != "bank-writing-result-v2"
+            or pending
+            or result["shards"]
+            != [verified_shard(path, binding) for path, binding in bindings.items()]
+            or result["row_ids"] != [row["id"] for row in rows]
+            or result["rows_sha256"] != identity(result["row_ids"])
+            or result["code_sha256"] != code
+            or result["status"] != "complete"
+        ):
+            raise ValueError("writer result differs from its recorded shards")
+        return result
     tokenizer = Tokenizer(helper.path, target.path, store.root / "tokenizer.log")
     measured: list[Record] = []
     try:
@@ -231,61 +286,40 @@ def write_bank(specification: Path, output: Path) -> Record:
                 batch=integer(raw.get("batch", 512)),
             ) as port,
         ):
-            pending: list[tuple[int, Path, list[Item], list[str]]] = []
-            for index, start in enumerate(range(0, count, shard_records)):
-                path = shards.root / ("streams-" + str(index).zfill(5) + ".json")
-                if path.exists():
-                    if not shard_matches(
-                        path, [string(row["id"]) for row in rows[start : start + shard_records]]
-                    ):
-                        raise ValueError("existing shard differs from its bank slice: " + str(path))
-                    continue
-                items: list[Item] = []
-                skipped: list[str] = []
-                for row in rows[start : start + shard_records]:
-                    try:
-                        item = prepared(row, tokenizer, seed)
-                    except TemplateRefused:
-                        skipped.append(string(row["id"]))
-                        continue
-                    if len(item.prompt) + item.cap > slot_context:
-                        skipped.append(string(row["id"]))
-                        continue
-                    items.append(item)
-                pending.append((index, path, items, skipped))
+
+            def prepare(row: Record) -> Item:
+                item = prepared(row, tokenizer, seed)
+                if len(item.prompt) + item.cap > slot_context:
+                    raise ValueError("prompt and output cap exceed writer context")
+                return item
 
             def run(item: Item) -> Record:
-                return request(
-                    port,
-                    "completion",
-                    payload(
-                        list(item.prompt),
-                        item.cap,
-                        item.temperature,
-                        item.top_p,
-                        0,
-                        0.0,
-                        item.seed,
-                    ),
+                query = payload(
+                    list(item.prompt), item.cap, item.temperature, item.top_p, 0, 0.0, item.seed
                 )
+                response = request(port, "completion", query)
+                verify_generation(response, query, False)
+                return stream_row(item, response, eog, target.sha256)
 
             with ThreadPoolExecutor(concurrency) as pool:
-                futures = [[pool.submit(run, item) for item in items] for _, _, items, _ in pending]
-                began = now()
-                for (index, path, items, skipped), submitted in zip(pending, futures, strict=True):
-                    responses = [future.result() for future in submitted]
+
+                def submit(batch: list[Record]) -> list[Future[Record]]:
+                    return [pool.submit(run, prepare(row)) for row in batch]
+
+                ahead = max(2, (2 * concurrency + shard_records - 1) // shard_records)
+                batches = (submit(batch) for _, _, batch in pending)
+                queue = deque(islice(batches, ahead))
+                for index, path, batch in pending:
+                    records = [future.result() for future in queue.popleft()]
                     finished = now()
                     wall = finished - began
-                    began = finished
-                    records = [
-                        stream_row(item, response, eog, target.sha256)
-                        for item, response in zip(items, responses, strict=True)
-                    ]
                     generated = sum(
-                        len(sequence(record(r["stream"])["tokens"])) - len(item.prompt)
-                        for r, item in zip(records, items, strict=True)
+                        len(sequence(record(row["stream"])["tokens"]))
+                        - integer(item["input_tokens"])
+                        for row, item in zip(records, batch, strict=True)
                     )
-                    shards.atomic(
+                    publish_shard(
+                        shards,
                         path,
                         canonical(
                             {
@@ -294,32 +328,39 @@ def write_bank(specification: Path, output: Path) -> Record:
                                 "protected": ["heldout24"],
                                 "records": records,
                                 "provenance": {
-                                    string(item.row["id"]): provenance(item.row) for item in items
+                                    string(item["id"]): provenance(item) for item in batch
                                 },
-                                "skipped": skipped,
-                                "wall_seconds": wall,
+                                "skipped": [],
+                                "session_elapsed_seconds": wall,
                                 "generated_tokens": generated,
                                 "code_sha256": code,
                             }
                         ),
+                        bindings[path],
                     )
                     measured.append(
                         {
                             "shard": index,
                             "records": len(records),
-                            "skipped": len(skipped),
+                            "skipped": 0,
                             "generated_tokens": generated,
-                            "wall_seconds": wall,
-                            "generated_tokens_per_second": generated / wall if wall > 0 else 0.0,
+                            "session_elapsed_seconds": wall,
                         }
                     )
+                    next_batch = next(batches, None)
+                    if next_batch is not None:
+                        queue.append(next_batch)
     finally:
         tokenizer.close()
-    files = sorted(shards.root.glob("streams-*.json"))
-    result: Record = {
-        "schema": "bank-writing-result-v1",
-        "status": "complete" if len(files) == -(-count // shard_records) else "partial",
-        "shards": [file_reference(path) for path in files],
+    files = [verified_shard(path, binding) for path, binding in bindings.items()]
+    wall = now() - began
+    generated = sum(integer(shard["generated_tokens"]) for shard in measured)
+    result = {
+        "schema": "bank-writing-result-v2",
+        "status": "complete",
+        "shards": files,
+        "session_seconds": wall,
+        "session_generated_tokens_per_second": generated / wall if wall > 0 else 0.0,
         "this_session": measured,
         "rows_sha256": identity([string(row["id"]) for row in rows]),
         "row_ids": [string(row["id"]) for row in rows],

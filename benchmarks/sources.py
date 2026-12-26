@@ -5,7 +5,7 @@ import tarfile
 from pathlib import Path
 from typing import Iterator, cast
 
-from bitdraft.contracts import Record, record, sequence, string
+from bitdraft.contracts import Record, number, record, sequence, string
 from bitdraft.numerical.prompting import json_rows, parquet_rows
 from bitdraft.records import identity
 
@@ -363,12 +363,18 @@ def math_problems(path: Path) -> Iterator[Record]:
 def oasst2_flagged(row: Record) -> bool:
     if row.get("labels") is not None:
         labels = record(row["labels"])
-        pairs = zip(sequence(labels.get("name") or []), sequence(labels.get("value") or []))
-        if any(name == "pii" and isinstance(value, float) and value > 0 for name, value in pairs):
+        if "pii" in labels:
+            pii = labels["pii"]
+            if number(record(pii)["value"] if isinstance(pii, dict) else pii) > 0:
+                return True
+        names, values = sequence(labels.get("name") or []), sequence(labels.get("value") or [])
+        if any(
+            name == "pii" and number(value) > 0 for name, value in zip(names, values, strict=True)
+        ):
             return True
     if row.get("detoxify") is not None:
         toxicity = record(row["detoxify"]).get("toxicity")
-        return isinstance(toxicity, float) and toxicity > 0.5
+        return toxicity is not None and number(toxicity) > 0.5
     return False
 
 

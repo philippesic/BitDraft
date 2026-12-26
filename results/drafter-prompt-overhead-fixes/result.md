@@ -170,7 +170,7 @@ would need:
 - Runtime-v6: `native-build` of `artifacts/native/runtime-v6-build-spec.json`. That is the
   runtime-v1 bundle (sha256 `696db0c1…`) plus the sampled-EOG repair and the edit sets
   `checkpoint_warm_buffers_v1` and `device_feature_handoff_v1` in
-  [`benchmarks/runtime_edits.py`](../../benchmarks/runtime_edits.py), applied by exact
+  [`benchmarks/runtime_edits.py`](https://github.com/philippesic/BitDraft/blob/94c79bff21251fe1c9cec7078bfcc71406fa8828/benchmarks/runtime_edits.py), applied by exact
   match. The build froze code `84724b9a…`; `llama-server` sha256 `1938a8b0…`.
 - Runtime-v5 `llama-server` `c83a7965…`; target `38742092…`; Baseline `83586a63…`; W1_M
   export `99d2be79…`.

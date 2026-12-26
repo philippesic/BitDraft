@@ -62,9 +62,6 @@ by `benchmarks/measurement.py`.
 | benchmark | active | benchmarks/__main__.py | main | `python -m benchmarks` |
 | conversion | active | bitdraft/numerical/conversion.py | main | Explicit bounded feature conversion |
 | fusing | active | bitdraft/numerical/fusing.py | main | Explicit fused feature conversion |
-| precision | active | bitdraft/numerical/precision.py | main | Explicit CPU/CUDA screen |
-| round diagnostics | active | bitdraft/numerical/round_diagnostics.py | main | Explicit drafter diagnostic run |
-| round-state map | active | bitdraft/numerical/round_state_map.py | main | Explicit TRAIN round-start map build |
 | retirement | active | tools/retention.py | execute | Explicit authorized closeout |
 | snapshot | active | tools/snapshot_metadata.py | pack | `python -m tools.snapshot_metadata` |
 | admission | active | bitdraft/index.py | IndexReader | Preflight and run |

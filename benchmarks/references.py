@@ -138,7 +138,7 @@ def register(specification: Path, output: Path) -> Record:
                 for index in range(prior.warmups + len(tasks))
             ]
             if arm.drafter is not None:
-                reconcile((cell / "server.log").read_text(), responses)
+                reconcile((cell / "server.log").read_text(), responses, prior.warmups)
             for index, task in enumerate(tasks, prior.warmups):
                 key = string(task["id"])
                 if key in wanted:

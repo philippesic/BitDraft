@@ -4,7 +4,14 @@ import re
 from pathlib import Path
 from typing import Callable, Iterator, cast
 
-from benchmarks.sources import candidate, glaive, qasper, text_field, ultrachat_label
+from benchmarks.sources import (
+    candidate,
+    glaive,
+    oasst2_flagged,
+    qasper,
+    text_field,
+    ultrachat_label,
+)
 from bitdraft.contracts import Record, record, sequence, string
 from bitdraft.numerical.prompting import parquet_rows
 from bitdraft.records import identity
@@ -12,6 +19,13 @@ from bitdraft.records import identity
 ADMITTED_LICENSES = {"cc by 4.0", "cc-by-4.0", "odc-by", "odc by"}
 COMPETITION_MATH = re.compile(r"\\boxed|olympiad|AIME|AMC\b|IMO\b", re.IGNORECASE)
 MULTILINGUAL_PROMPT_CHARACTERS = 4000
+NEMOTRON_LANGUAGES = {
+    "multilingual_de",
+    "multilingual_es",
+    "multilingual_fr",
+    "multilingual_it",
+    "multilingual_ja",
+}
 
 
 def prompt_messages(messages: list[Record]) -> list[Record] | None:
@@ -58,10 +72,10 @@ def nemotron(path: Path) -> Iterator[Record]:
             category, subtype = "code", "generation"
         elif split == "stem":
             category, subtype = "reasoning", "science"
-        elif split.startswith("multilingual"):
+        elif split in NEMOTRON_LANGUAGES:
             if COMPETITION_MATH.search(text) or len(text) > MULTILINGUAL_PROMPT_CHARACTERS:
                 continue
-            category, subtype = "multilingual", split.removeprefix("multilingual_") or "mixed"
+            category, subtype = "multilingual", split.removeprefix("multilingual_")
         else:
             continue
         key = string(row["uuid"])
@@ -89,12 +103,26 @@ def wildchat(path: Path) -> Iterator[Record]:
         )
 
 
+def flagged_tree(prompt: Record) -> bool:
+    pending = [prompt]
+    while pending:
+        message = pending.pop()
+        if (
+            message.get("deleted") is True
+            or message.get("review_result") is False
+            or oasst2_flagged(message)
+        ):
+            return True
+        pending.extend(record(child) for child in sequence(message.get("replies") or []))
+    return False
+
+
 def oasst2_trees(path: Path) -> Iterator[Record]:
     with gzip.open(path, "rt") as source:
         for line in source:
             tree = record(cast(object, json.loads(line)))
             prompt = record(tree["prompt"])
-            if prompt.get("deleted") is True or prompt.get("review_result") is False:
+            if flagged_tree(prompt):
                 continue
             text = text_field(prompt.get("text")).strip()
             if not text:
@@ -179,24 +207,27 @@ def pg19(path: Path) -> Iterator[Record]:
     for row in parquet_rows(path):
         text = text_field(row["text"])
         book = text_field(row.get("short_book_title")) or identity({"pg19": text[:200]})
-        for index, characters in enumerate(PG19_CHARACTERS):
-            start = len(text) // 3
-            excerpt = text[start : start + characters]
-            if len(excerpt) < characters // 2:
+        start = len(text) // 3
+        lengths = [length for length in PG19_CHARACTERS if length <= len(text) - start]
+        if not lengths:
+            if len(text) - start < PG19_CHARACTERS[0] // 2:
                 continue
-            category, subtype, instruction = PG19_TASKS[
-                int(identity({"book": book, "length": characters})[:4], 16) % len(PG19_TASKS)
-            ]
-            key = book + ":" + str(index)
-            yield candidate(
-                "pg19",
-                key,
-                book,
-                category,
-                subtype,
-                [{"role": "user", "content": instruction + excerpt}],
-            )
-            break
+            lengths = [PG19_CHARACTERS[0]]
+        index = int(identity({"book": book})[:8], 16) % len(lengths)
+        characters = lengths[index]
+        excerpt = text[start : start + characters]
+        category, subtype, instruction = PG19_TASKS[
+            int(identity({"book": book, "length": characters})[:4], 16) % len(PG19_TASKS)
+        ]
+        key = book + ":" + str(index)
+        yield candidate(
+            "pg19",
+            key,
+            book,
+            category,
+            subtype,
+            [{"role": "user", "content": instruction + excerpt}],
+        )
 
 
 GOVREPORT_CHARACTERS = (8000, 24000, 48000)
@@ -372,19 +403,106 @@ def swe_rebench(path: Path) -> Iterator[Record]:
         yield candidate_row
 
 
-ADAPTERS: dict[str, Callable[[Path], Iterator[Record]]] = {
-    "nemotron": nemotron,
-    "wildchat": wildchat,
-    "oasst2-trees": oasst2_trees,
-    "aya": aya,
-    "gsm8k": gsm8k,
-    "orca-math": orca_math,
-    "oss-instruct": oss_instruct,
-    "pg19": pg19,
-    "govreport": govreport,
-    "glaive": glaive,
-    "hermes": hermes,
-    "toolace": toolace,
-    "qasper": qasper,
-    "swe-rebench": swe_rebench,
+ADAPTERS: dict[str, tuple[str, str, str, Callable[[Path], Iterator[Record]]]] = {
+    "aya": (
+        "CohereLabs/aya_dataset",
+        "apache-2.0",
+        "f9ea04583f02a8f86404ff6c58bf75fe637df8a2",
+        aya,
+    ),
+    "glaive": (
+        "glaiveai/glaive-function-calling-v2",
+        "apache-2.0",
+        "e7f4b6456019f5d8bcb991ef0dd67d8ff23221ac",
+        glaive,
+    ),
+    "govreport": (
+        "ccdv/govreport-summarization",
+        "US government works",
+        "4e21184e01ae8017e2c036e180fe5e541fef60a0",
+        govreport,
+    ),
+    "gsm8k": ("openai/gsm8k", "mit", "740312add88f781978c0658806c59bc2815b9866", gsm8k),
+    "hermes": (
+        "NousResearch/hermes-function-calling-v1",
+        "apache-2.0",
+        "dae3e1d28cfbcf4b915c04ea1e072030529b4bda",
+        hermes,
+    ),
+    "nemotron": (
+        "nvidia/Nemotron-Post-Training-Dataset-v2",
+        "cc-by-4.0/odc-by rows",
+        "5c89e01dd720ae0f4058445ed49c5fb68a03c76e",
+        nemotron,
+    ),
+    "oasst2-trees": (
+        "OpenAssistant/oasst2",
+        "apache-2.0",
+        "179dd21fc55192153d94adb0e0ce8f69e222bf75",
+        oasst2_trees,
+    ),
+    "orca-math": (
+        "microsoft/orca-math-word-problems-200k",
+        "mit",
+        "29255d1770cc4eac66e5e7fa378cba542c026350",
+        orca_math,
+    ),
+    "oss-instruct": (
+        "bigcode/self-oss-instruct-sc2-exec-filter-50k",
+        "odc-by",
+        "356bb069eee815daa6e23e9a282eeefe1490ad44",
+        oss_instruct,
+    ),
+    "pg19": (
+        "emozilla/pg19",
+        "apache-2.0; public-domain texts",
+        "d2f3c93e25bc848bd62bec2aa27a6bec14f4faf4",
+        pg19,
+    ),
+    "qasper": ("allenai/qasper", "cc-by-4.0", "qasper-train-dev-v0.3", qasper),
+    "swe-rebench": (
+        "nebius/SWE-rebench-openhands-trajectories",
+        "cc-by-4.0",
+        "35455389ab51bf5e2306bfd436ef72d0f98bf882",
+        swe_rebench,
+    ),
+    "toolace": (
+        "Team-ACE/ToolACE",
+        "apache-2.0",
+        "6bda777c88d21e5a204703c1ee45597a8fa4f734",
+        toolace,
+    ),
+    "wildchat": (
+        "allenai/WildChat-4.8M",
+        "odc-by",
+        "c827c6df8fcf008219ffaffa4d1dd77491099367",
+        wildchat,
+    ),
 }
+
+
+def validate_source(row: Record) -> Callable[[Path], Iterator[Record]]:
+    if "source" in row:
+        source = string(row["source"])
+        if source.startswith("nemotron-") and source.removeprefix("nemotron-") in {
+            "chat",
+            "code",
+            "stem",
+            *NEMOTRON_LANGUAGES,
+        }:
+            kind = "nemotron"
+        elif source == "oasst2":
+            kind = "oasst2-trees"
+        else:
+            kind = source
+    else:
+        kind = string(row["kind"])
+    entry = ADAPTERS.get(kind)
+    if (
+        entry is None
+        or row.get("repository") != entry[0]
+        or row.get("license") != entry[1]
+        or row.get("revision") != entry[2]
+    ):
+        raise ValueError("unaudited retrain source or revision: " + kind)
+    return entry[3]

@@ -13,7 +13,6 @@ from bitdraft.contracts import Record, record
 from bitdraft.data import Artifact
 from bitdraft.intent import Intent
 from bitdraft.model import W1M, FeedForwardTable, Geometry, Projection
-from bitdraft.numerical.baseline import load_baseline
 from bitdraft.numerical.corpus import Corpus
 from bitdraft.numerical.export import export_plain, export_w1m
 from bitdraft.numerical.k_tables import plain_tables, quantize, quantizer_binary
@@ -21,6 +20,8 @@ from bitdraft.numerical.weights import is_table, load_w1m, shapes
 from bitdraft.numerical.worker import TensorWorker
 from bitdraft.records import canonical, reference
 from bitdraft.training import Budget, Optimization
+from tests.numerical.baseline import load_baseline
+from tests.numerical.test_baseline import q4_k
 from tests.numerical.test_model import (
     OMITTED_RECIPE,
     authenticated,
@@ -29,7 +30,6 @@ from tests.numerical.test_model import (
     gguf_fixture,
     loader_fixture,
 )
-from tests.numerical.test_rounds import q4_k
 
 Floats: TypeAlias = "np.ndarray[tuple[int, ...], np.dtype[np.float32]]"
 MEMORY = 64 * 1024 * 1024

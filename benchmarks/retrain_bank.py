@@ -1,12 +1,14 @@
 import hashlib
 from collections import Counter
+from itertools import islice
 from pathlib import Path
-from typing import Callable, Iterator
+from typing import Iterator
 
 from benchmarks.conventions import CONVENTIONS, apply
 from benchmarks.long_projects import ProtectedCode
 from benchmarks.native import file_reference
-from benchmarks.retrain_sources import ADAPTERS
+from benchmarks.protection import bind_bank_role, source_names
+from benchmarks.retrain_sources import validate_source
 from bitdraft.checkpoints.store import Store
 from bitdraft.contracts import Record, integer, number, record, sequence, string
 from bitdraft.identity import freeze_source, source_identity
@@ -49,15 +51,18 @@ def gate_index(paths: list[Path]) -> tuple[ProtectedCode, set[str]]:
     return ProtectedCode(texts), {normalized(text) for text in texts}
 
 
-def text_fingerprints(row: Record) -> set[str]:
-    texts = [
+def user_turns(row: Record) -> list[str]:
+    return [
         string(message["content"])
         for message in (record(value) for value in sequence(row["messages"]))
         if message.get("role") == "user" and isinstance(message.get("content"), str)
     ]
+
+
+def text_fingerprints(row: Record) -> set[str]:
     return {
         hashlib.sha256(variant.encode()).hexdigest()
-        for text in texts
+        for text in [text_of(row), *user_turns(row)]
         for variant in (text, " ".join(text.split()))
     }
 
@@ -66,8 +71,12 @@ def normalized(text: str) -> str:
     return identity({"text": " ".join(text.lower().split())})
 
 
+def seeded_value(value: object, seed: int) -> int:
+    return int(identity({"value": value, "seed": seed})[:8], 16)
+
+
 def bucket(value: object, seed: int) -> int:
-    return int(identity({"value": value, "seed": seed})[:8], 16) % 1000
+    return seeded_value(value, seed) % 1000
 
 
 def cell_of(row: Record) -> str:
@@ -75,7 +84,10 @@ def cell_of(row: Record) -> str:
 
 
 def quota_cells(quotas: Record) -> dict[str, int]:
-    return {string(key): integer(value) for key, value in quotas.items()}
+    cells = {string(key): integer(value) for key, value in quotas.items()}
+    if any(count < 0 for count in cells.values()):
+        raise ValueError("negative retrain quota")
+    return cells
 
 
 def matching_quota(cell: str, quotas: dict[str, int]) -> str | None:
@@ -91,12 +103,17 @@ def finalize(
     seed: int,
     tokenizer: Tokenizer,
     maximum: int,
+    protected: set[str],
+    seen: set[str],
+    rejected: Counter[str],
 ) -> Record | None:
     category = string(row["category"])
     thinking_share = number(record(raw["thinking"]).get(category, 0))
     thinking = bucket(["thinking", row["id"]], seed) < 1000 * thinking_share
     caps = record(raw["output_caps"])
     cap = integer(caps.get(category + ("/thinking" if thinking else ""), caps["default"]))
+    if cap < 1:
+        raise ValueError("positive output cap required")
     messages = [record(v) for v in sequence(row["messages"])]
     tools = [record(v) for v in sequence(row["tools"])]
     convention = "native"
@@ -110,16 +127,26 @@ def finalize(
         rendered = tokenizer.render(messages, tools, thinking=thinking)
         tokens = tokenizer.tokenize(rendered)
     except TemplateRefused:
+        rejected["template_or_length"] += 1
         return None
     if not 1 <= len(tokens) <= maximum:
+        rejected["template_or_length"] += 1
         return None
+    digest = identity({"tokens": list(tokens)})
+    if digest in protected or source_names(row | {"messages": messages}, rendered) & protected:
+        rejected["protected"] += 1
+        return None
+    if digest in seen:
+        rejected["duplicate_tokens"] += 1
+        return None
+    seen.add(digest)
     sampled = record(raw["sampled"])
     sampling: Record | None = None
     if bucket(["sampled", row["id"]], seed) < 1000 * number(sampled["share"]):
         sampling = {
             "temperature": sampled["temperature"],
             "top_p": sampled["top_p"],
-            "seed": bucket(["sampling-seed", row["id"]], seed),
+            "seed": seeded_value(["sampling-seed", row["id"]], seed) & 0x7FFFFFFF,
         }
     result = dict(row) | {
         "messages": messages,
@@ -128,7 +155,7 @@ def finalize(
         "thinking": thinking,
         "output_cap": cap,
         "input_tokens": len(tokens),
-        "token_sha256": identity({"tokens": list(tokens)}),
+        "token_sha256": digest,
         "template_sha256": tokenizer.template_sha256,
     }
     if sampling is not None:
@@ -141,16 +168,13 @@ def candidates(raw: Record, root: Path) -> Iterator[tuple[Record, Record]]:
         source = record(value)
         if set(source) != SOURCE_FIELDS:
             raise ValueError("unsupported retrain source fields")
-        kind = string(source["kind"])
-        adapter: Callable[[Path], Iterator[Record]] | None = ADAPTERS.get(kind)
-        if adapter is None:
-            raise ValueError("unsupported retrain source kind: " + kind)
+        adapter = validate_source(source)
         ref = artifact(source["artifact"], root)
         ref.verify()
         limit = integer(source["limit"])
-        for count, row in enumerate(adapter(ref.path)):
-            if count >= limit:
-                break
+        if limit < 1:
+            raise ValueError("positive retrain source limit required")
+        for row in islice(adapter(ref.path), limit):
             yield source, row
 
 
@@ -171,6 +195,10 @@ def select_retrain(specification: Path, output: Path) -> Record:
     seed = integer(raw["seed"])
     dev_permille = integer(raw["dev_permille"])
     maximum = integer(raw["maximum_input_tokens"])
+    if not 0 <= number(record(raw["sampled"])["share"]) <= 1 or any(
+        not 0 <= number(value) <= 1 for value in record(raw["thinking"]).values()
+    ):
+        raise ValueError("invalid thinking or sampling share")
     if not 0 < dev_permille < 500 or not 1024 <= maximum <= 32768:
         raise ValueError("invalid DEV share or input bound")
     protected: set[str] = {"heldout24"}
@@ -186,10 +214,14 @@ def select_retrain(specification: Path, output: Path) -> Record:
         ref.verify()
         gate_paths.append(ref.path)
     gate, gate_exact = gate_index(gate_paths)
+    if not gate_exact or len(protected) == 1:
+        raise ValueError("retrain requires nonempty gate and exclusion identities")
     quotas = {
         "train": quota_cells(record(raw["quotas"])),
         "dev": quota_cells(record(raw["dev_quotas"])),
     }
+    if not sum(quotas["train"].values()):
+        raise ValueError("empty TRAIN quota")
     store = Store(output)
     code_root = Path(__file__).resolve().parents[1]
     freeze_source(code_root, store.root / "sources", source_identity(code_root), 0)
@@ -202,13 +234,7 @@ def select_retrain(specification: Path, output: Path) -> Record:
     available: Counter[str] = Counter()
     for source, row in candidates(raw, root):
         offered[string(source["kind"])] += 1
-        names = {
-            string(row["id"]),
-            string(row["group"]),
-            string(row["source_key"]),
-            *(string(v) for v in sequence(row.get("aliases", []))),
-            *text_fingerprints(row),
-        }
+        names = source_names(row) | text_fingerprints(row)
         if names & protected:
             rejected["protected"] += 1
             continue
@@ -217,11 +243,11 @@ def select_retrain(specification: Path, output: Path) -> Record:
             rejected["related_group"] += 1
             continue
         text = text_of(row)
-        key = normalized(text)
-        if key in texts:
+        keys = {normalized(text), *(normalized(turn) for turn in user_turns(row))}
+        if keys & texts:
             rejected["duplicate_text"] += 1
             continue
-        if key in gate_exact or gate.matches(text):
+        if keys & gate_exact or gate.matches(text):
             rejected["gate_overlap"] += 1
             continue
         split = string(row.get("split", group))
@@ -233,9 +259,11 @@ def select_retrain(specification: Path, output: Path) -> Record:
             rejected["no_quota_" + role] += 1
             continue
         groups.add(group)
-        texts.add(key)
+        texts.update(keys)
         row = dict(row) | {
             "role": role,
+            "ancestry": "verified",
+            "source_sha256": record(source["artifact"])["sha256"],
             "license": source["license"],
             "repository": source["repository"],
             "revision": source["revision"],
@@ -250,6 +278,7 @@ def select_retrain(specification: Path, output: Path) -> Record:
     tokenizer = Tokenizer(binary.path, target.path, store.root / "tokenizer.log")
     selected: list[Record] = []
     filled: dict[str, Record] = {}
+    seen: set[str] = set()
     try:
         for role in ("train", "dev"):
             for cell, quota in sorted(quotas[role].items()):
@@ -258,9 +287,8 @@ def select_retrain(specification: Path, output: Path) -> Record:
                 for _, row in pool:
                     if taken >= quota:
                         break
-                    final = finalize(row, raw, seed, tokenizer, maximum)
+                    final = finalize(row, raw, seed, tokenizer, maximum, protected, seen, rejected)
                     if final is None:
-                        rejected["template_or_length"] += 1
                         continue
                     final["order"] = taken
                     selected.append(final)
@@ -272,6 +300,12 @@ def select_retrain(specification: Path, output: Path) -> Record:
                 }
     finally:
         tokenizer.close()
+    missing = {key: value for key, value in filled.items() if value["quota"] != value["selected"]}
+    if missing:
+        raise ValueError("unfilled retrain quotas: " + str(missing))
+    roles: dict[str, str] = {}
+    for row in selected:
+        bind_bank_role(row, roles)
     bank = store.root / "bank.jsonl"
     with bank.open("wb") as sink:
         for row in selected:

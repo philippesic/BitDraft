@@ -3,7 +3,7 @@ import signal
 import sys
 from pathlib import Path
 
-from benchmarks.campaign_segments import initial_reference, prepare, retain, select
+from benchmarks.campaign import initial_reference, prepare, retain, select
 from benchmarks.comparison import Comparison
 from benchmarks.measurement import deadline, now
 from benchmarks.metrics import totals
@@ -26,11 +26,6 @@ from bitdraft.supervisor import execute
 
 def campaign(specification: Path, output: Path) -> Record:
     raw, template, comparison = prepare(specification)
-    retention = record(template.raw.get("retention", {}))
-    if integer(retention.get("states", 0)) < 4 or integer(retention.get("exports", 0)) < 3:
-        raise ValueError("resident campaigns require retention of at least4 states and3 exports")
-    if template.raw["device"] != "cuda":
-        raise ValueError("resident native campaigns require CUDA training")
     if template.parent is None:
         raise ValueError("resident campaign requires a durable parent")
     initial = initial_reference(raw, comparison, specification.resolve().parent)

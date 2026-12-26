@@ -5,8 +5,15 @@ from typing import cast
 
 from benchmarks.comparison import Comparison
 from benchmarks.measurement import now, request
-from benchmarks.metrics import server_seconds, totals
-from benchmarks.runner import native_counts, reconcile, signature, valid_sample, verify_generation
+from benchmarks.metrics import (
+    native_counts,
+    reconcile,
+    server_seconds,
+    signature,
+    totals,
+    valid_sample,
+    verify_generation,
+)
 from benchmarks.runtime_policy import (
     DEFAULT_SPECULATION,
     LIVE_SECONDS,
@@ -16,7 +23,7 @@ from benchmarks.runtime_policy import (
 )
 from benchmarks.sandbox import TOOLS, Sandbox
 from benchmarks.serving import session
-from benchmarks.statistics import paired, partitions
+from benchmarks.statistics import against_baseline, partitions
 from bitdraft.checkpoints.store import Store
 from bitdraft.contracts import Record, integer, number, record, sequence, string
 from bitdraft.device import cuda_identity, device_lease
@@ -143,6 +150,7 @@ def live_leased(
                                 }
                             ),
                         )
+                    warmup_count = len(responses)
                     for task in spec.tasks:
                         name = string(task["id"])
                         task_store = Store(cell.root / name)
@@ -190,13 +198,7 @@ def live_leased(
                         store.atomic(store.root / "progress.json", canonical({"rows": rows}))
                 arm_elapsed[str(rep) + "-" + arm.name] = now() - began_arm
                 if arm.drafter:
-                    reconcile((cell.root / "server.log").read_text(), responses)
-                    if not any(
-                        integer(record(row["native"])["proposed"])
-                        for row in rows
-                        if row["arm"] == arm.name
-                    ):
-                        raise ValueError("fallback-only live arm; activation not established")
+                    reconcile((cell.root / "server.log").read_text(), responses, warmup_count)
         if source_identity(code_root) != code:
             raise ValueError("live benchmark source changed during execution")
         historical_rows = [
@@ -265,15 +267,7 @@ def live_leased(
             "historical_outcomes": partitions(historical_rows, "arm", summarize) if cached else {},
             "paired_task_rate_against_baseline": {}
             if cached
-            else {
-                arm.name: paired(
-                    [{**row, "tokens": 1} for row in rows],
-                    arm.name,
-                    spec.arms[1].name,
-                    family=len(spec.arms) - 2,
-                )
-                for arm in spec.arms[2:]
-            },
+            else against_baseline([{**row, "tokens": 1} for row in rows]),
             "scope": "controlled live filesystem/tool tasks; all tasks and failures count; deployment transfer requires application traces",
         }
         store.atomic(store.root / "result.json", canonical(result))

@@ -21,31 +21,25 @@ from bitdraft.model import (
     Projection,
     bound_latents,
     named_projections,
-    soft_weight,
 )
 from bitdraft.numerical.calibration import (
     calibrate,
     choose_bound,
     fit_rows,
     rounding_error,
-    start_check,
 )
 from bitdraft.numerical.captures import Capture
 from bitdraft.numerical.corpus import Corpus
-from bitdraft.numerical.entry import start_check_command
 from bitdraft.numerical.export import export_w1m
 from bitdraft.numerical.weights import load_w1m
-from bitdraft.numerical.worker import TensorWorker, feature_parameters, latent_parameters
+from bitdraft.numerical.worker import TensorWorker, feature_parameters
 from bitdraft.records import canonical, reference
 from bitdraft.training import (
-    Arithmetic,
     Budget,
     Features,
-    GradualPrecision,
     Optimization,
     Sample,
     Schedule,
-    StartCheck,
     default_step_sizes,
 )
 from tests.numerical.test_model import (
@@ -62,34 +56,11 @@ BLANK = Features("fixed", "fixed", "off", "off")
 SAMPLE = Sample(1, 2, 3)
 
 
-def precision(soft_updates: int = 2, maximum: float = 0.05, mean: float = 0.01) -> GradualPrecision:
-    return GradualPrecision(
-        0.01, 8.0, "exponential", soft_updates, 2e-3, StartCheck(SAMPLE, maximum, mean)
-    )
-
-
-def gradual_record(soft_updates: int, maximum: float = 0.05) -> Record:
-    return {
-        "start_temperature": 0.01,
-        "end_temperature": 8.0,
-        "shape": "exponential",
-        "soft_updates": soft_updates,
-        "step_size": 0.002,
-        "start_check": {
-            "sample": {"sequences": 1, "windows": 2, "seed": 3},
-            "max_relative_error": maximum,
-            "mean_relative_error": 0.01,
-        },
-    }
-
-
 def worker(
     identity: str,
     features: Features | None = None,
-    soft: GradualPrecision | None = None,
     telemetry: bool = False,
     optimization: Optimization | None = None,
-    arithmetic: Arithmetic = "reference",
 ) -> TensorWorker:
     model, inputs = tiny_model()
     windows: tuple[Supervision, ...] = (
@@ -107,7 +78,7 @@ def worker(
         {**default_step_sizes(), "sign": 0.05, "scale": 0.01, "midpoint": 0.01},
         latent_multiple=3.0,
     )
-    if soft is None and recipe.latent_multiple is not None:
+    if recipe.latent_multiple is not None:
         bound_latents(model, recipe.latent_multiple)
     return TensorWorker(
         model,
@@ -115,9 +86,7 @@ def worker(
         identity,
         optimization=recipe,
         features=features,
-        precision=soft,
         telemetry=telemetry,
-        arithmetic=arithmetic,
     )
 
 
@@ -268,18 +237,14 @@ def outlier_model(root: Path) -> tuple[Corpus, W1M]:
     return corpus, model
 
 
-def one_update(
-    model: W1M, corpus: Corpus, soft: GradualPrecision | None = None
-) -> tuple[float, float, float]:
+def one_update(model: W1M, corpus: Corpus) -> tuple[float, float, float]:
     rates = {key: value / 16 for key, value in {**default_step_sizes(), "sign": 0.004}.items()}
-    if soft is None:
-        bound_latents(model, 3.0)
+    bound_latents(model, 3.0)
     target = TensorWorker(
         model,
         corpus,
         "one-update",
         optimization=Optimization(rates, Schedule(), 3.0),
-        precision=soft,
         telemetry=True,
     )
     held = [parameter for group in target.optimizer.param_groups for parameter in group["params"]]
@@ -312,7 +277,7 @@ class TestCalibration(unittest.TestCase):
             self.assertLess(plain_zero, 0.5)
             _, calibrated = outlier_model(root / "calibrated")
             initial = [p.scale.detach().clone() for _, p in named_projections(calibrated)]
-            calibrate(calibrated, corpus, Sample(1, 2, 3), Features(), 4, 64 * 1024 * 1024, False)
+            calibrate(calibrated, corpus, Sample(1, 2, 3), Features(), 4, 64 * 1024 * 1024)
             for (name, projection), start in zip(
                 named_projections(calibrated), initial, strict=True
             ):
@@ -323,15 +288,6 @@ class TestCalibration(unittest.TestCase):
             self.assertLess(before, plain_before)
             self.assertLess(after, before)
             self.assertLess(plain_after, plain_before)
-            _, soft = outlier_model(root / "soft")
-            calibrate(soft, corpus, Sample(1, 2, 3), Features(), 4, 64 * 1024 * 1024, True)
-            gate = named_projections(soft)[0][1]
-            self.assertLess(float(gate.log_clip.detach().exp()), 8.0)
-            checked = start_check(soft, corpus, StartCheck(SAMPLE, 0.01, 0.002), 0.01, 4, 1 << 26)
-            self.assertIs(checked["passed"], True)
-            soft_before, soft_after, soft_zero = one_update(soft, corpus, precision(2))
-            self.assertLess(soft_zero, 0.5)
-            self.assertLess(soft_after, soft_before)
 
     def test_least_squares_rows_match_a_direct_solution(self) -> None:
         generator = torch.Generator().manual_seed(4)
@@ -417,8 +373,8 @@ class TestCalibration(unittest.TestCase):
             corpus, first, _ = seeded(root)
             _, second, _ = seeded(root / "again")
             sample = Sample(1, 2, 5)
-            one = calibrate(first, corpus, sample, Features(), 4, 64 * 1024 * 1024, False)
-            two = calibrate(second, corpus, sample, Features(), 4, 64 * 1024 * 1024, False)
+            one = calibrate(first, corpus, sample, Features(), 4, 64 * 1024 * 1024)
+            two = calibrate(second, corpus, sample, Features(), 4, 64 * 1024 * 1024)
             self.assertEqual(canonical(one), canonical(two))
             for (name, value), other in zip(
                 first.named_parameters(), second.parameters(), strict=True
@@ -436,19 +392,8 @@ class TestCalibration(unittest.TestCase):
                         dict(second.named_parameters())[name + ".latent_sign"],
                     )
                 )
-            _, soft, _ = seeded(root / "soft")
-            initial = snapshot(soft)
-            calibrate(soft, corpus, sample, Features(), 4, 64 * 1024 * 1024, True)
-            for name, value in soft.named_parameters():
-                if not name.endswith("log_clip"):
-                    self.assertTrue(torch.equal(value, initial[name]), name)
-            self.assertTrue(
-                torch.equal(
-                    named_projections(soft)[0][1].log_clip, named_projections(first)[0][1].log_clip
-                )
-            )
             _, off, _ = seeded(root / "off")
-            calibrate(off, corpus, sample, BLANK, 4, 64 * 1024 * 1024, False)
+            calibrate(off, corpus, sample, BLANK, 4, 64 * 1024 * 1024)
             self.assertFalse(any(bool(p.midpoint.any()) for _, p in named_projections(off)))
             self.assertFalse(any(bool(p.log_gain.any()) for _, p in named_projections(off)))
             changed = calibrate(
@@ -458,211 +403,42 @@ class TestCalibration(unittest.TestCase):
                 Features(),
                 4,
                 64 * 1024 * 1024,
-                False,
             )
             self.assertNotEqual(
                 record(changed["sample"])["sha256"], record(one["sample"])["sha256"]
             )
 
 
-class TestGradualPrecision(unittest.TestCase):
-    def test_soft_weight_limits_and_exact_gradient(self) -> None:
-        generator = torch.Generator().manual_seed(2)
-        latent = torch.randn((6, 9), generator=generator) * 0.1
-        scale = latent.abs().mean(-1)
-        tiny = soft_weight(latent, scale, 1e-4)
-        self.assertTrue(torch.allclose(tiny, latent, rtol=1e-6, atol=1e-9))
-        hard = soft_weight(latent, scale, 1e4)
-        self.assertTrue(torch.equal(hard, scale[:, None] * torch.where(latent >= 0, 1.0, -1.0)))
-        zero = soft_weight(latent, torch.zeros(6), 0.5)
-        self.assertFalse(bool(zero.any()))
-        double_latent = latent.double().requires_grad_()
-        double_scale = (scale.double() * 1.3).requires_grad_()
-        self.assertTrue(
-            torch.autograd.gradcheck(
-                lambda w, s: soft_weight(w, s, 1.7), (double_latent, double_scale)
-            )
-        )
-        reference = (
-            double_scale[:, None]
-            * torch.tanh(1.7 * double_latent / double_scale[:, None])
-            / math.tanh(1.7)
-        )
-        upstream = torch.randn((6, 9), dtype=torch.float64, generator=generator)
-        expected = torch.autograd.grad((reference * upstream).sum(), (double_latent, double_scale))
-        actual = torch.autograd.grad(
-            (soft_weight(double_latent, double_scale, 1.7) * upstream).sum(),
-            (double_latent, double_scale),
-        )
-        for left, right in zip(actual, expected, strict=True):
-            self.assertTrue(torch.allclose(left, right))
-
-    def test_soft_projection_reproduces_public_table_and_trains_through_tanh(self) -> None:
-        generator = torch.Generator().manual_seed(3)
-        weight = torch.randn((5, 8), generator=generator) * 0.1
-        projection = Projection(
-            weight, 4, nn.Parameter(torch.zeros(8)), nn.Parameter(torch.tensor(0.0))
-        )
-        value = torch.randn((3, 8), generator=generator)
-        codes, step = projection.quantize(value)
-        public = (codes * step) @ weight.T
-        projection.temperature = 1e-3
-        soft = projection.forward(value)
-        self.assertTrue(torch.allclose(soft, public, rtol=1e-5, atol=1e-7))
-        soft.square().sum().backward()
-        assert projection.latent_sign.grad is not None and projection.scale.grad is not None
-        self.assertTrue(bool(projection.latent_sign.grad.any()))
-        projection.temperature = None
-        hard = Projection(weight, 4, nn.Parameter(torch.zeros(8)), nn.Parameter(torch.tensor(0.0)))
-        hard.forward(value).sum().backward()
-        gradient = hard.latent_sign.grad
-        assert gradient is not None
-        self.assertTrue(bool(((gradient != 0) <= (weight.abs() <= 1)).all()))
-
-    def test_temperature_schedule(self) -> None:
-        exponential = precision(5)
-        values = [exponential.temperature(u) for u in range(7)]
-        self.assertEqual(values[5:], [None, None])
-        self.assertAlmostEqual(float(values[0] or 0), 0.01)
-        self.assertAlmostEqual(float(values[4] or 0), 8.0)
-        self.assertAlmostEqual(float(values[2] or 0), math.sqrt(0.08))
-        linear = GradualPrecision(0.5, 2.5, "linear", 3, 1e-3, StartCheck(SAMPLE, 1.0, 1.0))
-        self.assertEqual([linear.temperature(u) for u in range(4)], [0.5, 1.5, 2.5, None])
-        for invalid in (
-            lambda: GradualPrecision(0.0, 1.0, "linear", 2, 1e-3, StartCheck(SAMPLE, 1.0, 1.0)),
-            lambda: GradualPrecision(2.0, 1.0, "linear", 2, 1e-3, StartCheck(SAMPLE, 1.0, 1.0)),
-            lambda: GradualPrecision(0.1, 1.0, "linear", 0, 1e-3, StartCheck(SAMPLE, 1.0, 1.0)),
-            lambda: StartCheck(SAMPLE, 0.0, 1.0),
-            lambda: Sample(0, 1, 1),
-        ):
-            with self.assertRaises(ValueError):
-                invalid()
-
-    def test_switch_preserves_signs_and_resumes_exactly_across_it(self) -> None:
-        soft = precision(2)
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            original = worker("gradual", soft=soft)
-            source = [value.detach().clone() for value in latent_parameters(original.model)]
-            parents = []
-            losses = []
-            for updates in range(1, 5):
-                original.run(Monotonic(), Budget(updates, 60, updates), lambda: False)
-                losses.append(original.progress.last_loss)
-                parents.append(original.checkpoint(Store(root / str(updates)), 4 * 1024 * 1024))
-                if updates <= 2:
-                    self.assertEqual(original.phase, "soft")
-                    sign_rate = next(
-                        g["lr"] for g in original.optimizer.param_groups if g["name"] == "sign"
-                    )
-                    self.assertEqual(sign_rate, 2e-3)
-                    self.assertFalse(
-                        all(
-                            torch.equal(a, b)
-                            for a, b in zip(source, latent_parameters(original.model), strict=True)
-                        )
-                    )
-                if updates == 3:
-                    self.assertEqual((original.phase, original.latent_step_offset), ("hard", 2))
-                    for value in latent_parameters(original.model):
-                        self.assertLessEqual(float(value.detach().abs().max()), 1.0)
-            converted = torch.load(parents[2].artifact.path, weights_only=True)
-            self.assertEqual(converted["precision"], {"phase": "hard", "latent_step_offset": 2})
-            soft_state = torch.load(parents[1].artifact.path, weights_only=True)
-            self.assertEqual(soft_state["precision"], {"phase": "soft", "latent_step_offset": 0})
-            expected = snapshot(original.model)
-            for start in (0, 1, 2):
-                resumed = worker("gradual", soft=soft)
-                resumed.restore(parents[start], 8 * 1024 * 1024)
-                resumed.run(Monotonic(), Budget(4, 60, 4), lambda: False)
-                self.assertEqual(resumed.progress.last_loss, losses[-1], start)
-                for name, value in resumed.model.named_parameters():
-                    self.assertTrue(torch.equal(value, expected[name]), (start, name))
-            branched = worker("gradual-branch", soft=soft)
-            branched.restore(parents[0], 8 * 1024 * 1024, "branch")
-            branched.run(Monotonic(), Budget(4, 60, 4), lambda: False)
-            self.assertEqual((branched.phase, branched.latent_step_offset), ("hard", 1))
-            child = branched.checkpoint(Store(root / "branch"), 4 * 1024 * 1024)
-            again = worker("gradual-branch", soft=soft)
-            again.restore(child, 8 * 1024 * 1024)
-            self.assertEqual(again.latent_step_offset, 1)
-            with self.assertRaisesRegex(ValueError, "soft-phase state"):
-                worker("plain").restore(parents[0], 8 * 1024 * 1024, "branch")
-            plain = worker("plain")
-            plain.restore(parents[2], 8 * 1024 * 1024, "continue")
-            plain.run(Monotonic(), Budget(5, 60, 5), lambda: False)
-            with self.assertRaisesRegex(ValueError, "phase disagrees"):
-                worker("plain-parent", soft=precision(9)).restore(
-                    parents[2], 8 * 1024 * 1024, "branch"
-                )
-
-    def test_signs_survive_the_conversion(self) -> None:
-        soft = precision(1)
-        target = worker("convert", soft=soft)
-        target.run(Monotonic(), Budget(1, 60, 1), lambda: False)
-        before = [value.detach().clone() for value in latent_parameters(target.model)]
-        target.harden()
-        for value, previous in zip(latent_parameters(target.model), before, strict=True):
-            self.assertTrue(torch.equal(value.detach() >= 0, previous >= 0))
-            mean = previous.abs().mean(-1, keepdim=True)
-            self.assertTrue(torch.equal(value.detach(), (previous / (3 * mean)).clamp(-1, 1)))
-            state = target.optimizer.state[value]
-            self.assertTrue(all(not bool(item.any()) for item in state.values()))
-
-    def test_start_check_passes_and_fails_as_declared(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="binary-start-") as directory:
-            root = Path(directory)
-            corpus, model, _ = seeded(root)
-            check = StartCheck(SAMPLE, 1e-3, 1e-4)
-            passed = start_check(model, corpus, check, 1e-3, 4, 64 * 1024 * 1024)
-            self.assertIs(passed["passed"], True)
-            self.assertEqual(len(record(passed["tables"])), 3)
-            self.assertTrue(all(p.temperature is None for _, p in named_projections(model)))
-            failed = start_check(model, corpus, check, 3.0, 4, 64 * 1024 * 1024)
-            self.assertIs(failed["passed"], False)
-            self.assertGreater(number(failed["max_relative_error"]), 1e-3)
-
-
 class TestTelemetry(unittest.TestCase):
     def test_telemetry_keeps_parameters_and_reports_each_family(self) -> None:
-        for soft in (None, precision(2)):
-            plain = worker("telemetry", soft=soft)
-            observed = worker("telemetry", soft=soft, telemetry=True)
-            for target in (plain, observed):
-                target.run(Monotonic(), Budget(3, 60, 3), lambda: False)
-            self.assertEqual(plain.progress.last_loss, observed.progress.last_loss)
-            for name, value in observed.model.named_parameters():
-                self.assertTrue(torch.equal(value, dict(plain.model.named_parameters())[name]))
-            self.assertTrue(all(p.statistics is None for _, p in named_projections(observed.model)))
-            report = observed.telemetry_record()
-            assert report is not None
-            norms = record(report["gradient_norms"])
-            combined = math.sqrt(
-                sum(
-                    number(record(value)["last"]) ** 2
-                    for family, value in norms.items()
-                    if family != "soft"
-                )
-            )
-            self.assertAlmostEqual(combined, observed.last_gradient_norm, places=4)
-            self.assertTrue({"scale", "midpoint", "gain", "clip", "norm", "sign"} <= set(norms))
-            if soft is not None:
-                self.assertIn("soft", norms)
-                self.assertEqual(record(report["precision"])["phase"], "hard")
-            self.assertEqual(report["updates"], 3)
-            clipping = record(report["clipping"])
-            self.assertLessEqual(number(clipping["mean_factor"]), 1.0)
-            signs = record(report["signs"])
-            self.assertGreaterEqual(integer(signs["flipped"]), 0)
-            self.assertEqual(len(record(signs["by_projection"])), 18)
-            inputs = record(record(report["inputs"])["blocks.0.gate"])
-            self.assertGreater(integer(inputs["inputs"]), 0)
-            self.assertLessEqual(number(inputs["zero_code_share"]), 1.0)
-            self.assertIsNone(report["memory"])
-            follow = observed.telemetry_record()
-            assert follow is not None
-            self.assertEqual((follow["since_updates"], follow["updates"]), (3, 0))
-            self.assertEqual(record(follow["signs"])["flipped"], 0)
+        plain = worker("telemetry")
+        observed = worker("telemetry", telemetry=True)
+        for target in (plain, observed):
+            target.run(Monotonic(), Budget(3, 60, 3), lambda: False)
+        self.assertEqual(plain.progress.last_loss, observed.progress.last_loss)
+        for name, value in observed.model.named_parameters():
+            self.assertTrue(torch.equal(value, dict(plain.model.named_parameters())[name]))
+        self.assertTrue(all(p.statistics is None for _, p in named_projections(observed.model)))
+        report = observed.telemetry_record()
+        assert report is not None
+        norms = record(report["gradient_norms"])
+        combined = math.sqrt(sum(number(record(value)["last"]) ** 2 for value in norms.values()))
+        self.assertAlmostEqual(combined, observed.last_gradient_norm, places=4)
+        self.assertTrue({"scale", "midpoint", "gain", "clip", "norm", "sign"} <= set(norms))
+        self.assertEqual(report["updates"], 3)
+        clipping = record(report["clipping"])
+        self.assertLessEqual(number(clipping["mean_factor"]), 1.0)
+        signs = record(report["signs"])
+        self.assertGreaterEqual(integer(signs["flipped"]), 0)
+        self.assertEqual(len(record(signs["by_projection"])), 18)
+        inputs = record(record(report["inputs"])["blocks.0.gate"])
+        self.assertGreater(integer(inputs["inputs"]), 0)
+        self.assertLessEqual(number(inputs["zero_code_share"]), 1.0)
+        self.assertIsNone(report["memory"])
+        follow = observed.telemetry_record()
+        assert follow is not None
+        self.assertEqual((follow["since_updates"], follow["updates"]), (3, 0))
+        self.assertEqual(record(follow["signs"])["flipped"], 0)
         self.assertIsNone(worker("off").telemetry_record())
 
 
@@ -705,32 +481,19 @@ class TestIntentSettings(unittest.TestCase):
             omitted = parse({})
             self.assertTrue(omitted.features.default)
             self.assertIsNone(omitted.calibration)
-            self.assertIsNone(omitted.gradual_precision)
             self.assertFalse(omitted.telemetry or omitted.initial_export)
             blank = parse({"features": BLANK.encode()})
             self.assertEqual(blank.features, BLANK)
             calibrated = parse({"calibration": {"sample": SAMPLE.encode()}})
             self.assertEqual(calibrated.calibration, SAMPLE)
-            budget = {"updates": 3, "wall_seconds": 60, "attempts": 4, "retries": 0}
-            gradual = parse({"gradual_precision": gradual_record(2), "budget": budget})
-            self.assertEqual(gradual.gradual_precision, precision(2))
-            integral = parse(
-                {
-                    "gradual_precision": {**gradual_record(2), "end_temperature": 8},
-                    "budget": budget,
-                }
-            )
-            self.assertEqual(integral.recipe, gradual.recipe)
             recipes = {
                 OMITTED_RECIPE,
                 blank.recipe,
                 calibrated.recipe,
-                gradual.recipe,
                 parse({"features": Features(scale="fixed").encode()}).recipe,
                 parse({"calibration": {"sample": Sample(1, 2, 4).encode()}}).recipe,
-                parse({"gradual_precision": gradual_record(1), "budget": budget}).recipe,
             }
-            self.assertEqual(len(recipes), 7)
+            self.assertEqual(len(recipes), 5)
             kept = parse(
                 {
                     "optimization": {
@@ -765,14 +528,6 @@ class TestIntentSettings(unittest.TestCase):
                 ({"telemetry": 1}, "true or false"),
                 ({"calibration": {"sample": {"sequences": 1, "windows": 2}}}, "sample requires"),
                 ({"calibration": {"sample": {**SAMPLE.encode(), "windows": 0}}}, "windows"),
-                ({"gradual_precision": gradual_record(2)}, "hard-sign updates"),
-                (
-                    {
-                        "gradual_precision": {**gradual_record(2), "shape": "cosine"},
-                        "budget": budget,
-                    },
-                    "linear or exponential",
-                ),
             ]
             for refused, message in refusals:
                 with self.assertRaisesRegex(ValueError, message):
@@ -780,11 +535,6 @@ class TestIntentSettings(unittest.TestCase):
             parent = {"path": str(path), "sha256": "9" * 64, "bytes": 1}
             modes: list[tuple[str, Record, str]] = [
                 ("branch", {"calibration": {"sample": SAMPLE.encode()}}, "calibration"),
-                (
-                    "continue",
-                    {"gradual_precision": gradual_record(2), "budget": budget},
-                    "fresh, resume",
-                ),
                 ("resume", {"initial_export": True}, "initial_export"),
             ]
             for mode, changes, message in modes:
@@ -793,7 +543,7 @@ class TestIntentSettings(unittest.TestCase):
 
 
 class TestEntry(unittest.TestCase):
-    def test_calibrated_gradual_run_exports_update_zero_and_resumes(self) -> None:
+    def test_calibrated_run_exports_update_zero_and_resumes(self) -> None:
         with tempfile.TemporaryDirectory(prefix="binary-entry-") as directory:
             root = Path(directory)
             _, _, base = seeded(root)
@@ -807,38 +557,28 @@ class TestEntry(unittest.TestCase):
                     "max_mean_visits": 8,
                 },
                 "calibration": {"sample": SAMPLE.encode()},
-                "gradual_precision": gradual_record(1, maximum=0.5),
                 "telemetry": True,
                 "initial_export": True,
                 "features": Features(clip="fixed").encode(),
             }
             path = root / "intent.json"
             path.write_bytes(canonical(intent))
-            measured = start_check_command(path)
-            self.assertIs(measured["passed"], True)
-            self.assertEqual(len(record(measured["tables"])), 3)
-            self.assertIn("calibration_values_sha256", measured)
             first = execute_leased(path, root / "first")
             events = list(Journal(root / "first").events())
             kinds = [row.get("kind") for row in events]
-            for kind in ("calibration", "gradual-precision-start-check", "initial-export"):
+            for kind in ("calibration", "initial-export"):
                 self.assertIn(kind, kinds)
             calibrated = next(row for row in events if row.get("kind") == "calibration")
-            self.assertEqual(calibrated["values_sha256"], measured["calibration_values_sha256"])
-            check = next(
-                row for row in events if row.get("kind") == "gradual-precision-start-check"
-            )
-            self.assertIs(check["passed"], True)
-            self.assertEqual(check["max_relative_error"], measured["max_relative_error"])
+            self.assertIs(record(calibrated["fitted"])["scale"], True)
             initial = next(row for row in events if row.get("kind") == "initial-export")
             self.assertEqual(initial["updates"], 0)
-            self.assertEqual(record(initial["precision"])["phase"], "soft")
+            self.assertNotIn("precision", initial)
             exports = Store(root / "first" / "exports").latest(first.recipe)
             states = Store(root / "first" / "states").latest(first.recipe)
             assert exports is not None and states is not None
             self.assertEqual(states.updates, 2)
             saved = torch.load(states.artifact.path, weights_only=True)
-            self.assertEqual(saved["precision"]["phase"], "hard")
+            self.assertNotIn("precision", saved)
             intent.update(
                 mode="resume",
                 parent=reference(states.artifact),
@@ -848,26 +588,3 @@ class TestEntry(unittest.TestCase):
             path.write_bytes(canonical(intent))
             resumed = execute_leased(path, root / "second")
             self.assertEqual(resumed.recipe, first.recipe)
-            intent.update(
-                mode="fresh",
-                parent=None,
-                budget={"updates": 2, "wall_seconds": 60, "attempts": 3, "retries": 0},
-                gradual_precision={
-                    **gradual_record(1),
-                    "start_temperature": 3.0,
-                    "start_check": {
-                        "sample": SAMPLE.encode(),
-                        "max_relative_error": 1e-6,
-                        "mean_relative_error": 1e-6,
-                    },
-                },
-            )
-            path.write_bytes(canonical(intent))
-            with self.assertRaisesRegex(ValueError, "start check exceeds"):
-                execute_leased(path, root / "refused")
-            refused = [
-                row
-                for row in Journal(root / "refused").events()
-                if row.get("kind") == "gradual-precision-start-check"
-            ]
-            self.assertEqual([row["passed"] for row in refused], [False])

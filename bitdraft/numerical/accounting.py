@@ -148,9 +148,7 @@ class Telemetry:
             self.acted = self.acted + (factor < 1).to(torch.int64)
         self.updates += 1
 
-    def record(
-        self, updates: int, accounting: Accounting, precision: Record | None, soft: bool
-    ) -> Record:
+    def record(self, updates: int, accounting: Accounting) -> Record:
         signs = self.signs
         if signs is None:
             raise ValueError("telemetry records follow at least one update")
@@ -207,12 +205,11 @@ class Telemetry:
                 "flipped": sum(flips.values()),
                 "flipped_share": sum(flips.values()) / total,
                 "by_projection": cast(Record, flips),
-                "at_bound_share": None if soft else bounded / total,
+                "at_bound_share": bounded / total,
             }
             if total
             else None,
             "inputs": inputs,
-            "precision": precision,
             "memory": {
                 "peak_allocated_bytes": torch.cuda.max_memory_allocated(self.device),
                 "peak_reserved_bytes": torch.cuda.max_memory_reserved(self.device),

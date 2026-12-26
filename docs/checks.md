@@ -60,27 +60,14 @@ affected check. If resolving it would change an agreed guarantee, explain that p
 change and continue independent authorized work while input is pending. A passing gate
 does not make missing hardware evidence available.
 
-## Kernel benchmark validation
+## Native runtime validation
 
-`tests/test_kernel_probe.py` checks bounded tensor extraction and runtime-source
-slicing. `tests/test_kernel_benchmark.py` checks timing-record validation, failure
-retention and rate/floor arithmetic. `tests/test_kernel_capture.py` checks capture
-configuration isolation and schema refusal. `tests/test_vocabulary_benchmark.py` checks the
-vocabulary timing inputs, choice records and agreement checks;
-`tests/numerical/test_vocabulary_scoring.py` checks the round simulation's scoring hook and
-its arithmetic. `tests/test_vocabulary_shortlist.py` checks that the runtime shortlist edit only
-adds guarded code, matches its anchors and stays off unless declared, and that comparisons
-without `shortlists` keep their protocol; `tests/numerical/test_vocabulary_variants.py` checks
-TRAIN-only shortlists from plain and fused mixtures, the metadata round trip, lower-bit table
-readback, the shortlist-only file's byte-identical rows, the derived-rows file without rows and
-the refusal when rows converted one at a time differ; `tests/test_vocabulary_shortlist_only.py`
-checks that the shortlist-only edit changes runtime-v9 lines only behind its own guard and
-applies after it, and `tests/test_vocabulary_shortlist_derived.py` that the derived-rows edit
-keeps runtime-v10's loader lines and row copy and applies after it. The full gate does not
-qualify CUDA kernels.
-Use the [kernel benchmark](benchmarks.md#kernel-benchmark) for per-variant full-output
-byte equality and repeated GPU times at each requested geometry. A failed equality
-check must remain visible in the result.
+The CPU checks exercise command routing, shortlist selection, GGUF row identity,
+sampling receipts, gate coverage and negative controls. Native CUDA changes need
+a separate run on the matching runtime fork. Compare the complete outputs,
+verify kernel activation with the path disabled in the control, and time clean runs
+at each requested geometry. Preserve failures alongside timings. The archived
+[round profile](benchmarks.md#round-profile) records how to find older experiments.
 
 ## Stages
 

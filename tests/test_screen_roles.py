@@ -3,9 +3,6 @@ from pathlib import Path
 
 import pytest
 
-from benchmarks.round_inputs import BANDS, CATEGORIES, Cell, marginal_plan, seen_selection
-from bitdraft.contracts import Record
-
 SCREEN = Counter(
     {
         ("code", 0): 9,
@@ -22,61 +19,6 @@ SCREEN = Counter(
         ("writing", 0): 5,
     }
 )
-TRAIN_CELLS = {
-    ("code", 0): 50,
-    ("code", 1): 20,
-    ("reasoning", 0): 50,
-    ("documents", 0): 50,
-    ("documents", 1): 10,
-    ("documents", 2): 20,
-    ("documents", 3): 10,
-    ("structured", 1): 50,
-    ("conversation", 0): 5,
-    ("conversation", 1): 50,
-    ("conversation", 2): 20,
-    ("writing", 0): 30,
-}
-
-
-def margins(plan: dict[Cell, int]) -> tuple[list[int], list[int]]:
-    return (
-        [sum(plan[(c, b)] for b in BANDS) for c in CATEGORIES],
-        [sum(plan[(c, b)] for c in CATEGORIES) for b in BANDS],
-    )
-
-
-def test_plan_moves_unavailable_cells_but_keeps_both_marginals() -> None:
-    available = {(c, b): TRAIN_CELLS.get((c, b), 0) for c in CATEGORIES for b in BANDS}
-    plan = marginal_plan(SCREEN, available)
-    assert margins(plan) == margins({(c, b): SCREEN[(c, b)] for c in CATEGORIES for b in BANDS})
-    assert all(plan[key] <= available[key] for key in plan)
-    assert plan[("code", 2)] == 0 and plan[("structured", 2)] == 0
-    assert plan[("reasoning", 0)] == 10 and plan[("documents", 3)] == 3
-    starved = {**available, ("documents", 3): 2}
-    with pytest.raises(ValueError, match="marginals"):
-        marginal_plan(SCREEN, starved)
-
-
-def test_selection_is_seeded_and_uses_each_source_group_once() -> None:
-    rows: list[Record] = []
-    for (category, band), count in TRAIN_CELLS.items():
-        tokens = (100, 1000, 4000, 10000)[band]
-        for index in range(count):
-            rows.append(
-                {
-                    "id": f"{category}-{band}-{index}",
-                    "group": f"{category}-{band}-{index // 2}",
-                    "category": category,
-                    "input_tokens": tokens,
-                }
-            )
-    selected, plan = seen_selection(SCREEN, rows, 7)
-    again, _ = seen_selection(SCREEN, list(reversed(rows)), 7)
-    other, _ = seen_selection(SCREEN, rows, 8)
-    assert [row["id"] for row in selected] == [row["id"] for row in again]
-    assert [row["id"] for row in selected] != [row["id"] for row in other]
-    assert len(selected) == 60 == sum(plan.values())
-    assert len({row["group"] for row in selected}) == 60
 
 
 def comparison_spec(tmp_path: Path, role: str, tier: str) -> Path:

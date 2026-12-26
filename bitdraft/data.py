@@ -241,14 +241,16 @@ class Ledger:
             if len({by_id[identity].role for identity in family}) != 1:
                 raise ValueError("related prompts cross roles")
         roles: dict[str, Role] = {}
+        protected = {name.strip() for name in self.protected} | {"heldout24"}
         for prompt in self.prompts:
-            names = {prompt.identity, *prompt.aliases}
-            if names & self.protected and prompt.role != "heldout":
+            names = (prompt.identity.strip(), *(alias.strip() for alias in prompt.aliases))
+            if prompt.role != "heldout" and any(
+                name.strip() in protected for name in (*names, prompt.group)
+            ):
                 raise ValueError("protected identity outside heldout")
             for name in names:
-                if name in roles and roles[name] != prompt.role:
+                if roles.setdefault(name, prompt.role) != prompt.role:
                     raise ValueError("alias crosses roles")
-                roles[name] = prompt.role
 
     def admit_training(self, expected: int) -> tuple[Prompt, ...]:
         selected = tuple(p for p in self.prompts if p.role == "train")
@@ -264,16 +266,22 @@ class Ledger:
                 + str(observed)
                 + "; metadata integrity does not waive training-origin policy"
             )
-        identities: dict[str, str] = {}
+        identities = {p.identity.strip(): p.identity for p in selected}
+        if len(identities) != len(selected):
+            raise ValueError("duplicate training identity")
         for prompt in selected:
-            names = {prompt.identity, *prompt.aliases}
-            conflict = names.intersection(identities)
-            if conflict:
-                previous = identities[min(conflict)]
-                raise ValueError(
-                    "duplicate training identity or alias: " + previous + " and " + prompt.identity
-                )
-            identities.update({name: prompt.identity for name in names})
+            for raw_alias in prompt.aliases:
+                alias = raw_alias.strip()
+                if alias.startswith("repository:") and alias not in identities:
+                    continue
+                previous = identities.setdefault(alias, prompt.identity)
+                if previous != prompt.identity:
+                    raise ValueError(
+                        "duplicate training identity or alias: "
+                        + previous
+                        + " and "
+                        + prompt.identity
+                    )
         return selected
 
 

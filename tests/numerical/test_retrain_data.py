@@ -3,13 +3,19 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import cast
+from unittest.mock import patch
 
-from benchmarks.bank_writer import balanced, shard_matches
+from benchmarks import bank_writer, retrain_bank, retrain_sources
+from benchmarks.bank_writer import balanced
 from benchmarks.conventions import apply
 from benchmarks.release_gate import object_types
 from benchmarks.retrain_bank import matching_quota, normalized, text_fingerprints
 from benchmarks.retrain_sources import chat_label, prompt_messages, tools_from_system
+from benchmarks.staged import stage_ids
+from benchmarks.token_streams import verified_shard
 from bitdraft.contracts import Record, record
+from bitdraft.data import Artifact
+from bitdraft.records import canonical, identity, reference
 
 TOOLS: list[Record] = [
     {
@@ -130,14 +136,188 @@ class TestBankWriting(unittest.TestCase):
             self.assertLessEqual(abs(counts["agentic"] - 7.5), 1)
             self.assertLessEqual(abs(counts["tools"] - 17.5), 1)
 
-    def test_existing_shard_must_match_its_slice(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="bank-shard-") as directory:
-            path = Path(directory) / "streams-00000.json"
-            path.write_text(json.dumps({"records": [{"id": "a"}, {"id": "c"}], "skipped": ["b"]}))
-            self.assertTrue(shard_matches(path, ["a", "b", "c"]))
-            self.assertFalse(shard_matches(path, ["c", "b", "a"]))
-            self.assertFalse(shard_matches(path, ["a", "b", "c", "d"]))
-            self.assertFalse(shard_matches(path, ["a", "c"]))
+    def test_bank_checks_dev_names_before_filtering_to_train(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            bank = Path(directory) / "bank.jsonl"
+            train = {
+                "id": "one",
+                "group": "a",
+                "aliases": ["repository:shared"],
+                "role": "train",
+                "token_sha256": "first",
+            }
+            dev = {"id": "two", "group": "b", "role": "dev", "token_sha256": "second"}
+            for collision in (
+                {"group": "a"},
+                {"aliases": [" repository:shared "]},
+                {"token_sha256": "first"},
+                {"split": "heldout24"},
+            ):
+                bank.write_bytes(canonical(train) + b"\n" + canonical(dev | collision) + b"\n")
+                with self.assertRaisesRegex(ValueError, "crosses|protected"):
+                    bank_writer.bank_rows(Artifact.capture(bank), "train", 3)
+
+    def test_interrupted_writer_reuses_only_verified_shards(self) -> None:
+        with (
+            tempfile.TemporaryDirectory(prefix="bank-shard-") as directory,
+            patch.object(bank_writer, "Tokenizer") as tokenizer,
+            patch.object(bank_writer, "device_lease"),
+            patch.object(bank_writer, "native_server"),
+            patch.object(bank_writer, "request") as request,
+        ):
+            root = Path(directory)
+            output = root / "writer"
+            tokenizer.return_value.template_sha256 = "t"
+            tokenizer.return_value.tokenize.return_value = (1, 2)
+            bank = root / "bank.jsonl"
+            row = {
+                "source": "gsm8k",
+                "repository": "openai/gsm8k",
+                "license": "mit",
+                "revision": "740312add88f781978c0658806c59bc2815b9866",
+                "role": "train",
+                "category": "reasoning",
+                "thinking": False,
+                "messages": [],
+                "tools": [],
+                "input_tokens": 2,
+                "token_sha256": identity({"tokens": [1, 2]}),
+                "template_sha256": "t",
+                "output_cap": 4,
+            }
+            bank.write_bytes(
+                b"".join(
+                    canonical(row | {"id": name, "group": name}) + b"\n"
+                    for name in ("a", "b", "c", "d", "e")
+                )
+            )
+            ref = reference(Artifact.capture(bank))
+            spec = root / "spec.json"
+            spec.write_bytes(
+                canonical(
+                    {
+                        "schema": "bank-writing-v1",
+                        "bank": ref,
+                        "target": ref,
+                        "tokenizer": ref,
+                        "binary": ref,
+                        "eog_ids": [7],
+                        "role": "train",
+                        "first": 0,
+                        "count": 5,
+                        "seed": 12,
+                        "concurrency": 1,
+                        "slot_context": 1024,
+                        "shard_records": 1,
+                    }
+                )
+            )
+            settings = {
+                "seed": 12,
+                "top_k": 0,
+                "n_predict": 4,
+                "temperature": 0.0,
+                "top_p": 1.0,
+                "min_p": 0.0,
+                "ignore_eos": False,
+                "grammar": "",
+                "repeat_penalty": 1.0,
+                "frequency_penalty": 0.0,
+                "presence_penalty": 0.0,
+                "dynatemp_range": 0.0,
+                "speculative.types": "none",
+            }
+            clean = {"tokens": [3, 7], "stop_type": "eos", "generation_settings": settings}
+            wrong = clean | {"generation_settings": settings | {"seed": 13}}
+            request.side_effect = [wrong, clean]
+            with self.assertRaisesRegex(ValueError, "setting differs"):
+                bank_writer.write_bank(spec, output)
+            self.assertEqual(request.call_count, 2)
+            request.reset_mock()
+            request.side_effect = [clean, clean | {"tokens": [4], "stop_type": "error"}, clean]
+            with self.assertRaisesRegex(ValueError, "stop reason"):
+                bank_writer.write_bank(spec, output)
+            path = output / "shards" / "streams-00000.json"
+            self.assertTrue(path.exists())
+            self.assertFalse((output / "result.json").exists())
+            with self.assertRaisesRegex(ValueError, "slice"):
+                verified_shard(path, "different")
+            self.assertEqual(request.call_count, 3)
+            request.side_effect = [clean] * 4
+            result = bank_writer.write_bank(spec, output)
+            self.assertEqual(result, bank_writer.write_bank(spec, output))
+            self.assertEqual(request.call_count, 7)
+            self.assertEqual(stage_ids(output), (result["shards"], result["row_ids"]))
+            receipt = path.with_suffix(".receipt")
+            original = receipt.read_bytes()
+            receipt.unlink()
+            with self.assertRaisesRegex(ValueError, "missing shard receipt"):
+                stage_ids(output)
+            receipt.write_bytes(original)
+            path.write_bytes(path.read_bytes().replace(b"[1,2,3]", b"[1,2,4]"))
+            with self.assertRaisesRegex(ValueError, "content mismatch"):
+                bank_writer.write_bank(spec, output)
+            with self.assertRaisesRegex(ValueError, "content mismatch"):
+                stage_ids(output)
+            path.with_suffix(".receipt").unlink()
+            with self.assertRaisesRegex(ValueError, "missing shard receipt"):
+                bank_writer.write_bank(spec, output)
+
+    def test_preserves_repository_and_rejects_failed_answers(self) -> None:
+        row: Record = {
+            "id": "a",
+            "source": "swe-rebench",
+            "category": "agentic",
+            "group": "a",
+            "aliases": ["repository:one"],
+            "role": "train",
+            "thinking": False,
+            "token_sha256": identity({"tokens": [1, 2]}),
+            "template_sha256": "t",
+        }
+        item = bank_writer.Item(row, (1, 2), 3, 0.0, 1.0, 42)
+        stream = bank_writer.stream_row(
+            item, {"stop_type": "eos", "tokens": [5, 6, 7]}, frozenset({7}), "target"
+        )
+        self.assertEqual(stream["aliases"], ["repository:one"])
+        self.assertEqual(record(stream["stream"])["supervised_spans"], [[1, 3]])
+        with self.assertRaisesRegex(ValueError, "stop reason"):
+            bank_writer.stream_row(
+                item, {"stop_type": "error", "tokens": [5]}, frozenset({7}), "target"
+            )
+
+    def test_oasst_filters_the_entire_tree(self) -> None:
+        self.assertFalse(
+            retrain_sources.flagged_tree({"replies": [{"labels": {"pii": {"value": 0.0}}}]})
+        )
+        for flagged in (
+            {"deleted": True},
+            {"review_result": False},
+            {"labels": {"pii": {"value": 1}}},
+            {"labels": {"name": ["pii"], "value": [0.1]}},
+            {"detoxify": {"toxicity": 0.8}},
+        ):
+            self.assertTrue(retrain_sources.flagged_tree({"replies": [{}, {"replies": [flagged]}]}))
+
+    def test_audited_sources_and_book_lengths(self) -> None:
+        source: Record = {
+            "kind": "gsm8k",
+            "repository": "openai/gsm8k",
+            "license": "mit",
+            "revision": "740312add88f781978c0658806c59bc2815b9866",
+        }
+        self.assertIs(retrain_sources.validate_source(source), retrain_sources.gsm8k)
+        for key in ("kind", "repository", "license", "revision"):
+            with self.assertRaisesRegex(ValueError, "unaudited"):
+                retrain_sources.validate_source(source | {key: "invalid"})
+        books = [{"text": "x" * 100000, "short_book_title": str(i)} for i in range(64)]
+        with patch.object(retrain_sources, "parquet_rows", return_value=books):
+            rows = list(retrain_sources.pg19(Path("books")))
+            self.assertEqual(rows, list(retrain_sources.pg19(Path("books"))))
+        self.assertEqual(len({row["group"] for row in rows}), len(books))
+        self.assertEqual(
+            {retrain_bank.text_of(row).count("x" * 1000) for row in rows}, {6, 16, 32, 48}
+        )
 
 
 class TestProtectedText(unittest.TestCase):
@@ -157,3 +337,95 @@ class TestProtectedText(unittest.TestCase):
         self.assertIn(hashlib.sha256("How many apples are left?".encode()).hexdigest(), prints)
         self.assertNotIn(hashlib.sha256(b"ignore").hexdigest(), prints)
         self.assertNotIn(hashlib.sha256(b"four").hexdigest(), prints)
+
+    def test_selection_rejects_hidden_overlap_duplicate_tokens_and_shortages(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+
+            def save(name: str, value: Record) -> Record:
+                path = root / name
+                path.write_bytes(canonical(value))
+                return reference(Artifact.capture(path))
+
+            gate = save("gate", {"text": "secret question"})
+            exclusions = save("protected", {"identities": ["heldout24", "protected"]})
+            source = {
+                "kind": "nemotron",
+                "artifact": gate,
+                "limit": 10,
+                "repository": "nvidia/Nemotron-Post-Training-Dataset-v2",
+                "revision": "5c89e01dd720ae0f4058445ed49c5fb68a03c76e",
+                "license": "cc-by-4.0/odc-by rows",
+            }
+            spec: Record = {
+                "schema": "retrain-bank-v1",
+                "target": gate,
+                "tokenizer": gate,
+                "seed": 0,
+                "sources": [source],
+                "exclusions": [exclusions],
+                "gate": [gate],
+                "dev_permille": 200,
+                "quotas": {"reasoning/*": 1},
+                "dev_quotas": {"reasoning/*": 1},
+                "thinking": {},
+                "sampled": {"share": 1.0, "temperature": 0.7, "top_p": 0.9},
+                "output_caps": {"default": 64},
+                "conventions": ["native"],
+                "maximum_input_tokens": 1024,
+            }
+
+            def rows(dev: bool) -> list[str]:
+                return [
+                    str(i)
+                    for i in range(100)
+                    if (retrain_bank.bucket(["role", f"nemotron-stem:{i}"], 0) < 200) == dev
+                ]
+
+            train, dev = rows(False), rows(True)
+            candidates = [
+                {
+                    "license": "cc-by-4.0",
+                    "messages": [
+                        {"role": "system", "content": key},
+                        {"role": "user", "content": text},
+                    ],
+                    "category": "stem",
+                    "uuid": key,
+                }
+                for key, text in (
+                    (train[0], "SECRET  question"),
+                    (train[1], "repeat"),
+                    (dev[0], "REPEAT"),
+                    (dev[1], "duplicate tokens"),
+                    (dev[2], "unique"),
+                )
+            ]
+            with (
+                patch.object(retrain_sources, "parquet_rows", return_value=candidates),
+                patch.object(retrain_bank, "Tokenizer") as tokenizer,
+            ):
+                helper = tokenizer.return_value
+                helper.template_sha256 = "t"
+                helper.render.side_effect = lambda messages, tools, thinking: messages[-1][
+                    "content"
+                ]
+                helper.tokenize.side_effect = lambda value: (1, 2) if value != "unique" else (2, 3)
+                save("select", spec)
+                result = retrain_bank.select_retrain(root / "select", root / "out")
+                self.assertEqual((result["train"], result["dev"]), (1, 1))
+                selected = bank_writer.bank_rows(
+                    Artifact.capture(root / "out" / "bank.jsonl"), "train", 0
+                )
+                self.assertEqual(len(selected), 1)
+                sample = record(selected[0]["sampling"])
+                digest = identity({"value": ["sampling-seed", selected[0]["id"]], "seed": 0})
+                self.assertEqual(sample["seed"], int(digest[:8], 16) & 0x7FFFFFFF)
+                self.assertGreater(int(digest[:8], 16) & 0x7FFFFFFF, 999)
+                rejected = record(result["rejected"])
+                self.assertEqual(rejected["gate_overlap"], 1)
+                self.assertEqual(rejected["duplicate_text"], 1)
+                save("select", spec | {"dev_quotas": {"reasoning/*": 2}})
+                with self.assertRaisesRegex(ValueError, "unfilled"):
+                    retrain_bank.select_retrain(root / "select", root / "short")
+                self.assertFalse((root / "short" / "bank.jsonl").exists())

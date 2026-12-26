@@ -49,6 +49,21 @@ def interval(values: list[float], alpha: float = 0.05) -> Record:
     }
 
 
+def against_baseline(rows: list[Record]) -> Record:
+    names = {string(row["arm"]) for row in rows}
+    baseline = "baseline" if "baseline" in names else "stock"
+    if baseline not in names:
+        return {}
+    candidates = sorted(names - {"target", baseline})
+    return {name: paired(rows, name, baseline, family=len(candidates)) for name in candidates}
+
+
+def request_keys(rows: list[Record]) -> set[tuple[str, int, int]]:
+    return {
+        (string(row["task"]), integer(row["rep"]), integer(row.get("seed", 8101))) for row in rows
+    }
+
+
 def paired(
     rows: list[Record],
     candidate: str,
@@ -57,6 +72,8 @@ def paired(
     family: int = 1,
     merge_sparse: bool = False,
 ) -> Record:
+    if candidate == baseline:
+        raise ValueError("paired comparison requires distinct arms")
     if draws < 100 or type(family) is not int or family < 1:
         raise ValueError("at least 100 bootstrap draws required")
     grouped: dict[str, dict[str, list[Record]]] = defaultdict(lambda: defaultdict(list))
@@ -68,14 +85,8 @@ def paired(
     if not names or any(set(grouped[name]) != {candidate, baseline} for name in names):
         raise ValueError("paired comparison requires both arms in every source group")
     for name in names:
-        left = {
-            (string(row["task"]), integer(row["rep"]), integer(row.get("seed", 8101)))
-            for row in grouped[name][candidate]
-        }
-        right = {
-            (string(row["task"]), integer(row["rep"]), integer(row.get("seed", 8101)))
-            for row in grouped[name][baseline]
-        }
+        left = request_keys(grouped[name][candidate])
+        right = request_keys(grouped[name][baseline])
         if (
             len(left) != len(grouped[name][candidate])
             or len(right) != len(grouped[name][baseline])

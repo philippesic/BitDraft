@@ -32,16 +32,12 @@ explicit paths and the shared saved-reference registry.
 | `campaign-preflight`, `campaign`, `campaign-report` | CPU admission; training; read-only health |
 | `prepare-checks`, `record-reference` | Frozen lean cohorts; authenticated reusable references |
 | `scenario-report` | Per-scenario paired comparisons and Level 2/3 decisions |
-| `policy-report` | Owner tolerance policy on five release scenarios, beside the stricter verdict |
 | `prepare-initialization` | Reusable authenticated model basis; no training or capture |
 | `suite` | Broader panels and optional state selection |
 | `verify-greedy`, `verify-sampler`, `profile-native` | Independent decisions, distributions, kernel activation |
 | `reduce-trace` | Structural round accounting, not an independent verifier |
 | `calibrate-depth` | Serving draft depth for one target, drafter, runtime and GPU |
-| `build-kernel-benchmark`, `capture-kernel-activations`, `benchmark-kernels` | Exact kernel comparisons on supplied DEV activations |
-| `profile-rounds`, `round-profile-report` | Where a drafter's time goes inside one drafting round |
 | `build-table-quantizer`, `vocabulary-variants` | The runtime's own table quantizer; shortlist and lower-bit vocabulary variants of a W1_M export ([native vocabulary](#native-vocabulary-shortlist)) |
-| `prepare-round-inputs` | Screen DEV capture specification and the seen-prompt TRAIN screen for [round diagnostics](#round-diagnostics) |
 
 Execution commands freeze source and use [the numerical environment](development.md)
 where needed. Preserve inputs, logs, ownership and failures. Comparison outputs must be
@@ -237,7 +233,7 @@ Request policy v3 (`native-greedy-request-v3`, `native-live-v3`) serves with run
 (`artifacts/native/runtime-v8`) on the native Linux host, exact verification, depth 3,
 `--cache-ram 0`, F16 KV and 32,768 context. Runtime-v8 is runtime-v7 plus
 `kernel_recovered_imma_v1`, the recovered tensor-core one-bit kernel
-([kernel benchmark](#recovered-split-reduction-tensor-core-variant)); runtime-v7 is
+([historical profiling](#round-profile)); runtime-v7 is
 runtime-v6 plus `stop_token_cache_v1`, which keeps a stopping token out of the slot cache
 when it was an accepted draft ([stop-token cache](../results/stop-token-cache-exactness/result.md)).
 Target, Baseline and leader references exist for both targets on the four routine cohorts
@@ -380,7 +376,7 @@ arms, workload, repeats/warmups, context/depth, role and tier. References use `p
 `sha256`, `bytes`, relative to the specification or absolute. Fresh control runs start with `target`; cached runs execute speculative arms only.
 Keep external baselines and candidates distinct. Server/libs must match their build.
 Role `train` is accepted only for a fresh `screen` tier without saved references or
-calibration: the seen-prompt check of [round diagnostics](#round-diagnostics). Every
+calibration. A seen-prompt check measures training exposure only. Every
 existing `dev` and `confirmation` specification keeps its meaning.
 
 Greedy arms must match target token IDs, text and stopping; actual returned generation
@@ -560,93 +556,6 @@ prevent a faster claim on both formats; Q4KM agentic also fails the interval rul
 NVFP4 agentic alone narrowly passes it. Neither outcome supplies missing fresh timing
 intervals for the ordinary request scenarios or replaces fresh confirmation.
 
-### Owner-policy report
-
-`policy-report SPEC OUTPUT` reports the owner's tolerance policy (working rule 2026-11-16)
-beside the `scenario-report` verdict, which is unchanged. It is a separate command because
-its five release scenarios split greedy requests by input length instead of by the seven
-primary scenarios, and because it pools repeated runs. The specification has
-`schema: owner-policy-report-v1`, the `candidate` arm name (Baseline is the arm named
-`baseline`) and `panels`, mapping any of `greedy`, `thinking-on`, `sampled`,
-`agentic-coding` and `screen` to a list of one or more runs. Each run is evidence in the
-scenario-report form: a result reference, or `result`, `comparison` and `references` for a
-slice projected from a complete suite. Tiers are `comparison` (broader120) for greedy,
-`thinking-suite`/`thinking-slice`, `sampled-suite`/`sampled-slice`,
-`agentic-suite`/`agentic-slice` and `screen` or `screen-v2`. The candidate must be measured in every run.
-All panels share runtime, target, context, role, candidate and Baseline content; depths
-may differ between panels and arms.
-
-| Scenario | Rows | Speed |
-| --- | --- | --- |
-| `greedy-short` | broader120 requests with frozen `ancestry.input_tokens` below 2,048, every category including structured/tool | Emitted tokens / summed request seconds |
-| `greedy-long` | The remaining broader120 requests | Same |
-| `thinking-on` | Thinking suite (40) or slice (12) | Same |
-| `sampled` | Sampled suite (40 × 3 seeds) or slice (12 × 2); seeds stay in their source group | Same |
-| `agentic-coding` | Agentic suite (60) or slice (12); project groups | Assigned tasks / total primary task time including tools and failures |
-
-Each scenario reports per-arm summaries with acceptance and depth, and the
-candidate/Baseline comparison from the maintained paired source-group bootstrap
-(`statistics.paired`, category-composition strata) over that scenario's own rows, with
-its 95% lower bound, output correctness and agentic completion. Greedy input bands
-(<512, 512–2047, 2048–8191, 8192–16384) and the 60-request screen are supplementary and
-never decide.
-
-Verdicts: `passed` when at most two scenarios have a lower bound below 1.00, each at 0.97
-or better, every other lower bound is at least 1.00, every candidate output is correct
-(greedy exact against target-only, sampled valid) and agentic completion is not below
-Baseline's. `failed` when all five intervals exist and the rule is violated, or on any
-correctness or completion loss. `not-demonstrated` when a scenario is missing or its
-interval is unavailable: a sparse stratum, fewer than two source groups in a stratum, a
-Baseline available only as a saved reference (no paired timing), or a slice where Level 3
-needs a suite. `level3` is the release result; `development` accepts slices and is
-labelled development-only for short-run finalists.
-
-Several runs for one panel are pooled when they repeat the same panel protocol (workload,
-sampling, runtime and depths) with the same arm models; arm order may differ, as in a
-reversed-order repeat. Run *k*'s rows become repeats `k × repeats + rep` inside their source
-groups, and none is dropped. Pooling narrows prompt-sampling noise only as far as matched
-repeats agree; source-group intervals still do not measure drift between sessions.
-
-Current limit: broader120's 24 long requests are 19 documents, 3 code, 1 conversation and
-1 structured, so the conversation and structured strata have one source group each and
-`greedy-long` has no interval under the maintained grouping. The policy therefore returns
-`not-demonstrated` on this panel until its long coverage or the grouping rule changes; that
-is a protocol decision, and pooled repeats do not add source groups.
-
-Every scenario also carries `supplementary_merged_strata`: the same bootstrap with every
-category stratum of fewer than two source groups merged into one pooled stratum
-(`paired(..., merge_sparse=True)`), listing the merged strata. It never enters `level3` or
-`development`. Whether it may count is the owner's decision; setting the optional
-`"count_merged_strata": true` adds `merged_strata_verdicts`, the policy recomputed from these
-figures, beside the unchanged maintained verdicts. It defaults to false.
-
-To build a five-scenario report on runtime-v8, use fresh three-arm runs (target, Baseline,
-candidate) so Baseline timing is paired. Candidate-only `*-candidate.json` specifications
-compare against a saved Baseline and leave the interval unavailable. For greedy, copy
-`artifacts/benchmarks/runtime-v8-linux-01/establish/q4km-requests.json`, replace the
-`candidate` drafter, add `depths` for the deployment depths and run `compare`. Thinking,
-sampled and agentic panels follow the runtime-v7 scenario-level layout: three-arm suite
-specifications executed with `compare` (or `live` for agentic) into `runs/`, with slice
-specifications and registrations projected from them. A Level 3 entry is the suite's
-`result.json`; a development entry is `{"result": suite result, "comparison": slice
-specification, "references": the slice's registry record for every measured arm}`.
-
-```json
-{
-  "schema": "owner-policy-report-v1",
-  "candidate": "candidate",
-  "panels": {
-    "greedy": [{"path": "runs/q4km-requests/result.json", "sha256": "...", "bytes": 1}],
-    "thinking-on": [{"path": "runs/q4km-thinking-suite/result.json", "sha256": "...", "bytes": 1}],
-    "sampled": [{"path": "runs/q4km-sampled-suite/result.json", "sha256": "...", "bytes": 1}],
-    "agentic-coding": [{"path": "runs/q4km-agentic-suite/result.json", "sha256": "...", "bytes": 1}]
-  }
-}
-```
-
-Add a second entry to a list to pool a matched repeat. Use separate reports for Q4KM and
-NVFP4.
-
 ### Frozen request confirmation reserve
 
 `artifacts/benchmarks/scenario-levels-01/confirmation/` holds
@@ -679,6 +588,9 @@ greedy DEV `comparison` (runtime build, server, libraries, target, workload, con
 the `drafter`, `tasks` and `cost_tasks` counts, `survival_cap` and `cost_cap` output
 caps, `max_depth` (2–15) and `exact` (exact verification, `GGML_CUDA_DECODE_CONSISTENT=32`;
 false sets 0). Example: [panel calibration](../results/draft-depth-calibration/spec-example.json).
+Calibration resolves the drafter by its exact artifact hash and uses the matching
+arm's shortlist and speculation settings. Ambiguous matches are refused. A separate
+drafter is allowed only when no arm-specific serving settings apply.
 Servers take the benchmark arguments, including `--cache-ram 0`; calibrations recorded
 before that change also counted the RAM prompt-cache save in their request overhead.
 
@@ -709,214 +621,11 @@ benchmarks' job. Category recommendations rest on few rounds.
 
 ## Round profile
 
-`profile-rounds SPEC [OUTPUT]` splits one drafting round into target verification, drafter
-work and the rest, and splits drafter work by component, for each drafter, depth and prompt
-length band. Re-run it on every new candidate. Schema `round-profile-v1` names a clean greedy
-DEV `comparison` (runtime, server, libraries, target, workload, context), a `diagnostic_build`
-(the `native-build` result of the same runtime with `round_profile_nvtx_v1` appended to its
-`source_edits`; any other difference is refused), the Nsight Systems `profiler` binary, named
-`drafters`, `depths`, `lengths` (bands of `minimum`–`maximum` input tokens with a task count)
-and `output_cap` and `exact` as in calibration. The current inputs are in
-`artifacts/benchmarks/runtime-v8-linux-01/specs/profile-v8-leader.json` and the diagnostic
-runtime is `artifacts/native/runtime-v8-round-profile`. Nsight Systems 2025.5.2 on the
-native host is unpacked from the Ubuntu package into `~/.local/opt/nsight-root`.
-
-For a future runtime, copy its clean `native-build` specification, append
-`round_profile_nvtx_v1` to `source_edits`, and run `native-build` into a new diagnostic
-build directory. Preserve all other build settings and the clean runtime. Copy the profile
-specification, bind its `comparison` to that runtime's authenticated greedy DEV comparison,
-and bind `diagnostic_build` to the new build's `result.json` (refresh path, SHA256 and bytes).
-Keep drafters, bands, depths and output cap fixed when comparing runtime versions.
-The build requires every source edit to match exactly once; profile admission verifies
-that the diagnostic differs from the clean build only by the profiling edit. Rebuild and
-measure before adopting the new profile specification.
-
-The v7 qualification is retained in `artifacts/benchmarks/round-profile-baseline-s4-v7-01/`
-(`round-profile.json` and `v6-comparison.json`). It used 192.18 seconds under the GPU lease.
-All three clocks produced identical outputs in all 12 drafter/depth/band cells, and all
-18 session output records matched v6 run 02. Node attribution was 100% within floating-point
-roundoff. Every node component changed by less than 0.004 ms; clean round times changed
-by −4.74% to +0.18%, within the prior 5% repeat variation. This single run establishes
-compatibility, not a runtime speedup. Preserve the v6 records as historical measurements.
-
-Each drafter and depth runs three server sessions under the GPU lease, on the same requests:
-
-| Clock | Runtime | What it measures |
-| --- | --- | --- |
-| `clean` | Unmodified | Server counters: decode ms per derived round and the drafter's generate counter (`draft_ms`) |
-| `phases` | Diagnostic, Nsight, CUDA graphs as served | Named host ranges per round and the GPU work launched inside each |
-| `nodes` | Diagnostic, Nsight, CUDA graphs off, one range per graph node | GPU kernel time per graph node, grouped into components |
-
-The diagnostic runtime marks drafting (`srv.draft`), the target's checkpoint copies, the
-target verification batch, the feature handoff into the drafter's context cache
-(`srv.process`), sampling and acceptance (`srv.verify`), and inside each graph build, input
-upload, launch, synchronisation and the drafter's token selection. With
-`BITDRAFT_NVTX_NODES` set, every graph node, and every node folded into a fused kernel,
-carries its operation, output shape and source tensors. A round runs from one `srv.draft` to
-the next with no prompt batch between them.
-
-Components come from those names, not from a fixed model layout: weight tensor names
-(`blk.N.attn_q`, `ffn_down`, `fc`, `output`, …) first, then operations (flash attention,
-rope, cache writes, top-k), and the drafter phase they run in. The tables `WEIGHT_ROLES`,
-`OP_ROLES` and `GROUPS` in [round_profile.py](../benchmarks/round_profile.py) own that
-mapping; extend them for a new architecture. Each component reports GPU ms per round, weight
-bytes read per round and multiply-adds per slot (one row of its input), from node shapes.
-
-`round-profile.json` holds every clock under its own name, averaged per traced round, with a
-`reconciliation`: the clean drafter counter against the traced draft wall, drafter kernel
-time on the phases and nodes clocks, and the share of nodes-clock drafter time attributed to
-graph nodes. `round-profile.txt` is the short table. Traces stay in the session folders until authorized result closeout;
-`round-profile-report SPEC OUTPUT` rebuilds both files from them without the GPU.
-
-Limits: Nsight's API tracing lengthens the phases round (measure the gap in each run, never
-pool it with clean time). The nodes clock exists for kernel attribution; its walls are slower
-because graphs are off. The server's `draft_ms` covers only drafting; the feature handoff
-(`srv.process`) is drafter work outside that counter. Clean runs cannot split target
-verification from the handoff and sampling.
-
-The [Baseline/S4 WSL2 result](../results/round-profile-baseline-s4/result.md) records
-the runtime-v6 component split and trace retirement. Its retained summaries cannot
-regenerate the raw trace analysis.
-
-## Round diagnostics
-
-Where the acceptance deficit sits, for a candidate state and for Baseline. Two commands:
-
-```sh
-uv run --locked --no-sync --offline python -m benchmarks prepare-round-inputs SPEC [OUTPUT]
-/absolute/numerical/bin/python -B -m bitdraft.numerical.round_diagnostics SPEC OUTPUT
-```
-
-`prepare-round-inputs` (schema `round-inputs-v1`, CPU only) binds the DEV training-screen
-comparison `screen`, the DEV bank `dev_bank`, a native capture specification `capture`
-used as the template for helpers, libraries and target, the TRAIN bank `train_bank`, the
-TRAIN corpus `train_corpus` whose records count as seen, identity `exclusions`, a fresh
-three-arm `establish` screen specification and a `seed`. It writes:
-
-- `screen-capture.json` and `screen-capture-bank.jsonl`: a `capture` specification for the
-  60 screen requests, role DEV, FP16, `up-to-15`, each request's DEV bank row with its
-  128-token screen cap. Every row must match the screen task's messages and token identity.
-- `seen-workload.json` and `seen-compare.json`: 60 TRAIN prompts and a `compare`
-  specification for the establish arms at depth 3, role `train`, tier `screen`. Selection
-  takes bank rows that are records of `train_corpus`, carry no harness prefix and are
-  outside the exclusions; one row per source group, in seeded SHA256 order within each
-  category and input band. Category and input-band counts equal the screen's exactly; the
-  joint cells follow the screen where the bank has them and are otherwise moved by a
-  maximum-flow repair (the 6K bank has no code or structured requests above 2,047 tokens).
-- `result.json`: the selection, its cells and the rule.
-
-`round_diagnostics` (schema `round-diagnostics-v1`) takes `memory_bytes` and optional
-sections; it runs on CUDA when a model section is present and CUDA is available, under the
-GPU lease, otherwise on CPU. The output is new and inside `artifacts/`; it holds the
-specification, `memory-plan.json`, `report.json` (code identity, device, GPU, torch version,
-every section and the memory plan with measured peaks) and `report.txt`, one line per
-measurement.
-
-**Memory.** Before loading anything, the command estimates the peak GPU and host memory of
-each step (candidate load, restore, rounds, windows, exports; Baseline load, rounds) from
-the geometry, the vocabulary rows in the GGUF headers and the longest capture, prints the
-plan and refuses when a step exceeds the free GPU memory less 512 MiB, or the smaller of
-`memory_bytes` and the host's available memory. On CUDA it then caps the process at that
-free memory. The candidate's steps run in one function whose model, worker and probes are
-released before the Baseline loads; the Baseline loads one tensor at a time straight onto
-the device. Any CUDA out-of-memory error, an out-of-memory failure the allocator recorded,
-model memory left on the GPU between drafters or host memory above the limit stops the run
-at once with exit code 3 and no report; nothing retries or falls back to CPU. Measured peaks
-per step are recorded beside the plan.
-
-| Section | Contents |
-| --- | --- |
-| `candidate` | `source`, `vocabulary`, optional `initialization` and `frozen_baseline`, `state`, `mode` (`branch` as the frozen-table switch made export `5749a05f…`, or `continue`), optional `arm` naming it in native results and `slot_rounding: "anchor-mask"` for a state trained with [per-slot rounding](execution.md#per-slot-rounding) |
-| `baseline` | `drafter` (Baseline GGUF) and `target` (the target GGUF whose token table Baseline uses) |
-| `rounds` | DEV capture `corpus`, `exclusions`, `depth` 3, shortlist `top` 16, anchors per batch `chunk`, `seed`, bootstrap `resamples`, optional native `result.json` as `native`, optional vocabulary `scoring` |
-| `windows` | `training-diagnostics-v1` with its groups (120 + 20 + 20 fixed DEV windows) |
-| `ranges` | `true` adds clipping and input-range statistics on the unchanged candidate |
-| `ablations` | Any of `unchanged`, `gains-one`, `midpoints-zero`, `gains-one-midpoints-zero`, `inputs-unrounded`, `inputs-unrounded-unclipped` |
-| `exports` | Any of `unchanged`, `gains-one`, `midpoints-zero`, `gains-one-midpoints-zero`, written through the normal export path |
-| `labels` | `mixture`: the TRAIN `corpus-mixture-v1` manifest |
-
-**Rounds.** Under greedy exact verification the served text is the target's greedy text,
-so each drafter's rounds follow from a full-request capture. The first round anchors at
-the first generated token; a round at position p proposes slots 1–3 of a four-slot block,
-accepts the k leading proposals equal to the target's tokens and the next round anchors at
-p + k + 1. Near the cap or end-of-generation a round proposes only the remaining tokens.
-Each request's proposals come from one `W1_M.group_hidden` pass over its generated
-positions. The report gives, for round starts and for every generated position of the same
-requests: the first wrong slot (`none` when all three are accepted, `ended` for a shortened
-final round), first-choice and top-16 recall per slot, prefix survival and accepted
-tokens per round, overall, by category and by input band, and per request. The paired
-section gives round starts minus every position, with a 95% bootstrap interval over source
-groups. Every position is the exhaustive form of random positions of the same
-trajectories. With `native`, simulated and native accepted counts are compared per request.
-Session captures follow their recorded history, so their rounds are approximate.
-
-**Baseline model.** An evaluation-only model with W1_M's graph: every attention, fusion and
-feed-forward table dequantized from Baseline's Q4_K/Q6_K tensors and applied as a plain
-linear map without input rounding; norms from the same file. Baseline ships no token or
-output table. The runtime takes both from the target (`src/models/dflash.cpp` in
-`artifacts/native/runtime-v8/source`: the decoder uses the target's `tok_embd` for input
-rows and the target's `output` for scoring). The Qwen3.5-4B target has no `output.weight`,
-so its `output` is the duplicated `token_embd.weight` (Q6_K, 248,320 rows); the model uses
-that one dequantized table for both, and refuses a target with a separate output table.
-The native CUDA kernels quantize activations to Q8_1 for quantized matrix products; this
-model does not, so small numerical differences are expected.
-
-**Ranges and ablations.** On the fixed windows at four slots, per layer and per quantized
-input (the shared gate/up input and the down input): bound, clipped fraction, maximum and
-quantiles of |gain · x| relative to the bound for each slot (anchor, mask 1–3), clipped
-values by anchor context band, the shares of clipped values in the anchor slot, the ten
-most-clipped channels and the top 1% of rows, the ten largest spikes with their window and
-channel, and per-slot quantiles for two halves of the requests. `slot_order_repeats` says
-whether the slots rank the same by 99.9th percentile in both halves. Ablations report
-positions 1–3 top-1 and prefix survival through 3, the definitions of the training
-diagnostics, separately for the 120 base windows and each group. The windows are checked
-for DEV role and protected identities here; their TRAIN separation was checked when they
-were bound to training. Ablations substitute wrapper
-modules and restore the original projections; the loaded state is not changed. Exports
-restore the state again for each variant in branch mode, set the gains to one or the
-midpoints to zero, record the variant in the recipe identity and verify the file like any
-export. The unchanged variant keeps the branch recipe identity of the frozen-table switch,
-so exporting the yardstick that way checks the restore path against export `5749a05f…`.
-
-**Labels.** Metadata only, no feature arrays: conversations, supervision windows and
-source groups of every TRAIN record, by scenario, category, thinking setting and context
-band (<512, 512–2K, 2K–8K, 8K–16K, >16K). Scenario is `agentic-sessions` for session
-records, `thinking-on` when the prompt leaves a thinking block open, `long-documents` for
-documents of at least 2,048 prompt tokens, otherwise `ordinary-<category>`. Conversations
-count in the band of their longest supervised context and labels in their anchor's band.
-
-**Vocabulary scoring.** The optional `rounds.scoring` section replays each drafter's rounds
-with restricted or cheaper vocabulary scoring; without it the rounds and the report are
-unchanged. [vocabulary_scoring.py](../bitdraft/numerical/vocabulary_scoring.py) receives every
-chunk's final states, exact logits and ranking through `propose`'s hook. Keys, all optional
-but at least one variant:
-
-| Key | Variants |
-| --- | --- |
-| `mixture` + `frequent` | `frequent-N`: only the N most frequent target tokens at distinct supervised positions of the TRAIN `corpus-mixture-v1` manifest (never DEV), ties by token ID |
-| `request_tokens` | `frequent-N+request`: the same plus every token of the request up to the round's anchor |
-| `one_bit` | `one-bit-K`: the runtime W1A8 pass (8-bit per-token absmax codes, row signs with w ≥ 0 as +1, mean \|w\| per row), top K rescored with the exact table |
-| `low_rank` | `{"rank": r, "keep": [K, …]}`: `low-rank-r-K`, the best rank-r factor (Gram eigenvectors), both factors rounded to F16, top K rescored exactly |
-| `tables` | `2-bit`, `1-bit`: the table converted per row without training (levels ±0.5/±1.5 with a least-squares scale; sign × mean \|w\|); `table-*-scoring` scores the unchanged states, `table-*-drafter` also converts the anchor and mask input rows |
-| `export` | `{"rounds_per_request": n}`: writes the timing inputs below; needs the frequent, one-bit and low-rank settings |
-
-A restricted choice equals the full choice whenever that choice is inside its candidate
-set, so ties cannot count as misses. Per variant, overall and by category, at the round starts
-of the unchanged trajectory and per slot: `first_choice_changed`,
-`correct_first_choice_lost` (full scoring matched the target's token, the variant does not)
-and, for candidate sets, `label_outside_candidates`. `rounds` re-simulates with the variant's
-choices; `accepted_per_round_difference` and `paired_accepted_per_round` (95% bootstrap over
-source groups) compare it with the unchanged drafter. `train_labels` gives the share of TRAIN
-labels each shortlist covers. The export goes to `scoring-<drafter>/` with `manifest.json`
-(schema `vocabulary-scoring-export-v1`): the first n round-start states per request as
-scored, packed signs, one-bit scales, low-rank factors and the TRAIN ranking, plus the
-table's model and tensor. The memory plan adds the scoring working set to both round steps.
-The variants use exact F32 logits; the runtime scores with Q8_1-quantized states.
-
-Limits: the diagnostics are teacher-forced and simulated; acceptance is decided natively.
-A Baseline model check on CPU covers tensor loading only; agreement with native rounds
-needs the GPU check: the simulated round-start acceptance of the screen captures against
-the screen's native per-request accepted counts for Baseline and the candidate.
+The [S4 timing study](../results/round-profile-baseline-s4/result.md) used a
+patched server and a dedicated Nsight parser. Current profiles use `profile-native`.
+The historical [build scripts, profiler and kernel harness](https://github.com/philippesic/BitDraft/tree/94c79bff21251fe1c9cec7078bfcc71406fa8828)
+remain together at that revision. Use it to reproduce the offline simulator,
+RSR tests, patched runtime builds or the former owner-policy report.
 
 ## Live application and instructions
 
@@ -945,8 +654,8 @@ as target-only does. A diverged arm still makes its panel unusable for `record-r
 
 [`training-campaign-v2`](../benchmarks/campaign.py) binds intent, candidate-only screen,
 initial drafter, optimizer-time cadence, failure policy and `maximum_pause_seconds` ≤120.
-`campaign-preflight` validates roles, model/data/source and saved controls on CPU. V1 is
-legacy-pilot-only. V2 pilots accelerate cadence for tests while retaining all 60 prompts.
+`campaign-preflight` validates roles, model/data/source and saved controls on CPU. V2 is
+the only runnable format. Pilots accelerate cadence for tests while retaining all 60 prompts.
 
 Boundary/final checks keep the same trainer and Adam/RNG state alive. Completed gradients
 are released; trainable parameters and optimizer moments use a CPU mapping of that
@@ -981,9 +690,8 @@ not launch another identical screen.
 `initial_drafter` must match a completed producer bound to the durable parent, or a
 zero-update export derived from that parent. An arbitrary same-name GGUF cannot seed a
 campaign. V2's compatibility field `provisional_fast_leader` records an acceptance score;
-it is not a throughput verdict. Pilot V1 campaigns measure every arm live and select on
-tokens/s, requiring the lower bound of the paired candidate/prior-leader speed-ratio
-interval to exceed one. Completed campaigns return idempotently without new runs.
+it is not a throughput verdict. Archived V1 pilots used throughput to select the leader.
+Replay those campaigns with their frozen source. Completed campaigns return idempotently without new runs.
 
 For production, bind an authorized training intent, matching initial export, saved
 60-request comparison and optional initial reference. Omit `pilot`, set cadence to 1800
@@ -1051,8 +759,11 @@ with receipts after two later segments.
 rendering/tokenization/capture/verifier tools. It configures `LLAMA_USE_PREBUILT_UI=OFF`:
 the pinned source downloads its web UI at build time, the published assets no longer pass
 its own check, and servers run with `--no-webui`, so builds embed no UI. The build applies the measured sampled-EOG
-repair (`rejection_eog_boundary_v1`) to the unpacked source; the bundle itself is unrepaired. An optional `source_edits` list names edit sets in `benchmarks/runtime_edits.py`;
-each edit must match the pinned source exactly once, and `runtime_repairs` records them. Trace builds are diagnostic, excluded from timing. `verify-greedy` independently
+repair (`rejection_eog_boundary_v1`) to the unpacked source; the bundle itself is unrepaired. Only the base bundle is supported by this command.
+The old `source_edits` patch lists are rejected. Use the matching
+[runtime fork](https://github.com/philippesic/llama.cpp) revision for newer builds.
+Keep the build manifest and authenticate the server and libraries before comparison.
+Trace builds are diagnostic, excluded from timing. `verify-greedy` independently
 checks target argmax, prefixes, correction/bonus/EOG and counters. `verify-sampler` tests
 both actual native algorithms on probabilities, zero support and EOG. CPU distributions
 and neural GPU requests are separate evidence. `reduce-trace` only checks supplied structure.
@@ -1073,7 +784,7 @@ training pauses, exact recovery, both target precisions and reused-reference com
 
 ## Per-slot rounding runtime
 
-The `slot_rounding_v1` source edit serves exports that carry `.w1ax.clip_anchor`
+The archived `slot_rounding_v1` source edit serves exports that carry `.w1ax.clip_anchor`
 ([per-slot rounding](execution.md#per-slot-rounding)). The DFlash loader reads the optional F32
 key per projection, refuses a nonpositive, nonfinite or non-F32 value or one on a
 dynamic-bound projection, and keeps it beside the shared bound; gate and up must still match.
@@ -1090,163 +801,6 @@ than computing it without one. Without the key the original kernels launch uncha
 without it, Baseline and the target serve as on the unedited runtime. The edit applies after the
 runtime-v8 edits; its runtime must be qualified for identical outputs and draft counts before
 its screens are compared with runtime-v8 records.
-
-## Kernel benchmark
-
-`capture-kernel-activations SPEC OUTPUT` captures the first full six-layer drafter
-round from one declared DEV request at each requested slot count. Its specification
-has schema `kernel-capture-v1`, authenticated `build` (kernel build), `target`,
-`drafter` and `workload` artifacts, a DEV `task` ID, `slots`, `context` and `cap`
-(32–256 generated tokens). The helper intercepts the runtime quantizer, saves its
-input before quantization, and calls the original runtime function. CUDA graphs are
-disabled only for capture; captured request times are not benchmark results. Capture
-validates the six gate/down pairs, activation bit widths and tensor sizes. This
-adapter currently targets the six-layer S4 geometry. The resulting activation
-manifest is an input to the separate timing command.
-
-`build-kernel-benchmark SPEC OUTPUT` builds a standalone CUDA harness against an
-existing native runtime. It copies the kernel definitions directly from that
-runtime's `w1a1.cu`, records the source and extracted-byte hashes, compiler command,
-authored harness identities and linked runtime library identities. It does not edit
-or rebuild the runtime. The build specification has schema `kernel-build-v1`,
-`runtime` (authenticated native build result), `compiler` (authenticated nvcc), and
-`architecture` (for example `120a`). Use the same compiler, architecture and
-compatibility headers as the runtime being measured. The one-bit compile preserves
-the runtime’s `-use_fast_math --ftz=false` combination and explicit F32 rounding
-in the quantizer and affine epilogue. It uses the same source bodies, separately
-compiled into the harness; it does not claim the harness is the server binary.
-
-`benchmark-kernels SPEC OUTPUT` compares named variants on the supplied drafter,
-Baseline and authenticated DEV activation inputs. It prepares all input files before
-taking the project GPU lease, then releases the lease when the measurements finish.
-A busy lease is a refusal; retry only after the current owner's release. Never run
-compilation or checks during timing. Follow the task's allocation and quiet-period
-requirements before building or executing.
-
-The `kernel-benchmark-v1` specification contains authenticated `build` (kernel build
-result), `drafter`, `baseline`, and `activations` records; distinct `layers`, `groups` (`gate` for joint gate/up, or `down`), `slots`
-(from 2, 4, 8, 16), and `variants`; positive `warmup` and `repeats`; `trials` (3–101);
-and `bandwidth_gb_s`. The bandwidth is an explicit assumption for a lower bound,
-not a measured DRAM bandwidth. For example use 10000 initial warmups, 2000 repetitions and
-nine trials. Each trial also warms up with up to 200 launches; the first trial is
-discarded in addition to the initial warmup. Each retained
-trial records its individual CUDA-event time, and the report gives median, minimum,
-maximum and relative range. One multiply-add is counted as one operation.
-
-The activation manifest has schema `kernel-activations-v1`, role `dev`, and a
-`tensors` mapping from names such as `blk.0.ffn_gate.4` or `blk.0.ffn_down.16`
-to authenticated, token-major F32 files. Each file contains exactly slots × input
-width elements. The capture specification must identify the same drafter bytes as
-the measurement. Retain how these inputs were captured and their source identities.
-Gate and up share the same input. The runtime's quantizer applies the export's real
-input gains, clipping mode and clip value. Quantization is outside one-bit kernel
-timing; scales, row midpoints and the complete F32 affine epilogue are inside it.
-
-The available variants are `reference` (joint gate/up or dispatched down DP4A),
-`cross` (runtime cross-slot DP4A), `mma` (runtime integer tensor cores),
-`mma-broadcast` (two sign words loaded per four-lane group and broadcast before
-expansion), `mma-warp` (one 16-row warp per block to increase independent blocks),
-and `baseline` (Baseline's ordinary runtime graph). MMA tiles sixteen slots
-as two eight-slot launches. Gate/up alternatives use two launches, charged together.
-Every one-bit trial compares all final output bytes with the dispatched reference,
-including signed zeros. A mismatch remains a failed result. The Baseline uses different
-weights and is checked against its own ordinary runtime output; cross-model byte
-equality is not claimed. Gate and up Baseline results are reported separately and summed
-for comparison with the joint one-bit operation. Baseline timing includes its ordinary
-activation quantization, unlike the prepacked one-bit kernel timing.
-
-CUDA graphs replay the same launch path for each variant. The Baseline graph is
-created by the linked runtime backend with the maintained decode-consistency setting;
-its replay bypasses repeated CPU graph construction. This is an isolated hot-weight
-kernel measurement, not a full-forward speed claim. Effective weight GB/s divides
-stored weight bytes by time and does not establish actual off-chip traffic. Model
-quality, attention, vocabulary scoring and server overhead remain outside this test.
-
-Add a variant in `native/kernel-variants.cuh`, dispatch it in
-`native/kernel-benchmark.cu`, and register its name in
-`benchmarks/kernel_benchmark.py`. New matrix families can reuse the authenticated
-input manifest, sample parser, timing and identity records.
-`prepare_feed_forward` is the current preparation adapter; a new family supplies
-prepared commands and metric metadata to the same timing loop, plus its native
-launch and ordinary-runtime reference. Do not weaken byte equality
-for an alternative arithmetic path.
-
-Artifact disposition: retain build receipts, compiler/source identities, specifications,
-activation provenance, raw timing samples and logs under `artifacts/benchmarks/`.
-Kernel helper builds default to `artifacts/native/`.
-Extracted tensor copies and binaries are reproducible scratch; original models,
-exports and input captures remain read-only retained inputs.
-
-The Q4_K_M Baseline is mixed precision: its layer 2 and layer 5 down matrices are
-Q6_K. The adapter reads the stored Q4_K or Q6_K type and records `weight_format` and
-actual payload bytes for each measurement. It does not requantize the Baseline to
-make every matrix four-bit. Aggregate down comparisons therefore use the original
-mixed-precision Baseline; individual records distinguish the two formats.
-
-The separately named experimental edit `kernel_gate_mma_warp_v1` can be appended
-to runtime-v7's edit list for `native-build`. It uses the qualified one-warp MMA
-body for 9216 × 2560 joint gate/up operations at 4, 8 and 16 slots with row
-midpoints present. Other shapes and slot counts retain the original dispatch.
-This edit is opt-in; it is not part of the default benchmark runtime. Its source
-parity test ties the embedded kernel to the standalone variant. Qualify generated
-token signatures and proposed/accepted counts against clean runtime-v7 on DEV
-requests before interpreting server timing. Existing calibration measurement and
-round-profile counter readers provide clean per-round drafter timing without a
-profiling runtime or tracing overhead.
-
-Example invocation sequence, with the authenticated specifications described above:
-
-```sh
-python -m benchmarks build-kernel-benchmark kernel-build-spec.json artifacts/native/kernel-benchmark-v7
-python -m benchmarks capture-kernel-activations kernel-capture-spec.json artifacts/benchmarks/kernel-inputs
-python -m benchmarks benchmark-kernels kernel-timing-spec.json artifacts/benchmarks/kernel-times
-```
-
-The reported weight-read floor assumes one cold read of the weight payload and row
-metadata at the supplied bandwidth. It is not a physical lower bound for these
-cache-resident repeats: a Baseline matrix may finish faster than its cold-read floor.
-Report this distinction alongside effective GB/s, and retain outlier samples when
-stating the timing spread.
-
-The RTX 5080 qualification inputs, all per-layer samples, byte checks, repeat checks
-and served experiment are retained under `artifacts/benchmarks/w1-kernels/`.
-`all-spec.json` reproduces the full kernel grid into a new output, and `report.md`
-explains its scope and artifact disposition. A separate activation trace verifies
-that the experimental runtime executes twelve gate/up MMA launches and six down
-DP4A launches per full six-layer round; trace times are excluded from clean timing.
-
-### Vocabulary scoring timing
-
-`benchmark-vocabulary SPEC OUTPUT` times one drafting round's vocabulary scoring and token
-selection for each named table with the linked runtime's own ggml operations, on the round
-states exported by the round diagnostics. The `vocabulary-benchmark-v1` specification holds
-the `build` (a kernel build whose sources include `kernel-vocabulary.cuh`), `tables` (each a
-`name` and its `scoring` export manifest), `variants`, `sets` (exported rounds checked per
-table), `warmup`, `repeats`, `trials` and `bandwidth_gb_s`, with the conventions above.
-
-| Variant | Graph |
-| --- | --- |
-| `topk` | Full Q4_K/Q6_K scoring and `top_k(10)`, the current backend sampler's selection |
-| `argmax` | Full scoring and `argmax`; required, it is the reference |
-| `shortlist-N` | Scoring of a contiguous copy of the N most frequent rows (at most the exported ranking's length) and `argmax` |
-| `one-bit-K` | `w1ax_mul_mat` over packed signs and row scales, `top_k(K)`, exact rescoring and `argmax` |
-| `low-rank-r-K` | Two F16 products, `top_k(K)`, exact rescoring and `argmax` |
-
-Exact rescoring gathers the K candidate rows with `get_rows` (dequantized to F32) and
-scores them with a batched F32 product, so it is an unfused upper bound. The shortlist rows
-are gathered once at preparation; request tokens would need a per-round gather, which is
-not timed. Each variant runs as its own process: four computes, then replay of the single
-captured CUDA graph (`mode` `graph`), or repeated graph computes when ggml captured none
-(`mode` `compute`, which includes launch overhead). Every exported round is scored once
-before timing. Checks: `topk` must give the merged argmax's winning score bit for bit
-(`exact`; equal tokens unless tied); the shortlist and coarse variants report how often the
-full choice is reachable and the agreement when it is; `exported_first_choice_agreement`
-compares with the F32 diagnostic choice. `stable_outputs` requires identical tokens after
-every trial. Rows report microseconds per round, spread, bytes read, the read floor at the
-assumed bandwidth and `saving_vs_topk_microseconds`.
-
-The runtime-v8 kernel slice already defines the recovered IMMA kernel; the builder then
-compiles the harness copy under other names (`RUNTIME_RECOVERED_IMMA`).
 
 ### Native vocabulary shortlist
 
@@ -1368,83 +922,6 @@ of lower-bit variants. Every output is read back (metadata, tensor types, shapes
 hashes), and `result.json` records each table's relative RMS error against the source values.
 A variant is a serving change only; whole-drafter acceptance decides it.
 
-### RSR-core binary variant
-
-An optional `rsr` field in the kernel build specification supplies authenticated
-`source` (`kernels/bit_1/cuda/rsr_v5_9.cu`), `licence`, and the reviewed `commit`
-`99bcccded70416839f1ef1fc6d58726c507d1fb9`. Source and MIT notice hashes are pinned.
-The builder copies the device definitions literally, preserves `RSR-LICENSE`, and
-uses the public rectangular wrapper's 256-thread (k ≤ 4) or 512-thread policy.
-It does not import upstream Python, run its installer, or use its Torch JIT builds.
-
-`prepare-rsr SPEC OUTPUT` is an offline CPU command. Its `rsr-index-v1` specification
-contains authenticated `build` and `drafter`, distinct `layers`, and `blocks` chosen
-from 4, 8, 12. A separate native executable with no CUDA dependency constructs the
-public uint16 permutation / int4 group / int32 block-metadata layout. Columns within
-each pattern group remain sorted. Output indexes authenticate their source drafter,
-geometry, padded rows, resident index bytes and every generated file.
-
-Add the authenticated preparation result as `rsr_indexes` to the kernel timing
-specification and select `rsr-4`, `rsr-8` or `rsr-12`. Groups now also accept
-`gate-only` and `up` for individual calls; `gate` retains the real fused gate/up
-reference. Slot count 1 uses the first unchanged slot from the captured two-slot
-DEV input, recorded as `activation_prefix_slots`. Other counts use their own captures.
-
-The binary kernel computes Bq for B=(W+1)/2. The adapter converts the exact integer
-codes to F32, computes their integer sum once outside timing, and applies
-Wq=2Bq−sum(q). The signed conversion and original affine epilogue are timed.
-The public kernel has one input vector per launch, so it is repeated per slot.
-Integer equality is checked separately against the original dispatched DP4A body
-with unit affine parameters; final F32 byte equality is still required. These
-integer-code sums stay below F32's exact integer limit for the admitted S4 shapes.
-A false integer check is retained even if the affine output happens to match.
-
-Results report `rsr_index_bytes`, `rsr_bits_per_weight`, `packed_weight_bytes`,
-`rsr_block` and `rsr_groups`. Effective weight GB/s and the assumed read floor use
-the resident index plus row scales/midpoints, rather than pretending the kernel
-reads only packed signs. Preprocessing and index upload are outside timing. Blocks
-4/8/12 expose the trade-off between permutation size and the growing number of
-pattern groups; no claim that one block size is universally optimal is made.
-
-The S4 GPU qualification covers all six layers, individual gate/up/down and joint
-gate/up, at 1/2/4/8 slots with all three RSR blocks. Retained specifications, indexes,
-raw samples, exact-check flags and a reversed-order four-slot repeat are under
-`artifacts/benchmarks/rsr-kernels`; its `report.md` explains timing boundaries,
-index sizes and noise. All 312 RSR cases passed integer and final-byte checks.
-This qualifies the measured adapter, not a served-runtime replacement.
-
-### Recovered split-reduction tensor core variant
-
-`imma-expanded` adapts the November 4 `imma_expanded<4,...>` implementation from
-the archived `residual30-native03/ggml/src/ggml-cuda/w1a8_algorithms.cuh` snapshot
-(SHA-256 `4472b75a9b82c95040681a30a014823316dfc9f5e9625201ec06611971ef2a6e`).
-The archive receipt and original header are retained under
-`artifacts/benchmarks/imma-recovery`. The original seven-slot bounds become the
-requested count (up to eight per launch); the output uses the current runtime's
-exact affine epilogue, including midpoints. Four warps split the reduction over
-the same 16 rows, with vector loads of four sign words and a shared integer sum.
-Columns must be divisible by 128. Longer rows use the original unsigned binary
-weight form and subtract exact activation-code sums, prepared outside the matmul
-timer as in the archived caller. `imma-signed` keeps signed operands for every
-shape; `imma-split1` tests one warp with the same vector loading and unrolling.
-The latter two variants distinguish reduction parallelism from loop/load changes.
-
-S4 qualification covers every layer and gate/up/down group at 2/4/8 slots, with
-400 exact-output cases including the pilot. The separate `runtime-v7-kernel-imma`
-build applies `kernel_recovered_imma_v1`; its signed kernel body is checked against
-the benchmark source by a CPU test. Clean-clock served checks at depths 1/3/7
-retain identical tokens and proposal/acceptance counts across three DEV requests
-and three trials per runtime. Evidence and the recovered-source adaptation diff
-are retained under `artifacts/benchmarks/imma-recovery` in the main checkout. The owner
-adopted the kernel on 2026-11-14; runtime-v8 carries it ([current protocol](#current-protocol)).
-
-The relocation receipt at `artifacts/receipts/kernel-benchmark-relocation-01` records
-file identities, preserved original summaries, and 101 successful kernel replay
-cases from the main checkout after verified worktree-copy removal. A relocated
-experimental-server replay also reproduces tokens and proposal/acceptance counts.
-`replay-plan.json` names the retained branch source snapshot and exact commands,
-so replay does not require a surviving worktree or changes to main's source.
-
 ## Public release gate
 
 The release gate is defined in
@@ -1460,29 +937,36 @@ would match every trajectory. Comparisons run these files with `tier: gate`, whi
 role `confirmation`, no cached references and, for sampled requests, three seeds at
 temperature 0.7 and top-p 0.9 with native verifier qualification.
 
-The standalone verdict trusts some upstream validation. Before interpreting a
-pass, verify the run protocol, target-only and drift outputs, actual arm identities,
-exact per-task multiplicities, live proposal counters and sampler qualification in
-the execution receipts. A sampled text label alone cannot establish qualification.
-[F052](../results/qat-readiness/result.md#evaluation) gives failing examples and the
-independent v13 recheck.
+Use `gate-verdict SPEC OUTPUT` with `schema` set to `gate-verdict-v3`. Supply the
+`definition`, the prepared workload `manifest`, the `candidate` arm name and a
+`comparators` map from `stock` and/or `control` to distinct measured arm names.
+Use artifact references with `path`, `sha256` and `bytes` for all files.
 
-`gate-verdict SPEC OUTPUT` (schema `gate-verdict-v2`) applies the frozen verdict to gate
-comparison results: `definition` (the gate definition), `manifest` (the gate workloads'
-`result.json`, bound to that definition), `results` (comparison `result.json` files, both
-general files included), `candidate`, `comparators` (`stock` and/or `control` arm names) and
-`drift` (null, or the reversed-order stock comparison with its two arm names). Every arm must
-cover each primary and guardrail scenario's exact task roster, with seeds 9201, 9202 and 9203
-for sampled tasks and one greedy seed otherwise; a gap fails that comparator. The general
-scenario, pooled over its files, is primary; scenarios marked `guardrail` are guardrails; others,
-such as the held-out convention, are reported only, with their completeness reported separately.
-Against stock Baseline the primary lower bound must exceed 1.00, every guardrail lower bound
-reach 0.97 and at most two fall below 1.00; against the trained control the bounds are 0.97 and
-0.95. A missing primary or guardrail scenario, unpaired rows, an unavailable interval or any
-inexact or invalid output fails. The drift margin is the larger distance of the complete
-reversed-order interval from 1.00 on either side. The release passes only with both
-comparators passing, a drift run, and a general lead above that margin; `missing_for_release`
-lists what is absent.
+- Each entry of `results` pairs a `comparison` specification with its native
+  `result` file. Include both general splits. Preserve the runner's neighboring
+  `specification.json` and `gpu.txt`, plus the inputs referenced by the comparison.
+- Set `drift` to null for a partial verdict. For release, provide the two stock
+  arm names as `first` and `second` and a `results` list in the same format,
+  one pair per general split. Reverse their order across the two comparisons.
+- To upgrade v2, reference the original comparisons and individual drift results.
+  The pooled drift rows alone lack the evidence needed for these checks.
+
+The verdict verifies comparison inputs, completed protocols, runtime, GPU, code
+identity, sampler qualification, drafter files and serving policies across panels.
+It checks target-only and drift outputs and requires measured proposals in each
+draft session. Every primary and guardrail task must appear exactly once per arm
+and seed, with seed 8101 for greedy requests and 9201, 9202 and 9203 for sampled
+requests. The held-out convention is reported separately. [F052](../results/qat-readiness/result.md#evaluation)
+records the historical validation gaps.
+
+General pools both files. Against stock Baseline the primary lower bound must
+exceed 1.00, every guardrail lower bound must reach 0.97 and at most two may
+fall below 1.00. Against the trained control the bounds are 0.97 and 0.95.
+Missing required scenarios, unpaired rows, unavailable intervals and invalid
+outputs block release. The drift margin is the larger distance from 1.00 to
+either endpoint of the complete reversed-order interval. Release requires both
+comparators passing and a general lead above measured drift. The verdict lists
+outstanding conditions in `missing_for_release`.
 
 ## Agentic coding panels
 

@@ -43,8 +43,8 @@ slots are hidden). The recipe chooses the training block sizes; the default is s
 slots for every update ([execution](execution.md#block-sizes-and-position-weights)). The
 export keeps a block size of sixteen, the most a server may request.
 
-An evaluation-only Baseline model reuses this graph with plain feed-forward tables
-([round diagnostics](benchmarks.md#round-diagnostics)); training never uses it.
+An independent [test reader](../tests/numerical/baseline.py) loads the plain
+Baseline tables for forward parity checks.
 
 The CPU implementation simulates quantized arithmetic with floating-point tensors.
 It does not demonstrate binary hardware execution or native inference speed.
@@ -80,15 +80,6 @@ without the clamp a latent that drifts past either end stops learning.
 A custom autograd function computes the sign and saves only the latent itself, so the
 surrogate mask is not stored for backward.
 
-With [gradual precision](execution.md#gradual-precision) the first updates use soft weights
-instead of hard signs: the latent holds the source weight W and a row's table is
-S·tanh(t·W/S)/tanh(t) (Tu et al., arXiv 2508.06974), with S the row scale and t rising with the
-update count. At small t the table equals the source table; as t grows it approaches S·sign(W).
-Forward and backward follow this function exactly (no straight-through for the weights); inputs
-stay rounded. A custom autograd function recomputes tanh in backward, so it stores no more than
-the hard path. At the declared switch the latents take the hard recipe's form, signs preserved,
-and train as above.
-
 ## One optimizer update
 
 An update trains on a group of windows from one sequence, not on one window.
@@ -100,11 +91,9 @@ windows of one update use the same block size.
 
 The loss is the mean over the group's windows of each window's position-weighted hard-label
 cross-entropy over its first k−1 labels, including shorter terminal `up-to-15` windows.
-Each window's weights are normalized to sum to one; they are either the fixed decay
-exp(−i/7) for zero-based position i or the reach weights described in
-[execution](execution.md#block-sizes-and-position-weights). With
-[round-state weighting](execution.md#round-state-weighting) the mean becomes a weighted mean
-whose window weights still sum to one. Vocabulary logits are
+Each window uses [position weights](execution.md#block-sizes-and-position-weights)
+proportional to exp(−i/7) for zero-based position i, normalized to sum to one.
+Vocabulary logits are
 computed and backpropagated in 128-row chunks, then the accumulated gradient passes
 through the body once. Each window's logits match the single-window path to within the
 model's rounding sensitivity: the activation quantizers turn last-bit differences between
@@ -123,8 +112,8 @@ favours cosine decay, and a 4e-3 sign step with the bounded latent scale. A
 for depths 2–4 over sixteen slots and over random 3–16-slot blocks with reach weights. A nonfinite loss or
 gradient fails the update before the optimizer step. The all-parameters-finite scan runs every 32
 updates and before every checkpoint and export. Frozen operands are fingerprinted and
-checked before publication. The recipe's [arithmetic](execution.md#arithmetic) can compute
-each table's forward product once and defer these checks to one device read per update.
+checked before publication. The [reference arithmetic](execution.md#arithmetic)
+uses separate forward and surrogate products.
 Trained tables are exported as Q4_0, so the DEV diagnostic
 also measures the model with the exported table values.
 

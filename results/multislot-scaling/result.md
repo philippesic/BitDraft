@@ -231,9 +231,9 @@ and disabling speculative decoding at `B ≥ 8` on short-output workloads or `B 
   [`kernel-scaling.svg`](kernel-scaling.svg), [`serving-crossover.svg`](serving-crossover.svg),
   [`round-breakdown.svg`](round-breakdown.svg), and [`result.json`](result.json) from the saved
   study JSONs under `artifacts/multislot-study/`.
-- **Runtime changes:** `multislot_dflash_v1` in [`benchmarks/runtime_edits.py`](../../benchmarks/runtime_edits.py),
-  unit test [`tests/test_multislot_runtime.py`](../../tests/test_multislot_runtime.py), and
-  extended slot harness [`native/kernel-benchmark.cu`](../../native/kernel-benchmark.cu).
+- **Runtime changes:** `multislot_dflash_v1` in [`benchmarks/runtime_edits.py`](https://github.com/philippesic/BitDraft/blob/94c79bff21251fe1c9cec7078bfcc71406fa8828/benchmarks/runtime_edits.py),
+  unit test [`tests/test_multislot_runtime.py`](https://github.com/philippesic/BitDraft/blob/94c79bff21251fe1c9cec7078bfcc71406fa8828/tests/test_multislot_runtime.py), and
+  extended slot harness [`native/kernel-benchmark.cu`](https://github.com/philippesic/BitDraft/blob/94c79bff21251fe1c9cec7078bfcc71406fa8828/native/kernel-benchmark.cu).
 - **Published runtime archive:** `artifacts/multislot-study/bitdraft-runtime-v11-source.tar.gz`,
   SHA256 `b1d9b6dae9c9cbb9e1805807ca19129ab9d42a97b888ac5a25624b0a824765a5`.
 - **Authenticated model SHA256s:** target `38742092…`, released DFlash `83586a63…`, 4-bit control

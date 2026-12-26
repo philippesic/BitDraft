@@ -31,8 +31,6 @@ from bitdraft.numerical.calibration import (
     slot_rows,
 )
 from bitdraft.numerical.captures import Capture
-from bitdraft.numerical.probes import RangeProbe
-from bitdraft.numerical.probes import Window as ProbeWindow
 from bitdraft.numerical.worker import TensorWorker, feature_parameters
 from bitdraft.records import canonical, reference
 from bitdraft.training import Budget, Features, Optimization, default_step_sizes
@@ -44,10 +42,30 @@ from tests.numerical.test_model import (
     row_optimization,
     tiny_model,
 )
-from tests.numerical.test_rounds import trained_like
 
 TOKENS = tuple(range(20))
 MEMORY = 64 * 1024 * 1024
+
+
+def trained_like(model: W1M) -> W1M:
+    generator = torch.Generator().manual_seed(9)
+    with torch.no_grad():
+        for module in model.blocks:
+            block = cast(Layer, module)
+            for projection in (cast(Projection, block.gate), cast(Projection, block.down)):
+                projection.log_gain.copy_(
+                    torch.randn(projection.log_gain.shape, generator=generator) * 0.3
+                )
+                projection.log_clip.fill_(-0.5)
+            for projection in (
+                cast(Projection, block.gate),
+                cast(Projection, block.up),
+                cast(Projection, block.down),
+            ):
+                projection.midpoint.copy_(
+                    torch.randn(projection.midpoint.shape, generator=generator) * 0.01
+                )
+    return model
 
 
 def slot_worker(
@@ -256,23 +274,6 @@ class TestSlotRounding(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "coverage|recipe"):
                     slot_worker("plain", True).restore(parent, 8 * 1024 * 1024, mode)
 
-    def test_range_probe_reports_each_slot_against_its_own_bound(self) -> None:
-        model, features = tiny_model()
-        trained_like(model)
-        anchor_bounds(model)
-        with torch.no_grad():
-            for _, projection in named_projections(model):
-                assert projection.log_anchor_clip is not None
-                projection.log_anchor_clip.fill_(-2.0)
-            probe = RangeProbe(model, 4)
-            probe.window = ProbeWindow("one", 9, 1)
-            with probe.attached():
-                logits = model.forward(features, TOKENS, 9, 4)
-            self.assertTrue(torch.equal(logits, model.forward(features, TOKENS, 9, 4)))
-        measured = record(record(probe.record()["layer-0"])["gate_up"])
-        self.assertEqual(number(measured["anchor_bound"]), float(torch.tensor(-2.0).exp()))
-        self.assertEqual(number(measured["bound"]), float(torch.tensor(-0.5).exp()))
-
     def test_calibration_fits_each_bound_on_its_own_slots(self) -> None:
         with tempfile.TemporaryDirectory(prefix="binary-slots-calibration-") as directory:
             root = Path(directory)
@@ -288,8 +289,8 @@ class TestSlotRounding(unittest.TestCase):
             mask = choose_bound(gate, slot_rows(inputs, 4, False), tables)
             anchor = choose_bound(gate, slot_rows(inputs, 4, True), tables)
             self.assertNotEqual(mask, anchor)
-            report = calibrate(model, corpus, SAMPLE, Features(), 4, MEMORY, False)
-            shared = calibrate(plain, corpus, SAMPLE, Features(), 4, MEMORY, False)
+            report = calibrate(model, corpus, SAMPLE, Features(), 4, MEMORY)
+            shared = calibrate(plain, corpus, SAMPLE, Features(), 4, MEMORY)
             assert gate.log_anchor_clip is not None
             self.assertAlmostEqual(
                 float(gate.log_anchor_clip.detach().exp()), anchor, delta=anchor * 1e-6

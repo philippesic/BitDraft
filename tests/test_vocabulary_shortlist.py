@@ -4,15 +4,12 @@ import pytest
 
 from benchmarks.comparison import Comparison
 from benchmarks.native import file_reference
-from benchmarks.runtime_edits import SOURCE_EDITS
 from benchmarks.runtime_policy import arguments
 from benchmarks.serving import server_arguments
 from bitdraft.contracts import sequence
 from bitdraft.records import canonical, identity, read
 from tests.test_arm_depths import LEGACY_PROTOCOL
 from tests.test_references import evidence
-
-EDIT = SOURCE_EDITS["vocabulary_shortlist_v1"]
 
 
 def declare(path: Path, shortlists: object, **extra: object) -> Comparison:
@@ -29,59 +26,6 @@ def flag(argv: list[str]) -> str | None:
     return (
         argv[argv.index("--spec-draft-shortlist") + 1] if "--spec-draft-shortlist" in argv else None
     )
-
-
-def kept_in_order(old: str, new: str) -> bool:
-    remaining = iter(new.splitlines())
-    return all(any(line == candidate for candidate in remaining) for line in old.splitlines())
-
-
-def test_shortlist_edit_only_inserts_code_except_the_guarded_scoring_branch() -> None:
-    changed = [(path, old, new) for path, old, new in EDIT if not kept_in_order(old, new)]
-    assert [path for path, _, _ in changed] == ["src/models/dflash.cpp"]
-    _, old, new = changed[0]
-    crop, scoring = old.splitlines()
-    assert new.startswith(crop + "\n")
-    guarded, default = new.split("    } else {\n")
-    assert default == "    " + scoring + "\n    }\n"
-    assert "if (shortlist && shortlist->source == output && !output_s" in guarded
-    assert "const llama_vocab_shortlist * shortlist = cparams.vocab_shortlist;" in guarded
-
-
-def test_shortlist_is_attached_only_from_drafter_metadata_or_the_sidecar_flag() -> None:
-    by_path: dict[str, str] = {}
-    for path, _, new in EDIT:
-        by_path[path] = by_path.get(path, "") + new
-    assert (
-        "const struct llama_vocab_shortlist * vocab_shortlist = nullptr;"
-        in by_path["src/llama-cparams.h"]
-    )
-    context = by_path["src/llama-context.cpp"]
-    assert context.count("cparams.vocab_shortlist = vocab_shortlist.get();") == 1
-    speculative = by_path["common/speculative.cpp"]
-    assert speculative.count("llama_vocab_shortlist_init(") == 1
-    assert "if (n_shortlist > 0) {" in speculative
-    assert speculative.count("if (shortlist_active) {") == 2
-    assert "bool shortlist_active = false;" in speculative
-    assert (
-        'gguf_find_key(ml.metadata, "dflash.vocab_shortlist")' in by_path["src/models/dflash.cpp"]
-    )
-    assert '{"--spec-draft-shortlist"}' in by_path["common/arg.cpp"]
-    assert "std::string shortlist;" in by_path["common/common.h"]
-
-
-def test_shortlist_edit_matches_its_anchors_once_on_a_synthetic_source(tmp_path: Path) -> None:
-    import benchmarks.native as native
-
-    texts: dict[str, str] = {}
-    for path, old, _ in EDIT:
-        texts[path] = texts.get(path, "head\n") + old + "middle\n"
-    for path, text in texts.items():
-        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
-        (tmp_path / path).write_text(text)
-    native.apply_source_edits(tmp_path, "vocabulary_shortlist_v1")
-    for path, _, new in EDIT:
-        assert new in (tmp_path / path).read_text()
 
 
 def test_omitted_shortlist_keeps_the_legacy_protocol_and_server_arguments(tmp_path: Path) -> None:

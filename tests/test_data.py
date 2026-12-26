@@ -3,7 +3,7 @@ import io
 import json
 import os
 import tarfile
-from dataclasses import FrozenInstanceError
+from dataclasses import FrozenInstanceError, replace
 from pathlib import Path
 from typing import cast
 
@@ -84,6 +84,23 @@ def test_admission_count_ancestry_and_relations() -> None:
     unknown = Prompt("u", "source", "one", None, (), "train", "unknown")
     with pytest.raises(ValueError, match="provenance"):
         Ledger((unknown,), frozenset()).admit_training(1)
+
+
+def test_training_repository_is_shared_but_never_crosses_roles_or_protection() -> None:
+    repository = "repository:owner/project"
+    a = Prompt("a", "code", "task-a", None, (repository, "content-a"), "train", "verified")
+    b = replace(a, identity="b", group="task-b", aliases=(repository, "content-b"))
+    assert Ledger((a, b), frozenset()).admit_training(2) == (a, b)
+    for protected in (repository, a.group, "content-a"):
+        with pytest.raises(ValueError, match="protected"):
+            Ledger((a, b), frozenset({protected}))
+    with pytest.raises(ValueError, match="protected"):
+        Ledger((replace(a, group="heldout24"),), frozenset())
+    with pytest.raises(ValueError, match="alias"):
+        Ledger((a, replace(b, role="dev")), frozenset())
+    for duplicate in (replace(b, aliases=a.aliases), replace(b, identity=repository)):
+        with pytest.raises(ValueError, match="duplicate training"):
+            Ledger((a, duplicate), frozenset()).admit_training(2)
 
 
 def test_window_boundaries_and_eog() -> None:

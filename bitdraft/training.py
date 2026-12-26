@@ -1,7 +1,7 @@
 import math
 import random
 from dataclasses import dataclass, field
-from typing import Callable, Literal, Protocol, Sequence
+from typing import Callable, Literal, Protocol
 
 from bitdraft.clock import Clock
 
@@ -10,9 +10,6 @@ TABLE_GROUP = "table"
 FEED_FORWARD_GROUP = "feed_forward"
 PLAIN_GROUPS = ("norm", FEED_FORWARD_GROUP)
 SLOT_ROUNDING = ("anchor-mask",)
-SOFT_FAMILY = "soft"
-ARITHMETIC = ("reference", "fast-exact", "fast-exact-tf32ff")
-Arithmetic = Literal["reference", "fast-exact", "fast-exact-tf32ff"]
 MAXIMUM_SLOTS = 16
 ROW_COPIES = 15.0
 ROW_TOKEN_COPIES = 1.25
@@ -80,7 +77,6 @@ class Grouping:
 @dataclass(frozen=True)
 class Blocks:
     slots: dict[int, float] = field(default_factory=lambda: {MAXIMUM_SLOTS: 1.0})
-    position_weights: Literal["decay", "reach"] = "decay"
 
     def __post_init__(self) -> None:
         if not self.slots or any(
@@ -92,8 +88,6 @@ class Blocks:
             for size, weight in self.slots.items()
         ):
             raise ValueError("block sizes must be 2-16 slots with positive finite weights")
-        if self.position_weights not in ("decay", "reach"):
-            raise ValueError("position weights must be decay or reach")
 
     @property
     def sizes(self) -> tuple[int, ...]:
@@ -110,22 +104,8 @@ class Blocks:
     def encode(self) -> dict[str, object]:
         return {
             "slots": {str(size): self.slots[size] for size in self.sizes},
-            "position_weights": self.position_weights,
+            "position_weights": "decay",
         }
-
-
-def reach_weights(windows: Sequence[int], survivors: Sequence[int]) -> tuple[float, ...]:
-    if (
-        len(windows) != MAXIMUM_SLOTS - 1
-        or len(survivors) != len(windows)
-        or any(type(v) is not int or v < 0 for v in (*windows, *survivors))
-        or any(alive > count for alive, count in zip(survivors, windows, strict=True))
-    ):
-        raise ValueError("reach weights need survivor and window counts for 15 positions")
-    weights = [1.0]
-    for alive, count in zip(survivors[:-1], windows[:-1], strict=True):
-        weights.append((alive + 1) / (count + 2))
-    return tuple(weights)
 
 
 def default_step_sizes() -> dict[str, float]:
@@ -277,78 +257,6 @@ class Sample:
 
     def encode(self) -> dict[str, int]:
         return {"sequences": self.sequences, "windows": self.windows, "seed": self.seed}
-
-
-@dataclass(frozen=True)
-class StartCheck:
-    sample: Sample
-    max_relative_error: float
-    mean_relative_error: float
-
-    def __post_init__(self) -> None:
-        if any(
-            type(value) is not float or not math.isfinite(value) or value <= 0
-            for value in (self.max_relative_error, self.mean_relative_error)
-        ):
-            raise ValueError("start check tolerances must be positive finite numbers")
-
-
-@dataclass(frozen=True)
-class GradualPrecision:
-    start_temperature: float
-    end_temperature: float
-    shape: Literal["linear", "exponential"]
-    soft_updates: int
-    step_size: float
-    start_check: StartCheck
-
-    def __post_init__(self) -> None:
-        if (
-            type(self.start_temperature) is not float
-            or type(self.end_temperature) is not float
-            or not math.isfinite(self.start_temperature)
-            or not math.isfinite(self.end_temperature)
-            or not 0 < self.start_temperature < self.end_temperature
-        ):
-            raise ValueError("gradual precision needs 0 < start temperature < end temperature")
-        if self.shape not in ("linear", "exponential"):
-            raise ValueError("gradual precision shape is linear or exponential")
-        if type(self.soft_updates) is not int or self.soft_updates < 1:
-            raise ValueError("gradual precision needs at least one soft update")
-        if (
-            type(self.step_size) is not float
-            or not math.isfinite(self.step_size)
-            or self.step_size <= 0
-        ):
-            raise ValueError("gradual precision needs a positive finite soft step size")
-
-    def encode(self) -> dict[str, object]:
-        return {
-            "start_temperature": self.start_temperature,
-            "end_temperature": self.end_temperature,
-            "shape": self.shape,
-            "soft_updates": self.soft_updates,
-            "step_size": self.step_size,
-            "start_check": {
-                "sample": self.start_check.sample.encode(),
-                "max_relative_error": self.start_check.max_relative_error,
-                "mean_relative_error": self.start_check.mean_relative_error,
-            },
-        }
-
-    def temperature(self, updates: int) -> float | None:
-        if type(updates) is not int or updates < 0:
-            raise ValueError("nonnegative update count required")
-        if updates >= self.soft_updates:
-            return None
-        fraction = updates / (self.soft_updates - 1) if self.soft_updates > 1 else 0.0
-        if self.shape == "linear":
-            return (
-                self.start_temperature + (self.end_temperature - self.start_temperature) * fraction
-            )
-        return self.start_temperature * math.pow(
-            self.end_temperature / self.start_temperature, fraction
-        )
 
 
 @dataclass(frozen=True)

@@ -5,11 +5,12 @@ from pathlib import Path
 
 from benchmarks.measurement import now, pause
 from benchmarks.native import file_reference
+from benchmarks.token_streams import shard_binding, verified_shard
 from bitdraft.checkpoints.store import Store
 from bitdraft.contracts import Record, integer, record, sequence, string
 from bitdraft.device import device_lease
 from bitdraft.identity import source_identity
-from bitdraft.records import canonical, read
+from bitdraft.records import artifact, canonical, identity, read, reference
 
 FIELDS = {
     "schema",
@@ -216,20 +217,40 @@ def discard_features(root: Path) -> int:
     return freed
 
 
-def stage_ids(writer: Path) -> tuple[list[Record], list[str], list[str]]:
+def stage_ids(writer: Path) -> tuple[list[Record], list[str]]:
+    result = read(writer / "result.json")
+    expected = [string(value) for value in sequence(result["row_ids"])]
+    if (
+        result["schema"] not in {"bank-writing-result-v1", "bank-writing-result-v2"}
+        or result["status"] != "complete"
+        or result["rows_sha256"] != identity(expected)
+        or not expected
+    ):
+        raise ValueError("missing or invalid bank slice receipt")
+    specification = read(writer / "specification.json")
+    code = string(result["code_sha256"])
+    if len(expected) != integer(specification["count"]):
+        raise ValueError("writer row count differs from stage")
     shards = sorted((writer / "shards").glob("streams-*.json"))
-    references = [file_reference(path) for path in shards]
+    references: list[Record] = []
     ids: list[str] = []
-    skipped: list[str] = []
-    for path in shards:
-        shard = read(path, 1024 * 1024 * 1024)
-        ids += [string(record(row)["id"]) for row in sequence(shard["records"])]
-        skipped += [string(value) for value in sequence(shard["skipped"])]
-    expected = [string(value) for value in sequence(read(writer / "result.json")["row_ids"])]
-    excluded = set(skipped)
-    if len(set(ids)) != len(ids) or ids != [value for value in expected if value not in excluded]:
+    for path, value in zip(shards, sequence(result["shards"]), strict=True):
+        ref = artifact(value, writer)
+        if ref.path != path.resolve():
+            raise ValueError("recorded shard path differs from stage")
+        ref.verify()
+        references.append(reference(ref))
+        shard = read(ref.path, 1024 * 1024 * 1024)
+        if sequence(shard["skipped"]) or shard["code_sha256"] != result["code_sha256"]:
+            raise ValueError("skipped rows or inconsistent writer")
+        batch = [string(record(row)["id"]) for row in sequence(shard["records"])]
+        if result["schema"] == "bank-writing-result-v2":
+            if verified_shard(path, shard_binding(specification, code, batch)) != value:
+                raise ValueError("writer receipt differs from recorded shard")
+        ids.extend(batch)
+    if len(set(ids)) != len(ids) or ids != expected:
         raise ValueError("written streams do not cover the stage's bank slice exactly")
-    return references, ids, skipped
+    return references, ids
 
 
 def staged_train(specification: Path, output: Path) -> Record:
@@ -296,7 +317,9 @@ def staged_train(specification: Path, output: Path) -> Record:
         path = write_spec(stage, "writer.json", writing)
         if not completed(writer / "result.json", "status", "complete"):
             run([*PYTHON, "-m", "benchmarks", "write-bank", str(path), str(writer)], log, root)
-        streams, ids, skipped = stage_ids(writer)
+        if read(writer / "specification.json") != writing:
+            raise ValueError("writer specification differs from stage")
+        streams, ids = stage_ids(writer)
         replaying = record(raw["replay"]) | {
             "schema": "token-replay-v1",
             "streams": streams,
@@ -388,7 +411,7 @@ def staged_train(specification: Path, output: Path) -> Record:
                 "status": "trained",
                 "updates": target_updates,
                 "records": len(ids),
-                "skipped": skipped,
+                "skipped": [],
                 "freed_feature_bytes": freed,
             }
         )

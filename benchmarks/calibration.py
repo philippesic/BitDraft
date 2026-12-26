@@ -114,6 +114,15 @@ class Calibration:
         )
 
 
+def calibration_arm(spec: Comparison, drafter: Artifact) -> Arm:
+    matches = [
+        arm.name for arm in spec.arms if arm.drafter and arm.drafter.sha256 == drafter.sha256
+    ]
+    if len(matches) > 1 or (not matches and (spec.shortlists or spec.speculation)):
+        raise ValueError("depth calibration requires an unambiguous drafter arm and serving policy")
+    return Arm(matches[0] if matches else "drafter", drafter)
+
+
 def measure(
     spec: Comparison,
     exact: bool,
@@ -137,7 +146,7 @@ def measure(
             started = now()
             response = request(port, "completion", query)
             elapsed = now() - started
-            verify_generation(response, query, speculative)
+            verify_generation(response, query, speculative, spec.speculation_of(arm.name))
             if not valid_sample(response, limit):
                 raise ValueError("invalid native tokens or stopping")
             responses.append(response)
@@ -161,7 +170,7 @@ def measure(
                 )
     if speculative:
         log = (cell.root / "server.log").read_text(errors="replace")
-        reconcile(log, responses)
+        reconcile(log, responses, 1)
         statistics = draft_statistics(log)
         for row, before, after in zip(rows, statistics[:-1], statistics[1:], strict=True):
             row["draft_rounds"] = integer(after["rounds"]) - integer(before["rounds"])
@@ -311,6 +320,8 @@ def calibrate(specification: Path, output: Path) -> Record:
     plan = Calibration.load(specification)
     plan.spec.verify()
     plan.drafter.verify()
+    drafter = calibration_arm(plan.spec, plan.drafter)
+    shortlist = plan.spec.shortlist_of(drafter.name)
     if output.exists():
         raise ValueError("calibration output must be new; preserve prior attempts")
     with device_lease("cuda"):
@@ -320,7 +331,6 @@ def calibrate(specification: Path, output: Path) -> Record:
         store.atomic(store.root / "gpu.txt", gpu.encode())
         store.atomic(store.root / "specification.json", specification.read_bytes())
         code = source_identity(Path(__file__).resolve().parents[1])
-        drafter = Arm("drafter", plan.drafter)
         try:
             deep = measure(
                 plan.spec,
@@ -362,11 +372,13 @@ def calibrate(specification: Path, output: Path) -> Record:
                 "libraries": [reference(value) for value in plan.spec.libraries],
                 "target": reference(plan.spec.target),
                 "drafter": reference(plan.drafter),
+                "shortlist": reference(shortlist) if shortlist else None,
                 "workload": reference(plan.spec.workload),
             },
             "gpu": gpu,
             "code_sha256": code,
             "settings": {
+                "arm": drafter.name,
                 "context": plan.spec.context,
                 "decode_consistent": "32" if plan.exact else "0",
                 "max_depth": plan.max_depth,
@@ -376,7 +388,14 @@ def calibrate(specification: Path, output: Path) -> Record:
                 "tasks": [task["id"] for task in plan.tasks],
                 "cost_tasks": [task["id"] for task in plan.cost_tasks],
                 "server_arguments": arguments(
-                    Path("server"), Path("target"), Path("drafter"), plan.spec.context, 0, 0
+                    Path("server"),
+                    Path("target"),
+                    Path("drafter"),
+                    plan.spec.context,
+                    plan.max_depth,
+                    0,
+                    speculation=plan.spec.speculation_of(drafter.name),
+                    shortlist=Path("shortlist") if shortlist else None,
                 ),
             },
             "costs": costs,

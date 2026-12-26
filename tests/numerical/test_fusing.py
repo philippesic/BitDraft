@@ -25,7 +25,7 @@ from bitdraft.numerical.weights import fusion_identity, load_w1m
 from bitdraft.numerical.worker import TensorWorker
 from bitdraft.records import artifact, canonical, read, reference
 from bitdraft.training import Budget, Features, Grouping, Sample
-from tests.numerical.test_features import SAMPLE, gradual_record
+from tests.numerical.test_features import SAMPLE
 from tests.numerical.test_model import (
     LOADER_GEOMETRY,
     OMITTED_RECIPE,
@@ -505,9 +505,7 @@ class TestFusedCalibration(unittest.TestCase):
 
             def run(manifest: Artifact, fused: bool) -> tuple[Record, dict[str, torch.Tensor]]:
                 target = model(source, vocabulary)
-                result = calibrate(
-                    target, corpus(manifest, fused), sample, Features(), 4, BUDGET, False
-                )
+                result = calibrate(target, corpus(manifest, fused), sample, Features(), 4, BUDGET)
                 return result, calibrated_values(target)
 
             plain, expected = run(original, False)
@@ -563,7 +561,6 @@ class TestFusedCalibration(unittest.TestCase):
                     "max_mean_visits": 100,
                 },
                 "calibration": {"sample": SAMPLE.encode()},
-                "gradual_precision": gradual_record(1, maximum=0.5),
                 "initial_export": True,
                 "features": Features(clip="fixed").encode(),
             }
@@ -574,7 +571,6 @@ class TestFusedCalibration(unittest.TestCase):
             kinds = [row.get("kind") for row in events]
             for kind in (
                 "calibration",
-                "gradual-precision-start-check",
                 "initial-export",
                 "development-diagnostic",
             ):

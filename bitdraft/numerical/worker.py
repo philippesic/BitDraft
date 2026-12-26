@@ -15,30 +15,24 @@ from bitdraft.clock import Clock, Monotonic
 from bitdraft.contracts import Record, integer, number, record, sequence, string
 from bitdraft.data import Supervision
 from bitdraft.device import DeviceClock
-from bitdraft.model import W1M, DeferredChecks, Layer, Projection, bound_latents, clamp_latents
+from bitdraft.model import W1M, Projection, clamp_latents
 from bitdraft.numerical.accounting import Accounting, Telemetry
 from bitdraft.numerical.captures import Capture
 from bitdraft.records import canonical
-from bitdraft.round_states import RoundStateWeighting
 from bitdraft.training import (
     FEED_FORWARD_GROUP,
     MAXIMUM_SLOTS,
-    SOFT_FAMILY,
     TABLE_GROUP,
-    Arithmetic,
     Blocks,
     Budget,
     Features,
-    GradualPrecision,
     Optimization,
     Progress,
-    reach_weights,
     train,
 )
 
 HEAD_ROWS = 128
 FINITE_SCAN_UPDATES = 32
-NONFINITE_NORM = "nonfinite gradient norm; the update cannot be clipped"
 FEATURE_PARAMETERS = {
     "scale": ("scale",),
     "clip": ("log_clip", "log_anchor_clip"),
@@ -59,45 +53,16 @@ def feature_parameters(model: W1M, group: str) -> list[torch.nn.Parameter]:
     return list(found.values())
 
 
-def latent_parameters(model: W1M) -> list[torch.nn.Parameter]:
-    return [module.latent_sign for module in model.modules() if isinstance(module, Projection)]
-
-
 class Samples(Protocol):
     def sample(self, cursor: int) -> tuple[Capture, tuple[Supervision, ...]]: ...
 
 
-def label_weights(
-    lengths: tuple[int, ...],
-    positions: tuple[float, ...] | None = None,
-    shares: tuple[float, ...] | None = None,
-) -> Tensor:
-    if shares is not None and len(shares) != len(lengths):
-        raise ValueError("one window share per window required")
-    parts = []
-    for index, length in enumerate(lengths):
-        weights = (
-            torch.exp(-torch.arange(length) / 7)
-            if positions is None
-            else torch.tensor(positions[:length], dtype=torch.float32)
-        )
-        parts.append(
-            weights / weights.sum() / len(lengths)
-            if shares is None
-            else weights / weights.sum() * shares[index]
-        )
-    return torch.cat(parts)
-
-
-def position_weights(value: object) -> tuple[float, ...] | None:
-    if value is None:
-        return None
-    weights = tuple(number(item) for item in sequence(value))
-    if len(weights) != MAXIMUM_SLOTS - 1 or any(
-        not math.isfinite(weight) or weight <= 0 for weight in weights
-    ):
-        raise ValueError("position weights need 15 positive finite values")
-    return weights
+def label_weights(lengths: tuple[int, ...]) -> Tensor:
+    normalized = {}
+    for length in set(lengths):
+        weights = torch.exp(-torch.arange(length) / 7)
+        normalized[length] = weights / weights.sum() / len(lengths)
+    return torch.cat([normalized[length] for length in lengths])
 
 
 def optimizer_options(group: object) -> Record:
@@ -129,21 +94,16 @@ class TensorWorker:
         blocks: Blocks | None = None,
         block_slots: Callable[[int], int] | None = None,
         features: Features | None = None,
-        precision: GradualPrecision | None = None,
         telemetry: bool = False,
-        arithmetic: Arithmetic = "reference",
-        round_states: RoundStateWeighting | None = None,
     ) -> None:
         if not identity or model.geometry.slots != MAXIMUM_SLOTS:
             raise ValueError("explicit W1_M recipe and sixteen slots required")
-        self.blocks = blocks or Blocks()
-        fixed = self.blocks.fixed
+        fixed = (blocks or Blocks()).fixed
         if block_slots is None and fixed is None:
             raise ValueError("random block sizes require the sampler's block size per cursor")
         self.block_slots: Callable[[int], int] = (
             block_slots if block_slots is not None else lambda _: cast(int, fixed)
         )
-        self.position_weights: tuple[float, ...] | None = None
         self.accounting = Accounting(dataset=dataset)
         self.accounting.validate()
         self.clock = clock or Monotonic()
@@ -163,10 +123,6 @@ class TensorWorker:
         self.lock = threading.RLock()
         self.optimization = optimization or Optimization()
         self.features = features or Features()
-        self.precision = precision
-        self.arithmetic: Arithmetic = arithmetic
-        self.phase: Literal["soft", "hard"] = "hard" if precision is None else "soft"
-        self.latent_step_offset = 0
         for group in self.features.untrained:
             for parameter in feature_parameters(model, group):
                 parameter.requires_grad_(False)
@@ -250,8 +206,6 @@ class TensorWorker:
         self.frozen_transition: Record | None = None
         self.telemetry = Telemetry(model) if telemetry else None
         self.fusion_sha256: str | None = None
-        self.round_states = round_states
-        self.round_state_counts = [0, 0]
 
     def verify_features(self) -> None:
         for group in self.features.untrained:
@@ -261,41 +215,10 @@ class TensorWorker:
                 if group in self.features.off and bool((parameter != 0).any()):
                     raise ValueError(group + " is off but its parameters are not at identity")
 
-    def temperature(self) -> float | None:
-        if self.precision is None or self.phase == "hard":
-            return None
-        return self.precision.temperature(self.updates)
-
-    def precision_record(self) -> Record | None:
-        if self.precision is None:
-            return None
-        temperature = self.temperature()
-        return {
-            "phase": self.phase,
-            "temperature": temperature,
-            "switch_update": self.precision.soft_updates,
-            "evaluated": "hard signs of the current weights"
-            if self.phase == "soft"
-            else "hard signs",
-        }
-
-    def harden(self) -> None:
-        with torch.no_grad():
-            if self.optimization.latent_multiple is not None:
-                bound_latents(self.model, self.optimization.latent_multiple)
-            states = cast(dict[Tensor, dict[str, Tensor]], self.optimizer.state)
-            for parameter in latent_parameters(self.model):
-                for value in states.get(parameter, {}).values():
-                    value.zero_()
-        self.latent_step_offset = self.optimizer_updates
-        self.phase = "hard"
-
     def telemetry_record(self) -> Record | None:
         if self.telemetry is None or self.telemetry.signs is None:
             return None
-        return self.telemetry.record(
-            self.updates, self.accounting, self.precision_record(), self.phase == "soft"
-        )
+        return self.telemetry.record(self.updates, self.accounting)
 
     def verify_frozen(self) -> None:
         current = dict(self.model.named_buffers())
@@ -438,10 +361,6 @@ class TensorWorker:
             try:
                 loss = self.update(capture, windows, slots)
                 complete = True
-                if self.round_states is not None:
-                    flags = self.round_states.states.flags(windows)
-                    self.round_state_counts[0] += len(flags)
-                    self.round_state_counts[1] += sum(flags)
                 labels = sum(min(len(window.labels), slots - 1) for window in windows)
                 self.accounting.dataset_labels += labels
                 self.accounting.observed_labels += labels
@@ -466,29 +385,8 @@ class TensorWorker:
             self.ready = False
             raise ValueError("nonfinite post-update state")
 
-    def refresh_position_weights(self, measured: Record) -> tuple[float, ...]:
-        positions = record(measured["positions"])
-        weights = reach_weights(
-            tuple(integer(value) for value in sequence(positions["windows"])),
-            tuple(integer(value) for value in sequence(positions["survivors"])),
-        )
-        self.position_weights = weights
-        return weights
-
-    def round_state_record(self) -> Record | None:
-        if self.round_states is None:
-            return None
-        windows, starts = self.round_state_counts
-        self.round_state_counts = [0, 0]
-        return {
-            "windows": windows,
-            "round_starts": starts,
-            "share": starts / windows if windows else None,
-            "weight": self.round_states.weight,
-        }
-
     def label_tensors(
-        self, windows: tuple[Supervision, ...], size: int, positions: tuple[float, ...] | None
+        self, windows: tuple[Supervision, ...], size: int
     ) -> tuple[Tensor, Tensor, Tensor]:
         device = self.model.vocabulary.device
         lengths = tuple(min(len(window.labels), size - 1) for window in windows)
@@ -504,15 +402,13 @@ class TensorWorker:
         ]
         rows = torch.tensor(indices, device=device)
         labels = torch.tensor(targets, dtype=torch.int64, device=device)
-        shares = None if self.round_states is None else self.round_states.shares(windows)
-        return rows, labels, label_weights(lengths, positions, shares).to(device)
+        return rows, labels, label_weights(lengths).to(device)
 
     def group_loss(
         self,
         capture: Capture,
         windows: tuple[Supervision, ...],
         slots: int | None = None,
-        checks: DeferredChecks | None = None,
     ) -> Tensor:
         if not windows or any(not window.labels for window in windows):
             raise ValueError("an update requires supervised windows")
@@ -520,14 +416,8 @@ class TensorWorker:
         size = model.block(slots)
         if size < 2:
             raise ValueError("an update requires at least one drafted position")
-        positions: tuple[float, ...] | None = None
-        if self.blocks.position_weights == "reach":
-            if self.position_weights is None:
-                raise ValueError("reach weights require a development refresh before updating")
-            positions = self.position_weights
         if capture.fusion is not None and capture.fusion != self.fusion_sha256:
             raise ValueError("fused capture and model fusion table identities differ")
-        prepared = None if checks is None else self.label_tensors(windows, size, positions)
         hidden = model.group_hidden(
             capture.features,
             capture.tokens,
@@ -535,9 +425,7 @@ class TensorWorker:
             size,
             capture.fusion is not None,
         )
-        rows, labels, weights = (
-            self.label_tensors(windows, size, positions) if prepared is None else prepared
-        )
+        rows, labels, weights = self.label_tensors(windows, size)
         targets = labels.shape[0]
         soft = self.soft_rows(capture, windows, size) if self.soft_weight > 0 else None
         selected = hidden.view(-1, hidden.shape[-1]).index_select(0, rows)
@@ -558,14 +446,8 @@ class TensorWorker:
             loss = (losses * weights[start:end]).sum()
             torch.autograd.backward(loss)
             total = total + loss.detach()
-        if checks is None:
-            if not bool(torch.isfinite(total)) or head.grad is None:
-                raise ValueError("nonfinite loss")
-        else:
-            checks.require(torch.isfinite(total), "nonfinite loss")
-            if head.grad is None:
-                checks.read()
-                raise ValueError("nonfinite loss")
+        if not bool(torch.isfinite(total)) or head.grad is None:
+            raise ValueError("nonfinite loss")
         torch.autograd.backward(selected, head.grad)
         return total
 
@@ -594,83 +476,41 @@ class TensorWorker:
     ) -> float:
         feature_version = capture.features._version
         multiplier = self.optimization.schedule.multiplier(self.updates)
-        if (
-            self.precision is not None
-            and self.phase == "soft"
-            and self.updates >= self.precision.soft_updates
-        ):
-            self.harden()
-        temperature = self.temperature()
         telemetry = self.telemetry
         if telemetry is not None:
             telemetry.begin(self.updates, self.accounting)
             telemetry.attach()
         projections = [module for module in self.model.modules() if isinstance(module, Projection)]
-        layers = [module for module in self.model.modules() if isinstance(module, Layer)]
-        checks = None if self.arithmetic == "reference" else DeferredChecks()
-        for module in projections:
-            module.temperature = temperature
-            module.checks = checks
-            module.single_product = checks is not None
-            module.tensor_cores = self.arithmetic == "fast-exact-tf32ff"
-        for layer in layers:
-            layer.checks = checks
         self.optimizer.zero_grad(set_to_none=True)
         try:
-            loss = self.group_loss(capture, windows, slots, checks)
+            loss = self.group_loss(capture, windows, slots)
         finally:
-            for module in projections:
-                module.temperature = None
-                module.checks = None
-                module.single_product = False
-                module.tensor_cores = False
-            for layer in layers:
-                layer.checks = None
             if telemetry is not None:
                 telemetry.detach()
         groups = cast(list[dict[str, object]], self.optimizer.param_groups)
-        families = {
-            SOFT_FAMILY
-            if str(group["name"]) == "sign" and self.phase == "soft"
-            else str(group["name"]): [
-                value.grad
-                for value in cast(list[Tensor], group["params"])
-                if value.grad is not None
-            ]
-            for group in groups
-        }
-        measured_loss: float | None = None
-        if checks is None:
-            if telemetry is not None:
-                telemetry.gradients(families)
-            norm = torch.nn.utils.clip_grad_norm_(
-                self.model.parameters(), 1.0, error_if_nonfinite=True
+        if telemetry is not None:
+            telemetry.gradients(
+                {
+                    str(group["name"]): [
+                        value.grad
+                        for value in cast(list[Tensor], group["params"])
+                        if value.grad is not None
+                    ]
+                    for group in groups
+                }
             )
-            norm_value = float(norm)
-        else:
-            gradients = [p.grad for p in self.model.parameters() if p.grad is not None]
-            norm = torch.nn.utils.get_total_norm(gradients, 2.0, False)
-            measured_loss, norm_value = checks.read(loss, norm)
-            if not math.isfinite(norm_value):
-                raise RuntimeError(NONFINITE_NORM)
-            if telemetry is not None:
-                telemetry.gradients(families)
-            torch.nn.utils.clip_grads_with_norm_(self.model.parameters(), 1.0, norm)
+        norm = torch.nn.utils.clip_grad_norm_(self.model.parameters(), 1.0, error_if_nonfinite=True)
+        self.last_gradient_norm = float(norm)
         if telemetry is not None:
             telemetry.clipping(norm)
-        self.last_gradient_norm = norm_value
         for group in groups:
-            name = str(group["name"])
-            rate = self.optimization.step_sizes[name]
-            if name == "sign" and self.phase == "soft" and self.precision is not None:
-                rate = self.precision.step_size
-            group["lr"] = rate * multiplier
+            group["lr"] = self.optimization.step_sizes[str(group["name"])] * multiplier
         self.optimizer.step()
         self.model.refresh_rounding()
         with torch.no_grad():
             for module in projections:
                 module.scale.clamp_(min=0)
-        if self.optimization.latent_multiple is not None and self.phase == "hard":
+        if self.optimization.latent_multiple is not None:
             clamp_latents(self.model)
         if (self.updates + 1) % FINITE_SCAN_UPDATES == 0:
             self.verify_finite()
@@ -681,7 +521,7 @@ class TensorWorker:
         self.updates += 1
         self.cursor += 1
         self.ready = True
-        return float(loss.detach()) if measured_loss is None else measured_loss
+        return float(loss.detach())
 
     def run(self, clock: Clock, budget: Budget, stop: Callable[[], bool]) -> str:
         with self.lock:
@@ -709,9 +549,7 @@ class TensorWorker:
             self.progress.validate()
             state: dict[str, object] = {
                 "schema": 5,
-                "position_weights": None
-                if self.position_weights is None
-                else list(self.position_weights),
+                "position_weights": None,
                 "accounting": self.accounting.encode(),
                 "config": self.identity,
                 "updates": self.updates,
@@ -729,16 +567,6 @@ class TensorWorker:
                 **(
                     {"frozen_transition": self.frozen_transition}
                     if self.frozen_transition is not None
-                    else {}
-                ),
-                **(
-                    {
-                        "precision": {
-                            "phase": self.phase,
-                            "latent_step_offset": self.latent_step_offset,
-                        }
-                    }
-                    if self.precision is not None or self.latent_step_offset
                     else {}
                 ),
                 "optimizer": cast(dict[str, object], self.optimizer.state_dict()),
@@ -765,53 +593,10 @@ class TensorWorker:
                 raise ValueError(
                     "plain feed-forward tables support fresh, resume and continue runs"
                 )
-            if (
-                mode not in {"resume", "branch", "continue"}
-                or reference.artifact.size > memory_budget_bytes
-            ):
-                raise ValueError("restore mode or memory budget invalid")
-            reference.artifact.verify()
-            with zipfile.ZipFile(reference.artifact.path) as archive:
-                if sum(item.file_size for item in archive.infolist()) * 2 > memory_budget_bytes:
-                    raise ValueError("tensor state logical size exceeds memory budget")
-            state = record(
-                cast(
-                    object,
-                    torch.load(
-                        reference.artifact.path, map_location="cpu", weights_only=True, mmap=True
-                    ),
-                )
-            )
-            required = {
-                "schema",
-                "config",
-                "updates",
-                "cursor",
-                "optimizer_updates",
-                "gradient_norm",
-                "progress",
-                "geometry",
-                "mask",
-                "model",
-                "optimizer",
-                "rng",
-                "device",
-                "cuda_rng",
-                "lineage",
-                "origin",
-                "frozen_sha256",
-            }
-            schema = integer(state["schema"])
-            if schema not in {3, 4, 5} or set(state) != (
-                required
-                | ({"frozen_transition"} if "frozen_transition" in state else set())
-                | ({"precision"} if "precision" in state else set())
-                | ({"accounting"} if schema >= 4 else set())
-                | ({"position_weights"} if schema == 5 else set())
-            ):
-                raise ValueError("unsupported tensor state schema")
-            accounting = Accounting.parse(state["accounting"]) if schema >= 4 else Accounting()
-            saved_weights = position_weights(state["position_weights"]) if schema == 5 else None
+            if mode not in {"resume", "branch", "continue"}:
+                raise ValueError("invalid restore mode")
+            state, saved_accounting = read_checkpoint(reference, memory_budget_bytes)
+            accounting = saved_accounting if saved_accounting is not None else Accounting()
             dataset = self.accounting.dataset
             if (
                 mode == "resume"
@@ -826,8 +611,6 @@ class TensorWorker:
                 raise ValueError("state model semantics mismatch")
             if state["origin"] != (list(self.model.origin) if self.model.origin else None):
                 raise ValueError("source/vocabulary origin mismatch")
-            if string(state["config"]) != reference.config:
-                raise ValueError("state manifest and payload identity disagree")
             if state["device"] not in {"cpu", "cuda"}:
                 raise ValueError("unsupported checkpoint device")
             if (
@@ -839,30 +622,9 @@ class TensorWorker:
                 state["config"] != self.identity or reference.config != self.identity
             ):
                 raise ValueError("exact resume recipe mismatch")
-            updates, cursor = integer(state["updates"]), integer(state["cursor"])
-            if updates != reference.updates or updates < 0 or cursor < 0:
+            updates, cursor = reference.updates, integer(state["cursor"])
+            if cursor < 0:
                 raise ValueError("state accounting mismatch")
-            saved_precision = record(state["precision"]) if "precision" in state else None
-            if saved_precision is not None and (
-                set(saved_precision) != {"phase", "latent_step_offset"}
-                or saved_precision["phase"] not in ("soft", "hard")
-            ):
-                raise ValueError("invalid gradual precision state")
-            phase: Literal["soft", "hard"] = (
-                "soft"
-                if saved_precision is not None and saved_precision["phase"] == "soft"
-                else "hard"
-            )
-            offset = (
-                0 if saved_precision is None else integer(saved_precision["latent_step_offset"])
-            )
-            if phase == "soft" and self.precision is None:
-                raise ValueError("a soft-phase state requires its gradual precision recipe")
-            if self.precision is not None and (
-                (phase == "hard" and updates <= self.precision.soft_updates)
-                or (phase == "soft" and mode == "resume" and updates > self.precision.soft_updates)
-            ):
-                raise ValueError("state phase disagrees with the gradual precision schedule")
             self.verify_frozen()
             transition = (
                 record(state["frozen_transition"]) if "frozen_transition" in state else None
@@ -919,7 +681,7 @@ class TensorWorker:
                     raise ValueError("shared tensor alias conflict")
             optimizer_updates = integer(state["optimizer_updates"])
             optimizer_state = record(state["optimizer"])
-            if not 0 <= optimizer_updates <= updates or not 0 <= offset <= optimizer_updates:
+            if not 0 <= optimizer_updates <= updates:
                 raise ValueError("optimizer update accounting mismatch")
             saved_groups = sequence(optimizer_state["param_groups"])
             current_optimizer = cast(dict[str, object], self.optimizer.state_dict())
@@ -955,7 +717,6 @@ class TensorWorker:
                 set(identifiers) if optimizer_updates else set()
             ):
                 raise ValueError("optimizer parameter identity mismatch")
-            latents = {id(parameter) for parameter in latent_parameters(self.model)}
             for identifier, optimizer_parameter in zip(identifiers, parameters, strict=True):
                 if not optimizer_updates:
                     continue
@@ -964,10 +725,7 @@ class TensorWorker:
                 if set(fields) != {"step", "exp_avg", "exp_avg_sq"}:
                     raise ValueError("optimizer field coverage mismatch")
                 step = fields["step"]
-                expected_step = optimizer_updates - (
-                    offset if id(optimizer_parameter) in latents else 0
-                )
-                if not torch.is_tensor(step) or step.ndim != 0 or float(step) != expected_step:
+                if not torch.is_tensor(step) or step.ndim != 0 or float(step) != optimizer_updates:
                     raise ValueError("optimizer step mismatch")
                 for key in ("exp_avg", "exp_avg_sq"):
                     field = fields[key]
@@ -1077,33 +835,29 @@ class TensorWorker:
                 self.lineage = (
                     lineage if mode == "resume" else (*lineage, reference.artifact.sha256)
                 )
-                self.latent_step_offset = offset
             else:
                 if bool(cast(object, self.optimizer.state)):
                     raise ValueError("branch requires a fresh optimizer")
                 self.cursor = 0
                 self.optimizer_updates = 0
-                self.latent_step_offset = 0
                 self.lineage = (*lineage, reference.artifact.sha256)
-            self.phase = phase
             self.verify_features()
             progress.cursor = self.cursor
             self.progress = progress
             self.last_gradient_norm = number(state["gradient_norm"])
             if self.last_gradient_norm < 0:
                 raise ValueError("invalid gradient norm")
-            self.position_weights = (
-                saved_weights if self.blocks.position_weights == "reach" else None
-            )
             self.updates = updates
             self.model.refresh_rounding()
             self.ready = True
 
 
-def checkpoint_accounting(reference: StateRef, memory_budget_bytes: int) -> Accounting | None:
-    reference.artifact.verify()
+def read_checkpoint(
+    reference: StateRef, memory_budget_bytes: int
+) -> tuple[Record, Accounting | None]:
     if reference.artifact.size > memory_budget_bytes:
-        raise ValueError("checkpoint accounting exceeds memory budget")
+        raise ValueError("checkpoint exceeds memory budget")
+    reference.artifact.verify()
     with zipfile.ZipFile(reference.artifact.path) as archive:
         if sum(item.file_size for item in archive.infolist()) * 2 > memory_budget_bytes:
             raise ValueError("checkpoint logical size exceeds memory budget")
@@ -1113,14 +867,46 @@ def checkpoint_accounting(reference: StateRef, memory_budget_bytes: int) -> Acco
             torch.load(reference.artifact.path, map_location="cpu", weights_only=True, mmap=True),
         )
     )
-    if integer(state["updates"]) != reference.updates:
-        raise ValueError("checkpoint progress differs from its manifest")
+    required = {
+        "schema",
+        "config",
+        "updates",
+        "cursor",
+        "optimizer_updates",
+        "gradient_norm",
+        "progress",
+        "geometry",
+        "mask",
+        "model",
+        "optimizer",
+        "rng",
+        "device",
+        "cuda_rng",
+        "lineage",
+        "origin",
+        "frozen_sha256",
+    }
+    if "precision" in state:
+        raise ValueError("gradual precision checkpoints are unsupported")
     schema = integer(state["schema"])
-    if schema == 3:
-        return None
-    if schema not in {4, 5}:
-        raise ValueError("unsupported checkpoint accounting schema")
-    result = Accounting.parse(state["accounting"])
-    if result.dataset_start_updates > reference.updates:
+    if schema not in {3, 4, 5} or set(state) != (
+        required
+        | ({"frozen_transition"} if "frozen_transition" in state else set())
+        | ({"accounting"} if schema >= 4 else set())
+        | ({"position_weights"} if schema == 5 else set())
+    ):
+        raise ValueError("unsupported tensor state schema")
+    if state.get("position_weights") is not None:
+        raise ValueError("development-weighted checkpoints are unsupported")
+    if string(state["config"]) != reference.config:
+        raise ValueError("state manifest and payload identity disagree")
+    if integer(state["updates"]) != reference.updates or reference.updates < 0:
+        raise ValueError("checkpoint progress differs from its manifest")
+    accounting = Accounting.parse(state["accounting"]) if schema >= 4 else None
+    if accounting is not None and accounting.dataset_start_updates > reference.updates:
         raise ValueError("dataset exposure origin is ahead of checkpoint")
-    return result
+    return state, accounting
+
+
+def checkpoint_accounting(reference: StateRef, memory_budget_bytes: int) -> Accounting | None:
+    return read_checkpoint(reference, memory_budget_bytes)[1]

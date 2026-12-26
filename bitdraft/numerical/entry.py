@@ -20,7 +20,7 @@ from bitdraft.index import IndexReader
 from bitdraft.intent import Intent
 from bitdraft.lifecycle import Journal, control
 from bitdraft.model import W1M, Geometry, anchor_bounds, bound_latents
-from bitdraft.numerical.calibration import calibrate, start_check
+from bitdraft.numerical.calibration import calibrate
 from bitdraft.numerical.captures import Capture
 from bitdraft.numerical.corpus import Corpus
 from bitdraft.numerical.diagnostics import Diagnostics
@@ -31,7 +31,6 @@ from bitdraft.numerical.weights import exported_tables, fusion_identity, load_w1
 from bitdraft.numerical.worker import TensorWorker, checkpoint_accounting
 from bitdraft.processes import ProcessIdentity
 from bitdraft.records import artifact, read
-from bitdraft.round_states import RoundStateWeighting, load_map
 from bitdraft.training import MAXIMUM_SLOTS
 
 
@@ -43,46 +42,6 @@ class Boundary(Protocol):
         self, worker: TensorWorker, state: StateRef, exported: StateRef, outcome: str
     ) -> None: ...
     def resumed(self) -> None: ...
-
-
-def round_state_weighting(intent: Intent, corpus: Corpus) -> RoundStateWeighting | None:
-    setting = intent.round_states
-    if setting is None:
-        return None
-    states = load_map(setting.map)
-    if (states.corpus_sha256, states.corpus_bytes) != (intent.corpus.sha256, intent.corpus.size):
-        raise ValueError("round-state map was built for another corpus than the intent's")
-    if states.target != corpus.target:
-        raise ValueError("round-state map and corpus target identities differ")
-    return RoundStateWeighting(states, setting.weight)
-
-
-def round_state_admission(weighting: RoundStateWeighting, corpus: Corpus, updates: int) -> Record:
-    windows = starts = 0
-    for cursor in range(updates):
-        row, anchors = corpus.locate(cursor)
-        for anchor in anchors:
-            if not weighting.states.covers(row.capture.identity, anchor):
-                raise ValueError(
-                    "round-state map does not cover the window "
-                    + row.capture.identity
-                    + "@"
-                    + str(anchor)
-                    + " planned at cursor "
-                    + str(cursor)
-                )
-            windows += 1
-            starts += anchor in weighting.states.starts.get(row.capture.identity, frozenset())
-    return {
-        **weighting.states.summary(),
-        "weight": weighting.weight,
-        "planned_cursors": updates,
-        "planned_windows": windows,
-        "planned_round_starts": starts,
-        "planned_share": starts / windows if windows else None,
-        "normalization": "per update, window weights sum to one; a round-start window has"
-        " weight times the weight of any other window in its update",
-    }
 
 
 def admission(intent: Intent, corpus: Corpus) -> Record:
@@ -133,7 +92,6 @@ def admission(intent: Intent, corpus: Corpus) -> Record:
     exposure["maximum_attempt_mean_visits"] = worst_mean
     if worst_mean > number(policy["max_mean_visits"]):
         raise ValueError("supplied maximum data-reuse policy refuses launch")
-    weighting = round_state_weighting(intent, corpus)
     return {
         "kind": "admission",
         "intent": intent.sha256,
@@ -156,24 +114,13 @@ def admission(intent: Intent, corpus: Corpus) -> Record:
         **({"trained_tables": True} if intent.trained_tables else {}),
         **({"feed_forward": "plain"} if intent.plain_feed_forward else {}),
         **({} if intent.features.default else {"features": intent.features.encode()}),
-        **({"arithmetic": intent.arithmetic} if intent.arithmetic != "reference" else {}),
         **({"slot_rounding": intent.slot_rounding} if intent.slot_rounding is not None else {}),
         **(
             {"calibration": {"sample": intent.calibration.encode()}}
             if intent.calibration is not None
             else {}
         ),
-        **(
-            {"gradual_precision": intent.gradual_precision.encode()}
-            if intent.gradual_precision is not None
-            else {}
-        ),
         **({"telemetry": True} if intent.telemetry else {}),
-        **(
-            {"round_states": round_state_admission(weighting, corpus, intent.budget.updates)}
-            if weighting is not None
-            else {}
-        ),
         "exposure": exposure,
         "prior_use_warning": "Prior training is marked for "
         + str(exposure["historical_training_sequences"])
@@ -292,7 +239,6 @@ def calibration_slots(intent: Intent) -> int:
 def initialize(
     intent: Intent, corpus: Corpus, model: W1M, publish: Callable[[Record], None]
 ) -> None:
-    gradual = intent.gradual_precision
     if intent.calibration is not None:
         publish(
             {
@@ -304,80 +250,11 @@ def initialize(
                     intent.features,
                     calibration_slots(intent),
                     intent.memory_bytes,
-                    gradual is not None,
                 ),
             }
         )
-    if gradual is not None:
-        check = start_check(
-            model,
-            corpus,
-            gradual.start_check,
-            gradual.start_temperature,
-            calibration_slots(intent),
-            intent.memory_bytes,
-        )
-        publish(check)
-        if check["passed"] is not True:
-            raise ValueError(
-                "gradual precision start check exceeds its tolerance: max "
-                + str(check["max_relative_error"])
-                + ", worst table mean "
-                + str(check["worst_mean_relative_error"])
-            )
-    elif intent.optimization.latent_multiple is not None:
+    if intent.optimization.latent_multiple is not None:
         bound_latents(model, intent.optimization.latent_multiple)
-
-
-def start_check_command(path: Path) -> Record:
-    intent = Intent.load(path)
-    gradual = intent.gradual_precision
-    if gradual is None or intent.parent is not None:
-        raise ValueError("the start check measures a fresh gradual precision intent")
-    device = str(intent.raw["device"])
-    with device_lease(device):
-        torch.set_num_threads(intent.cpu_threads)
-        torch.manual_seed(intent.seed)
-        corpus = read_corpus(intent)
-        model = load_w1m(
-            intent.source,
-            intent.vocabulary,
-            intent.memory_bytes,
-            geometry(intent),
-            intent.initialization,
-            intent.frozen_format,
-            intent.frozen_baseline,
-            intent.trained_tables,
-        )
-        if intent.slot_rounding is not None:
-            anchor_bounds(model)
-        model.to(device)
-        calibrated = None
-        if intent.calibration is not None:
-            calibrated = calibrate(
-                model,
-                corpus,
-                intent.calibration,
-                intent.features,
-                calibration_slots(intent),
-                intent.memory_bytes,
-                True,
-            )
-        check = start_check(
-            model,
-            corpus,
-            gradual.start_check,
-            gradual.start_temperature,
-            calibration_slots(intent),
-            intent.memory_bytes,
-        )
-        return {
-            **check,
-            "intent": intent.sha256,
-            "recipe": intent.recipe,
-            "device": device,
-            **({"calibration_values_sha256": calibrated["values_sha256"]} if calibrated else {}),
-        }
 
 
 def device_admission(intent: Intent, corpus: Corpus, model: W1M) -> int:
@@ -495,10 +372,7 @@ def run_leased(
         blocks=intent.blocks,
         block_slots=corpus.slots,
         features=intent.features,
-        precision=intent.gradual_precision,
         telemetry=intent.telemetry,
-        arithmetic=intent.arithmetic,
-        round_states=round_state_weighting(intent, corpus),
     )
     worker.fusion_sha256 = corpus.fusion
     worker.soft_weight = intent.soft_weight
@@ -567,11 +441,10 @@ def run_leased(
 
     quantizer = None if intent.table_quantizer is None else quantizer_binary(intent.table_quantizer)
 
-    def diagnose(diagnostics: Diagnostics, refresh: bool) -> None:
+    def diagnose(diagnostics: Diagnostics) -> None:
         nonlocal last_diagnostic_updates
         worker.verify_frozen()
         began = clock.now()
-        precision = worker.precision_record()
         result = diagnostics.measure(model)
         exported = (
             diagnostics.measure(model, tables=exported_tables(model))
@@ -581,11 +454,6 @@ def run_leased(
             else None
         )
         worker.verify_frozen()
-        weights = (
-            list(worker.refresh_position_weights(result))
-            if refresh and intent.blocks.position_weights == "reach"
-            else None
-        )
         journal.append(
             {
                 "kind": "development-diagnostic",
@@ -594,8 +462,6 @@ def run_leased(
                 "seconds": clock.now() - began,
                 "result": result,
                 **({"exported_tables": exported} if exported is not None else {}),
-                **({"position_weights": weights} if weights is not None else {}),
-                **({"precision": precision} if precision is not None else {}),
             }
         )
         last_diagnostic_updates = worker.updates
@@ -613,7 +479,6 @@ def run_leased(
             last_loss_updates = worker.updates
         if worker.updates != last_progress_updates and worker.cursor % 100 == 0:
             telemetry = worker.telemetry_record()
-            round_states = worker.round_state_record()
             journal.append(
                 {
                     "kind": "training-progress",
@@ -625,7 +490,6 @@ def run_leased(
                     "gradient_norm": worker.last_gradient_norm,
                     "accounting": worker.accounting.encode(),
                     **({"telemetry": telemetry} if telemetry is not None else {}),
-                    **({"round_states": round_states} if round_states is not None else {}),
                 }
             )
             losses.clear()
@@ -675,7 +539,7 @@ def run_leased(
             and worker.cursor % integer(intent.raw.get("development_cadence_updates", 250)) == 0
             and worker.updates != last_diagnostic_updates
         ):
-            diagnose(diagnostics, True)
+            diagnose(diagnostics)
         if (
             worker.updates - last_checkpoint_updates >= intent.checkpoint_updates
             or clock.now() - last_checkpoint_seconds >= intent.checkpoint_seconds
@@ -753,11 +617,6 @@ def run_leased(
                         "sha256": initial_export.artifact.sha256,
                         "bytes": initial_export.artifact.size,
                     },
-                    **(
-                        {"precision": precision_record}
-                        if (precision_record := worker.precision_record()) is not None
-                        else {}
-                    ),
                     "scope": "untrained initialization; GGUF producer/reader conformance only",
                 }
             )
@@ -783,7 +642,7 @@ def run_leased(
             and (boundary is None or result != "model-update-time")
             and worker.updates != last_diagnostic_updates
         ):
-            diagnose(diagnostics, False)
+            diagnose(diagnostics)
         journal.append(
             {
                 "kind": "training-boundary",
@@ -822,11 +681,6 @@ def run_leased(
                 "source": intent.source.sha256,
                 "vocabulary": intent.vocabulary.sha256,
                 "scope": "GGUF producer/reader conformance; native loading unqualified",
-                **(
-                    {"precision": exported_precision}
-                    if (exported_precision := worker.precision_record()) is not None
-                    else {}
-                ),
             }
         )
         journal.append(
@@ -894,19 +748,6 @@ def run_leased(
 
 
 def main() -> int:
-    if len(sys.argv) == 3 and sys.argv[1] == "--start-check":
-        try:
-            measured = start_check_command(Path(sys.argv[2]))
-        except (ValueError, OSError, KeyError) as error:
-            refused: Record = {
-                "outcome": "refused",
-                "cause": type(error).__name__,
-                "detail": str(error),
-            }
-            print(json.dumps(refused))
-            return 2
-        print(json.dumps(measured, sort_keys=True))
-        return 0 if measured["passed"] is True else 3
     if len(sys.argv) == 3 and sys.argv[1] in {"--preflight", "--sealed-preflight"}:
         try:
             print(

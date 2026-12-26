@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from benchmarks.campaign_segments import verify_initial_export
+from benchmarks.campaign import verify_initial_export
 from benchmarks.comparison import Comparison
 from benchmarks.measurement import now
 from benchmarks.native import file_reference

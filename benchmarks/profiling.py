@@ -11,7 +11,7 @@ from typing import cast
 
 from benchmarks.comparison import Arm, Comparison
 from benchmarks.measurement import now, pause, port_number, ready, request
-from benchmarks.runner import native_counts, signature
+from benchmarks.metrics import native_counts, signature
 from benchmarks.serving import server_arguments
 from bitdraft.checkpoints.store import Store
 from bitdraft.config import native_environment

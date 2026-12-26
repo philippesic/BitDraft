@@ -2,11 +2,11 @@ from pathlib import Path
 
 import pytest
 
-from benchmarks.batched import Prompt, answer_row, answered, divergence
+from benchmarks.batched import Prompt, answer_row, divergence, prompts
 from benchmarks.capture import CaptureProgress
-from benchmarks.replay import banked, checked_metadata, located, request
+from benchmarks.replay import checked_metadata, located, request
 from benchmarks.runtime_policy import arguments
-from benchmarks.token_streams import replay_spans, token_stream, verify_tokenization
+from benchmarks.token_streams import answer_tokens, replay_spans, token_stream, verify_tokenization
 from bitdraft.checkpoints.store import Store
 from bitdraft.contracts import Record, record, sequence
 from bitdraft.data import Artifact, capture_supervision
@@ -129,6 +129,7 @@ def test_replay_refuses_retokenised_streams_and_records_identity(tmp_path: Path)
     corpus = write_corpus(tmp_path / "plain", metadata, source_row(list(tokens)))
     streams, protected = located((corpus,), ("row",))
     assert "secret-alias" in protected
+    assert prompts((corpus,), ("row",))[0]["row"].reference == tuple(ANSWER)
     item = streams["row"]
     assert item.tokens == tokens and item.prompt_tokens == len(PROMPT)
     sent = request(item, tmp_path / "out", "float16", 32)
@@ -169,7 +170,7 @@ def test_replay_refuses_retokenised_streams_and_records_identity(tmp_path: Path)
         len(PROMPT),
         "a" * 64,
         source_row(list(tokens)),
-        {"route": "test"},
+        {"route": "bank-writing-v1", "stop_type": "eos", "output_cap": len(ANSWER)},
     )
     assert stream["template_sha256"] == "d" * 64 and stream["thinking"] is True
     bank_record: Record = {
@@ -186,7 +187,14 @@ def test_replay_refuses_retokenised_streams_and_records_identity(tmp_path: Path)
         "stream": stream,
     }
     bank = tmp_path / "streams.json"
-    for value, accepted in ((stream, True), ({**stream, "tokens": list(changed)}, False)):
+    for value, accepted in (
+        (stream, True),
+        ({**stream, "origin": {"route": "unknown"}}, False),
+        ({**stream, "tokens": list(changed)}, False),
+        ({**stream, "supervised_spans": [[0, len(tokens) - 1]]}, False),
+        ({**stream, "prompt_tokens": 1, "supervised_spans": [[0, len(tokens) - 1]]}, False),
+        ({**stream, "template_sha256": "e" * 64}, False),
+    ):
         bank.write_bytes(
             canonical(
                 {
@@ -198,11 +206,31 @@ def test_replay_refuses_retokenised_streams_and_records_identity(tmp_path: Path)
             )
         )
         if accepted:
-            found, _ = banked((Artifact.capture(bank),), ("row",))
+            found, _ = located((), ("row",), (Artifact.capture(bank),))
             assert found["row"].tokens == tokens
+            guard = tmp_path / "guard.json"
+            guard.write_bytes(canonical(read(bank) | {"records": [], "protected": ["row-group"]}))
+            for paths in ((guard, bank), (bank, guard)):
+                with pytest.raises(ValueError, match="TRAIN"):
+                    located((), ("row",), tuple(Artifact.capture(path) for path in paths))
+            with pytest.raises(ValueError, match="TRAIN"):
+                located((corpus,), ("row",), (Artifact.capture(guard),))
+            guard.write_bytes(
+                canonical(
+                    read(bank)
+                    | {"records": [{**bank_record, "id": "other", "role": "dev"}], "protected": []}
+                )
+            )
+            with pytest.raises(ValueError, match="TRAIN"):
+                located((), ("row",), (Artifact.capture(bank), Artifact.capture(guard)))
+            with pytest.raises(ValueError, match="ambiguous"):
+                located((corpus,), ("row",), (Artifact.capture(bank),))
+            bank.write_bytes(canonical(read(bank) | {"target_sha256": "e" * 64}))
+            with pytest.raises(ValueError, match="target"):
+                located((), ("row",), (Artifact.capture(bank),))
         else:
             with pytest.raises(ValueError, match="identity mismatch"):
-                banked((Artifact.capture(bank),), ("row",))
+                located((), ("row",), (Artifact.capture(bank),))
 
 
 def test_replayed_supervision_matches_capture_and_ends_at_disagreement() -> None:
@@ -242,13 +270,51 @@ def test_batched_divergence_and_default_server_slots() -> None:
         frozenset({EOS}),
         "up-to-15",
     )
-    assert answered(item, {"tokens": ANSWER + [EOS], "stop_type": "eos"}) == (tuple(ANSWER), True)
-    same = answer_row("row", item, {"tokens": ANSWER, "stop_type": "eos"}, 1.0)
+    same = answer_row("row", item, tuple(ANSWER), True, 1.0)
     assert same["identical"] is True and same["share_before_divergence"] == 1.0
-    other = answer_row("row", item, {"tokens": [11, 12, 30, 31], "stop_type": "eos"}, 1.0)
+    other = answer_row("row", item, (11, 12, 30, 31), True, 1.0)
     assert other["first_divergence"] == 2 and other["share_before_divergence"] == 2 / 5
     plain = arguments(Path("server"), Path("target"), None, 4096, 3, 9000)
     assert plain == arguments(Path("server"), Path("target"), None, 4096, 3, 9000, 1)
     assert plain[plain.index("-np") + 1] == "1"
     parallel = arguments(Path("server"), Path("target"), None, 4096, 3, 9000, 16)
     assert parallel[parallel.index("-np") + 1] == "16"
+
+
+def test_answer_tokens_require_clean_eos_or_an_exact_limit() -> None:
+    eog = frozenset({EOS, EOS + 1})
+    for suffix in ([], [EOS], [EOS + 1]):
+        assert answer_tokens({"tokens": ANSWER + suffix, "stop_type": "eos"}, eog, 6) == (
+            tuple(ANSWER),
+            True,
+        )
+    assert answer_tokens({"tokens": ANSWER, "stop_type": "limit"}, eog, 5) == (tuple(ANSWER), False)
+    for bad in (
+        {"stop_type": "error"},
+        {"tokens_predicted": 3},
+        {"tokens_predicted": 7},
+        {"stop_type": "limit"},
+        {"truncated": True},
+        {"tokens": [1, EOS, 2]},
+        {"tokens": [-1]},
+        {"tokens": ANSWER + [1, 2]},
+        {"tokens": ANSWER + [EOS], "stop_type": "limit"},
+    ):
+        with pytest.raises(ValueError):
+            answer_tokens({"tokens": ANSWER, "stop_type": "eos", **bad}, eog, 6)
+
+
+def test_session_source_binds_recorded_spans_even_for_one_turn(tmp_path: Path) -> None:
+    tokens = PROMPT + ANSWER
+    spans = [[5, 8]]
+    source = source_row(tokens) | {
+        "input_tokens": len(tokens),
+        "supervised_spans": spans,
+        "token_sha256": identity({"tokens": tokens}),
+    }
+    metadata = single_metadata() | {"supervised_spans": spans, "logit_positions": [5, 6, 7, 8]}
+    corpus = write_corpus(tmp_path / "session", metadata, source)
+    assert located((corpus,), ("row",))[0]["row"].spans == ((5, 8),)
+    changed = write_corpus(tmp_path / "changed", metadata, source | {"supervised_spans": [[4, 8]]})
+    with pytest.raises(ValueError, match="spans differ"):
+        located((changed,), ("row",))

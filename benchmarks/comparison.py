@@ -462,6 +462,19 @@ class Comparison:
         if self.references:
             self.cached()
 
+    def result_metadata(self) -> Record:
+        return {
+            "protocol": self.reference_protocol(),
+            "arm_depths": self.arm_depths(),
+            "diagnostic": self.diagnostic,
+            "sampled": self.sampling.temperature > 0,
+            "distribution_qualified": self.sampling.qualification is not None,
+            "temperature": self.sampling.temperature,
+            "seeds": list(self.sampling.seeds),
+            "role": self.role,
+            "tier": self.tier,
+        }
+
     def reference_protocol(self) -> Record:
         protocol = self.arm_protocol("target")
         if self.depths:

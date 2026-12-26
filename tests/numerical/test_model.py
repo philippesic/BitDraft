@@ -48,7 +48,7 @@ from bitdraft.numerical.weights import (
     shapes,
     table_names,
 )
-from bitdraft.numerical.worker import TensorWorker, label_weights
+from bitdraft.numerical.worker import TensorWorker, checkpoint_accounting, label_weights
 from bitdraft.processes import ProcessIdentity
 from bitdraft.records import artifact, canonical, read, reference
 from bitdraft.training import (
@@ -958,6 +958,14 @@ class TestNumerical(unittest.TestCase):
                 intent_path.write_bytes(canonical(stated))
                 with self.assertRaises(ValueError):
                     Intent.load(intent_path)
+            stated["development"] = reference(corpus_ref)
+            stated["blocks"] = {"slots": {"4": 1.0}, "position_weights": "reach"}
+            intent_path.write_bytes(canonical(stated))
+            with self.assertRaisesRegex(ValueError, "position weights must be decay"):
+                Intent.load(intent_path)
+            intent_path.write_bytes(canonical(dict(intent, round_states={})))
+            with self.assertRaisesRegex(ValueError, "exact fields"):
+                Intent.load(intent_path)
             self.assertEqual(sealed.optimization, Optimization())
             optimized = dict(intent)
             settings: Record = {
@@ -1182,35 +1190,27 @@ class TestNumerical(unittest.TestCase):
             block_slots=None if sizes is None else lambda cursor: sizes[cursor % len(sizes)],
         )
 
-    def test_random_blocks_and_reach_weights_resume_exactly(self) -> None:
-        blocks = Blocks({3: 1.0, 5: 1.0, 16: 1.0}, "reach")
+    def test_decay_weights_normalize_each_window(self) -> None:
+        lengths = (3, 15, 1, 3, 15)
+        parts = []
+        for length in lengths:
+            weights = torch.exp(-torch.arange(length) / 7)
+            parts.append(weights / weights.sum() / len(lengths))
+        self.assertTrue(torch.equal(label_weights(lengths), torch.cat(parts)))
+
+    def test_random_blocks_resume_exactly(self) -> None:
+        blocks = Blocks({3: 1.0, 5: 1.0, 16: 1.0})
         sizes = (3, 16, 5)
-
-        def measured(alive: int) -> Record:
-            survivors = [max(0, alive - 9 * index) for index in range(15)]
-            return {"positions": {"windows": [120] * 15, "survivors": survivors}}
-
-        self.assertTrue(
-            torch.equal(label_weights((2,), (1.0, 0.5) + (0.1,) * 13), torch.tensor([2 / 3, 1 / 3]))
-        )
         with self.assertRaisesRegex(ValueError, "sampler"):
-            self.fixture_worker("reach", blocks=blocks)
-        unrefreshed = self.fixture_worker("reach", blocks=blocks, sizes=sizes)
-        with self.assertRaisesRegex(ValueError, "refresh"):
-            unrefreshed.run(Monotonic(), Budget(1, 60, 1), lambda: False)
+            self.fixture_worker("mixed", blocks=blocks)
         with tempfile.TemporaryDirectory() as directory:
-            original = self.fixture_worker("reach", blocks=blocks, sizes=sizes)
-            original.refresh_position_weights(measured(110))
-            original.run(Monotonic(), Budget(1, 60, 1), lambda: False)
-            weights = original.refresh_position_weights(measured(60))
-            self.assertEqual(weights[:3], (1.0, 61 / 122, 52 / 122))
+            original = self.fixture_worker("mixed", blocks=blocks, sizes=sizes)
             original.run(Monotonic(), Budget(2, 60, 2), lambda: False)
             parent = original.checkpoint(Store(Path(directory) / "states"), 4 * 1024 * 1024)
             original.run(Monotonic(), Budget(4, 60, 4), lambda: False)
             self.assertEqual(original.accounting.observed_labels, 6 + 17 + 10 + 4)
-            resumed = self.fixture_worker("reach", blocks=blocks, sizes=sizes)
+            resumed = self.fixture_worker("mixed", blocks=blocks, sizes=sizes)
             resumed.restore(parent, 8 * 1024 * 1024)
-            self.assertEqual(resumed.position_weights, weights)
             resumed.run(Monotonic(), Budget(4, 60, 4), lambda: False)
             expected = dict(original.model.named_parameters())
             for name, value in resumed.model.named_parameters():
@@ -1218,9 +1218,6 @@ class TestNumerical(unittest.TestCase):
             moments = original.optimizer.state_dict()["state"]
             for key, state in resumed.optimizer.state_dict()["state"].items():
                 self.assertTrue(torch.equal(state["exp_avg_sq"], moments[key]["exp_avg_sq"]))
-            decay = self.fixture_worker("decay")
-            decay.restore(parent, 8 * 1024 * 1024, mode="branch")
-            self.assertIsNone(decay.position_weights)
 
     def test_offload_preserves_optimizer_rng_and_refuses_mutation(self) -> None:
         worker = self.fixture_worker("offload")
@@ -1369,6 +1366,14 @@ class TestNumerical(unittest.TestCase):
                 broken.checkpoint(Store(Path(directory) / "invalid"), 4 * 1024 * 1024)
             state = torch.load(parent.artifact.path, map_location="cpu", weights_only=True)
             self.assertEqual((state["schema"], state["position_weights"]), (5, None))
+            weighted = dict(state, position_weights=[1.0] * 15)
+            retired = Store(Path(directory) / "retired").commit_with(
+                lambda output: torch.save(weighted, output), "recipe", 1, 4 * 1024 * 1024
+            )
+            with self.assertRaisesRegex(ValueError, "development-weighted"):
+                checkpoint_accounting(retired, 8 * 1024 * 1024)
+            with self.assertRaisesRegex(ValueError, "development-weighted"):
+                self.fixture_worker("recipe").restore(retired, 8 * 1024 * 1024)
             self.assertNotIn("vocabulary", state["model"])
             self.assertNotIn("fusion.operand", state["model"])
             self.assertEqual(state["frozen_sha256"], original.frozen_sha256)
@@ -1575,6 +1580,43 @@ class TestNumerical(unittest.TestCase):
         ]
         self.assertTrue(bool(torch.stack(endpoint).any()))
 
+    def test_short_blocks_admit_only_reachable_positions(self) -> None:
+        from dataclasses import replace
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            loaded = loader_fixture(root)
+            path = root / "intent.json"
+            intent = dict(loaded.intent, blocks=Blocks({4: 1.0}).encode())
+            path.write_bytes(canonical(intent))
+            parsed = Intent.load(path)
+            corpus = Corpus(loaded.corpus, 17, 64 * 1024 * 1024, 256, blocks=parsed.blocks)
+            exposure = corpus.exposure(4)
+            self.assertEqual(exposure["stored_distinct_positions"], 16)
+            self.assertEqual(exposure["distinct_positions"], 4)
+            self.assertEqual(exposure["mean_visits_upper_bound"], 6)
+            with self.assertRaisesRegex(ValueError, "minimum distinct-data"):
+                admission(parsed, corpus)
+            policy = record(intent["science_policy"])
+            policy.update(min_unique_positions=4, max_mean_visits=2)
+            path.write_bytes(canonical(intent))
+            with self.assertRaisesRegex(ValueError, "maximum data-reuse"):
+                admission(Intent.load(path), corpus)
+            policy["max_mean_visits"] = 3
+            path.write_bytes(canonical(intent))
+            accepted = admission(Intent.load(path), corpus)
+            self.assertEqual(record(accepted["exposure"])["maximum_attempt_mean_visits"], 3)
+            corpus.rows = (
+                replace(
+                    corpus.rows[0],
+                    anchors=(1, 2, 10, 15),
+                    label_lengths=(3, 1, 2, 15),
+                    unique_positions=20,
+                ),
+            )
+            corpus._index(17, 64 * 1024 * 1024, 256, 0)
+            self.assertEqual((corpus.stored_positions, corpus.unique_positions), (20, 8))
+
     def test_plain_grouping_covers_each_window_once_per_pass(self) -> None:
         from dataclasses import replace
 
@@ -1592,6 +1634,8 @@ class TestNumerical(unittest.TestCase):
                     template,
                     prompt=replace(template.prompt, identity=f"row-{index}"),
                     anchors=tuple(range(10, 10 + count)),
+                    label_lengths=(),
+                    unique_positions=count + 14 if count else 0,
                 )
                 for index, count in enumerate((5, 1, 12, 0, 3))
             )
@@ -1632,6 +1676,7 @@ class TestNumerical(unittest.TestCase):
             corpus._index(5, 32 * 1024 * 1024, 4, 0)
             self.assertEqual(corpus.limits, (5, 1, 12, 1, 3))
             self.assertEqual((corpus.groups_per_pass, corpus.labels_per_update), (4, 36))
+            self.assertEqual((corpus.stored_positions, corpus.unique_positions), (77, 29))
             corpus.grouping = Grouping(8)
             corpus.blocks = Blocks({2: 1.0, 16: 2.0})
             corpus._index(5, 32 * 1024 * 1024, 4, 0)
@@ -1648,6 +1693,14 @@ class TestNumerical(unittest.TestCase):
                 ],
             )
             self.assertEqual({slots for slots, _ in plan}, {2, 16})
+            reachable = {
+                (row.prompt.identity, anchor + offset)
+                for slots, (row, anchors) in plan
+                for anchor in anchors
+                for offset in range(slots - 1)
+            }
+            self.assertEqual(corpus.unique_positions, len(reachable))
+            self.assertLess(corpus.unique_positions, corpus.stored_positions)
             seen = []
             for slots, (row, anchors) in plan:
                 limit = corpus.block_limits[slots][corpus.rows.index(row)]
@@ -1669,7 +1722,11 @@ class TestNumerical(unittest.TestCase):
             template = corpus.rows[0]
             for count, width in ((65536, 2), (65537, 8)):
                 anchors = tuple(range(100000, 100000 + count))
-                corpus.rows = (replace(template, anchors=anchors),)
+                corpus.rows = (
+                    replace(
+                        template, anchors=anchors, label_lengths=(), unique_positions=count + 14
+                    ),
+                )
                 corpus._index(5, 32 * 1024 * 1024, 4, 0)
                 corpus.locate(0)
                 self.assertEqual(corpus.members.itemsize, width)

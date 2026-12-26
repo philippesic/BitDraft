@@ -174,12 +174,13 @@ def draft_statistics(log: str) -> list[Record]:
     return rows
 
 
-def reconcile(log: str, responses: list[Record]) -> None:
+def reconcile(log: str, responses: list[Record], warmups: int) -> None:
     pattern = r"#calls\(b,g,a\) =\s*(\d+)\s+(\d+)\s+(\d+), #gen drafts =\s*(\d+), #acc drafts =\s*(\d+), #gen tokens =\s*(\d+), #acc tokens =\s*(\d+)"
     matches = list(re.finditer(pattern, log))
     if len(matches) != len(responses):
         raise ValueError("native final log does not reconcile with request count")
     last_proposed, last_accepted = 0, 0
+    activated = False
     for index, (match, response) in enumerate(zip(matches, responses, strict=True), 1):
         if int(match[1]) != index:
             raise ValueError("native request boundary is ambiguous")
@@ -190,4 +191,7 @@ def reconcile(log: str, responses: list[Record]) -> None:
             timings["accepted"],
         ):
             raise ValueError("native response and independent final log disagree")
+        activated |= index > warmups and proposed > last_proposed
         last_proposed, last_accepted = proposed, accepted
+    if not activated:
+        raise ValueError("fallback-only speculative session after warmup")

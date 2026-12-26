@@ -163,7 +163,7 @@ def test_coverage_requires_real_strata_and_length_supply() -> None:
 
 
 def test_paired_statistics_preserve_groups_and_missing_pairs() -> None:
-    from benchmarks.statistics import paired
+    from benchmarks.statistics import against_baseline, paired
 
     rows: list[Record] = [
         {
@@ -184,6 +184,19 @@ def test_paired_statistics_preserve_groups_and_missing_pairs() -> None:
     assert result["speed_ratio_95_interval"] == {"lower": 2.0, "upper": 2.0}
     with pytest.raises(ValueError, match="both arms"):
         paired(rows[:-1], "candidate", "baseline", 100)
+    with pytest.raises(ValueError, match="distinct arms"):
+        paired(rows, "candidate", "candidate", 100)
+    for alias in ("stock", "baseline", "other"):
+        rotated = [
+            {**row, "arm": alias if row["arm"] == "baseline" else "candidate"}
+            for row in reversed(rows)
+        ]
+        summaries = against_baseline(rotated)
+        if alias == "other":
+            assert summaries == {}
+        else:
+            assert set(summaries) == {"candidate"}
+            assert record(summaries["candidate"])["speed_ratio"] == 2
 
 
 def test_paired_draws_preserve_request_order_and_weighted_counts() -> None:
@@ -261,32 +274,16 @@ def test_native_bundle_refuses_paths_and_links(tmp_path: Path) -> None:
             unpack_bundle(path, tmp_path / "output", 1024)
 
 
-def test_runtime_source_edits_apply_exactly_once(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from pathlib import PurePosixPath
+def test_native_build_rejects_retired_patch_spec_before_unpacking(tmp_path: Path) -> None:
+    from benchmarks.native import build
 
-    import benchmarks.native as native
-    from benchmarks.runtime_edits import SOURCE_EDITS
-
-    for edits in SOURCE_EDITS.values():
-        for relative, old, new in edits:
-            parts = PurePosixPath(relative).parts
-            assert relative == PurePosixPath(relative).as_posix() and ".." not in parts
-            assert not relative.startswith("/") and old and old != new
-    monkeypatch.setattr(native, "SOURCE_EDITS", {"fix": (("src/a.cpp", "int a;\n", "int b;\n"),)})
-    source = tmp_path / "source"
-    (source / "src").mkdir(parents=True)
-    (source / "src/a.cpp").write_text("x\nint a;\ny\n")
-    native.apply_source_edits(source, "fix")
-    assert (source / "src/a.cpp").read_text() == "x\nint b;\ny\n"
-    with pytest.raises(ValueError, match="does not match"):
-        native.apply_source_edits(source, "fix")
-    (source / "src/a.cpp").write_text("int a;\nint a;\n")
-    with pytest.raises(ValueError, match="does not match"):
-        native.apply_source_edits(source, "fix")
-    with pytest.raises(ValueError, match="unknown"):
-        native.apply_source_edits(source, "other")
+    spec = tmp_path / "build.json"
+    spec.write_text(
+        '{"schema":1,"bundle":null,"cuda_compiler":null,"architecture":"120","jobs":1,"unpacked_bytes":50,"source_edits":["multislot_dflash_v1"]}'
+    )
+    with pytest.raises(ValueError, match="unsupported native build"):
+        build(spec, tmp_path / "out")
+    assert not (tmp_path / "out").exists()
 
 
 def test_fixed_cohort_rejects_narrow_categories_lengths_and_related_groups() -> None:
@@ -436,3 +433,57 @@ def test_depth_calibration_splits_deep_rounds_and_picks_fastest_depth() -> None:
     assert record(model["recommendation"])["depth"] == 2
     assert record(categories["code"])["depth"] == 2
     assert record(categories["writing"])["depth"] == 1
+
+
+def test_speculation_must_activate_after_warmup_in_every_session() -> None:
+    from benchmarks.metrics import reconcile
+
+    active: Record = {"timings": {"draft_n": 2, "draft_n_accepted": 1}}
+    fallback: Record = {"timings": {}}
+    line = "#calls(b,g,a) = {} 1 1, #gen drafts = 1, #acc drafts = 1, #gen tokens = {}, #acc tokens = {}"
+    warmup = line.format(1, 2, 1) + "\n"
+    reconcile(warmup + line.format(2, 4, 2), [active, active], 1)
+    with pytest.raises(ValueError, match="fallback-only"):
+        reconcile(warmup + line.format(2, 2, 1), [active, fallback], 1)
+
+
+def test_unqualified_pilot_and_calibration_arm(tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    from benchmarks.calibration import calibration_arm
+    from benchmarks.comparison import Arm, Comparison, Sampling
+    from benchmarks.runner import scientific_scope
+    from benchmarks.serving import server_arguments
+    from bitdraft.data import Artifact
+
+    drafter = Artifact(tmp_path / "model", "a" * 64, 1)
+    sidecar = Artifact(tmp_path / "shortlist", "b" * 64, 1)
+    sampling = Sampling(temperature=0.7)
+    assert "unqualified" in scientific_scope(sampling)
+    assert "qualified target" in scientific_scope(replace(sampling, qualification=sidecar))
+
+    arms = (Arm("target", None), Arm("measured", drafter))
+    spec = Comparison(
+        drafter,
+        drafter,
+        (drafter,),
+        drafter,
+        arms,
+        drafter,
+        (),
+        1,
+        1,
+        32768,
+        3,
+        "dev",
+        "pilot",
+        frozenset(),
+        shortlists=(("measured", sidecar),),
+    )
+    chosen = calibration_arm(spec, drafter)
+    assert chosen == arms[1]
+    assert str(sidecar.path) in server_arguments(spec, chosen, 0)
+    with pytest.raises(ValueError, match="unambiguous"):
+        calibration_arm(spec, sidecar)
+    with pytest.raises(ValueError, match="unambiguous"):
+        calibration_arm(replace(spec, arms=(*arms, Arm("duplicate", drafter))), drafter)

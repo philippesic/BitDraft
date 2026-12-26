@@ -21,6 +21,31 @@ proposal. A full QAT decision comes after the integrated 5080 rehearsal below.
 
 ## State
 
+2026-12-25. Philip authorized material fixes and removal of obsolete paths
+before any screens. Codex completed the implementation with deletion targets
+reviewed by Gemini Neon. No GPU allocation, candidate screens or QAT run.
+
+- [Data](../docs/data.md#retrain-bank) now checks permitted sources and revisions,
+  individual turns, roles, complete quotas, generation settings, shard identities
+  and supervision boundaries. Fresh selections change PG19 length choice,
+  OASST tree filtering and sampled seeds. Replay still reads all four historical
+  TRAIN shards. It cannot restore missing provenance from old rows.
+- [Training](../docs/execution.md#block-sizes-and-position-weights) counts
+  499,011 reachable positions for the audited four-slot sample. The older count
+  of 623,847 describes stored positions. CPU checks preserved the reference
+  update and Adam state. Archived experiments with DEV-derived weights, round
+  weights, gradual precision or single-product arithmetic require older source.
+- [Evaluation](../docs/benchmarks.md#public-release-gate) now checks authenticated
+  v3 verdict inputs. The preserved v13 results reproduce the original decision.
+  V1 training campaigns, the old runtime patches, standalone GPU microbenchmarks,
+  round simulator, historical profiler and owner-policy report are retired.
+  [Pre-cleanup source](https://github.com/philippesic/BitDraft/tree/94c79bff21251fe1c9cec7078bfcc71406fa8828)
+  also retains the import and storage probes.
+
+The remaining work in section 0 is qualification on the chosen source files,
+model and serving stack. Run the checks again on real outputs before promotion.
+The historical results below describe their original code.
+
 Codex coordinated the review on main at `94c79bff` with independent Gemini Neon
 and specialist audits. [F052 and the measurements](../results/qat-readiness/result.md)
 cover the tests and limitations. No new model was trained. The old 1,000-prompt
@@ -81,9 +106,8 @@ decisions. Run timing-sensitive work serially on this GPU.
    identities. Reject short quotas or unexpected skips, prompt-side supervision,
    stale or substituted shards, changed spans, invalid stops and lost provenance.
    Prove retry and interruption recover exactly. Audit caps, genuine EOS, repeated
-   answers, skipped rows and sampled seed reuse per stratum. Fix long-book length
-   selection and whole-tree filtering before adding those sources. Derive sampled
-   seeds from stable prompt IDs. Version stage-specific shuffle seeds in the
+   answers, skipped rows and sampled seed reuse per stratum. Verify the book-length distribution,
+   whole-tree exclusions and per-prompt seeds on the new inputs. Version stage-specific shuffle seeds in the
    manifest and share them across arms. Audit reuse against positions reachable
    at four slots, alongside the separate conservative storage bound.
 3. **Require positive and negative controls.** Pin the target, build, GPU, template,

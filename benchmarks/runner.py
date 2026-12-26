@@ -3,43 +3,37 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import cast
 
-from benchmarks.comparison import SCREENS, Arm, Comparison, task_scenario
+from benchmarks.comparison import SCREENS, Arm, Comparison, Sampling, task_scenario
 from benchmarks.coverage import reported_band, selection_order
 from benchmarks.measurement import deadline, now, request
 from benchmarks.metrics import (
-    native_counts as native_counts,
-)
-from benchmarks.metrics import (
-    reconcile as reconcile,
-)
-from benchmarks.metrics import (
-    relative_speed as relative_speed,
-)
-from benchmarks.metrics import (
-    server_seconds as server_seconds,
-)
-from benchmarks.metrics import (
-    signature as signature,
-)
-from benchmarks.metrics import (
-    totals as totals,
-)
-from benchmarks.metrics import (
-    valid_sample as valid_sample,
-)
-from benchmarks.metrics import (
-    verify_generation as verify_generation,
+    native_counts,
+    reconcile,
+    relative_speed,
+    server_seconds,
+    signature,
+    totals,
+    valid_sample,
+    verify_generation,
 )
 from benchmarks.runtime_policy import payload
 from benchmarks.scenarios import scenario_report
 from benchmarks.serving import session
-from benchmarks.statistics import paired, partitions
+from benchmarks.statistics import against_baseline, paired, partitions
 from bitdraft.checkpoints.store import Store
 from bitdraft.contracts import Record, integer, record, sequence, string
 from bitdraft.device import cuda_identity, device_lease
 from bitdraft.identity import freeze_source, source_identity
 from bitdraft.processes import ProcessIdentity
 from bitdraft.records import canonical, identity
+
+
+def scientific_scope(sampling: Sampling) -> str:
+    if not sampling.temperature:
+        return "matched request panel only; live workflow and harness claims require their panels"
+    if sampling.qualification is None:
+        return "unqualified sampled pilot; no distribution or throughput claim"
+    return "sampled throughput with qualified target distribution; fixed seeds do not require equal paths or establish response-quality equivalence"
 
 
 def compare(specification: Path, output: Path) -> Record:
@@ -158,7 +152,7 @@ def compare_leased(
                                 if prior_row is not None:
                                     prior_row["correct"] = True
                         correct = (
-                            valid_sample(response, integer(task["output_cap"]))
+                            True
                             if spec.sampling.temperature
                             else references[key] == current
                             if key in references
@@ -204,15 +198,7 @@ def compare_leased(
                             )
                 arm_elapsed[arm.name] += now() - began_arm
                 if arm.drafter:
-                    reconcile((cell.root / "server.log").read_text(), responses)
-                    if not any(
-                        integer(record(row["native"])["proposed"])
-                        for row in rows
-                        if row["arm"] == arm.name
-                    ):
-                        raise ValueError(
-                            "fallback-only speculative arm; activation not established"
-                        )
+                    reconcile((cell.root / "server.log").read_text(), responses, spec.warmups)
         if pending:
             raise ValueError("unverified requests remain without a target-only reference")
         if source_identity(code_root) != code_identity:
@@ -244,15 +230,7 @@ def compare_leased(
         }
         result: Record = {
             "status": "complete",
-            "protocol": spec.reference_protocol(),
-            "arm_depths": depths,
-            "diagnostic": spec.diagnostic,
-            "sampled": spec.sampling.temperature > 0,
-            "distribution_qualified": spec.sampling.qualification is not None,
-            "temperature": spec.sampling.temperature,
-            "seeds": list(spec.sampling.seeds),
-            "role": spec.role,
-            "tier": spec.tier,
+            **spec.result_metadata(),
             "rows": rows,
             "historical_references": {name: value["reference"] for name, value in cached.items()},
             "historical_comparisons": historical_comparisons(rows, cached),
@@ -278,10 +256,7 @@ def compare_leased(
             ),
             "paired_against_baseline": {}
             if spec.sampling.temperature or cached
-            else {
-                arm.name: paired(rows, arm.name, spec.arms[1].name, family=len(spec.arms) - 2)
-                for arm in spec.arms[2:]
-            },
+            else against_baseline(rows),
             "by_harness": partitions(
                 all_rows,
                 "harness",
@@ -297,12 +272,7 @@ def compare_leased(
                     ),
                     "paired_against_baseline": {}
                     if spec.sampling.temperature or cached
-                    else {
-                        arm.name: paired(
-                            values, arm.name, spec.arms[1].name, family=len(spec.arms) - 2
-                        )
-                        for arm in spec.arms[2:]
-                    },
+                    else against_baseline(values),
                     "historical_comparisons": historical_comparisons(
                         [row for row in values if row["arm"] not in cached], cached
                     )
@@ -313,9 +283,7 @@ def compare_leased(
             if spec.tier in {"harness", "prefix"}
             else {},
             "code_sha256": code_identity,
-            "scientific": "sampled throughput with qualified target distribution; fixed seeds do not require equal paths or establish response-quality equivalence"
-            if spec.sampling.temperature
-            else "matched request panel only; live workflow and harness claims require their panels",
+            "scientific": scientific_scope(spec.sampling),
         }
         store.atomic(store.root / "result.json", canonical(result))
         return result

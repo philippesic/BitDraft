@@ -4,13 +4,28 @@ from bitdraft.contracts import Record, sequence, string
 from bitdraft.records import canonical
 
 
-def source_names(row: Record, rendered: str | None = None) -> set[str]:
-    names = {
-        string(row["id"]),
-        string(row["source_key"]),
-        string(row["group"]),
-        *(string(v) for v in sequence(row.get("aliases", []))),
+def bank_names(row: Record) -> set[str]:
+    return {
+        string(row["id"]).strip(),
+        string(row["group"]).strip(),
+        *(string(v).strip() for v in sequence(row.get("aliases", []))),
     }
+
+
+def bind_bank_role(row: Record, roles: dict[str, str]) -> None:
+    role = string(row["role"])
+    names = bank_names(row)
+    names.add(string(row["token_sha256"]))
+    if "split" in row:
+        names.add(string(row["split"]).strip())
+    if "heldout24" in names or role not in {"train", "dev"}:
+        raise ValueError("protected identity or unsupported bank role")
+    if any(roles.setdefault(name, role) != role for name in names):
+        raise ValueError("bank identity crosses TRAIN and DEV")
+
+
+def source_names(row: Record, rendered: str | None = None) -> set[str]:
+    names = bank_names(row) | {string(row["source_key"]).strip()}
     if rendered is not None:
         names.update(
             (

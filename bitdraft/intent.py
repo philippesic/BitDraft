@@ -11,19 +11,15 @@ from bitdraft.index import IndexSpec, Mount
 from bitdraft.records import artifact, canonical, identity, read
 from bitdraft.storage import relocated
 from bitdraft.training import (
-    ARITHMETIC,
     SLOT_ROUNDING,
     TABLE_GROUP,
-    Arithmetic,
     Blocks,
     Budget,
     Features,
-    GradualPrecision,
     Grouping,
     Optimization,
     Sample,
     Schedule,
-    StartCheck,
 )
 
 FUSED_FORMATS = frozenset({"fused-corpus-v1", "fused-mixture-v1"})
@@ -98,59 +94,6 @@ def calibration(value: object) -> Sample:
     return sample(raw["sample"])
 
 
-def gradual_precision(value: object) -> GradualPrecision:
-    raw = record(value)
-    if set(raw) != {
-        "start_temperature",
-        "end_temperature",
-        "shape",
-        "soft_updates",
-        "step_size",
-        "start_check",
-    }:
-        raise ValueError(
-            "gradual_precision requires start_temperature, end_temperature, shape,"
-            " soft_updates, step_size and start_check"
-        )
-    check = record(raw["start_check"])
-    if set(check) != {"sample", "max_relative_error", "mean_relative_error"}:
-        raise ValueError("start_check requires sample, max_relative_error and mean_relative_error")
-    shape = raw["shape"]
-    if shape not in ("linear", "exponential"):
-        raise ValueError("gradual precision shape is linear or exponential")
-    return GradualPrecision(
-        number(raw["start_temperature"]),
-        number(raw["end_temperature"]),
-        "linear" if shape == "linear" else "exponential",
-        integer(raw["soft_updates"]),
-        number(raw["step_size"]),
-        StartCheck(
-            sample(check["sample"]),
-            number(check["max_relative_error"]),
-            number(check["mean_relative_error"]),
-        ),
-    )
-
-
-@dataclass(frozen=True)
-class RoundStates:
-    map: Artifact
-    weight: float
-
-    def encode(self) -> Record:
-        return {"map": {"sha256": self.map.sha256, "bytes": self.map.size}, "weight": self.weight}
-
-
-def round_states(value: object, root: Path) -> RoundStates:
-    raw = record(value)
-    if set(raw) != {"map", "weight"}:
-        raise ValueError("round_states requires map and weight")
-    weight = number(raw["weight"])
-    if not math.isfinite(weight) or weight <= 0:
-        raise ValueError("round_states weight must be a positive finite number")
-    return RoundStates(artifact(raw["map"], root), float(weight))
-
-
 def blocks(value: object) -> Blocks:
     raw = record(value)
     if set(raw) != {"slots", "position_weights"}:
@@ -158,13 +101,9 @@ def blocks(value: object) -> Blocks:
     sizes = record(raw["slots"])
     if any(not key.isdigit() or str(int(key)) != key for key in sizes):
         raise ValueError("block sizes are decimal slot counts")
-    weights = raw["position_weights"]
-    if weights not in ("decay", "reach"):
-        raise ValueError("position weights must be decay or reach")
-    return Blocks(
-        {int(key): number(value) for key, value in sizes.items()},
-        "reach" if weights == "reach" else "decay",
-    )
+    if raw["position_weights"] != "decay":
+        raise ValueError("position weights must be decay, independent of development data")
+    return Blocks({int(key): number(value) for key, value in sizes.items()})
 
 
 @dataclass(frozen=True)
@@ -278,11 +217,9 @@ class Intent:
                 "blocks",
                 "features",
                 "calibration",
-                "gradual_precision",
                 "telemetry",
                 "initial_export",
                 "arithmetic",
-                "round_states",
                 "slot_rounding",
                 "feed_forward",
                 "table_quantizer",
@@ -413,7 +350,6 @@ class Intent:
                     "initialization",
                     "features",
                     "calibration",
-                    "gradual_precision",
                     "slot_rounding",
                     "arithmetic",
                 )
@@ -430,10 +366,8 @@ class Intent:
                     "plain feed-forward tables keep Baseline's frozen attention and fusion"
                     " tables: frozen_format baseline-k without trained_tables"
                 )
-        if "blocks" in raw and (
-            blocks(raw["blocks"]).position_weights == "reach" and "development" not in raw
-        ):
-            raise ValueError("reach position weights require a DEV specification")
+        if "blocks" in raw:
+            blocks(raw["blocks"])
         if "features" in raw:
             features(raw["features"])
         for key in ("telemetry", "initial_export"):
@@ -441,24 +375,14 @@ class Intent:
                 raise ValueError(key + " must be true or false")
         if raw.get("initial_export", False) and mode != "fresh":
             raise ValueError("initial_export publishes a fresh initialization only")
-        if raw.get("arithmetic", "reference") not in ARITHMETIC:
-            raise ValueError("arithmetic is reference, fast-exact or fast-exact-tf32ff")
+        if raw.get("arithmetic", "reference") != "reference":
+            raise ValueError("only reference training arithmetic is supported")
         if "calibration" in raw:
             calibration(raw["calibration"])
             if mode not in ("fresh", "resume"):
                 raise ValueError(
                     "calibration sets a fresh start; a branch or continuation keeps its parent's values"
                 )
-        if "gradual_precision" in raw:
-            soft = gradual_precision(raw["gradual_precision"])
-            if mode == "continue":
-                raise ValueError("gradual precision supports fresh, resume and branch only")
-            if integer(record(raw["budget"])["updates"]) <= soft.soft_updates:
-                raise ValueError(
-                    "gradual precision requires hard-sign updates after its soft phase"
-                )
-        if "round_states" in raw:
-            round_states(raw["round_states"], root)
         if "slot_rounding" in raw and raw["slot_rounding"] not in SLOT_ROUNDING:
             raise ValueError("slot_rounding is anchor-mask when set")
         if "model_update_seconds" in raw and number(raw["model_update_seconds"]) <= 0:
@@ -594,28 +518,8 @@ class Intent:
         return calibration(self.raw["calibration"]) if "calibration" in self.raw else None
 
     @property
-    def gradual_precision(self) -> GradualPrecision | None:
-        return (
-            gradual_precision(self.raw["gradual_precision"])
-            if "gradual_precision" in self.raw
-            else None
-        )
-
-    @property
     def telemetry(self) -> bool:
         return self.raw.get("telemetry", False) is True
-
-    @property
-    def arithmetic(self) -> Arithmetic:
-        return cast(Arithmetic, self.raw.get("arithmetic", "reference"))
-
-    @property
-    def round_states(self) -> RoundStates | None:
-        return (
-            round_states(self.raw["round_states"], self.base)
-            if "round_states" in self.raw
-            else None
-        )
 
     @property
     def slot_rounding(self) -> str | None:
@@ -771,21 +675,10 @@ class Intent:
                 ),
                 **({"soft_targets": {"weight": self.soft_weight}} if self.soft_weight else {}),
                 **({} if self.features.default else {"features": self.features.encode()}),
-                **({"arithmetic": self.arithmetic} if self.arithmetic != "reference" else {}),
-                **(
-                    {"round_states": self.round_states.encode()}
-                    if self.round_states is not None
-                    else {}
-                ),
                 **({"slot_rounding": self.slot_rounding} if self.slot_rounding is not None else {}),
                 **(
                     {"calibration": {"sample": self.calibration.encode()}}
                     if self.calibration is not None
-                    else {}
-                ),
-                **(
-                    {"gradual_precision": self.gradual_precision.encode()}
-                    if self.gradual_precision is not None
                     else {}
                 ),
                 "sampling": None

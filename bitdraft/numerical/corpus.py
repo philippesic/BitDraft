@@ -15,6 +15,7 @@ from bitdraft.data import (
     Supervision,
     capture_supervision,
     optional_topic,
+    position_count,
     prior_use,
     supervision_positions,
 )
@@ -29,7 +30,15 @@ from bitdraft.numerical.captures import (
 )
 from bitdraft.records import artifact, read
 from bitdraft.sampling import TaskSampler
-from bitdraft.training import Blocks, Grouping, Shape
+from bitdraft.training import MAXIMUM_SLOTS, Blocks, Grouping, Shape
+
+
+def reachable_positions(row: CaptureRow, widths: tuple[int, ...]) -> int:
+    if row.label_lengths:
+        widths = tuple(
+            min(width, length) for width, length in zip(widths, row.label_lengths, strict=True)
+        )
+    return position_count(row.anchors, widths)
 
 
 class Corpus:
@@ -194,7 +203,7 @@ class Corpus:
             raise ValueError("training corpus has no supervised windows")
         self.ends = tuple(ends)
         self.count = self.ends[-1]
-        self.unique_positions = sum(row.unique_positions for row in self.rows)
+        self.stored_positions = sum(row.unique_positions for row in self.rows)
         metadata_bytes += self.count * 40
         if metadata_bytes >= byte_budget // 2:
             raise ValueError("sampler metadata exceeds memory budget")
@@ -217,10 +226,15 @@ class Corpus:
         self.starts = array("Q")
         self.group_slots = bytearray()
         fixed = self.blocks.fixed
+        self.unique_positions = self.stored_positions
         if fixed is None:
             self.partition()
             self.groups_per_pass = len(self.order)
         else:
+            if fixed < MAXIMUM_SLOTS:
+                self.unique_positions = sum(
+                    reachable_positions(row, (fixed - 1,) * len(row.anchors)) for row in self.rows
+                )
             self.limits = self.block_limits[fixed]
             self.groups_per_pass = sum(
                 math.ceil(len(row.anchors) / limit)
@@ -268,6 +282,7 @@ class Corpus:
     def partition(self) -> None:
         generator = random.Random(self.seed)
         fixed = self.blocks.fixed
+        reachable = 0
         for index, row in enumerate(self.rows):
             count = len(row.anchors)
             members = list(range(count))
@@ -279,6 +294,7 @@ class Corpus:
                 for part in range(parts):
                     self.starts.append(start + part * count // parts)
                 continue
+            widths = [0] * count
             taken = 0
             while taken < count:
                 slots = self.blocks.draw(generator)
@@ -286,7 +302,12 @@ class Corpus:
                 size = math.ceil(remaining / math.ceil(remaining / self.block_limits[slots][index]))
                 self.starts.append(start + taken)
                 self.group_slots.append(slots)
+                for offset in range(taken, taken + size):
+                    widths[members[offset]] = slots - 1
                 taken += size
+            reachable += reachable_positions(row, tuple(widths))
+        if fixed is None:
+            self.unique_positions = reachable
         self.order.extend(range(len(self.starts)))
         self.starts.append(len(self.members))
         generator.shuffle(self.order)
@@ -324,7 +345,8 @@ class Corpus:
         windows = []
         for index in sorted(positions):
             window = capture.windows[index]
-            if window.anchor != row.anchors[index]:
+            length = row.label_lengths[index] if row.label_lengths else MAXIMUM_SLOTS - 1
+            if window.anchor != row.anchors[index] or len(window.labels) != length:
                 raise ValueError("admitted and materialized window disagreement")
             windows.append(window)
         upcoming, _ = self._positions(cursor + 1)
@@ -348,6 +370,7 @@ class Corpus:
                 row.prompt.prior_use == "unobserved" for row in self.rows
             ),
             "windows": self.count,
+            "stored_distinct_positions": self.stored_positions,
             "distinct_positions": self.unique_positions,
             "windows_per_update_max": self.windows_per_update,
             "groups_per_pass": self.groups_per_pass,

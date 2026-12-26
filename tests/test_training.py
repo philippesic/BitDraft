@@ -4,7 +4,7 @@ import subprocess
 import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Literal, cast
+from typing import cast
 
 import pytest
 
@@ -328,10 +328,11 @@ def test_group_size_follows_context_memory_rule() -> None:
             rule.windows(Shape(), 0, slots)
 
 
-def test_block_sizes_and_reach_weights() -> None:
+def test_block_sizes() -> None:
     import random
 
-    from bitdraft.training import Blocks, reach_weights
+    from bitdraft.intent import blocks
+    from bitdraft.training import Blocks
 
     assert (Blocks().fixed, Blocks({4: 1.0}).fixed, Blocks({3: 1.0, 9: 1.0}).fixed) == (16, 4, None)
     weighted = Blocks({3: 9.0, 16: 1.0})
@@ -342,13 +343,9 @@ def test_block_sizes_and_reach_weights() -> None:
     for slots in ({1: 1.0}, {17: 1.0}, {4: 0.0}, {}):
         with pytest.raises(ValueError):
             Blocks(slots)
-    with pytest.raises(ValueError):
-        Blocks({4: 1.0}, cast(Literal["decay", "reach"], "flat"))
-    reach = reach_weights([120] * 14 + [0], [118, 60] + [0] * 13)
-    assert reach[:4] == (1.0, 119 / 122, 61 / 122, 1 / 122) and reach[-1] == 1 / 122
-    for windows, survivors in (([120] * 14, [0] * 14), ([1] * 15, [2] * 15)):
-        with pytest.raises(ValueError):
-            reach_weights(windows, survivors)
+    for mode in ("flat", "reach"):
+        with pytest.raises(ValueError, match="decay"):
+            blocks({"slots": {"4": 1.0}, "position_weights": mode})
 
 
 def test_streamed_assets_and_retention_preserve_recoverable_states(tmp_path: Path) -> None:

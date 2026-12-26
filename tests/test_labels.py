@@ -3,10 +3,9 @@ from pathlib import Path
 
 import pytest
 
-from bitdraft.contracts import Record, record
+from bitdraft.contracts import Record
 from bitdraft.data import Artifact
-from bitdraft.drafting import THINK_CLOSE, THINK_OPEN
-from bitdraft.numerical.labels import label_report
+from bitdraft.numerical.labels import label_frequencies
 from bitdraft.records import canonical, reference
 
 
@@ -55,45 +54,12 @@ def mixture(root: Path, rows: list[tuple[str, str, str, Record]], role: str = "t
     )
 
 
-def test_label_report_counts_conversations_labels_and_sources(tmp_path: Path) -> None:
-    long_prompt = [1] * 2999 + [THINK_OPEN, 2, THINK_CLOSE, 3]
-    session = {
-        "input_tokens": [1] * 20 + [4, 4, 4, 9] + [1] * 6 + [5, 5, 9],
-        "logit_positions": list(range(19, 23)) + list(range(29, 32)),
-        "greedy_ids": [4, 4, 4, 9, 5, 5, 9],
-        "eog_ids": [9],
-        "supervised_spans": [[19, 22], [29, 31]],
-        "window_policy": "up-to-15",
-    }
-    reference_mixture = mixture(
-        tmp_path,
-        [
-            ("short", "g1", "code", request([1, 2, THINK_OPEN, 4, THINK_CLOSE, 3], [6, 7, 9])),
-            ("think", "g1", "reasoning", request([1, THINK_OPEN, 3], [6, 9])),
-            ("paper", "g2", "documents", request(long_prompt, [6, 7, 8, 9])),
-            ("tools", "g3", "code", session),
-        ],
-    )
-    report = label_report(reference_mixture)
-    scenarios = record(report["by_scenario"])
-    assert scenarios["ordinary-code"] == {"conversations": 1, "labels": 3, "sources": 1}
-    assert scenarios["thinking-on"] == {"conversations": 1, "labels": 2, "sources": 1}
-    assert scenarios["long-documents"] == {"conversations": 1, "labels": 4, "sources": 1}
-    session_cell = record(scenarios["agentic-sessions"])
-    session_labels = session_cell["labels"]
-    assert isinstance(session_labels, int) and session_labels > 0
-    assert session_cell["conversations"] == 1 and session_cell["sources"] == 1
-    assert record(report["total"]) == {
-        "conversations": 4,
-        "labels": 9 + session_labels,
-        "sources": 3,
-    }
-    assert record(report["by_thinking"])["on"] == {"conversations": 1, "labels": 2, "sources": 1}
-    assert record(report["by_thinking"])["absent"] == session_cell
-    assert record(record(report["by_context_band"])["2K-8K"])["labels"] == 4
-    components = report["components"]
-    assert isinstance(components, list)
-    assert record(components[0])["labels"] == 9 + session_labels
-    (tmp_path / "dev").mkdir()
+def test_label_frequencies_count_overlapping_windows_once_and_refuse_dev(tmp_path: Path) -> None:
+    data = [("x", "g", "code", request([1, 2], [6, 7, 6, 9]))]
+    frequencies = label_frequencies(mixture(tmp_path, data))
+    assert frequencies.labels == 4
+    assert frequencies.ranked == (6, 7, 9)
+    assert frequencies.counts == (2, 1, 1)
+    assert frequencies.coverage(1) == 0.5
     with pytest.raises(ValueError, match="TRAIN"):
-        label_report(mixture(tmp_path / "dev", [("x", "g", "code", request([1], [9]))], "dev"))
+        label_frequencies(mixture(tmp_path, data, "dev"))

@@ -110,9 +110,8 @@ initial state in every segment. Fresh initialization still publishes its first s
   Changed recipes do not provide a per-position lifetime ledger.
 
 Tensor payload 5 fingerprints frozen buffers and stores trainable/Adam/RNG state,
-accounting, dataset exposure origin and the reach position weights in force (null for
-decay). Gradual precision states add `precision`
-([gradual precision](#gradual-precision)). Reader also accepts 4 without position weights and 3 with unknown new accounting;
+accounting, dataset exposure origin and a null position-weights field.
+Reader also accepts 4 without position weights and 3 with unknown new accounting;
 1/2 are refused. Frozen buffers rebuild from authenticated initializer/vocabulary and
 must match. Mutation guards are not a sandbox. No mode silently imports trained weights.
 
@@ -227,7 +226,7 @@ always enter recipe identity, and the default is today's fixed sixteen slots wit
 ```json
 "blocks": {
   "slots": {"3": 0.5, "4": 0.333333, "5": 0.25, "16": 0.066667},
-  "position_weights": "reach"
+  "position_weights": "decay"
 }
 ```
 
@@ -235,18 +234,18 @@ always enter recipe identity, and the default is today's fixed sixteen slots wit
   relative weights. One entry trains every update at that size; several entries draw a
   size per group as described under [sampling](#sampling-and-clocks). All windows of an
   update use the drawn size and train on their first k − 1 labels.
-- `position_weights` is `decay` (exp(−i/7) for zero-based position i) or `reach`. Reach
-  weights are proportional to how often each position is reached when serving: position 1
-  has weight 1 and position i the drafter's measured prefix survival through position
-  i − 1 on the DEV diagnostic windows, smoothed as (survivors + 1) / (windows + 2) so no
-  position's weight reaches zero. `reach` requires `development`; the weights refresh at
-  each cadence diagnostic, including the one at cursor 0 before the first update, but not
-  at a run's final measurement. The diagnostic journal event records the weights it set.
+- `position_weights` must be `decay`. The worker normalizes exp(−i/7) over
+  each window's available labels. DEV diagnostics never supply training weights.
 
-Reach weights are part of the trained state: tensor payload 5 stores the weights in force,
-and resume restores them. A resumed run that starts on a cadence boundary measures again
-and obtains the same weights from the same parameters. Continue and branch restart the
-cursor at zero, so their first diagnostic refreshes the weights for the new recipe.
+The reuse check divides the upper bound on label visits by `distinct_positions`,
+the union of label positions reachable within each capture at the scheduled widths.
+For mixed sizes the seeded partition determines the widths. Overlapping windows
+count once per position. `stored_distinct_positions` reports the full capture count
+independently. A shorter block can therefore exceed a previously passing reuse limit.
+
+The DEV-derived reach and round-state weighting experiments are retired.
+Run those intents and saved states only with their original frozen code.
+Current recipes reject both settings, including saved non-null position weights.
 
 ## Optimization
 
@@ -339,172 +338,33 @@ bound), then down:
   scale is not positive or exceeds 16 times its initial scale keeps its initial scale and refits
   its midpoint; a midpoint beyond 16 times the initial scale is set to 0. Gains stay at 1.
 
-Fixed parameters keep their calibrated value; off parameters are not calibrated. With
-gradual precision only bounds are calibrated, because the soft start must reproduce the source
-table. Calibration is deterministic. The journal's `calibration` event records the sample
+Fixed parameters keep their calibrated value; off parameters are not calibrated.
+Calibration is deterministic. The journal's `calibration` event records the sample
 (identity, windows, SHA-256), per-table bounds, residuals and a digest of the calibrated
 values; the setting enters the recipe identity, and the update-0 state holds the values.
 Optional `initial_export: true` (fresh only, outside recipe identity) also exports the
 update-0 state as `initial-export`; with `development` the cadence already measures DEV at
 update 0. Export retention can retire it later.
 
-## Gradual precision
-
-Optional `gradual_precision` (fresh, resume or branch) replaces hard signs during the first
-`soft_updates` updates ([model](model.md#what-changes-during-training)):
-
-```json
-"gradual_precision": {
-  "start_temperature": 0.01, "end_temperature": 30.0, "shape": "exponential",
-  "soft_updates": 2000, "step_size": 2e-4,
-  "start_check": {"sample": {"sequences": 8, "windows": 8, "seed": 1},
-                  "max_relative_error": 0.01, "mean_relative_error": 0.002}
-}
-```
-
-- t at update u < `soft_updates` rises from the start to the end temperature, linearly or
-  geometrically in u / (`soft_updates` − 1). It is a pure function of the update count, so
-  resume is exact.
-- In the soft phase the sign group trains the source weights at `step_size` (in weight units),
-  under the shared schedule, and latents are not clamped.
-- At the first update at or after `soft_updates` the latents are converted to the recipe's
-  latent form (row scale clamp, or raw), signs preserved, and their Adam moments and step reset.
-  The rest of the budget trains hard signs; the intent refuses an empty hard period.
-- DEV diagnostics, exports and screens always use hard signs of the current weights; their
-  journal events carry `precision` (phase, t, switch update).
-- States carry `precision` (`phase`, `latent_step_offset`, the optimizer updates by which
-  latent Adam steps trail). Resume needs the matching phase. Branch may cross the switch and
-  restarts the offset; a soft-phase state never restores into a recipe without this setting.
-
-The start check runs before a fresh run's first update, under matched inputs: on a seeded TRAIN
-sample each feed-forward table at the start temperature must reproduce the source table on the
-same rounded input codes. Per input row the error is ‖soft − source‖ / ‖source‖; a table fails
-if its maximum or mean exceeds the intent's tolerance, and the run is then refused. Whole-drafter
-equality is not expected. Measure it without training:
-
-```sh
-python -m bitdraft.numerical.entry --start-check INTENT
-```
-
-It prints per-table errors as JSON and exits 0 (passed), 3 (failed) or 2 (refused); CUDA intents
-take the GPU lease. The setting adds no resident memory: the soft weights live in the latent
-tensors, and backward recomputes tanh.
-
 ## Telemetry
 
 Optional `telemetry: true` (outside recipe identity) adds a `telemetry` record to each
-`training-progress` event after the first update of an attempt: per parameter family (sign, or
-soft in the soft phase, scale, midpoint, gain, clip, norm, table) the last and mean gradient
+`training-progress` event after the first update of an attempt: per parameter family (sign,
+scale, midpoint, gain, clip, norm, table) the last and mean gradient
 norm before clipping; the shared clipping factor min(1, 1/total) (last, mean, how often it
 acted); sign flips per projection since the previous record and the share of latents at ±1
-(null in the soft phase); each projection's share of clipped inputs and zero codes during
-updates; the precision phase and t; peak CUDA memory; labels per second. Values accumulate on
+and each projection's share of clipped inputs and zero codes during
+updates, peak CUDA memory and labels per second. Values accumulate on
 the device and are read only at the record. Telemetry does not change trained values; flips
 after a restart count from the attempt's first update.
 
-## Round-state weighting
-
-Serving drafts only from round starts: under greedy verification a depth-3 round anchors at
-the first generated token and the next round at p + k + 1 after k accepted drafts. Round starts
-follow a rejection and are harder than the average position, while training samples every
-window equally. Optional `round_states` trains more on them:
-
-```json
-"round_states": {"map": {"path": "...", "sha256": "...", "bytes": 0}, "weight": 2.0}
-```
-
-- `map` is an authenticated `round-state-map-v1` file built by the command below. Admission
-  refuses a map whose corpus identity (`sha256`, `bytes`) differs from the intent's `corpus`
-  or whose target differs, and a map that does not cover every window the intent's sampler
-  plans for cursors 0 to `budget.updates` − 1 (the cursors any resume, continuation or branch
-  of this budget can reach). The worker refuses an uncovered window again before it trains.
-- `weight` W > 0. In each update, a window whose anchor the map lists as a round start has W
-  times the weight of every other window, and the window weights sum to one, as without the
-  setting: window i gets aᵢ / Σ a with aᵢ = W for round starts and 1 otherwise. Position
-  weights within a window are unchanged. An update with no round starts, or only round
-  starts, trains exactly as the plain mean (up to float rounding).
-- Sampling order, grouping, block sizes and update count do not change, so a run with the
-  setting is matched to the same intent without it. Omission keeps today's loss and recipe
-  identity; the map identity and W enter it. States store nothing new: resume, continue and
-  branch take the setting from their intent, and exact resume requires the same recipe.
-- Admission reports the map identity, scope and reference drafter, the normalization and the
-  planned windows, round starts and share. Each `training-progress` event adds
-  `round_states`: windows trained since the previous record, how many were round starts,
-  their share and W.
-
-The map records, per TRAIN sequence, the covered window anchors (inclusive spans) and the
-round starts among them. It follows build B's simulator
-([round diagnostics](benchmarks.md#round-diagnostics)) on the captured greedy trajectory:
-each contiguous run of windows is one generation (a single answer or one session turn); its
-first anchor is the prompt's last token, the first round anchors one later, and a round at
-p accepts the k leading first-choice drafts equal to the window's labels. Session records
-follow their recorded history, which retokenizes the model's output, so their windows stop
-at the first disagreement and their rounds are approximate, exactly as in the diagnostics.
-The reference drafter is an authenticated W1_M state; the map records its identity.
-
-```sh
-/absolute/numerical/bin/python -B -m bitdraft.numerical.round_state_map SPEC OUTPUT
-```
-
-The specification (`round-state-map-spec-v1`) takes `memory_bytes`, `drafter` (the
-[round diagnostics](benchmarks.md#round-diagnostics) `candidate` section without `arm`),
-the TRAIN `corpus` with its optional `corpus_format`, optional `depth` (3), `chunk`
-(anchors per pass, 128), `activation_bytes` (3 GiB) and `scoring`, and at most one of:
-
-- `restrict`: an authenticated training intent with the same corpus and geometry; the map
-  covers each sequence only up to the last window that intent's sampler plans for its
-  update budget, since a round start depends only on the rounds before it. Sequences the run
-  never visits are skipped.
-- `rows`: a rate sample of that many evenly spaced rows of the corpus; its scope is
-  `sample` and it covers only those rows.
-
-Only admitted TRAIN rows are read, so DEV, calibration and protected data never enter. Each
-sequence's context keys and values are computed once (`W1_M.group_contexts`); the drafter then
-proposes at every needed anchor in batches whose estimated memory fits `activation_bytes`,
-using the bit-identical single feed-forward product (TF32 on CUDA), and takes the first
-choice per slot. A sequence none of whose anchors fits `activation_bytes` is refused before
-the drafter loads; the longest full-TRAIN sequence (16,850 tokens) needs about 6 GiB.
-`scoring` selects how the vocabulary scores each batch:
-
-- `batched` (default, and the meaning of omission): one product per anchor, as PyTorch
-  evaluates a three-slot view of the batch. Each product rereads the whole F32 vocabulary
-  table, which dominates the cost.
-- `folded`: the batch's slots are copied into one contiguous matrix and scored by a single
-  product, under `torch.inference_mode`, with one transfer to the host per sequence. This is
-  how training scores its windows. Logits can differ from `batched` in the last float bits,
-  so a first choice can change only at an exact or near tie; the map follows this grouped
-  path, not the single-window `W1_M.forward`.
-
-The next sequence loads while the current one computes. The memory plan, fatal
-out-of-memory handling (exit 3, nothing written) and GPU lease follow round diagnostics.
-OUTPUT (inside `artifacts/`, new) receives `specification.json`, `map.json` and
-`report.json`: map identity, scoring, counts, compute and capture-wait seconds, proposals
-and covered windows per compute second, and the forecast compute time for the whole corpus
-at that rate.
-
 ## Arithmetic
 
-Optional `arithmetic` selects how a hard-sign update is computed. Omission and `reference`
-keep today's arithmetic and recipe identity; the other values enter it, so switching is a
-recipe change (continue keeps the Adam moments, branch resets them):
-
-- `fast-exact`: each feed-forward table multiplies its rounded input codes by the signs
-  once, and gradients flow from that product instead of a second surrogate product. Forward
-  values are bit-identical; gradients agree up to float rounding. The finiteness and validity
-  checks (quantizer input, clipping bound, F16 cache, loss, gradient norm) accumulate on the
-  device and are read once per update, before clipping and the optimizer step, so a failing
-  update raises the same error as `reference`, with parameters and optimizer state unchanged.
-  A nonfinite gradient norm raises `RuntimeError` in both settings, with this project's message
-  instead of PyTorch's.
-- `fast-exact-tf32ff`: as `fast-exact`, and the forward product of each feed-forward table
-  runs with TF32 tensor cores. Codes are integers of at most 127 and signs ±1, so TF32 holds
-  them exactly and every F32 partial sum over at most 9,216 inputs is an exact integer below
-  2^24: the product is bit-identical to the F32 one. The global TF32 flag is set only around
-  that call and restored; backward and every other matmul stay F32. On CPU this equals
-  `fast-exact`.
-
-The soft phase of gradual precision is computed as in `reference` under every setting;
-diagnostics, calibration and evaluation always use `reference`.
+Omitting `arithmetic` or choosing `reference` uses the same hard-sign recipe.
+The forward and surrogate products remain separate. The retired single-product
+modes changed the training gradients. Run archived `fast-exact`,
+`fast-exact-tf32ff` and `gradual_precision` experiments with their frozen source.
+Current training rejects these settings and precision-switch checkpoint states.
 
 ## Export
 
@@ -526,7 +386,7 @@ after owner checks; no complete event is dropped. Corrupt complete records are r
 
 ## Supported formats
 
-Intent 2, corpus 1 and fused-corpus-v1, round-state-map-v1, tensor payload 5/4/3, store 1, event envelope 1, W1Ax metadata 2/GGUF 3. Other tensor/intent
+Intent 2, corpus 1 and fused-corpus-v1, tensor payload 5/4/3, store 1, event envelope 1, W1Ax metadata 2/GGUF 3. Other tensor/intent
 schemas need explicit migration with verified lineage; preserve originals.
 
 ## Limits
@@ -666,7 +526,7 @@ what the one-bit tables cost against the same graph fine-tuned on the same data.
 - The tables train in their own AdamW group without weight decay under the shared schedule and
   gradient-norm clip; `feed_forward` is required with the setting and refused without it.
 - `plain` requires `frozen_format: baseline-k` and a raw latent scale. It refuses
-  `initialization`, `trained_tables`, `features`, `calibration`, `gradual_precision`,
+  `initialization`, `trained_tables`, `features`, `calibration`,
   `slot_rounding` and `arithmetic`. Resume and continue restore the tables and their Adam
   moments; branch is refused.
 - `vocabulary` may be a Q6_K table, so the control scores against the target's own

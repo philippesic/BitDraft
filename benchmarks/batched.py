@@ -4,11 +4,12 @@ from pathlib import Path
 from typing import cast
 
 from benchmarks.measurement import now, request
+from benchmarks.replay import located
 from benchmarks.runtime_policy import payload
 from benchmarks.serving import native_server
-from benchmarks.token_streams import token_stream, verify_tokenization
+from benchmarks.token_streams import answer_tokens, token_stream
 from bitdraft.checkpoints.store import Store
-from bitdraft.contracts import Record, integer, record, sequence, string
+from bitdraft.contracts import Record, integer, sequence, string
 from bitdraft.data import Artifact
 from bitdraft.device import device_lease
 from bitdraft.identity import freeze_source, source_identity
@@ -35,66 +36,32 @@ class Prompt:
 def prompts(
     corpora: tuple[Artifact, ...], selected: tuple[str, ...]
 ) -> tuple[dict[str, Prompt], set[str]]:
-    wanted = set(selected)
+    streams, protected = located(corpora, selected)
     found: dict[str, Prompt] = {}
-    protected_all: set[str] = {"heldout24"}
-    for ref in corpora:
-        ref.verify()
-        corpus = read(ref.path, 64 * 1024 * 1024)
-        if corpus.get("schema") != 1:
-            raise ValueError("batched writing reads corpus-v1 reference captures")
-        protected = {"heldout24", *(string(v) for v in sequence(corpus["protected"]))}
-        protected_all.update(protected)
-        for value in sequence(corpus["records"]):
-            row = record(value)
-            name = string(row["id"])
-            if name not in wanted:
-                continue
-            if name in found:
-                raise ValueError("batched selection is ambiguous across corpora")
-            names = {name, string(row["group"]), *(string(v) for v in sequence(row["aliases"]))}
-            if row["role"] != "train" or names & protected:
-                raise ValueError("batched writing admits unprotected TRAIN records only")
-            root = ref.path.parent
-            metadata_ref = artifact(row["metadata"], root)
-            metadata_ref.verify()
-            metadata = read(metadata_ref.path)
-            if "supervised_spans" in metadata:
-                raise ValueError("batched writing measures single-answer records")
-            tokens = tuple(integer(v) for v in sequence(metadata["input_tokens"]))
-            count = integer(metadata["prompt_tokens"])
-            answer = tuple(integer(v) for v in sequence(metadata["generated_tokens"]))
-            if tokens[count:] != answer or not answer:
-                raise ValueError("reference answer differs from its recorded token stream")
-            source: Record | None = None
-            for item in sequence(row["files"]):
-                file = artifact(item, root)
-                if file.path.name == "source.json":
-                    file.verify()
-                    source = read(file.path)
-            verify_tokenization(tokens, source)
-            found[name] = Prompt(
-                row,
-                metadata_ref,
-                tokens[:count],
-                answer,
-                metadata.get("stop_type") == "eos",
-                integer(metadata["output_cap"]),
-                source,
-                string(metadata.get("target_sha256", corpus["target_sha256"])),
-                frozenset(integer(v) for v in sequence(metadata["eog_ids"])),
-                string(metadata.get("window_policy", "full15")),
-            )
-    if set(found) != wanted:
-        raise ValueError("batched selection missing from the authenticated corpora")
-    return found, protected_all
-
-
-def answered(item: Prompt, response: Record) -> tuple[tuple[int, ...], bool]:
-    answer = tuple(integer(v) for v in sequence(response["tokens"]))
-    if answer and answer[-1] in item.eog:
-        return answer[:-1], True
-    return answer, string(response.get("stop_type", "")) == "eos"
+    for name, item in streams.items():
+        metadata = read(item.metadata.path)
+        if "supervised_spans" in metadata:
+            raise ValueError("batched writing measures single-answer records")
+        cap = integer(metadata["output_cap"])
+        eog = frozenset(integer(v) for v in sequence(metadata["eog_ids"]))
+        answer, stopped = answer_tokens(
+            {"tokens": metadata["generated_tokens"], "stop_type": metadata["stop_type"]}, eog, cap
+        )
+        if item.tokens[item.prompt_tokens :] != answer or not answer:
+            raise ValueError("reference answer differs from its recorded token stream")
+        found[name] = Prompt(
+            item.row,
+            item.metadata,
+            item.tokens[: item.prompt_tokens],
+            answer,
+            stopped,
+            cap,
+            item.source,
+            item.target,
+            eog,
+            item.policy,
+        )
+    return found, protected
 
 
 def divergence(answer: tuple[int, ...], expected: tuple[int, ...]) -> int | None:
@@ -104,8 +71,9 @@ def divergence(answer: tuple[int, ...], expected: tuple[int, ...]) -> int | None
     return None if len(answer) == len(expected) else min(len(answer), len(expected))
 
 
-def answer_row(name: str, item: Prompt, response: Record, seconds: float) -> Record:
-    answer, stopped = answered(item, response)
+def answer_row(
+    name: str, item: Prompt, answer: tuple[int, ...], stopped: bool, seconds: float
+) -> Record:
     first = divergence(answer, item.reference)
     return {
         "id": name,
@@ -115,7 +83,7 @@ def answer_row(name: str, item: Prompt, response: Record, seconds: float) -> Rec
         "first_divergence": first,
         "identical": first is None and stopped == item.stopped,
         "share_before_divergence": 1.0 if first is None else first / max(1, len(item.reference)),
-        "stop_type": response.get("stop_type"),
+        "stop_type": "eos" if stopped else "limit",
         "request_seconds": seconds,
     }
 
@@ -159,8 +127,8 @@ def level(
     streams = []
     for name, response, seconds in completed:
         item = items[name]
-        answer, _ = answered(item, response)
-        row = answer_row(name, item, response, seconds)
+        answer, stopped = answer_tokens(response, item.eog, item.cap)
+        row = answer_row(name, item, answer, stopped, seconds)
         if single is not None:
             first = divergence(answer, single[name])
             row["first_divergence_from_single_slot"] = first
@@ -183,7 +151,9 @@ def level(
                     {
                         "route": "batched-writing-v1",
                         "concurrency": concurrency,
-                        "stop_type": response.get("stop_type"),
+                        "stop_type": "eos" if stopped else "limit",
+                        "output_cap": item.cap,
+                        "truncated": False,
                         "reference_metadata": reference(item.metadata),
                     },
                 ),

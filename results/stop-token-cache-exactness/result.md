@@ -133,7 +133,7 @@ seconds per run, runtime and model identities and the reference names.
 python3 build_result.py result.json
 ```
 
-- Edit: `stop_token_cache_v1` in [`benchmarks/runtime_edits.py`](../../benchmarks/runtime_edits.py).
+- Edit: `stop_token_cache_v1` in [`benchmarks/runtime_edits.py`](https://github.com/philippesic/BitDraft/blob/94c79bff21251fe1c9cec7078bfcc71406fa8828/benchmarks/runtime_edits.py).
   The unpacked runtime-v7 source differs from runtime-v6's only in `tools/server/server-context.cpp`.
 - Runtime-v7: `native-build` of `artifacts/native/runtime-v7-build-spec.json`
   (`61d34dd0…`) in the main checkout, from branch commit `996fadcb` frozen as code

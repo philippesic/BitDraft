@@ -1,7 +1,6 @@
 import math
-from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Callable, Iterator, cast
+from typing import Callable, cast
 
 import torch
 from torch import Tensor, nn
@@ -90,104 +89,16 @@ def autograd_function(
 SIGN = autograd_function("Sign", sign_forward, sign_backward)
 
 
-def soft_ratio(latent: Tensor, scale: Tensor) -> tuple[Tensor, Tensor]:
-    positive = (scale > 0)[:, None]
-    return latent / torch.where(positive, scale[:, None], 1.0), positive
-
-
-def soft_forward(context: FunctionCtx, latent: Tensor, scale: Tensor, temperature: float) -> Tensor:
-    context.save_for_backward(latent, scale)
-    setattr(context, "temperature", temperature)
-    ratio, positive = soft_ratio(latent, scale)
-    soft = scale[:, None] * torch.tanh(temperature * ratio) / math.tanh(temperature)
-    return torch.where(positive, soft, 0.0)
-
-
-def soft_backward(context: FunctionCtx, gradient: Tensor) -> tuple[Tensor, Tensor, None]:
-    latent, scale = cast(tuple[Tensor, Tensor], getattr(context, "saved_tensors"))
-    temperature = cast(float, getattr(context, "temperature"))
-    ratio, positive = soft_ratio(latent, scale)
-    argument = temperature * ratio
-    hyperbolic = torch.tanh(argument)
-    slope = 1 - hyperbolic.square()
-    normalizer = math.tanh(temperature)
-    latent_gradient = torch.where(positive, gradient * (temperature * slope / normalizer), 0.0)
-    scale_gradient = torch.where(
-        positive, gradient * ((hyperbolic - argument * slope) / normalizer), 0.0
-    ).sum(-1)
-    return latent_gradient, scale_gradient, None
-
-
-SOFT_NAMESPACE: dict[str, object] = {
-    "forward": staticmethod(soft_forward),
-    "backward": staticmethod(soft_backward),
-}
-SOFT = cast(
-    Callable[[Tensor, Tensor, float], Tensor],
-    getattr(
-        type("SoftSign", (cast(type, getattr(torch.autograd, "Function")),), SOFT_NAMESPACE),
-        "apply",
-    ),
-)
-
-
-def soft_weight(latent: Tensor, scale: Tensor, temperature: float) -> Tensor:
-    if (
-        latent.ndim != 2
-        or scale.shape != latent.shape[:1]
-        or not math.isfinite(temperature)
-        or temperature <= 0
-    ):
-        raise ValueError("soft weights need a matrix, one scale per row and a positive temperature")
-    return SOFT(latent, scale, temperature)
-
-
 def hard_sign(value: Tensor) -> Tensor:
     if value.dtype != torch.float32:
         raise ValueError("latent signs must be F32")
     return SIGN(value)
 
 
-class DeferredChecks:
-    def __init__(self) -> None:
-        self.failed: list[Tensor] = []
-        self.messages: list[str] = []
-
-    def require(self, valid: Tensor, message: str) -> None:
-        self.failed.append(valid.detach().logical_not().reshape(1))
-        self.messages.append(message)
-
-    def read(self, *values: Tensor) -> tuple[float, ...]:
-        parts = [torch.cat(self.failed).double()] if self.failed else []
-        parts.extend(value.detach().double().reshape(1) for value in values)
-        measured = cast(list[float], torch.cat(parts).tolist())
-        for failed, message in zip(measured, self.messages):
-            if failed:
-                raise ValueError(message)
-        return tuple(measured[len(self.failed) :])
-
-
-def require(valid: Tensor, message: str, checks: DeferredChecks | None) -> None:
-    if checks is not None:
-        checks.require(valid, message)
-    elif not bool(valid):
-        raise ValueError(message)
-
-
-@contextmanager
-def tensor_cores(enabled: bool) -> Iterator[None]:
-    matmul = cast(object, torch.backends.cuda.matmul)
-    previous = cast(bool, getattr(matmul, "allow_tf32"))
-    setattr(matmul, "allow_tf32", enabled or previous)
-    try:
-        yield
-    finally:
-        setattr(matmul, "allow_tf32", previous)
-
-
-def cache_storage(value: Tensor, checks: DeferredChecks | None = None) -> Tensor:
+def cache_storage(value: Tensor) -> Tensor:
     rounded = value.half().float()
-    require(torch.isfinite(rounded).all(), "F16 cache storage overflow", checks)
+    if not bool(torch.isfinite(rounded).all()):
+        raise ValueError("F16 cache storage overflow")
     return value + (rounded - value).detach()
 
 
@@ -344,13 +255,9 @@ class Projection(nn.Module):
         self.log_clip = clip
         self.log_anchor_clip: nn.Parameter | None
         self.register_parameter("log_anchor_clip", None)
-        self.temperature: float | None = None
         self.statistics: Tensor | None = None
         self.observed = 0
         self.recorded: list[Tensor] | None = None
-        self.checks: DeferredChecks | None = None
-        self.single_product = False
-        self.tensor_cores = False
 
     @property
     def maximum(self) -> int:
@@ -368,13 +275,11 @@ class Projection(nn.Module):
 
     def quantize(self, value: Tensor, block: int | None = None) -> tuple[Tensor, Tensor]:
         gained = value.float() * self.log_gain.exp()
-        require(torch.isfinite(gained).all(), "nonfinite quantizer input", self.checks)
+        if not bool(torch.isfinite(gained).all()):
+            raise ValueError("nonfinite quantizer input")
         bound = self.bound(value.shape[0], block)
-        require(
-            torch.isfinite(bound).all() & (bound > 0).all(),
-            "invalid learned clipping bound",
-            self.checks,
-        )
+        if not bool(torch.isfinite(bound).all() & (bound > 0).all()):
+            raise ValueError("invalid learned clipping bound")
         maximum = self.maximum
         clipped = torch.maximum(torch.minimum(gained, bound), -bound)
         normalized = clipped * (maximum / bound)
@@ -392,15 +297,7 @@ class Projection(nn.Module):
             self.recorded.append(value.detach())
         codes, step = self.quantize(value, block)
         scale = self.scale.clamp_min(0)
-        if self.temperature is not None:
-            values = codes * step
-            weight = soft_weight(self.latent_sign, scale, self.temperature)
-            return functional.linear(values, weight) + values.sum(-1, keepdim=True) * self.midpoint
         signs = hard_sign(self.latent_sign)
-        if self.single_product:
-            with tensor_cores(self.tensor_cores):
-                product = functional.linear(codes, signs)
-            return (product * scale) * step + (codes.sum(-1, keepdim=True) * step) * self.midpoint
         native = (functional.linear(codes, signs) * scale) * step + (
             codes.sum(-1, keepdim=True) * step
         ) * self.midpoint
@@ -462,7 +359,6 @@ class Layer(nn.Module):
     ) -> None:
         super().__init__()
         self.geometry = geometry
-        self.checks: DeferredChecks | None = None
         self.attn_norm = nn.Parameter(tensors[prefix + "attn_norm.weight"].clone())
         self.q_norm = nn.Parameter(tensors[prefix + "attn_q_norm.weight"].clone())
         self.k_norm = nn.Parameter(tensors[prefix + "attn_k_norm.weight"].clone())
@@ -495,7 +391,7 @@ class Layer(nn.Module):
         key = self.key.forward(encoded).view(-1, cfg.kv_heads, cfg.head_dim)
         value = self.value.forward(encoded).view(-1, cfg.kv_heads, cfg.head_dim)
         key = rope(rms(key, self.k_norm, cfg.epsilon), positions, cfg.theta)
-        return cache_storage(key, self.checks), cache_storage(value, self.checks)
+        return cache_storage(key), cache_storage(value)
 
     def forward(
         self, state: Tensor, context: tuple[Tensor, Tensor], positions: Tensor, allowed: Tensor
@@ -507,8 +403,8 @@ class Layer(nn.Module):
         value = self.value.forward(norm).view(-1, cfg.kv_heads, cfg.head_dim)
         query = rope(rms(query, self.q_norm, cfg.epsilon), positions, cfg.theta)
         key = rope(rms(key, self.k_norm, cfg.epsilon), positions, cfg.theta)
-        key = torch.cat((context[0], cache_storage(key, self.checks)), 0)
-        value = torch.cat((context[1], cache_storage(value, self.checks)), 0)
+        key = torch.cat((context[0], cache_storage(key)), 0)
+        value = torch.cat((context[1], cache_storage(value)), 0)
         slots = positions.shape[0]
         query = query.view(slots, cfg.kv_heads, cfg.heads // cfg.kv_heads, cfg.head_dim)
         scores = torch.einsum("qhgd,khd->hgqk", query, key) / math.sqrt(cfg.head_dim)
@@ -538,8 +434,8 @@ class Layer(nn.Module):
         key = self.key.forward(norm).view(-1, heads, cfg.head_dim)
         value = self.value.forward(norm).view(-1, heads, cfg.head_dim)
         query = rope(rms(query, self.q_norm, cfg.epsilon), flat, cfg.theta)
-        key = cache_storage(rope(rms(key, self.k_norm, cfg.epsilon), flat, cfg.theta), self.checks)
-        value = cache_storage(value, self.checks)
+        key = cache_storage(rope(rms(key, self.k_norm, cfg.epsilon), flat, cfg.theta))
+        value = cache_storage(value)
         query = (
             query.view(count, slots, heads, groups, cfg.head_dim)
             .permute(2, 0, 3, 1, 4)
@@ -706,7 +602,6 @@ class W1M(nn.Module):
         anchors: tuple[int, ...],
         slots: int | None = None,
         fused: bool = False,
-        contexts: tuple[tuple[Tensor, Tensor], ...] | None = None,
     ) -> Tensor:
         self.check(features, tokens, anchors, fused)
         cfg = self.geometry
@@ -721,12 +616,7 @@ class W1M(nn.Module):
         first: list[int] = [tokens[anchor] for anchor in anchors]
         identifiers[:, 0] = torch.tensor(first, device=device)
         state = self.embed(identifiers.reshape(-1))
-        if contexts is not None and (
-            len(contexts) != cfg.layers or any(part[0].shape[0] < last for part in contexts)
-        ):
-            raise ValueError("precomputed contexts do not cover the anchors")
-        given = () if contexts is None else contexts
-        encoded = self.encode(features, last, fused) if contexts is None else None
+        encoded = self.encode(features, last, fused)
         visible = context_positions[None, None, :] < starts[:, None, None]
         local = visible & (
             (positions[:, :, None] - context_positions[None, None, :]).abs() < cfg.window
@@ -737,22 +627,12 @@ class W1M(nn.Module):
             final = index == cfg.layers - 1
             state = block.group(
                 state,
-                block.context(encoded, context_positions)
-                if encoded is not None
-                else (given[index][0][:last], given[index][1][:last]),
+                block.context(encoded, context_positions),
                 positions,
                 visible if final else local,
                 None if final else slot_local,
             )
         return rms(state, self.output_norm, cfg.epsilon).view(len(anchors), size, cfg.hidden)
-
-    def group_contexts(
-        self, features: Tensor, tokens: tuple[int, ...], count: int, fused: bool = False
-    ) -> tuple[tuple[Tensor, Tensor], ...]:
-        self.check(features, tokens, (count - 1,), fused)
-        encoded = self.encode(features, count, fused)
-        positions = torch.arange(count, device=self.vocabulary.device)
-        return tuple(cast(Layer, module).context(encoded, positions) for module in self.blocks)
 
     def forward(
         self,

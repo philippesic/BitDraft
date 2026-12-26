@@ -1,3 +1,4 @@
+import json
 from collections import Counter
 from pathlib import Path
 
@@ -6,53 +7,32 @@ import pytest
 from benchmarks.campaign import select
 from benchmarks.comparison import Arm, Comparison
 from benchmarks.runner import execution_blocks
-from bitdraft.contracts import Record, number, record
+from bitdraft.contracts import Record, record
 from bitdraft.data import Artifact, position_count
 
 
-def live_rows(candidate_seconds: list[float]) -> list[Record]:
-    rows: list[Record] = []
-    for index, seconds in enumerate(candidate_seconds):
-        name = "group" + str(index)
-        for arm, wall in (("candidate", seconds), ("prior-leader", 2.0)):
-            rows.append(
-                {
-                    "category": "code" if index % 2 else "writing",
-                    "arm": arm,
-                    "group": name,
-                    "task": name,
-                    "rep": 0,
-                    "tokens": 10,
-                    "wall_seconds": wall,
-                    "native": {"accepted": 1, "proposed": 2},
-                }
-            )
-    return rows
+def test_campaign_refuses_live_only_partial_or_invalid_selection(tmp_path: Path) -> None:
+    from benchmarks.campaign import prepare
 
-
-def test_live_selection_requires_resolved_speed_lead_and_refuses_partial_or_invalid() -> None:
-    leader: Record = {"state": "earlier", "score": 5.0}
-    result: Record = {
-        "status": "complete",
-        "rows": live_rows([2.0, 2.0, 2.0, 2.0]),
-        "summary": {
-            "candidate": {"correct": True, "tokens_per_second": 5.0},
-            "prior-leader": {"correct": True, "tokens_per_second": 5.0},
-        },
+    spec = tmp_path / "campaign.json"
+    legacy: Record = {
+        "schema": "training-campaign-v1",
+        "pilot": True,
+        "intent": {},
+        "comparison": {},
+        "initial_drafter": {},
+        "optimizer_seconds_per_evaluation": 60,
+        "evaluation_failure": "stop",
     }
-    assert select(result, leader, "new-state", "new-export", {}) is leader
-    result["rows"] = live_rows([1.0, 1.0, 4.0, 1.5])
-    result["summary"] = {
-        "candidate": {"correct": True, "tokens_per_second": 5.3},
-        "prior-leader": {"correct": True, "tokens_per_second": 5.0},
-    }
-    assert select(result, leader, "new-state", "new-export", {}) is leader
-    result["rows"] = live_rows([1.0, 1.5, 1.0, 1.5])
-    selected = record(select(result, leader, "new-state", "new-export", {}))
-    assert selected["state"] == "new-state"
-    assert number(record(record(selected["resolution"])["interval_95"])["lower"]) > 1
-    first = record(select(result, None, "first-state", "first-export", {}))
-    assert first["state"] == "first-state" and "resolution" not in first
+    spec.write_text(json.dumps(legacy))
+    with pytest.raises(ValueError, match="unsupported training campaign"):
+        prepare(spec)
+    live = cached_screen(0.8, 0.1)
+    del live["historical_references"]
+    with pytest.raises(ValueError, match="saved controls"):
+        select(live, None, "state", "export", {})
+    with pytest.raises(ValueError, match="invalid acceptance"):
+        select(cached_screen(1.2, 0.1), None, "state", "export", {})
     with pytest.raises(ValueError, match="partial"):
         select({"status": "incomplete"}, None, "state", "export", {})
     with pytest.raises(ValueError, match="invalid"):
@@ -120,7 +100,7 @@ def test_cached_acceptance_lead_inside_the_paired_interval_keeps_the_leader() ->
 
 
 def test_boundary_export_preserves_valid_state_after_later_failure(tmp_path: Path) -> None:
-    from benchmarks.campaign_segments import verify_initial_export
+    from benchmarks.campaign import verify_initial_export
     from bitdraft.checkpoints.store import Store
     from bitdraft.lifecycle import Journal
     from bitdraft.records import reference
