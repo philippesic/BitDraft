@@ -9,6 +9,17 @@ See [closeout specification](docs/results.md).
 Offline prerequisite resolution repaired 19 of 20 deliberately failing operations.
 [Result and coverage limits](results/fleet-replay/result.md).
 
+## Training and evaluation audits
+
+### F052: What should change before another full QAT run?
+
+Four-slot training could use 42.2% more windows on 987 audited TRAIN records.
+With current grouping, one prompt would get 585 of 11,787 steps. A pooled DEV
+gain also masked a 2.96-point general deficit. Separate eligibility, weighting
+and serving quality. A guarded calculation matched the reference gradients on
+17 synthetic RTX 5080 shapes, with about 1.1× projected update throughput.
+[Audit, counterexamples and reproduction](results/qat-readiness/result.md).
+
 ## Released models
 
 ### F051: How much speed does the 166 MB WSP model retain?

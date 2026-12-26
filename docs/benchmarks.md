@@ -1460,6 +1460,13 @@ would match every trajectory. Comparisons run these files with `tier: gate`, whi
 role `confirmation`, no cached references and, for sampled requests, three seeds at
 temperature 0.7 and top-p 0.9 with native verifier qualification.
 
+The standalone verdict trusts some upstream validation. Before interpreting a
+pass, verify the run protocol, target-only and drift outputs, actual arm identities,
+exact per-task multiplicities, live proposal counters and sampler qualification in
+the execution receipts. A sampled text label alone cannot establish qualification.
+[F052](../results/qat-readiness/result.md#evaluation) gives failing examples and the
+independent v13 recheck.
+
 `gate-verdict SPEC OUTPUT` (schema `gate-verdict-v2`) applies the frozen verdict to gate
 comparison results: `definition` (the gate definition), `manifest` (the gate workloads'
 `result.json`, bound to that definition), `results` (comparison `result.json` files, both

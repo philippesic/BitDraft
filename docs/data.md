@@ -262,6 +262,14 @@ category quotas in seeded order, and fixes per row the thinking mode, output cap
 out for evaluation). Each kept row records its rendered token hash, template, licence and
 source revision. Candidate pools are bounded at twice each quota.
 
+For another bank, verify the source allowlist, licence and actual counts independently.
+The selector can emit a partial result with shortages. Check normalized user turns
+as well as rendered prompts. A short exact overlap can escape the full-prompt check
+behind a system prefix. Keep a cross-shard index of protected IDs, groups and aliases.
+The writer removes `repository:` aliases from stream rows, so use the original bank
+to verify repository separation. [F052](../results/qat-readiness/result.md) documents
+the synthetic failure cases and the limits of the historical evidence.
+
 `benchmarks write-bank` (schema `bank-writing-v1`) generates the target's answers for a slice
 of the bank's TRAIN rows in seeded order, with parallel server slots. It refuses a row whose
 prompt no longer tokenizes to the recorded tokens, and writes resumable shards

@@ -1,0 +1,381 @@
+# Which changes earn a fresh BitDraft QAT run?
+
+## Goal
+
+Recover general-purpose acceptance without giving up the tool and agentic gains.
+Measure time to a useful model on the RTX 5080. Carry a speed candidate and a
+compact WSP candidate separately if neither dominates. Keep the FFN binary.
+
+## Authorized
+
+On 2026-12-25 Philip asked for a swarm audit, bounded tests and a plan. The next
+decision is whether to implement and run the first screen. No training campaign,
+release, external upload or shared infrastructure change is authorized by this note.
+Keep runtime v14 local. No use of heldout24 or aliases in training, calibration or
+selection. Keep public gates and confirmation material out of selection too.
+
+## Done when
+
+Philip picks a set of screens for a separately budgeted experiment, or retires this
+proposal. A full QAT decision comes after the integrated 5080 rehearsal below.
+
+## State
+
+Codex coordinated the review on main at `94c79bff` with independent Gemini Neon
+and specialist audits. [F052 and the measurements](../results/qat-readiness/result.md)
+cover the tests and limitations. No new model was trained. The old 1,000-prompt
+shard is useful for diagnosis. Its 987 audited rows describe one historical recipe.
+The intended target and training distribution still need to be pinned.
+
+The audit is closed. Codex and Gemini Neon have very high confidence in the
+screening plan. Acceptance gains and end-to-end speed are open questions.
+The local review and compute receipts are in
+`artifacts/qat-readiness-20261225/`. Jobwatch 771–779 used 532.4 seconds of
+the 600-second diagnostic allocation. The marker is gone. There is no active
+training allocation. Keep the entire shared pilot bank through the last
+verified consumer, then apply the existing retention process.
+
+**Recommended first bet.** Fix what can invalidate a comparison. Spend two short
+four-bit passes checking for shared damage. Then measure four-slot supervision
+and the optimizer's unit of work together on binary weights. Test the activation
+outliers and fixed-code WSP training before changing the model's shape.
+Keep AdamW and cosine as the control.
+
+## Next
+
+**Suggested ceiling for screening on one 5080.** Price each stage again after
+the first rehearsal. These are spending limits to consider, not measured costs
+or permission to start. Stop early on broken controls or poor value.
+
+| Cumulative GPU hours | What to decide before spending more |
+|---:|---|
+| 4 | Reproducible start, small integrated rehearsal, bank and two four-bit passes. Does the mixture need work first? |
+| 10 | Binary A–D and replication of the primary comparison. Which data change matters? |
+| 16 | Full expansion, update size, short tails and targeted quantization. Which gains survive? |
+| 22 | Fixed-code WSP, loss and serving finalists selected by measured headroom. |
+| 25 | Integrated candidate, restart, native export and preliminary paired results. |
+| 40 | Conditional reserve for mix swaps, larger fresh bank, leave-one-out runs, more DEV groups and second seeds. |
+
+Stop at the ceiling and reprice any unfinished comparison. Defer lower-ranked
+work first. Full QAT, a formal speed claim and a public release are separate
+decisions. Run timing-sensitive work serially on this GPU.
+
+### 0. Make a result trustworthy
+
+1. **Rebuild one reproducible start.** Use the intended deployment Q4_K_M target
+   throughout. I propose the local `00fe7986…` revision. The retained training sets
+   bind `38742092…`. Recover and hash-check the original BF16 drafter
+   [18cefa06…](https://huggingface.co/Anbeeld/Qwen3.5-4B-DFlash-GGUF/blob/a79bafa7f383f8627f925250f547fe1ebbc43ff6/qwen35-4b-dflash-bf16.gguf).
+   Regenerate the authenticated Q4_K vocabulary, initializer and independent DEV
+   diagnostics. Verify all rows, token IDs, masks, prompts and gold logits.
+   For the [plain control](../docs/execution.md#plain-feed-forward-tables),
+   build and authenticate `benchmarks build-table-quantizer` against this runtime.
+   Require a zero-update export matching the Baseline tensors, including all
+   18 FFN tables. Use raw latents, `baseline-k` and the target Q6_K vocabulary.
+   Keep binary-only initialization, calibration and arithmetic flags off. A
+   converted fine-tuned control is a separate warm start. If old captures are used
+   for debugging, keep them in a wholly old-target lane.
+2. **Make ingestion fail closed.** Freeze the audited sources, licences, filters,
+   revisions, group IDs, normalized individual turns and full rendered hashes
+   before sampling. Include all shards' protections, repository and variant
+   identities. Reject short quotas or unexpected skips, prompt-side supervision,
+   stale or substituted shards, changed spans, invalid stops and lost provenance.
+   Prove retry and interruption recover exactly. Audit caps, genuine EOS, repeated
+   answers, skipped rows and sampled seed reuse per stratum. Fix long-book length
+   selection and whole-tree filtering before adding those sources. Derive sampled
+   seeds from stable prompt IDs. Version stage-specific shuffle seeds in the
+   manifest and share them across arms. Audit reuse against positions reachable
+   at four slots, alongside the separate conservative storage bound.
+3. **Require positive and negative controls.** Pin the target, build, GPU, template,
+   policy, proposal depth, shortlist, row capacity, context, KV, seeds and stop rules.
+   Validate exact roster multiplicity, separate comparator and target identities,
+   opposite-order drift, live counters and sampled qualification. Reject the eight
+   bad verdict fixtures in [the audit](../results/qat-readiness/result.md#evaluation).
+   Match greedy tokens and stop reasons to the same-build target. Verify sampled
+   distributions with the native tests. Require live proposals in each eligible
+   session in [the runner](../benchmarks/runner.py), join arms by name and hash,
+   and require a matching receipt before labeling sampled results qualified.
+   Match the actual arm's sidecar in [depth calibration](../benchmarks/calibration.py).
+   Counterbalance categories within both orders before chunking the next
+   [versioned workload](../benchmarks/release_gate.py). Preserve frozen gates.
+4. **Validate the selection workload.** Replay stock DFlash, stock with the same
+   shortlist, same-data four-bit, released W1_M and WSP as applicable. Keep the
+   as-shipped comparison separate. Freeze the triage groups before training.
+   Time only the needed triage controls initially. Reserve disjoint sources for
+   the larger paired runs and build their references when finalists exist.
+   Report general, thinking, sampled, long, tools, structured and agentic results
+   separately. Pair short and longer caps on the same prompts. Investigate any
+   reversal of the historical general versus specialist split without selecting a
+   panel to force it back. Validate B1 with consistency 32 and F16 KV. Qualify
+   concurrency separately against the identical target policy.
+5. **Run a small integrated rehearsal.** Start with fresh licensed TRAIN records
+   spanning EOS, sampled disagreement, rare IDs, awkward lengths and 16K contexts.
+   Exercise capture, replay, fusion, calibration, a real update, interrupted resume,
+   export, reload and native verification. Inspect counters proving each treatment
+   ran and was off in controls. Fail on silent fallback, nonfinite values, changed
+   identities, wrong tokens, resume drift or memory overruns. Measure actual free
+   and reserved VRAM, disk peak and per-stage time. Run the guarded calculation
+   with sign recomputation on multi-piece updates under the actual trainer's
+   `device_bytes` limit. Include the 15 GiB historical limit, the largest
+   permitted anchor and the highest piece count. Reprice all later work here.
+
+### 1. Isolate data and optimizer effects
+
+Proposed first budget unit is one nested bank of approximately 1,000 new TRAIN
+prompts, with a disjoint calibration slice and independent DEV. One historical
+writer session needed 18.3 minutes for 1,000 prompts. A historical 8,429-update
+training arm took 27.5–28.1 minutes. Replaying the historical clocks gives
+roughly **2.4 hours** for the bank, four similar fits and short greedy DEV,
+**3.0 hours** including the old sampled pilot costs. This excludes setup,
+new controls, the four-bit arm, failures and longer DEV. Reprice after measuring
+the first shard, including its worst accumulation shape. Use
+[the run protocol](../docs/execution.md) and preflight for costly work.
+
+Generate and replay this bank once. Keep immutable streams and validated fused
+features until **all** arms, replicates and the four-bit control have consumed
+them. Keep a separate raw subset for WSP. [The current single-arm driver](../benchmarks/staged.py)
+discards raw features after fusion and fused data after that arm. It also retires
+prior states. Give each arm its own state chain and verify restart before any
+retirement. Do not point that driver at shared inputs. Preserve cumulative
+scheduled exposure and the exact per-stage manifest length. Reusing the
+historical 8,250-step quota on a 5,861-step stage would repeat work. Budget
+both the state admission reserve and all exports needed to restart. Subdivide
+replay and fusion independently of the logical training stages. At historical
+lengths the 2,300-prompt mix would exceed the old 120 GB replay cap. Enforce a
+token budget per capture chunk. Stop if measured stage growth plus all remaining
+required history, recovery copies, scratch and admission reserves exceed free
+space. The [cost model](../results/qat-readiness/result.md#cost-and-storage)
+puts a four-arm pilot near 118 GiB before extra raw WSP retention. Initially
+reserve at most 20 GB for eight-tap F16 TRAIN features from 128–256 stratified
+prompts including 16K. Enforce bytes first. Keep the rest fused. Re-capture
+from authenticated streams if a later FC test outgrows this subset.
+
+**Before A–D, run a cheap four-bit check.** On the same target, bank and head,
+compare untouched stock, a single pass of A and a single pass of the full
+three-label pool with balanced updates near 58 windows. Start at the
+[prior control's](../results/one-bit-attribution/result.md#control-step-size)
+3e-5 peak FFN rate, norm rate 1e-5, cosine and 2% warmup. Match serving
+head and shortlist to stock in this comparison. The shared Q6_K control
+head differs from the private Q4_K binary head. Keep that distinction visible.
+Fix the schedule in advance over each pass. Add one read near a quarter pass
+to detect early gains that fade. Report the different label and update counts.
+If both fits lose general DEV while gaining specialists, bring the matched
+mix swap and a lower-rate check forward. A regression could reflect forgetting
+or the schedule. A win here still needs binary replication.
+
+For binary arms keep four training slots and depth three at serving, hard greedy-chain labels,
+exponential position decay, full training head, 65,536 serving rows plus request
+history, calibrated binary FFN, row multiplier 3, sign LR 0.004, other existing
+groups 1e-5, zero weight decay, cosine with 2% warmup and global norm
+cap 1. Use the original recipe's trainable families. Use reference arithmetic
+until the exactness qualification below passes. Freeze the exact calibration IDs,
+anchor positions, slots, fitted parameters and initialization digest including
+gains. For A–D, match total steps, scored labels and the update-indexed LR curve.
+Intermediate label clocks can differ. Report both.
+
+| Arm | Eligible anchors | Loss and Adam step |
+|---|---|---|
+| A | Legacy 15-label admission | Legacy normalized groups, frozen from A |
+| B | At least three valid labels, sampled without replacement | A's per-record window counts, update order and logical group sizes |
+| C | Exactly A's anchor multiset | Redistribute into similarly sized logical updates at A's step count |
+| D | Exactly B's anchor multiset | Same packing rule and step count as C |
+
+- For each seed save A's ordered (record, window slot) manifest. For each record
+  with k original anchors draw k uniformly from the wider valid pool. Keep overlap
+  in the same slots and shuffle the replacements into the displaced slots. Reuse
+  that exact mapping in D. Exclude newly nonempty records from this factorial.
+  Never bridge a replay disagreement or EOS. Split a matched pair to the smaller
+  feasible physical limit. Equal seeds alone do not freeze calibration or sampling.
+- Both historical seeds support 8,286 logical steps on 977 nonempty records.
+  C and D can use 2,383 steps of 57 windows and 5,903 of 58. At 3 GiB the CPU
+  simulation needs up to seven physical calls per step. Test that case on CUDA.
+  These arms isolate allocation at equal steps. They are expensive by design.
+  Pack the same (record, slot) groups in C and D before substituting anchors. Normalize
+  each window once, divide by total logical windows, accumulate physical pieces,
+  then clip, step, clamp and advance cosine once. Persist the manifest. Checkpoint
+  at logical boundaries or save the unfinished gradients and cursor. Check two
+  physical splits of identical logical work against the same reference.
+- Use D−A on general DEV as the proposed primary comparison. Read B−A and
+  D−C for eligibility, C−A and D−B for allocation, and D−C−B+A for the
+  interaction, with the same paired group draws across all arms. Allocation
+  changes order and gradient covariance. Also show acceptance at equal time.
+  Preserve the same domain and sampler quotas in the manifest.
+  Record prompts, admitted and visited distinct positions, per-slot weights, label
+  exposures, steps and summed LR by stratum. Keep end labels and caps separate.
+- **Even if B and D tie their controls**, test the full three-label pool once,
+  including newly reachable prompts. The matched design used just 51.6% of
+  recovered anchors and held sampled labels at 10.2% on the old shard. Full
+  expansion raises that to 22.5%. Test shorter tails separately at matched exposure,
+  tracking the extra weight of their earlier slots.
+- For the **full** three-label pool, make a separate comparison at about 58
+  versus 116 windows. Use the same ordered physical pieces. Cut each larger
+  update into two near-equal halves. Step after each half in one arm and after
+  the pair in the other. The [simulation](../results/qat-readiness/result.md#matched-pilot-construction)
+  gives 11,722 versus 5,861 steps. Only then coalesce pieces for speed.
+  Derive the packing target again from the actual length distribution. Test
+  stride-three order separately. Compare at equal label exposure and equal
+  time. Retune warmup and decay in labels for changed update counts.
+  Compare the larger batch at the original peak rate and one
+  prespecified alternative (1.4×, holding warmup fixed in labels) before
+  blaming the batch for a loss. Avoid repeatedly cycling a small bank.
+- Check the winning recipe against the four-bit control again before scaling.
+  Binary and four-bit learning curves have crossed late. Record mid-pass and
+  end-of-pass slope, and require a longer check for any fading initial advantage.
+- Only after the batching comparison, test separate clipping of scale and
+  midpoint versus other families under a comparable total cap. Log pre/post
+  norms, update-to-parameter RMS, sign flips, Adam moments and family saturation.
+  Retain global clipping unless a served benefit repeats. Do not start with an
+  optimizer replacement.
+
+### 2. Screen features one change at a time
+
+| Lane | First tests | Conditional follow-up |
+|---|---|---|
+| Plain features | Keep `exp(−i/7)` as control. Test `exp(−i/2)`, fixed four-slot prefix reach from independent TRAIN calibration, then a detached first-miss loss with a nonzero baseline. Disable the existing DEV-based reach refresh. | Measure conditional slot accuracy and emitted tokens per round. If sampled acceptance lags, add top-k plus residual total variation to cross-entropy as an auxiliary objective. Full reverse KL needs valid support. |
+| Data mix | Expand to about 2,000 base prompts plus 300 matched alternatives. Swap roughly 120 code, 140 writing or conversation and 40 reasoning cases within their strata. | Prefer edits with tests, real follow-ups, revisions and varied difficulty. Match realized scored labels. Keep tool, agentic, multilingual, thinking and long-context checks. Test larger nested unique banks only after a repeatable gain. |
+| Quantization | First try bounded channel gains for down-projection outliers in layers 2–4. Separately try gate/up channels 0 and 850. Refit bounds and row scales on TRAIN. Combine only after ablation. | Check saturation, active gain gradients, projected output error, learned channel drift and native acceptance. If necessary test a leaky clamp gradient or higher gain/clip LR separately. Keep binary weights and A4/A8. |
+| WSP | Recalibrate on representative TRAIN lengths. Match packed rounding, activation precision and spike residuals. Start with frozen WSP, then jointly train the binary FFN with fixed attention codes and trainable group scales, offsets and spike corrections. | Try refreshing codes in sensitive matrices, then train FC from raw taps if justified. First hold FC identical across arms, or re-fuse each capture against the frozen WSP FC. Compare against ordinary W1_M and the prior polish. |
+| WSP size | First share the target tokenizer by hash. Six identical fields account for 10.93 MB of the 130.71 MB file. Verify overrides, mask, full vocabulary and wrong-target rejection. Then try six taps before four, fitting discarded signal into retained taps. | Repack and measure handoff. Probe Q layer by layer, then selected K. Protect sensitive V/O. New layouts and changed spike indices require a versioned header, loader, pack/unpack and CUDA dispatch. Re-select spikes on TRAIN only. Try one-bit retained FC or fewer heads only if justified. |
+
+For the WSP polish control, reproduce the frozen-FFN derivative first. Then test
+the clipped straight-through derivative alone before comparing hidden-state MSE
+against three-position cross-entropy. Keep FC, calibration and codes fixed.
+Use the winning binary model's activations on the same TRAIN IDs for WSP
+recalibration. Log update norms separately for the 2.54 million active WSP
+scalars. Keep stock-activation calibration as the comparison.
+Refresh codes only with a timed batched fit, given the earlier iterative
+quantizer slowdown. For shared-tokenizer packaging, measure standalone and
+paired bytes, load time and memory separately. The 90 MiB head still lives on
+device and the new binding header still costs bytes.
+
+Keep the next tier in reserve. A trust-gradient ablation without rotation and a
+brief dense or soft-to-hard warm start need the same hard-phase budget and a
+separate total-time comparison. Slot-specific clipping needs native support.
+A 98,304-row derived head is a multilingual challenger.
+Test a 2,048-token sliding window against 4,096 with the final layer still global
+only if long-context profiling justifies it. A second target is a
+transfer test until there is evidence to mix it into training. Consider five
+layers or FFN width 6,144 only after measuring round economics. Four layers,
+width 4,096, aggressive head removal and residual multi-plane redesigns are
+separate runtime projects. See [the prior evidence](../results/qat-readiness/result.md#feature-evidence)
+for the tests to leave retired.
+
+### 3. Work on speed in parallel with the controlled comparisons
+
+- **Training.** First qualify bounded sign backward, deferred checks and an integer
+  tensor-core forward while keeping the reference surrogate. Validate bounds after
+  restore and hardening. Check all gradients, Adam state, losses, checkpoints and
+  nonfinite rejection with nonzero LR on CUDA. Batch calibration on device and
+  cache a verified initializer keyed by the complete inputs, settings and source.
+  If loader wait matters, test a 2–4 GiB byte-bounded cache without changing
+  order. Treat changed matrix shapes, arithmetic, precision, batch size, anchor
+  ordering and reduced softmax support as new recipes.
+- **Memory.** Test recomputing signs from unchanged masters at 3 GiB and about
+  116 windows, then again with fixed-code joint WSP. Verify tensor versions.
+  Log the allocator configuration. The synthetic probe used
+  `PYTORCH_ALLOC_CONF=expandable_segments:True` and reserved 14.52 GiB.
+  Qualify the longest actual anchor plus 16K, export and restart first.
+  If short on memory, split the same logical updates at 2.5 GiB and reprice.
+  Below that, check the minimum single-window cost explicitly. At 2 GiB,
+  711 historical anchors exceed even that modeled limit. The code always
+  returns at least one. Require demonstrated headroom or rematerialization.
+  If 2.5 GiB is needed routinely, test a new manifest chosen up front using
+  each chunk's own maximum anchor. The [CPU simulation](../results/qat-readiness/result.md#which-speedups-survived-testing)
+  needs 7,609 calls at 5,861 steps. Treat the new grouping as a new recipe.
+  If long contexts dominate, try an explicit block mask or combine shared
+  context and private slot attention using their log-sum-exp normalizers.
+  Verify which backend actually ran in `Layer.group`. Check slot isolation, window/global masks,
+  absolute positions, codes and gradients. Requalify any arithmetic change.
+- **Head.** If worth the measured head time, use each anchor's causal history
+  and fixed rows. Route missing positives to full-vocabulary loss with the same
+  denominator. Count unavailable IDs, fallback labels and compact/full GEMMs by
+  language. No future IDs. Give up if full-pass time or rare-token quality loses.
+- **Data production.** Measure generated and eligible labels per wall second.
+  Compare 16/32 writer slots and 512/1,024 logical batches on the same slice.
+  Avoid repeated full-bank parsing and sorting in the writer. Keep hard labels
+  by default. Trial the checked CPU reduction, then on-device
+  top-1 plus all-finite validation. Stream verified F16 chunks into fixed FC
+  fusion. Keep raw taps for any FC experiment and retain authenticated streams
+  for regeneration. Rotate shards within disk limits under the storage policy.
+- **Evaluation.** Reuse fully qualified, authenticated, policy-identical controls
+  only on exploratory DEV. Recheck drift and spot-rerun controls. Use fresh,
+  interleaved runs in both orders for speed and final decisions.
+- **Target and prefill.** Profile one- versus four-column verification. Compare
+  [three upstream candidates](../results/qat-readiness/result.md#vocabulary-and-serving)
+  individually across all applicable arms, including target-only. Keep `-bs`
+  off for greedy. Compare GPU top-1 with compact readback against up to 3.79 MiB
+  of logits per four rows. Preserve ties and fall back on penalties, constraints,
+  biases or requested logprobs. Qualify sampling separately. Time the synchronous
+  feature getter. Test `--ctx-checkpoints 0` only on uncached one-shot prefill.
+- **Draft kernels.** Fix the cross-lane WSP unpack hazard before changing
+  dispatch. First compare Q/O expansion above eight positions to v14's cutoff
+  of 16. Sweep K/V and FC separately. Half expansion changes arithmetic.
+  Check draft errors and overlap, exact greedy target outputs and stops,
+  sampled validity and actual HTTP. Keep the exact 12-position tile as a
+  fallback. Only specialize 5–7 positions if traces justify it. Compare an
+  N=16 integer tensor-core FFN kernel in `w1a1.cu` against the repeated
+  eight-position path at 16 and 32 positions with dispatch and traffic counters.
+- **Concurrency.** Correct silent overflow, batched touch order and cross-request
+  eviction interference before scaling out. Qualify derived rows and smaller
+  row capacity with explicit overflow fallback. Measure B1 through B8, crossing
+  the current WSP cutoff at B5. Repeat fixed B4 waves with consistency 32 on the
+  same target, plus default dispatch separately. Record prompt and response
+  hashes, time to first token, inter-token gaps, queue delay and wave throughput.
+  Test recurrent replay with rollback and slot-isolation checks. At B6+ compare
+  occupancy and length routing at admission to a true target-only server.
+  Keep the chosen mode fixed within a wave. Credit shared gains to every arm.
+
+### 4. Decide what survives
+
+Predeclare one comparator and primary metric per family. Use paired, source-group
+resampling with seeds and repeated requests kept together, plus independent
+training seeds 8101 and 8102. Report each seed. Keep model choice blind to the
+final public gate.
+
+1. Use one seed and Level 1 to reject clear failures. Keep the 60 requests,
+   120 + 20 + 20 diagnostic windows and 120-second total training-pause limit.
+   Run the end-of-fit multi-slice triage separately from that pause.
+   Use an independent, matched short/long pilot to estimate paired variance.
+   A short-screen tie can still merit replication after a large distribution
+   change, or if a slower-learning feature is gaining ground.
+2. Reserve independent general DEV groups for finalists, separate from triage.
+   Pair a 128-token cap with a fixed 512 or 1,024 per scenario. Make the longer
+   cap primary. Plan roughly **240 groups for one comparison or 320 for three**
+   given [historical variance](../results/qat-readiness/result.md#evaluation).
+   A 144-group pool is a useful diagnostic but underpowered for a one-point
+   effect. Fix the final count from pilot variance and family size before
+   scoring either seed. For each shared group draw compute the mean of the
+   two per-seed effects. Use the family-adjusted interval on that mean, show
+   each seed and require agreement in direction. Use at least 10,000 draws
+   for more than four comparisons. This interval conditions on the two fits.
+3. Require Level 2 for a development decision. Run the four routine cohorts
+   including broader120, 12 thinking requests, 12 sampled requests with two
+   seeds and 12 coding tasks. Escalate to Level 3 on a clear slice regression
+   versus Baseline or the prior leader, or speed direction at odds with
+   broader120. Missing coverage, invalid outputs or task-completion losses
+   block clearance. Saved timing cannot qualify speed.
+
+I propose these filters for deciding which screens merit replication. They can
+change with the deployment priorities.
+
+- **Quality.** Aim for at least +1 acceptance point on general DEV, same direction
+  in both training seeds and an adjusted interval above zero. Check for losses
+  greater than one point on high-priority slices. A sparse or inconclusive slice
+  needs more coverage. Inspect emitted tokens per round, task completion and HTTP.
+- **Speed.** For engineering changes require unchanged semantics and repeated
+  wall gains beyond drift. Treat changed arithmetic as a quality comparison too.
+  Prefer at least 5% less stage time or 2% more request throughput before carrying
+  complex code. Small correctness fixes stand independently.
+- **Size.** Look for at least 5 MB less disk or a material measured memory gain
+  with at most 0.5 point general loss and 2% HTTP regression relative to the same
+  compact control. Track startup and residency. Keep non-dominated alternatives
+  separate until the deployment priority is decided.
+
+Only combine winners after isolated comparisons. Repeat the integrated candidate
+against the unchanged recipe on a larger fresh bank with a leave-one-out check for
+each costly change. Require an interrupted and resumed 16K train → export → native
+serve trial with every surviving feature active, compared with an uninterrupted
+run. Reprice the full bank from measured useful labels/s, storage and validation
+overhead. Follow [the existing evaluation levels and public gate](../docs/benchmarks.md#three-evaluation-levels)
+for qualification. A speed claim needs Level 3 and fresh confirmation.
+The [public gate](../docs/benchmarks.md#public-release-gate) remains separate.
