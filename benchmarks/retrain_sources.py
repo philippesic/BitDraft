@@ -348,6 +348,10 @@ def sharegpt_tools(source: str, rows: list[Record]) -> Iterator[Record]:
         key = identity({source: messages, "tools": tools})
         item = candidate(source, key, key, "tools", "tool_request", messages, tools)
         item["split"] = "tool-schema:" + identity({"tools": sorted(tools, key=identity)})
+        item["aliases"] = [
+            item["split"],
+            *sorted({"tool-function:" + identity(tool) for tool in tools}),
+        ]
         yield item
 
 

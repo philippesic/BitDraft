@@ -44,6 +44,23 @@ CONTACT = re.compile(
 )
 
 
+def sensitive_text(row: Record) -> bool:
+    for item in sequence(row["messages"]):
+        message = record(item)
+        text = message.get("content")
+        if not isinstance(text, str):
+            continue
+        for match in CONTACT.finditer(text):
+            if (
+                row.get("source") == "swe-rebench"
+                and message.get("role") == "system"
+                and match.group() == "openhands@all-hands.dev"
+            ):
+                continue
+            return True
+    return False
+
+
 def text_of(row: Record) -> str:
     parts: list[str] = []
     for value in sequence(row["messages"]):
@@ -66,6 +83,28 @@ def user_turns(row: Record) -> list[str]:
         for message in (record(value) for value in sequence(row["messages"]))
         if message.get("role") == "user" and isinstance(message.get("content"), str)
     ]
+
+
+def comparison_texts(row: Record) -> set[str]:
+    if row.get("source") != "swe-rebench":
+        return {text_of(row), *user_turns(row)}
+    parts: list[str] = []
+    turns: set[str] = set()
+    for item in sequence(row["messages"]):
+        message = record(item)
+        if message["role"] == "system":
+            continue
+        content = message["content"]
+        if not isinstance(content, str) or not content.strip():
+            continue
+        if message["role"] == "user":
+            _, start, remainder = content.partition("<issue_description>")
+            issue, end, _ = remainder.partition("</issue_description>")
+            if start and end and issue.strip():
+                content = issue.strip()
+            turns.add(content)
+        parts.append(content)
+    return {"\n".join(parts), *turns}
 
 
 def text_fingerprints(row: Record) -> set[str]:
@@ -257,14 +296,15 @@ def select_retrain(specification: Path, output: Path) -> Record:
             rejected["related_group"] += 1
             continue
         text = text_of(row)
-        keys = {normalized(text), *(normalized(turn) for turn in user_turns(row))}
+        comparisons = comparison_texts(row)
+        keys = {normalized(t) for t in [text, *user_turns(row), *comparisons]}
         if keys & texts:
             rejected["duplicate_text"] += 1
             continue
-        if CONTACT.search(text):
+        if sensitive_text(row):
             rejected["contact_or_secret"] += 1
             continue
-        if keys & gate_exact or gate.matches(text):
+        if keys & gate_exact or any(gate.matches(t) for t in {text, *comparisons}):
             rejected["gate_overlap"] += 1
             continue
         split = string(row.get("split", group))
@@ -298,8 +338,8 @@ def select_retrain(specification: Path, output: Path) -> Record:
     seen: set[str] = set()
     try:
         dev_families: set[str] = set()
+        withheld = ProtectedCode([])
         for role in ("dev", "train"):
-            withheld = ProtectedCode([text_of(row) for row in selected])
             for cell, quota in sorted(quotas[role].items()):
                 pool = sorted(pools.get((role, cell), []), key=first)
                 taken = 0
@@ -307,10 +347,14 @@ def select_retrain(specification: Path, output: Path) -> Record:
                     if taken >= quota:
                         break
                     family = string(row.get("split", row["group"]))
-                    if family in dev_families:
+                    families = {family} | {
+                        name for name in source_names(row) if name.startswith("tool-function:")
+                    }
+                    if families & dev_families:
                         rejected["reserved_family"] += 1
                         continue
-                    if role == "train" and withheld.matches(text_of(row)):
+                    comparisons = comparison_texts(row)
+                    if any(withheld.matches(t) for t in comparisons):
                         rejected["dev_overlap"] += 1
                         continue
                     final = finalize(row, raw, seed, tokenizer, maximum, protected, seen, rejected)
@@ -318,7 +362,9 @@ def select_retrain(specification: Path, output: Path) -> Record:
                         continue
                     final["order"] = taken
                     if role == "dev":
-                        dev_families.add(family)
+                        dev_families.update(families)
+                        for content in comparisons:
+                            withheld.add(content)
                     selected.append(final)
                     taken += 1
                 filled[role + ":" + cell] = {

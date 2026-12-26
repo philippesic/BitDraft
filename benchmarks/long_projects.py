@@ -131,14 +131,18 @@ class ProtectedCode:
         self.index: dict[int, list[int]] = {}
         self.sizes: list[int] = []
         self.exact: set[str] = set()
-        for number, text in enumerate(texts):
-            tokens = code_tokens(text)
-            values = shingles(tokens)
-            self.sizes.append(len(values))
-            for value in values:
-                self.index.setdefault(value, []).append(number)
-            if len(tokens) >= EXACT_TOKENS:
-                self.exact.add(identity({"tokens": tokens}))
+        for text in texts:
+            self.add(text)
+
+    def add(self, text: str) -> None:
+        number = len(self.sizes)
+        tokens = code_tokens(text)
+        values = shingles(tokens)
+        self.sizes.append(len(values))
+        for value in values:
+            self.index.setdefault(value, []).append(number)
+        if len(tokens) >= EXACT_TOKENS:
+            self.exact.add(identity({"tokens": tokens}))
 
     def matches(self, text: str) -> bool:
         tokens = code_tokens(text)

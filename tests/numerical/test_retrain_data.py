@@ -9,6 +9,8 @@ from unittest.mock import patch
 from benchmarks import bank_writer, retrain_bank, retrain_sources
 from benchmarks.bank_writer import balanced
 from benchmarks.conventions import apply
+from benchmarks.long_projects import ProtectedCode
+from benchmarks.protection import source_names
 from benchmarks.release_gate import object_types
 from benchmarks.retrain_bank import matching_quota, normalized, text_fingerprints
 from benchmarks.retrain_sources import chat_label, prompt_messages, tools_from_system
@@ -396,6 +398,46 @@ class TestBankWriting(unittest.TestCase):
 
 
 class TestProtectedText(unittest.TestCase):
+    def test_tool_split_preserves_individual_functions(self) -> None:
+        def bundle(names: str) -> Record:
+            row: Record = {
+                "system": json.dumps([{"name": name} for name in names]),
+                "conversations": [{"from": "human", "value": names}],
+            }
+            return next(retrain_sources.sharegpt_tools("hermes", [row]))
+
+        first, reordered, related, other = map(bundle, ("ab", "ba", "bc", "de"))
+        self.assertEqual(first["split"], reordered["split"])
+        self.assertIn(first["split"], source_names(first))
+        self.assertEqual(len(source_names(first) & source_names(related)), 1)
+        self.assertFalse(source_names(first) & source_names(other))
+
+    def test_task_matching_ignores_scaffolding_and_retains_individual_turns(self) -> None:
+        def texts(source: str, system: str, task: str) -> set[str]:
+            return retrain_bank.comparison_texts(
+                {
+                    "source": source,
+                    "messages": [
+                        {"role": "system", "content": system},
+                        {"role": "user", "content": task},
+                        {"role": "assistant", "content": ""},
+                    ],
+                }
+            )
+
+        issue = " ".join(str(i) for i in range(60))
+        prefix = " ".join(str(i) for i in range(100, 400))
+        changed = issue.replace(" 36 ", " altered ")
+        saved = ProtectedCode(list(texts("chat", prefix, issue)))
+        self.assertTrue(any(saved.matches(t) for t in texts("chat", prefix[::-1], changed)))
+        wrapper = prefix + "<issue_description>{}</issue_description>" + prefix
+        trace = texts("swe-rebench", prefix, wrapper.format(issue))
+        self.assertEqual(trace, {issue})
+        saved = ProtectedCode([])
+        saved.add(issue)
+        self.assertTrue(saved.matches(changed))
+        self.assertFalse(saved.matches(prefix))
+
     def test_fingerprints_cover_raw_and_whitespace_normalized_user_text(self) -> None:
         text = "  How many  apples\nare left? "
         row: Record = {
@@ -412,6 +454,18 @@ class TestProtectedText(unittest.TestCase):
         self.assertIn(hashlib.sha256("How many apples are left?".encode()).hexdigest(), prints)
         self.assertNotIn(hashlib.sha256(b"ignore").hexdigest(), prints)
         self.assertNotIn(hashlib.sha256(b"four").hexdigest(), prints)
+
+    def test_only_openhands_system_identity_is_exempt_from_contact_filter(self) -> None:
+        address = "openhands@all-hands.dev"
+        for source, role, text, reject in [
+            ("swe-rebench", "system", address, False),
+            ("swe-rebench", "system", address + " and another@example.com", True),
+            ("swe-rebench", "tool", address, True),
+            ("swe-rebench", "user", address, True),
+            ("wildchat", "system", address, True),
+        ]:
+            row: Record = {"source": source, "messages": [{"role": role, "content": text}]}
+            self.assertEqual(retrain_bank.sensitive_text(row), reject)
 
     def test_retrain_files_and_companions_are_pinned(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

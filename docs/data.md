@@ -276,11 +276,17 @@ table are pinned companions. Keep them beside the input as `tools.json` and
 `train.parquet` respectively. OASST admits only trees in the TRAIN table, skipping
 ambiguous PII labels. CommitPack keeps permissively licensed Python edits,
 repository aliases and the original file licence. Selection excludes obvious email
-and credential patterns. This filter cannot establish absence of sensitive content.
+and credential patterns in message text. The OpenHands system instructions may
+contain the fixed bot address `openhands@all-hands.dev`. The exception applies only
+to those system messages. This filter cannot establish absence of sensitive content.
 
-A tool schema determines its TRAIN or DEV group. DEV gets at most one item per
-split family. The selector renders DEV first and checks raw TRAIN texts against
-its shingle index. It records counts for quota shortfalls and rejected overlaps.
+Hermes and ToolACE split by tool bundle. Each function definition is also
+reserved as an alias, so overlapping bundles cannot share a function across roles.
+DEV gets at most one item per split family. Before changing tool conventions,
+the selector compares individual user turns and full requests against selected
+DEV text, including earlier DEV draws. For SWE it compares issue descriptions and
+session content without shared OpenHands instructions. Exact source and prompt
+checks remain in place. It records counts for quota shortfalls and rejected overlaps.
 For a new writer run, require verified ancestry, source key and approved file
 digest. Preserve historical streams for diagnostics.
 
