@@ -63,7 +63,9 @@ also triggers escalation. Historical speed direction still participates in the d
 check. The report lists unresolved timing when no paired interval exists; absence of an
 escalation trigger is not speed qualification. Invalid outputs or an agentic completion
 regression also block clearance. Missing scenarios or the broader-request comparison
-prevent a Level 2 clearance.
+prevent a Level 2 clearance. The broader panel and every primary scenario
+must compare the candidate with Baseline and, when included, the same prior
+leader. Check correctness for the candidate and controls, including target-only.
 
 Level 3 is required to claim **faster**: all routine request coverage, all 40 thinking
 requests, the same 40 sampled requests with three seeds, and the comprehensive
@@ -446,8 +448,10 @@ Servers run with `--cache-ram 0`: the RAM prompt cache saved the previous reques
 before each new one (about 90 ms per request, outside `server_prompt_seconds`) and nothing
 reused it. Live sessions reuse their prefix from the slot's own cache, which stays on.
 Paired group bootstraps preserve category composition and keep repeats/
-variants together. Sparse strata make intervals unavailable; multiple candidates also
-receive adjusted intervals. Wide intervals are inconclusive. Compare matched arms within
+variants together. Sparse strata make intervals unavailable. Multiple candidates
+also receive adjusted intervals. If any draw loses its acceptance denominator,
+the acceptance interval is unavailable and reports the number of valid draws.
+The speed interval still uses every draw. Wide intervals are inconclusive. Compare matched arms within
 targets, without pooling away regressions or mixing absolute scores across changed eras.
 Sampled mode declares temperature/top-p/top-k/min-p, fixed seeds and target/runtime-bound
 qualification. The new cohorts use temperature 0.7, top-p 0.9, top-k 0, min-p 0 and no
@@ -520,9 +524,11 @@ added 4.5–4.6 seconds per resident pass; startup and standalone timings remain
 
 `scenario-report SPEC OUTPUT` accepts `schema: scenario-report-v1`, `level: 2|3`,
 `candidate`, authenticated evidence in `panels`, and `confirmation: null` (or
-an authenticated successful fresh Level 3 report). Panels share the target/runtime/context/
-role and candidate content; their arms may run at different declared depths, and each
-panel's `arm_depths` is reported. Each panel retains its own scenarios; primary panels
+an authenticated successful fresh Level 3 report). Each suite has one data role.
+DEV and confirmation share target, runtime, context, GPU and driver identity
+and the same candidate, Baseline and any prior-leader model content. Arms may
+run at different declared depths. Each panel reports its `arm_depths` and
+retains its own scenarios. Primary panels
 cannot duplicate a scenario. The names `screen`, `prefix`, and `live` are supplementary
 and do not replace the dedicated agentic suite. Level 3 requires the full thinking,
 sampled and agentic suite tiers; a pilot or slice cannot supply its primary coverage.
@@ -534,8 +540,14 @@ Use separate reports for Q4KM and NVFP4.
 Each panel accepts a result artifact reference directly, or an object containing
 authenticated `result` and desired `comparison` references, plus optional `references`
 mapping every measured arm to its saved registry record. The latter projects a fixed
-slice from a complete source suite. Source tasks, arms, protocol and seed selection are
-authenticated before projection. Registry proofs must bind that same simultaneous
+slice from a complete source suite. Before projection, the reader verifies
+the captured specification, workload, GPU record, protocol, launch commands,
+model identities, task order, seeds and the complete rows saved in `progress.json`.
+Fresh live runs save launch receipts too. A live pilot cannot be registered
+under the pilot request protocol. Older sources lacking the full receipts
+cannot establish a fresh scenario. Previously registered historical controls
+retain their separate verification and scope.
+Registry proofs must bind that same simultaneous
 source execution and the exact selected rows; unrelated historical controls cannot gain
 a fresh interval this way. Projected panels retain source allocation time separately and
 leave standalone slice allocation time unavailable. The joint reports use this contract

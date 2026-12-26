@@ -110,6 +110,15 @@ initial state in every segment. Fresh initialization still publishes its first s
 - Branch resets optimizer/cursor while retaining lineage/cost/aggregate exposure.
   Changed recipes do not provide a per-position lifetime ledger.
 
+The direct fused corpus and its minimum-three replay view count labels against
+the same underlying manifest. Switching between them by continue or branch
+preserves prior label exposure and restarts sampling. Each view still has a
+distinct recipe for exact resume. For older checkpoints the reader recognizes
+the supplied view digest and the canonical absolute-path wrapper of the current
+manifest. A relocated or differently encoded historical wrapper may require
+the original view to recover its accounting. Restore rejects negative Adam
+second moments as well as nonfinite optimizer state.
+
 Tensor payload 5 fingerprints frozen buffers and stores trainable/Adam/RNG state,
 accounting, dataset exposure origin and a null position-weights field.
 Reader also accepts 4 without position weights and 3 with unknown new accounting;
@@ -558,5 +567,5 @@ what the one-bit tables cost against the same graph fine-tuned on the same data.
 - Device admission counts the tables like sign latents: 424.7 million values, 1.7 GB per F32
   copy, four copies with gradients and Adam moments. At full size with the vocabulary, frozen
   tables and 3 GiB of activations the admitted demand is 12.5 GiB.
-- `benchmarks campaign` and round diagnostics still expect one-bit exports; a plain export is
-  screened as a Baseline-layout drafter.
+- `benchmarks campaign` expects one-bit exports. Screen a plain export as a
+  Baseline-layout drafter.

@@ -12,8 +12,8 @@ Measured 2026-12-26 on one RTX 5080. Each trained drafter started from the
 original BF16 source and reproduced all 69 Baseline tensors on export before
 the first update. Each pass used the [same 928 captures](../fresh-bank/result.md).
 The control and the expanded recipe each scored the first three labels of a
-window. They differed in how much consecutive agreement they required before
-admitting it.
+window. The control required fourteen matching transitions and the expanded
+recipe required two. The final available label can stop the chain.
 
 | One complete pass | Fifteen required | Three required |
 |---|---:|---:|
@@ -75,12 +75,33 @@ throughout. Peak allocated memory across the four fits was 13,153,540,096
 bytes. Planned anchors matched actual journal entries exactly. Every eligible
 anchor appeared once per pass. No update failed or was discarded.
 
-Before these trials, a separate seed chosen by geometry (8205) put the most
-demanding split into the first 32 updates. Three steps split, one into five
+Before these trials, a separate seed chosen by geometry (8205) put a
+five-batch update into the first 32 updates. Three steps split, one into five
 batches. The 39 batches scored 5,283 labels. Resuming after update eight
 matched the uninterrupted run on the 44 model tensors, 132 Adam tensors,
 both RNG states, cursor, last loss and all 69 exported tensors. This covers
 a planned restart.
+
+### Review on 2026-12-26
+
+The first report overstated restart coverage. Five batches was the maximum
+for the three-label view. Both full15 passes reached six batches in an
+update. The planned restart did not exercise that case.
+
+The [bank review](../fresh-bank/result.md#follow-up-review-on-2026-12-26)
+identified one malformed sampled ToolACE prompt. In each seed it contributed
+90 of 927,417 labels in one of 5,796 full15 updates and 681 of 1,162,203
+labels in four of 7,092 three-label updates. These fractions describe exposure.
+Only a matched retrain could measure the effect on acceptance.
+
+Reconstructing the eligible anchors independently from saved token streams
+and replay labels matched every journaled exposure in all four fits. All
+nine saved states had finite model and optimizer tensors, nonnegative Adam
+second moments and matching step counts. The [CPU recheck](../fresh-bank/review.json)
+also reconciled 3,920 measured requests and 56 warmups across the 11 training
+and WSP panels. The minimum measured drafter count was 21 proposals per
+request. Recomputing 10,000 paired draws per cap reproduced the published
+marginal and adjusted intervals. These checks use the original timings.
 
 ## Scope and decision
 

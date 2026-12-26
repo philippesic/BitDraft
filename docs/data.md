@@ -107,9 +107,11 @@ The optional `fused-replay-min3-v1` corpus view has exactly `schema` and
 Use it only with shuffled, fixed four-slot TRAIN runs over a single replayed
 answer per row. Every source row must declare `full15`. Both the index and
 feature loader reconstruct the same greedy chains and keep anchors with at
-least three available labels. Disagreements and end tokens still terminate a
-chain. The view preserves the source metadata and feature bytes. It changes
-the recipe identity, eligible anchors, grouping and possibly the update count.
+least three available labels. Fifteen labels require fourteen matching
+transitions. Three labels require two. A disagreement or end token can be
+the last label and stops the chain there. The view preserves the source
+metadata and feature bytes. It changes the recipe identity, eligible anchors,
+grouping and possibly the update count.
 For comparisons, verify the source reference against the independent control
 and account for actual exposures in each run. The default reader is unchanged.
 
@@ -294,17 +296,22 @@ licence and actual bytes. The SWE tool definitions and OASST TRAIN membership
 table are pinned companions. Keep them beside the input as `tools.json` and
 `train.parquet` respectively. OASST admits only trees in the TRAIN table, skipping
 ambiguous PII labels. CommitPack keeps permissively licensed Python edits,
-repository aliases and the original file licence. Selection excludes obvious email
-and credential patterns in message text. The OpenHands system instructions may
+the original file licence and every repository alias in the connected group.
+It strips whitespace and folds case before connecting repositories.
+Selection excludes obvious email and credential patterns in message text,
+tool definitions and tool calls, including arguments. The OpenHands system instructions may
 contain the fixed bot address `openhands@all-hands.dev`. The exception applies only
 to those system messages. This filter cannot establish absence of sensitive content.
 
-Hermes and ToolACE split by tool bundle. Each function definition is also
-reserved as an alias, so overlapping bundles cannot share a function across roles.
+Hermes, ToolACE and Glaive split by tool bundle. Hermes and ToolACE accept
+a complete JSON array, either bare or tagged, or a sequence of complete
+objects inside a tools block. The parser rejects malformed entries, duplicate
+keys and ambiguous function names. Each function definition is reserved as
+an alias, so overlapping bundles cannot share a function across roles.
 Distinct TRAIN bundles can share a function. Identical bundles, prompt IDs and
 content aliases still collide. DEV gets at most one item per split family.
-Bank readers require the bundle and function aliases on Hermes and ToolACE
-rows. Native rows retain the original tool objects, so the reader recomputes
+Bank readers require the bundle and function aliases for all three sources.
+Native rows retain the original tool objects, so the reader recomputes
 their hashes. JSON and Markdown conventions can discard original fields,
 so readers check the saved identities and rely on the pinned selection for
 their contents. Before changing tool conventions,
@@ -312,8 +319,20 @@ the selector compares individual user turns and full requests against selected
 DEV text, including earlier DEV draws. For SWE it compares issue descriptions and
 session content without shared OpenHands instructions. Exact source and prompt
 checks remain in place. It records counts for quota shortfalls and rejected overlaps.
-For a new writer run, require verified ancestry, source key and approved file
-digest. Preserve historical streams for diagnostics.
+Selection checks the original message identity and raw and whitespace-normalized
+text of the request and its user turns. It also checks rendered text and token
+identities after conversion. When convention or thinking changes, it checks
+the native non-thinking rendering too, where the template accepts it. If that
+rendering is refused, only the original structured and text checks and the
+final rendering are available.
+
+Keep `protection.json` beside a newly selected `bank.jsonl`. Each row binds
+the same relative file by digest and size. Its `bank-protection-v1` list
+includes the supplied exclusion identities, heldout24 and selected DEV
+identities, including aliases and token hashes. A legacy bank without this
+file can recover its in-bank DEV identities and heldout24 only. Preserve
+historical streams for diagnostics. For a new writer run, require verified
+ancestry, source key and approved file digest.
 
 Selection requires an audited adapter, repository, licence and revision, nonempty
 exclusion and gate identities, and complete quotas. It checks individual user turns
@@ -328,9 +347,19 @@ prompt no longer tokenizes to the recorded tokens, and writes resumable shards
 (`shards/streams-NNNNN.json`, `token-stream-bank-v1`) of corpus-shaped rows plus per-row
 provenance. Before slicing the bank, the writer checks all TRAIN aliases and prior-use
 classifications against corpus admission. New shards keep repository aliases. Multiple TRAIN rows can share
-one repository, but it cannot cross roles or appear in a protection set. Replay
-combines protections across inputs before admitting any row. Training protects
-IDs, groups and aliases, including `heldout24` even if a manifest omits it.
+one repository, but it cannot cross roles or appear in a protection set.
+The writer saves one authenticated copy of the protection list and references
+it from each shard. Replay verifies those files, refuses shards with skips and
+combines protections across all inputs before admitting any row. This includes
+non-TRAIN IDs, groups, aliases and available bank prompt token hashes. Mixtures
+check tokenized prompts against the union of their components' exclusions.
+Training protects `heldout24` even if a manifest omits it.
+
+For a single recorded writer answer, replay requires end-token IDs and rejects
+an end token inside the stored answer. The replay metadata records the writer
+settings, the count of generated tokens differing from greedy predictions
+and whether replay also ends at a recorded EOS. The latter is null at the cap.
+Inspect greedy agreement before fitting. Sampled answers can diverge by design.
 
 The writer checks the returned generation settings, stop reason, terminal tokens and cap. Skips fail the run.
 A shard receipt binds the writer definition, selected IDs and shard bytes.

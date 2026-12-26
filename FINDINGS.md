@@ -30,7 +30,10 @@ Update time increased 24%. Keep full15 as the control.
 Eight-slot generation changed 19 of 25 greedy answers on repeat. With one
 slot, context checkpoints disabled and 32-token replay, all 15,818 greedy
 transitions matched on the pilot and all 279,284 on the larger slice.
-Direct fusion preserved all 32 feature payloads in both timing orders. [Measurements and limits](results/fresh-bank/result.md).
+Direct fusion preserved all 32 feature payloads in both timing orders.
+The [2026-12-26 review](results/fresh-bank/result.md#follow-up-review-on-2026-12-26)
+found one malformed TRAIN prompt and a contact pattern in one unscored
+DEV trace. Rebuild before reuse. [Measurements and limits](results/fresh-bank/result.md).
 
 ### F052: What should change before another full QAT run?
 

@@ -89,6 +89,40 @@ no additional groups. General covers conversation, writing, reasoning, code,
 languages and documents. Its mix is a design choice. These workloads are
 development inputs, separate from the public gate.
 
+### Follow-up review on 2026-12-26
+
+Rebuild this bank before further training. Two rows fail the corrected
+checks. The historical measurements and the original receipts stand.
+
+- One sampled ToolACE TRAIN prompt used a nested parameter as a function.
+  The old parser searched inside a malformed tool description after it
+  failed to find a valid function list. This affected one of 609 function
+  definitions across 203 distinct selected Hermes and ToolACE prompts.
+  The writer used that row. Its [exposure in both fits](../four-slot-screen/result.md#review-on-2026-12-26)
+  was below 0.06% of scored training labels per pass.
+- One SWE-rebench DEV trace contained an email pattern in a tool argument.
+  The message-only filter missed it before conversion. It reached the
+  agentic and short agentic workloads. None of the 11 scored panels used it.
+
+The corrected checks left 999 TRAIN and 1,080 curated DEV rows before
+refilling quotas. This was a check of the previously selected rows. It
+did not produce a new bank. Refill and freeze the bank and affected
+workloads together, then recheck separation and writer agreement.
+
+All 2,081 selected prompts matched their saved final token hashes. The
+three exclusion lists supplied to selection contained 53,599 distinct
+identities in total. No checked identity matched an exclusion or crossed
+TRAIN and DEV. Of 468 prompts needing an additional native non-thinking
+rendering, 352 rendered and the template refused 116 ToolACE requests.
+The latter retained the original message and final rendering checks.
+
+An additional case-folded check compared curated TRAIN and DEV text using
+sets of consecutive tokens. It found no pairs sharing at least 12 sequences
+of 13 tokens and 35% of the smaller set. For shorter texts of 8 to 23
+tokens, no pair shared at least four sequences of five tokens and 80% of
+the smaller set. This check excluded the separate authored diagnostics.
+Semantic overlap and missing historical identities remain possible.
+
 ### Training and conversion checks
 
 The first 32-response rehearsal used the eight-slot writer and chunk 512.
@@ -128,12 +162,13 @@ reserved sources, families and text. Some historical non-screen DEV identities
 were unavailable. CommitPack, GSM8K and Glaive were omitted. The editing quota
 went to code generation. Keep the release gate frozen, particularly the long
 input selection. The original developer tasks are authored examples and need
-independent validation against real use. No protected content was used to
-train or select a model.
+independent validation against real use. The checks found no overlap with
+the available protected identities. Missing histories limit that conclusion.
 
 ## Decision
 
-Use the single-slot checkpoint-free writer and 32-token replay for this bank.
+Keep the single-slot checkpoint-free writer and 32-token replay as the control
+when rebuilding this bank.
 Check agreement on each new batch before fitting. Retain the direct loader
 for supported frozen Baseline inputs. Keep the three-label view opt-in and
 the benchmark server policy unchanged. No model is promoted or discarded by
@@ -161,6 +196,15 @@ the frozen pre-admission-fix code. The read-only supervision audit was
 repeated with the updated ledger in b3b02bc5. The recheck reads retained
 evidence without rerunning training.
 
+The [review record](review.json) binds the three original result files,
+the selector snapshot and the local verification scripts and logs. The
+follow-up checked 19,667 input and output files, 20 source snapshots and
+184 result receipts. No hashes differed. From the repository root,
+`PYTHONPATH=. .venv/numerical-clean/bin/python -B artifacts/review-1226/summarize.py --check`
+verifies the aggregate record against the retained logs, workloads and
+journals. The individual scripts in that directory perform the underlying
+checks. The corrected code is `daf7c714`. No new GPU measurements were made.
+
 ## Artifact disposition
 
 Retained pinned inputs, exclusions, final and diagnostic banks, templates,
@@ -168,4 +212,6 @@ private run scripts, local helper and runtime receipts, stream shards,
 replay captures, fusion data, benchmark records and planned restart states
 under the local root for review and further screening. Failed selector,
 source-check and pilot attempts are diagnostic only. No original TRAIN,
-release model or public gate was retired.
+release model or public gate was retired. Keep `artifacts/review-1226/`
+through the next training decision. The temporary protection round trip
+created no replacement dataset or trained state.
