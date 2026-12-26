@@ -42,6 +42,35 @@ distinct end-token labels, compared with 28 and zero. The respective pass
 lengths were 169 and 190 Adam steps. These are CPU counts. A larger number of
 labels alone cannot establish an acceptance improvement.
 
+### Larger training slice
+
+With the chosen writer, all 928 TRAIN prompts in positions 32 through 959
+of the frozen order (seed 9401) completed in 116 shards. Replay matched
+**279,284 of 279,284 greedy transitions and 306 of 306 greedy end decisions**
+on 622 prompts. This checks the stored streams once. The repeatability check
+above covered 32 prompts. Of 141,805 sampled transitions on the remaining
+306 prompts, 18,197 differed from the greedy token. The replay predicted
+a stop for 127 of 138 sampled end decisions.
+
+| Required consecutive labels | Greedy windows | Sampled windows | First answer tokens covered | Distinct end labels covered |
+|---:|---:|---:|---:|---:|
+| 15 | 271,218 | 37,921 | 736 | 0 |
+| 3 | 278,662 | 108,739 | 866 | 432 |
+
+Each window scores its first three positions. A mismatch or end token
+terminates a chain, so those newly reachable terminal labels occur in
+the third position only. The two policies cover 315,069 and 412,837
+distinct label positions respectively. The step counts in the replay audit
+use physical grouping before optional accumulation.
+
+Direct fusion converted 928 arrays to 10,762,280,960 bytes with maximum
+relative L2 error 0.000210 rounded up. The first admission attempt rejected
+three shared function definitions across five distinct ToolACE bundles.
+The bank selector had treated them as split families while the trainer
+treated them as prompt identities. After aligning those checks, all 1,000
+TRAIN identities and the original 928 captures passed. No rows were removed
+or regenerated. The writer checks training identities before generation now.
+
 ### Data and development workloads
 
 The selector filled 1,000 TRAIN and 1,081 DEV slots from pinned source slices.
@@ -104,8 +133,8 @@ train or select a model.
 
 ## Decision
 
-Use the single-slot checkpoint-free writer and small replay chunks for the
-larger pilot. Verify agreement again before fitting. Retain the direct loader
+Use the single-slot checkpoint-free writer and 32-token replay for this bank.
+Check agreement on each new batch before fitting. Retain the direct loader
 for supported frozen Baseline inputs. Keep the three-label view opt-in and
 the benchmark server policy unchanged. No model is promoted or discarded by
 these checks.
@@ -125,8 +154,12 @@ The first writer and replay controls use their saved source trees under
 replica under `pilot-source/`, and the conversion pair under `speed1/`.
 `rehearsal/plain-parity.json` records both final states and exports. Recheck
 the compact measurements from the repository root with the numerical Python
-environment and `PYTHONPATH=.` using `artifacts/overnight-1226/extract.py --check`.
-This checks retained evidence without rerunning training.
+environment and `PYTHONPATH=.` using
+`artifacts/overnight-1226/extract.py --large --check`.
+The larger slice uses `writer928/` and `screen/`. Replay and fusion used
+the frozen pre-admission-fix code. The read-only supervision audit was
+repeated with the updated ledger in b3b02bc5. The recheck reads retained
+evidence without rerunning training.
 
 ## Artifact disposition
 

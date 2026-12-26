@@ -15,7 +15,8 @@ Offline prerequisite resolution repaired 19 of 20 deliberately failing operation
 
 Eight-slot generation changed 19 of 25 greedy answers on repeat. With one
 slot, context checkpoints disabled and 32-token replay, all 15,818 greedy
-transitions matched on the pilot. Direct fusion also preserved all 32 feature
+transitions matched on the pilot and all 279,284 on the larger slice.
+Direct fusion also preserved all 32 feature
 payloads in both timing orders. [Measurements and limits](results/fresh-bank/result.md).
 
 ### F052: What should change before another full QAT run?
