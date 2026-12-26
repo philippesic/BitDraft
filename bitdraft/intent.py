@@ -22,7 +22,7 @@ from bitdraft.training import (
     Schedule,
 )
 
-FUSED_FORMATS = frozenset({"fused-corpus-v1", "fused-mixture-v1"})
+FUSED_FORMATS = frozenset({"fused-corpus-v1", "fused-mixture-v1", "fused-replay-min3-v1"})
 CORPUS_FORMATS = frozenset({"corpus-mixture-v1", *FUSED_FORMATS})
 
 

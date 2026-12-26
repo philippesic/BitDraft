@@ -30,7 +30,8 @@ initializer/vocabulary/corpus/parent, mode, geometry/seed/device, budgets, check
 grouping, optimization and data/reuse policy. Unknown fields are refused. Artifact references contain `path`,
 `sha256`, `bytes`; relative paths resolve from their document. See [data](data.md) for
 corpus/index/mixture formats. Optional `corpus_format` is `corpus-mixture-v1`,
-`fused-corpus-v1` or `fused-mixture-v1`; the fused formats enter the recipe identity, refuse
+`fused-corpus-v1` `fused-mixture-v1` or the [four-slot replay view](data.md#four-slot-replay-experiment).
+The fused formats enter the recipe identity, refuse
 `trained_tables` and require the model's fusion operand ([fused storage](data.md#fused-storage)).
 Editable manifests establish neither provenance nor authority.
 

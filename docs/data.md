@@ -100,6 +100,19 @@ stop generation; the first generated one is the last supervised label. The origi
 also admits shorter terminal windows, normalizing the same decay weights over available
 labels. It retains short answers and EOS without inventing padding or post-EOS labels.
 
+### Four-slot replay experiment
+
+The optional `fused-replay-min3-v1` corpus view has exactly `schema` and
+`source`, an authenticated reference to the original `fused-corpus-v1` file.
+Use it only with shuffled, fixed four-slot TRAIN runs over a single replayed
+answer per row. Every source row must declare `full15`. Both the index and
+feature loader reconstruct the same greedy chains and keep anchors with at
+least three available labels. Disagreements and end tokens still terminate a
+chain. The view preserves the source metadata and feature bytes. It changes
+the recipe identity, eligible anchors, grouping and possibly the update count.
+For comparisons, verify the source reference against the independent control
+and account for actual exposures in each run. The default reader is unchanged.
+
 ### Session records
 
 A session record supervises every assistant turn of one tool session in a single capture.

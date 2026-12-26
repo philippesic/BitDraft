@@ -53,6 +53,8 @@ class Corpus:
         shape: Shape | None = None,
         blocks: Blocks = Blocks(),
         fused: bool = False,
+        *,
+        replay_view: bool = False,
     ) -> None:
         if type(byte_budget) is not int or byte_budget < 1 or type(seed) is not int or seed < 0:
             raise ValueError("positive memory budget and nonnegative seed required")
@@ -68,6 +70,10 @@ class Corpus:
         self.sampling = sampling
         self.task_sampler: TaskSampler | None = None
         self.fusion: str | None = None
+        if replay_view and (
+            isinstance(manifest, Dataset) or not fused or blocks.fixed != 4 or sampling is not None
+        ):
+            raise ValueError("replay view requires direct fused four-slot shuffled training")
         if isinstance(manifest, Dataset):
             if (manifest.fusion is not None) != fused:
                 raise ValueError("declared fused input and dataset feature format differ")
@@ -81,6 +87,12 @@ class Corpus:
             return
         manifest.verify()
         raw = read(manifest.path, min(byte_budget // 8, 64 * 1024 * 1024))
+        if replay_view:
+            if set(raw) != {"schema", "source"} or raw["schema"] != "fused-replay-min3-v1":
+                raise ValueError("expected authenticated minimum-three replay view")
+            manifest = artifact(raw["source"], manifest.path.parent)
+            manifest.verify()
+            raw = read(manifest.path, min(byte_budget // 8, 64 * 1024 * 1024))
         if fused:
             if (
                 set(raw)
@@ -124,6 +136,8 @@ class Corpus:
             }:
                 raise ValueError("unsupported corpus row")
             role_text = string(item["role"])
+            if replay_view and role_text != "train":
+                raise ValueError("replay view requires TRAIN only")
             roles: dict[str, Role] = {
                 "train": "train",
                 "dev": "dev",
@@ -157,6 +171,7 @@ class Corpus:
                 prompt.identity,
                 artifact(item["metadata"], root),
                 tuple(artifact(v, root) for v in sequence(item["files"])),
+                replay_view,
             )
             metadata_bytes = max(metadata_bytes, spec.metadata.size * 32)
             if metadata_bytes >= byte_budget // 2:
@@ -171,7 +186,7 @@ class Corpus:
                 raise ValueError("record and corpus fusion table identities differ")
             if metadata.get("target_sha256", self.target) != self.target:
                 raise ValueError("individual capture and corpus target identities differ")
-            selected = capture_supervision(prompt.identity, metadata)
+            selected = capture_supervision(prompt.identity, metadata, replay_view=spec.replay_view)
             anchors = tuple(window.anchor for window in selected)
             retained_bytes += (
                 len(anchors) * 40

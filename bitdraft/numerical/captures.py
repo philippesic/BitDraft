@@ -180,7 +180,7 @@ def load_fused(
     ):
         raise ValueError("fused capture semantics or fusion table identity mismatch")
     tokens = tuple(integer(v) for v in sequence(metadata["input_tokens"]))
-    selected = capture_supervision(spec.identity, metadata)
+    selected = capture_supervision(spec.identity, metadata, replay_view=spec.replay_view)
     feature_dtype = metadata.get("feature_dtype")
     if feature_dtype not in ("float32", "float16"):
         raise ValueError("unsupported fused storage dtype")
@@ -235,7 +235,8 @@ class CaptureCache:
     @staticmethod
     def key(spec: CaptureSpec) -> str:
         return (
-            spec.identity
+            ("min3:" if spec.replay_view else "full:")
+            + spec.identity
             + ":"
             + spec.metadata.sha256
             + ":"

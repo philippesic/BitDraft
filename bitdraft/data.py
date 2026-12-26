@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
-from bitdraft.contracts import Record, components, integer, sequence, string
+from bitdraft.contracts import Record, components, integer, record, sequence, string
 from bitdraft.storage import relocated
 
 Role = Literal["train", "dev", "calibration", "heldout"]
@@ -163,6 +163,7 @@ class CaptureSpec:
     identity: str
     metadata: Artifact
     files: tuple[Artifact, ...]
+    replay_view: bool = False
 
     def __post_init__(self) -> None:
         if (
@@ -455,20 +456,38 @@ def span_supervision(
     return tuple(selected)
 
 
-def capture_supervision(trajectory: str, metadata: Record) -> tuple[Supervision, ...]:
+def capture_supervision(
+    trajectory: str, metadata: Record, *, replay_view: bool = False
+) -> tuple[Supervision, ...]:
     tokens = tuple(integer(value) for value in sequence(metadata["input_tokens"]))
     positions = tuple(integer(value) for value in sequence(metadata["logit_positions"]))
     labels = tuple(integer(value) for value in sequence(metadata["greedy_ids"]))
     eog = frozenset(integer(value) for value in sequence(metadata["eog_ids"]))
     policy = string(metadata.get("window_policy", "full15"))
+    if replay_view:
+        replay = record(metadata.get("replay"))
+        if (
+            metadata.get("window_policy") != "full15"
+            or replay.get("route") != "token-replay-v1"
+            or metadata.get("supervised_spans")
+            != [[integer(metadata["prompt_tokens"]) - 1, len(tokens) - 1]]
+            or integer(metadata["prompt_tokens"]) < 1
+            or not eog
+            or any(t in eog for t in tokens[integer(metadata["prompt_tokens"]) :])
+        ):
+            raise ValueError("expected explicit single-span full15 replay")
+        policy = "up-to-15"
     if "supervised_spans" in metadata:
         spans: list[tuple[int, int]] = []
         for value in sequence(metadata["supervised_spans"]):
             first, last = (integer(item) for item in sequence(value))
             spans.append((first, last))
-        return span_supervision(
+        selected = span_supervision(
             trajectory, tokens, tuple(spans), positions, labels, eog, policy, "replay" in metadata
         )
+        if replay_view:
+            return tuple(window for window in selected if len(window.labels) >= 3)
+        return selected
     if any(value in eog for value in labels[:-1]):
         raise ValueError("post-EOG label exposure")
     return supervision(

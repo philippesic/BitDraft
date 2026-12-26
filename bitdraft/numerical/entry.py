@@ -228,6 +228,7 @@ def read_corpus(intent: Intent) -> Corpus:
         cfg,
         intent.blocks,
         intent.fused_input,
+        replay_view=intent.raw.get("corpus_format") == "fused-replay-min3-v1",
     )
 
 

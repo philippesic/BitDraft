@@ -12,7 +12,7 @@ import torch
 from bitdraft.checkpoints.store import Store
 from bitdraft.clock import Monotonic
 from bitdraft.contracts import Record, record, sequence
-from bitdraft.data import Artifact
+from bitdraft.data import Artifact, capture_supervision
 from bitdraft.intent import Intent
 from bitdraft.lifecycle import Journal
 from bitdraft.model import W1M, named_projections
@@ -24,7 +24,7 @@ from bitdraft.numerical.mixture import mixture
 from bitdraft.numerical.weights import fusion_identity, load_w1m
 from bitdraft.numerical.worker import TensorWorker
 from bitdraft.records import artifact, canonical, read, reference
-from bitdraft.training import Budget, Features, Grouping, Sample
+from bitdraft.training import Blocks, Budget, Features, Grouping, Sample
 from tests.numerical.test_features import SAMPLE
 from tests.numerical.test_model import (
     LOADER_GEOMETRY,
@@ -165,6 +165,91 @@ def corpus(manifest: Artifact, fused: bool = False) -> Corpus:
 
 
 class TestFusedStorage(unittest.TestCase):
+    def test_replay_view_keeps_valid_chains_only(self) -> None:
+        data: Record = {
+            "input_tokens": list(range(8)),
+            "prompt_tokens": 1,
+            "greedy_ids": [1, 2, 99, 4, 5, 8, 7, 8],
+            "eog_ids": [99],
+            "logit_positions": list(range(8)),
+            "replay": {"route": "token-replay-v1"},
+            "supervised_spans": [[0, 7]],
+            "window_policy": "full15",
+        }
+        self.assertFalse(capture_supervision("test", data))
+        selected = capture_supervision("test", data, replay_view=True)
+        self.assertEqual(
+            [(w.anchor, w.labels) for w in selected], [(0, (1, 2, 99)), (3, (4, 5, 8))]
+        )
+        changes: list[Record] = [
+            {"window_policy": "up-to-15"},
+            {"replay": {}},
+            {"supervised_spans": [[0, 6]]},
+            {"greedy_ids": [1]},
+            {"eog_ids": [4]},
+        ]
+        for change in changes:
+            with self.assertRaises(ValueError):
+                capture_supervision("test", data | change, replay_view=True)
+
+    def test_authenticated_view_shares_fused_features_and_separates_cache(self) -> None:
+        torch.set_num_threads(1)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source, vocab = gguf_fixture(root, LOADER_GEOMETRY, 5)
+            raw = eight_tap_corpus(root / "original", "row", (33,), 1)
+            bank = read(raw.path)
+            row = record(sequence(bank["records"])[0])
+            path = artifact(row["metadata"], root).path
+            meta = read(path)
+            meta.update(
+                window_policy="full15",
+                replay={"route": "token-replay-v1"},
+                supervised_spans=[[7, 32]],
+            )
+            path.write_bytes(canonical(meta))
+            row["metadata"] = reference(authenticated(path))
+            raw.path.write_bytes(canonical(bank))
+            spec = specification(root, "convert", authenticated(raw.path), source, vocab)
+            result = fuse(spec, root / "fused")
+            ref = artifact(result["corpus"], root)
+            view = root / "view.json"
+            view.write_bytes(
+                canonical({"schema": "fused-replay-min3-v1", "source": reference(ref)})
+            )
+
+            def load(manifest: Artifact, enabled: bool, slots: int = 4) -> Corpus:
+                return Corpus(
+                    manifest,
+                    3,
+                    BUDGET,
+                    HIDDEN,
+                    shape=LOADER_GEOMETRY,
+                    blocks=Blocks({slots: 1.0}),
+                    fused=True,
+                    replay_view=enabled,
+                )
+
+            control = load(ref, False)
+            variant = load(authenticated(view), True)
+            before, after = control.rows[0], variant.rows[0]
+            self.assertEqual(before.anchors, tuple(range(7, 19)))
+            self.assertEqual(after.anchors, tuple(range(7, 31)))
+            old = control.cache.get(before.capture)
+            new = control.cache.get(after.capture)
+            self.assertTrue(old.features.equal(new.features))
+            self.assertEqual(tuple(w.anchor for w in new.windows), after.anchors)
+            self.assertEqual(tuple(w for w in new.windows if len(w.labels) == 15), old.windows)
+            with self.assertRaises(ValueError):
+                load(ref, True)
+            with self.assertRaises(ValueError):
+                load(authenticated(view), False)
+            with self.assertRaises(ValueError):
+                load(authenticated(view), True, 5)
+            ref.path.write_bytes(ref.path.read_bytes() + b" ")
+            with self.assertRaises(ValueError):
+                load(authenticated(view), True)
+
     def test_round_trip_identity_and_refusals(self) -> None:
         torch.set_num_threads(1)
         with tempfile.TemporaryDirectory() as directory:
