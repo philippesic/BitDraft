@@ -20,7 +20,7 @@ The training data carries the result. One bit does not:
 Fresh three-arm timing (target, Baseline, candidate) at depth 3 on runtime-v8, with greedy,
 thinking-on and sampled repeated in reversed arm order and pooled. The leader's figures are
 its own 2026-11-19 chain with the same specifications, host and source
-([result](../fused-data-expansion/result.md)).
+(result (`../fused-data-expansion/result.md` in `archive/pre-cleanup`)).
 
 | Scenario | 4-bit control (95% lower) | One-bit leader (95% lower) | Acceptance: control / leader / Baseline |
 | --- | --- | --- | --- |
@@ -72,7 +72,7 @@ Two trends matter for what comes next:
 On short greedy requests the control accepts 3.7 points more than the leader and is 0.1%
 faster. On agentic coding it accepts 3.6 points more and is 0.2% faster. The leader's
 cheaper round is therefore worth about 3.5 acceptance points, close to the 4.3% of round
-time predicted from the [round profile](../round-profile-baseline-s4/result.md): 0.16 ms
+time predicted from the round profile (`../round-profile-baseline-s4/result.md` in `archive/pre-cleanup`): 0.16 ms
 from the one-bit feed-forward kernel and 0.17 ms from scoring against our 341 MiB Q4_K
 vocabulary table instead of the target's 497 MiB table. Only the first part needs one bit.
 
@@ -132,7 +132,7 @@ Both drafters were trained on Q4KM target features and keep their standing on NV
 ## Decision
 
 - **Retain** the opt-in `"feed_forward": "plain"` training setting and its Baseline-layout
-  export as the project's 4-bit control ([execution](../../docs/execution.md)).
+  export as the project's 4-bit control ([execution](../../docs/training.md)).
 - **No selection or promotion.** The leader `ef068eba…` stays the provisional acceptance
   leader among one-bit candidates; the control is a control.
 - **Unresolved, for the owner:** whether the release should be one-bit at all. The
@@ -146,7 +146,7 @@ Both drafters were trained on Q4KM target features and keep their standing on NV
 ## Evidence and reproduction
 
 All paths are under `artifacts/one-bit-attribution-01/`. Compact measurements, paired
-intervals, policy summaries and export identities are in [result.json](result.json),
+intervals, policy summaries and export identities are in result.json (`result.json` in `archive/pre-cleanup`),
 written by `scripts/assemble.py`.
 
 **Build:** commit `4b50428d` (merged as `1bd92b47`), executed source `94852e01…` in

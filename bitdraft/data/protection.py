@@ -1,0 +1,177 @@
+import re
+from collections import Counter
+from collections.abc import Sequence
+from pathlib import Path
+
+from bitdraft.io import (
+    Record,
+    canonical_json,
+    read_json,
+    record,
+    sequence,
+    sha256_bytes,
+    string,
+)
+
+SHINGLE = 13
+SHARED_SHINGLES = 12
+CONTAINMENT = 0.35
+EXACT_TOKENS = 25
+CODE_TOKEN = re.compile(r"\w+|[^\w\s]")
+CONTACT = re.compile(
+    r"[\w.+-]{1,64}@[\w.-]{1,255}\.[a-zA-Z]{2,}|-----BEGIN (?:RSA |OPENSSH |EC )?PRIVATE KEY"
+    r"|\b(?:sk-|ghp_|github_pat_|AKIA)[a-zA-Z0-9_-]{16,}"
+)
+
+
+def canonical_identity(value: object) -> str:
+    return sha256_bytes(canonical_json(value)[:-1])
+
+
+def protected_names(path: Path) -> set[str]:
+    values = read_json(path)
+    names = {string(v).strip() for v in sequence(values["identities"])}
+    if values.get("schema") != "bank-protection-v1" or not names or "" in names:
+        raise ValueError("invalid prompt bank protection")
+    return names
+
+
+def bank_names(row: Record) -> set[str]:
+    return {
+        string(row["id"]).strip(),
+        string(row["group"]).strip(),
+        *(string(v).strip() for v in sequence(row.get("aliases", []))),
+    }
+
+
+def tool_families(tools: list[Record]) -> list[str]:
+    return [
+        "tool-schema:" + canonical_identity({"tools": sorted(tools, key=canonical_identity)}),
+        *sorted({"tool-function:" + canonical_identity(tool) for tool in tools}),
+    ]
+
+
+def check_tool_families(row: Record) -> None:
+    aliases = {string(v).strip() for v in sequence(row.get("aliases", []))}
+    split = string(row.get("split", ""))
+    if (
+        not re.fullmatch(r"tool-schema:[0-9a-f]{64}", split)
+        or split not in aliases
+        or not any(re.fullmatch(r"tool-function:[0-9a-f]{64}", name) for name in aliases)
+    ):
+        raise ValueError("missing tool bundle or function identities")
+    tools = [record(v) for v in sequence(row.get("tools", []))]
+    if tools or row.get("convention") == "native":
+        expected = tool_families(tools)
+        if not tools or split != expected[0] or not aliases.issuperset(expected):
+            raise ValueError("native tool identities disagree with the bank")
+
+
+def is_family_alias(source: str, alias: str, aliases: Sequence[str]) -> bool:
+    if alias.startswith("repository:"):
+        return True
+    return (
+        source in {"hermes", "toolace", "glaive"}
+        and re.fullmatch(r"tool-function:[0-9a-f]{64}", alias) is not None
+        and any(re.fullmatch(r"tool-schema:[0-9a-f]{64}", a.strip()) for a in aliases)
+    )
+
+
+def source_names(row: Record, rendered: str | None = None) -> set[str]:
+    names = bank_names(row) | {string(row.get("source_key")).strip()}
+    if "split" in row:
+        names.add(string(row["split"]).strip())
+    if "messages" in row:
+        names.add(canonical_identity(row["messages"]))
+    if rendered is not None:
+        names.update(
+            (
+                sha256_bytes(rendered.encode("utf-8")),
+                sha256_bytes(" ".join(rendered.split()).encode("utf-8")),
+                canonical_identity({"text": rendered}),
+            )
+        )
+    return names
+
+
+def bind_bank_role(row: Record, roles: dict[str, str]) -> None:
+    role = string(row["role"])
+    if row.get("source") in {"toolace", "hermes", "glaive"}:
+        check_tool_families(row)
+    names = source_names(row)
+    names.add(string(row["token_sha256"]).strip())
+    if "heldout24" in names or role not in {"train", "dev"}:
+        raise ValueError("protected identity or unsupported bank role")
+    if any(roles.setdefault(name, role) != role for name in names):
+        raise ValueError("bank identity crosses TRAIN and DEV")
+
+
+def sensitive_field(value: object) -> bool:
+    if isinstance(value, str):
+        return CONTACT.search(value) is not None
+    if isinstance(value, dict):
+        return any(sensitive_field(k) or sensitive_field(v) for k, v in record(value).items())
+    if isinstance(value, list):
+        return any(sensitive_field(v) for v in sequence(value))
+    return False
+
+
+def sensitive_text(row: Record) -> bool:
+    if sensitive_field(row.get("tools")):
+        return True
+    for item in sequence(row["messages"]):
+        message = record(item)
+        if sensitive_field(message.get("tool_calls")):
+            return True
+        text = message.get("content")
+        if not isinstance(text, str):
+            continue
+        for match in CONTACT.finditer(text):
+            if (
+                row.get("source") == "swe-rebench"
+                and message.get("role") == "system"
+                and match.group() == "openhands@all-hands.dev"
+            ):
+                continue
+            return True
+    return False
+
+
+def code_tokens(text: str) -> list[str]:
+    return [match.group(0) for match in CODE_TOKEN.finditer(text)]
+
+
+def shingles(tokens: list[str]) -> set[int]:
+    return {hash(tuple(tokens[index : index + SHINGLE])) for index in range(len(tokens) - 12)}
+
+
+class ProtectedCode:
+    def __init__(self, texts: list[str]) -> None:
+        self.index: dict[int, list[int]] = {}
+        self.sizes: list[int] = []
+        self.exact: set[str] = set()
+        for text in texts:
+            self.add(text)
+
+    def add(self, text: str) -> None:
+        number = len(self.sizes)
+        tokens = code_tokens(text)
+        values = shingles(tokens)
+        self.sizes.append(len(values))
+        for value in values:
+            self.index.setdefault(value, []).append(number)
+        if len(tokens) >= EXACT_TOKENS:
+            self.exact.add(canonical_identity({"tokens": tokens}))
+
+    def matches(self, text: str) -> bool:
+        tokens = code_tokens(text)
+        if len(tokens) >= EXACT_TOKENS and canonical_identity({"tokens": tokens}) in self.exact:
+            return True
+        values = shingles(tokens)
+        shared: Counter[int] = Counter()
+        for value in values:
+            shared.update(self.index.get(value, ()))
+        return any(
+            count >= SHARED_SHINGLES and count >= CONTAINMENT * min(len(values), self.sizes[number])
+            for number, count in shared.items()
+        )

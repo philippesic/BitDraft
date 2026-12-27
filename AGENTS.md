@@ -1,56 +1,32 @@
 # BitDraft
 
-Trains and exports W1_M drafters: W1A4 weights, A8 down projection, Q4K head.
-heldout24 and its aliases never enter training, calibration or selection.
-[Domain terms](docs/domain.md) defines Baseline, candidates, formats and metrics.
+Trains, compresses (WSP v1), exports and benchmarks W1_M drafters (W1A4/A8 FFN, Q4K head) for Qwen3.5-4B on `llama.cpp`.
+`heldout24` and its aliases never enter training, calibration, shortlist ranking, or selection.
 
-Checkout: `~/BitDraft` on the RTX 5080 host.
-All project artifacts live in ignored `artifacts/`; [storage](docs/storage.md) maps the folders.
-The full TRAIN set is `artifacts/datasets/train-final-02-fused/mixture.json` (fused F16; [data](docs/data.md)).
-Remote: `git@github.com:philippesic/BitDraft.git` (`origin`). Licensed Apache-2.0 (owner, 2026-11-29).
+Checkout: `~/BitDraft` on the RTX 5080 host. Remote: `git@github.com:philippesic/BitDraft.git` (`origin`, Apache-2.0).
+Large datasets, model weights, compiled runtimes and run outputs live in ignored `artifacts/`.
+Single Python environment: `uv sync --locked --group check --extra numerical --no-build`.
 
 ## Navigation
 
-- [README](README.md): public project overview. [Architecture](docs/architecture.md): source owners and entries.
-- [Development](docs/development.md): setup, entry points and change/validation route. [Checks](docs/checks.md): commands and repairs.
-- [Data](docs/data.md): prompt roles, capture formats and corpus admission.
-- [Execution](docs/execution.md): training, ownership, state/resume and clocks.
-- [Benchmarks](docs/benchmarks.md): candidate acceptance checks, broader comparisons,
-  saved baseline/leader records and workload contracts.
-- [FINDINGS](FINDINGS.md): short conclusion index; linked results contain the evidence.
-- [Tasks](tasks/README.md): unfinished-work convention. [Evidence](docs/evidence.md): archive recovery.
+- [README](README.md): public overview, headline W1_M/WSP results and quick start.
+- [Architecture](docs/architecture.md): unified `bitdraft/` tree, layer boundaries and CLI entries.
+- [Model](docs/model.md): W1_M 1-bit FFN, 4-bit control and WSP v1 layout.
+- [Training](docs/training.md): setup, data curation/replay/fusing, QAT training, calibration and shortlists.
+- [Evaluation](docs/evaluation.md): local runtime, paired comparisons, stats, depth calibration, release gate and live sandbox.
+- [Checks](docs/checks.md): `tools/check.py`, comment ban and repair table.
+- [FINDINGS](FINDINGS.md): active and published research conclusions (`archive/pre-cleanup` holds earlier history).
+- [Tasks](tasks/README.md): active multi-session work convention.
 
 ## Code and checks
 
-- Strict typing; product code never imports `tools`, `tests` or `benchmarks`.
-  Module owners and import boundaries are in [architecture](docs/architecture.md).
-- The comment/docstring ban is enforced here. Necessary machine directives require
-  exact entries in `policy/exceptions.toml`; [checks](docs/checks.md#comment-ban) owns the rules.
-- Quick partial check: `uv run --locked --no-sync --offline python tools/check.py`.
-- Commit gate: add `--full`; enable it with `git config core.hooksPath .githooks`.
-  It includes CPU numerical fixtures and rule proofs, not GPU qualification.
-- No hosted CI. Use the local hook and the [verification lanes](docs/checks.md#choosing-verification).
+- Unified package under `bitdraft/{model,wsp,train,data,runtime,eval}/` with one CLI (`python -m bitdraft`).
+- Strict typing (`mypy --strict`, `disallow_any_expr = true`), zero comments/docstrings (`policy/exceptions.toml` for machine directives), clean imports (`policy/boundaries.toml`).
+- Quick check: `uv run --locked --no-sync --offline python tools/check.py`.
+- Full commit gate: add `--full` (run by `.githooks/pre-commit`, enabled with `git config core.hooksPath .githooks`).
 
-## Experiments and closeout
+## Experiments
 
-- GPU work follows the recorded task allocation. Inspect actual GPU clients and
-  recorded process owners before starting or recovering work; [execution](docs/execution.md)
-  and [benchmarks](docs/benchmarks.md) define the lease, source and recovery rules.
-- One agent owns timing-sensitive GPU runs and names its marker file in the task `State`.
-  While that marker exists, others keep CPU-, memory- and IO-heavy work to reduced
-  geometry or a resource-limited scope.
-- Parallel builds count as integrated only after a reduced-geometry end-to-end run with
-  all merged features enabled together passes on the integration branch.
-- Keep recovery state, provisional acceptance leader and full-comparison incumbent
-  distinct. Use authenticated saved controls; exact comparisons and limits belong
-  to [benchmarks](docs/benchmarks.md), measured support to [support](docs/support.md).
-- For an investigation, follow [results and retention](docs/results.md) and the pinned
-  [close-results procedure](skills/close-results/SKILL.md). Extract and verify compact
-  measurements, conclusions and source identities; update FINDINGS and current docs.
-- Every result states `Artifact disposition`. Retain needed data/model inputs and
-  selected/recovery state in `artifacts/`; retire obsolete outputs through the
-  [retirement command](docs/results.md#retirement-command) within authorized scope.
-  Training states use their [Store retention](docs/execution.md#state-resume-and-branch) owner.
-  Record lost exact replay/resume; a summary cannot replace an input still needed.
-- `docs/` describes the present, `tasks/` unfinished work and `results/` durable learning.
-  `evidence/` retains existing immutable receipts; retained raw records stay unchanged.
+- Serialize RTX 5080 GPU jobs through `pueue` group `gpu` using `jobwatch`.
+- Keep greedy comparisons exact with `GGML_CUDA_DECODE_CONSISTENT=32` and `--cache-ram 0`; report complete-request throughput (total tokens / total HTTP wall seconds) and keep general, specialist, thinking, sampled and agentic scenarios separate.
+- Keep `docs/` current, `tasks/` for open work, and `results/` for compact durable conclusions (with `## Artifact disposition`).

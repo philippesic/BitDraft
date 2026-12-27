@@ -1,0 +1,282 @@
+import math
+import os
+import tempfile
+from pathlib import Path
+from typing import cast
+
+import torch
+from torch import Tensor
+
+from bitdraft.io import (
+    Record,
+    atomic_write_bytes,
+    canonical_json,
+    file_ref,
+    read_json,
+    record,
+    resolve_ref,
+    sequence,
+    sha256_bytes,
+    string,
+    write_json,
+)
+from bitdraft.model.w1m import Geometry
+from bitdraft.model.weights import load_fc
+from bitdraft.train.dataset import FUSED_SEMANTICS, TAP_SEMANTICS, TAPS, FeatureArray
+
+
+def _fuse_record(
+    row: Record,
+    source_root: Path,
+    cell_dir: Path,
+    operand: Tensor,
+    fusion_sha256: str,
+    hidden: int,
+    out_half: bool,
+    chunk_rows: int,
+) -> tuple[Record, Record]:
+    meta_path = resolve_ref(row["metadata"], source_root, verify=True)
+    metadata = read_json(meta_path)
+    if metadata.get("taps") != list(TAPS) or metadata.get("feature_semantics") != TAP_SEMANTICS:
+        raise ValueError("fused conversion requires eight-tap source captures")
+    source_dtype = string(metadata.get("feature_dtype", "float32"))
+    if source_dtype not in ("float16", "float32"):
+        raise ValueError("unsupported source feature dtype")
+    source_half = source_dtype == "float16"
+    src_width = 2 if source_half else 4
+    suffix = "f16" if source_half else "f32"
+    by_name: dict[str, Path] = {}
+    for item in sequence(row["files"]):
+        path = resolve_ref(item, source_root, verify=True)
+        if path.name in by_name:
+            raise ValueError("duplicate capture filenames")
+        by_name[path.name] = path
+    tap_paths: list[Path] = []
+    for tap in TAPS:
+        name = f"layer-{tap}.{suffix}"
+        if name not in by_name:
+            raise ValueError("eight-tap source lacks " + name)
+        tap_paths.append(by_name.pop(name))
+    if any(name.startswith("layer-") for name in by_name):
+        raise ValueError("source record mixes feature formats")
+    count = len(sequence(metadata["input_tokens"]))
+    if any(path.stat().st_size != count * hidden * src_width for path in tap_paths):
+        raise ValueError("eight-tap source geometry mismatch")
+    cell_dir.mkdir(parents=True, exist_ok=True)
+    out_name = "fused.f16" if out_half else "fused.f32"
+    out_path = cell_dir / out_name
+    device = operand.device
+    error_sq = norm_sq = max_abs = 0.0
+    fd, tmp_name = tempfile.mkstemp(prefix=".tmp-", dir=cell_dir)
+    tmp_path = Path(tmp_name)
+    handles = [path.open("rb", buffering=0) for path in tap_paths]
+    try:
+        with os.fdopen(fd, "wb") as sink, torch.no_grad():
+            for start in range(0, count, chunk_rows):
+                take = min(chunk_rows, count - start)
+                size = take * hidden * src_width
+                parts: list[Tensor] = []
+                for handle in handles:
+                    data = handle.read(size)
+                    if len(data) != size:
+                        raise ValueError("source feature file ended early")
+                    parts.append(
+                        torch.frombuffer(
+                            bytearray(data),
+                            dtype=torch.float16 if source_half else torch.float32,
+                        ).view(take, hidden)
+                    )
+                stacked = torch.stack(parts, dim=1).reshape(take, -1)
+                fused = torch.nn.functional.linear(stacked.to(device).float(), operand).cpu()
+                stored = fused.half() if out_half else fused
+                if not bool(torch.isfinite(fused).all()) or not bool(torch.isfinite(stored).all()):
+                    raise ValueError("nonfinite fused value or FP16 overflow")
+                delta = stored.double() - fused.double()
+                error_sq += float(delta.square().sum())
+                norm_sq += float(fused.double().square().sum())
+                max_abs = max(max_abs, float(delta.abs().max()))
+                encoded = cast(FeatureArray, stored.numpy())
+                sink.write(encoded.tobytes())
+            sink.flush()
+            os.fsync(sink.fileno())
+        os.replace(tmp_path, out_path)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+    finally:
+        for handle in handles:
+            handle.close()
+    relative_l2 = math.sqrt(error_sq / norm_sq) if norm_sq else 0.0
+    files: list[Record] = [file_ref(out_path)]
+    for name, src_path in sorted(by_name.items()):
+        dest = cell_dir / name
+        atomic_write_bytes(dest, src_path.read_bytes())
+        files.append(file_ref(dest))
+    fused_meta = metadata | {
+        "feature_semantics": FUSED_SEMANTICS,
+        "feature_dtype": "float16" if out_half else "float32",
+        "feature_shape": [count, hidden],
+        "fusion_sha256": fusion_sha256,
+        "fused_source": {
+            "metadata": file_ref(meta_path),
+            "features": [file_ref(path) for path in tap_paths],
+            "feature_dtype": source_dtype,
+        },
+    }
+    fused_meta_path = cell_dir / "fused-metadata.json"
+    atomic_write_bytes(fused_meta_path, canonical_json(fused_meta))
+    measurement: Record = {
+        "id": string(row["id"]),
+        "tokens": count,
+        "relative_l2": relative_l2,
+        "max_absolute": max_abs,
+        "converted": file_ref(out_path),
+    }
+    atomic_write_bytes(cell_dir / "fusion-measurement.json", canonical_json(measurement))
+    converted = dict(row) | {"metadata": file_ref(fused_meta_path), "files": files}
+    return converted, measurement
+
+
+def _fuse_single(
+    source_path: Path,
+    dest_dir: Path,
+    operand: Tensor,
+    fusion_desc: Record,
+    fusion_sha256: str,
+    hidden: int,
+    out_half: bool,
+    chunk_rows: int,
+    measurements: list[Record],
+) -> Path:
+    corpus = read_json(source_path)
+    if corpus.get("schema") != 1:
+        raise ValueError("fused conversion reads corpus-v1 manifests")
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    rows: list[Record] = []
+    for item in sequence(corpus["records"]):
+        row = record(item)
+        if row.get("role") != "train":
+            rows.append(row)
+            continue
+        cell = dest_dir / sha256_bytes(string(row["id"]).encode("utf-8"))
+        converted, measurement = _fuse_record(
+            row,
+            source_path.parent,
+            cell,
+            operand,
+            fusion_sha256,
+            hidden,
+            out_half,
+            chunk_rows,
+        )
+        rows.append(converted)
+        measurements.append(measurement)
+    manifest: Record = {
+        "schema": "fused-corpus-v1",
+        "target_sha256": corpus["target_sha256"],
+        "protected": corpus["protected"],
+        "expected_train": corpus["expected_train"],
+        "fusion": fusion_desc,
+        "source": file_ref(source_path),
+        "records": rows,
+    }
+    out_manifest = dest_dir / "corpus.json"
+    atomic_write_bytes(out_manifest, canonical_json(manifest))
+    return out_manifest
+
+
+def fuse_corpus(
+    corpus_path: Path,
+    baseline_path: Path,
+    output_dir: Path,
+    dtype: str = "f16",
+    rows: int = 1024,
+    device: str = "cuda",
+    geometry: Geometry | None = None,
+) -> Record:
+    if dtype not in ("f16", "float16", "f32", "float32"):
+        raise ValueError("fused dtype must be f16/float16 or f32/float32")
+    if not 1 <= rows <= 8192 or device not in ("cpu", "cuda"):
+        raise ValueError("invalid chunk rows or device")
+    if output_dir.exists():
+        raise ValueError("fused output directory must be new")
+    out_half = dtype in ("f16", "float16")
+    cfg = Geometry() if geometry is None else geometry
+    source_path = corpus_path.resolve()
+    raw = read_json(source_path)
+    schema = raw.get("schema")
+    if schema not in (1, "corpus-mixture-v1"):
+        raise ValueError("fuse_corpus reads corpus-v1 or corpus-mixture-v1 inputs")
+    operand, fusion_sha256 = load_fc(baseline_path, cfg)
+    operand = operand.to(device).float()
+    fusion_desc: Record = {
+        "sha256": fusion_sha256,
+        "operand": "fusion.operand",
+        "shape": list(operand.shape),
+        "frozen_format": "baseline-k",
+        "frozen_baseline": file_ref(baseline_path),
+    }
+    output_dir.mkdir(parents=True, exist_ok=False)
+    measurements: list[Record] = []
+    if schema == "corpus-mixture-v1":
+        produced: list[Path] = []
+        for idx, item in enumerate(sequence(raw["components"])):
+            comp = record(item)
+            if comp.get("kind") != "corpus-v1":
+                raise ValueError("corpus-mixture-v1 requires corpus-v1 components")
+            comp_path = resolve_ref(comp["source"], source_path.parent, verify=True)
+            produced.append(
+                _fuse_single(
+                    comp_path,
+                    output_dir / f"component-{idx}",
+                    operand,
+                    fusion_desc,
+                    fusion_sha256,
+                    cfg.hidden,
+                    out_half,
+                    rows,
+                    measurements,
+                )
+            )
+        mixture_manifest: Record = {
+            "schema": "fused-mixture-v1",
+            "target_sha256": raw["target_sha256"],
+            "fusion": fusion_desc,
+            "source": file_ref(source_path),
+            "components": [
+                {"kind": "fused-corpus-v1", "source": file_ref(path)} for path in produced
+            ],
+        }
+        out_manifest = output_dir / "mixture.json"
+        atomic_write_bytes(out_manifest, canonical_json(mixture_manifest))
+        corpus_format = "fused-mixture-v1"
+    else:
+        out_manifest = _fuse_single(
+            source_path,
+            output_dir,
+            operand,
+            fusion_desc,
+            fusion_sha256,
+            cfg.hidden,
+            out_half,
+            rows,
+            measurements,
+        )
+        corpus_format = "fused-corpus-v1"
+    write_json(output_dir / "measurements.json", {"arrays": measurements})
+    max_rel_l2 = max((float(cast(float, m["relative_l2"])) for m in measurements), default=0.0)
+    total_bytes = sum(int(cast(int, record(m["converted"])["bytes"])) for m in measurements)
+    result: Record = {
+        "status": "converted",
+        "corpus_format": corpus_format,
+        "corpus": file_ref(out_manifest),
+        "fusion": fusion_desc,
+        "fused_dtype": "float16" if out_half else "float32",
+        "device": device,
+        "rows": rows,
+        "arrays": len(measurements),
+        "feature_bytes": total_bytes,
+        "maximum_relative_l2": max_rel_l2,
+    }
+    write_json(output_dir / "result.json", result)
+    return result

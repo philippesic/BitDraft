@@ -10,13 +10,13 @@ problem. The [5080 plan](../../tasks/fresh-qat-screen-ideas.md) separates the tw
 
 This 2026-12-25 audit combines historical observations, CPU reproductions, frozen
 TRAIN diagnostics and bounded RTX 5080 tests. It did not train a new model.
-[Measurement tables](result.json) accompany the conclusions.
+Measurement tables (`result.json` in `archive/pre-cleanup`) accompany the conclusions.
 
 ### The actual training population
 
-[The writer](../../benchmarks/bank_writer.py) specifies `full15`.
-[Supervision](../../bitdraft/data.py) stops a greedy chain at the first
-disagreement or end token. [The four-slot loss](../../bitdraft/numerical/worker.py)
+[The writer](../../bitdraft/data/writer.py) specifies `full15`.
+[Supervision](../../bitdraft/train/dataset.py) stops a greedy chain at the first
+disagreement or end token. [The four-slot loss](../../bitdraft/train/trainer.py)
 uses at most three labels. The earlier 1,000-record result of 488,753 → 693,670
 windows used the whole historical shard. The table below excludes the 13 GSM8K
 IDs excluded by the WSP audit. Both populations show the same issue.
@@ -36,14 +36,14 @@ The filter favors easier examples. The sampled share of scored labels rises from
 the replay argmax on 1.65% of greedy and 13.69% of sampled transitions. Keep the
 conditional greedy chain intact. A partial tail is a separate weighting choice.
 
-[The corpus counter](../../bitdraft/numerical/corpus.py) counts 623,847 distinct
+[The corpus counter](../../bitdraft/train/dataset.py) counts 623,847 distinct
 positions across full windows, 25% above the 499,011 reachable under four slots.
 The same 1,434,615 label appearances imply 2.30 or 2.87 visits respectively.
 The separate admission bound is conservative. This discrepancy alone proves no
 limit was exceeded.
 
-[Group size](../../bitdraft/training.py) varies with context and memory.
-[Loss weights](../../bitdraft/numerical/worker.py) sum to one in each group.
+[Group size](../../bitdraft/config.py) varies with context and memory.
+[Loss weights](../../bitdraft/train/trainer.py) sum to one in each group.
 One 14,518-token prompt provided 260 of 478,205 windows and 260 of 8,286 normalized
 updates, about 58 times its equal-window share. The journal confirms the 260 steps.
 At three-label admission it would get 585 of 11,787. In the **whole** historical
@@ -54,7 +54,7 @@ gradient direction and Adam history. It cannot assign a causal point loss.
 The audited shard already spends about 54% of its scored labels on code and
 reasoning together. Capped answers supplied 4,911 steps from 336 records.
 Test follow-up, edit and difficulty coverage before increasing broad quotas.
-The [Stage 2 comparison](../release-stage2-screens/result.md) favored 768 versus
+The Stage 2 comparison (`../release-stage2-screens/result.md` in `archive/pre-cleanup`) favored 768 versus
 192 distinct records by 1.64 and 2.45 points. Pass counts and calibration differed.
 There is no measured return here for moving from 100K to 500K prompts.
 
@@ -66,10 +66,10 @@ that the historical release trained on protected examples.
 
 | Test | What passed unexpectedly | What to verify |
 |---|---|---|
-| [Selector](../../benchmarks/retrain_bank.py) | Four rows for a quota of 20, an unlisted source and the same user text under different system messages in two roles | Approved files, revisions, row licences, quotas, normalized turns, grouping and rendered hashes |
-| [Writer](../../benchmarks/bank_writer.py) | An error became a limit stop. Repository aliases disappeared. A changed span passed the shard reuse check. | Native stop and truncation, source lineage, exact span and frozen shard digest |
-| [Stage](../../benchmarks/staged.py) and [replay](../../benchmarks/replay.py) | Rebuilt metadata accepted altered boundaries and a group protected by another shard. The altered span allowed eight synthetic windows to start before the answer. | Compare against the original bank, merge protections across shards first and enforce the supervision boundary |
-| [Book adapter](../../benchmarks/retrain_sources.py) | All 100 long synthetic books produced the shortest 6,000-character excerpt | Sample the desired length band first and audit actual token lengths |
+| [Selector](../../bitdraft/data/bank.py) | Four rows for a quota of 20, an unlisted source and the same user text under different system messages in two roles | Approved files, revisions, row licences, quotas, normalized turns, grouping and rendered hashes |
+| [Writer](../../bitdraft/data/writer.py) | An error became a limit stop. Repository aliases disappeared. A changed span passed the shard reuse check. | Native stop and truncation, source lineage, exact span and frozen shard digest |
+| Stage (`archive/pre-cleanup`) and [replay](../../bitdraft/data/replay.py) | Rebuilt metadata accepted altered boundaries and a group protected by another shard. The altered span allowed eight synthetic windows to start before the answer. | Compare against the original bank, merge protections across shards first and enforce the supervision boundary |
+| [Book adapter](../../bitdraft/data/sources.py) | All 100 long synthetic books produced the shortest 6,000-character excerpt | Sample the desired length band first and audit actual token lengths |
 
 The short overlap alone was rejected. Explicitly checking the individual
 user turn rejected it even behind a system prefix. Altered tokens, role and
@@ -127,7 +127,7 @@ both drafters on both targets. Only the old target-only and four-bit control
 arms had ten. Greedy text changed on 36/40. W1_M moved −2.03 points, but its gap
 to DFlash moved only −0.32 [−1.41, +0.73]. Pin the target and regenerate controls.
 
-Eight deliberately unsuitable inputs passed [the standalone verdict](../../benchmarks/gate_verdict.py).
+Eight deliberately unsuitable inputs passed [the standalone verdict](../../bitdraft/eval/gate.py).
 They substituted either comparator for the control, used incorrect or duplicated
 drift, supplied a failed wrong-protocol diagnostic, turned off all candidate
 proposals, supplied an incorrect target, or added matched repetitions.
@@ -140,14 +140,14 @@ The ten historical sampled DEV pilots lacked recorded qualification despite a
 positive text label. The v14 sanity sample used 18 mixed and eight document-only
 long requests, one order and no v14 target-only reference. Its four-slot concurrency
 run used different consistency settings. Treat it as a smoke test. Keep fresh
-target, drift and sampled qualification for [the public gate](../../docs/benchmarks.md#public-release-gate).
+target, drift and sampled qualification for [the public gate](../../docs/evaluation.md#public-release-gate).
 
-The [runner](../../benchmarks/runner.py) checks proposals against accumulated
+The [runner](../../bitdraft/eval/compare.py) checks proposals against accumulated
 rows for the whole arm. A good first session can hide a later fallback. Its
 raw baseline uses the second arm and its sampled wording follows temperature
 alone. Verify each session and pair immutable arm identities. Check that
-[depth calibration](../../benchmarks/calibration.py) picks up the measured
-arm's shortlist sidecar. The [gate builder](../../benchmarks/release_gate.py)
+[depth calibration](../../bitdraft/eval/calibrate.py) picks up the measured
+arm's shortlist sidecar. The [gate builder](../../bitdraft/eval/gate.py)
 sorts by category before splitting. Five categories were exclusive to each
 half and only RAG spanned both. Reversing drafter order across those halves
 leaves category and order entangled. Balance within category on a new version.
@@ -201,13 +201,13 @@ the mixed test using expandable segments. Necessity of that setting was not
 tested. Single-piece packed steps peaked at 12.61 GiB. Multi-piece steps
 hold accumulated gradients during subsequent forwards. A full F32 gradient
 set alone is 1.58 GiB. The probe did not apply the production allocator
-fraction from [training admission](../../bitdraft/numerical/entry.py).
+fraction from [training admission](../../bitdraft/train/trainer.py).
 Test worst lengths under the enforced limit, checkpoints and WSP memory. For the
 same two 116-window manifests, lowering the physical limit to 2.5 GiB needs
 12,268 and 12,277 calls. At 2 GiB it needs 14,957 and 14,958. The lower
 8,271-call 2.5 GiB alternative regroups the updates. It changes the experiment.
 
-The [capacity rule](../../bitdraft/training.py) clamps to at least one window.
+The [capacity rule](../../bitdraft/config.py) clamps to at least one window.
 Using its own cost equation, one window at four slots exceeds 2 GiB beyond
 position 14,473. Three records supplied 711 such three-label anchors. The
 longest was 16,388, versus a maximum 15,209 in the sampled integrated test.
@@ -240,7 +240,7 @@ result. Select the memory policy before freezing a comparison.
   aggressive single-product arithmetic failed all 17. Cropping masked context
   changed FFN activation codes on 4/6 long shapes and padding it back still
   changed 3/6. Sampled relative gradient error reached 30%. The existing
-  [single-product experiment](../release-candidate-screen/result.md) also left
+  single-product experiment (`../release-candidate-screen/result.md` in `archive/pre-cleanup`) also left
   a possible acceptance loss unresolved. These require independent recipes.
 - **Memory candidate.** Recompute signs during backward from unchanged masters.
   At 95 windows and maximum anchor 2,152 the sampled peak fell from 12.31 to
@@ -268,7 +268,7 @@ The old writer logged 763,066 generated tokens over 1,098.58 seconds, about
 695 tokens/s. Concurrent shards overlap. Count verified usable labels over
 end-to-end wall time rather than comparing individual shard joins. Roughly
 75.20 GB of raw F16 taps produced 9.40 GB fused per 1,000 historical records.
-[The single-arm staged driver](../../benchmarks/staged.py) discards replay
+The single-arm staged driver (`archive/pre-cleanup`) discards replay
 features after fusion and fused features after training. Keep one immutable
 pilot bank until the last paired consumer finishes. A 100K extrapolation
 of even fused storage exceeds this host's available 268 GiB.
@@ -343,7 +343,7 @@ the unrounded projection was 14.45%, 11.17% and 11.28%. Clipping alone
 produced 14.15%, 10.87% and 10.82% on the same denominator. These ratios
 are neither additive error contributions nor estimated acceptance losses.
 Test the channel-gain initializer and refit before extra precision. The prior
-[two-channel bypass](../two-channel-bypass/result.md) produced only +0.58
+two-channel bypass (`../two-channel-bypass/result.md` in `archive/pre-cleanup`) produced only +0.58
 points [−0.07, +1.42] after matched training despite its large initial advantage.
 
 Global norm clipping operated on 8,056 and 8,054 of 8,400 recorded steps per
@@ -459,7 +459,7 @@ Those are logical reads. Measure cache traffic and exactness on a wider tile.
 
 ### Feature evidence
 
-- [Sample-and-match](../../docs/benchmarks.md) uses greedy proposals. For a
+- [Sample-and-match](../../docs/evaluation.md) uses greedy proposals. For a
   draft choice d and target probabilities p, the next match has probability
   p(d). For example, if p is (0.6, 0.4), a draft distribution (0.49, 0.51)
   is close in total variation but chooses the less likely token. Keep hard
@@ -471,7 +471,7 @@ Those are logical reads. Measure cache traffic and exactness on a wider tile.
   alternative. Those results do not establish a gain with only three predictions.
   The current optional refresh uses a DEV diagnostic with 16 slots. Use independent
   TRAIN calibration at four slots so the objective never consumes selection data.
-  This requires a change to the current [intent contract](../../bitdraft/intent.py)
+  This requires a change to the current [intent contract](../../bitdraft/config.py)
   and update path. Switching on the existing setting would keep DEV feedback.
 - The [vLLM training discussion](https://github.com/vllm-project/speculators/issues/979)
   reports sensitivity to anchor count. Its Muon, long blocks and multi-GPU conditions
@@ -489,8 +489,8 @@ Those are logical reads. Measure cache traffic and exactness on a wider tile.
   planes. The existing runtime also hardcodes the six layers, width 9,216,
   32/8 heads, eight taps and supported strides. A one-bit Q/K path needs new code.
 - Keep the existing negative results for [signed rotation](../5080-research/result.md),
-  [two-channel bypass](../two-channel-bypass/result.md), [low-bit tables and
-  soft labels](../release-stage2-screens/result.md), [low-rank corrections and
+  two-channel bypass (`../two-channel-bypass/result.md` in `archive/pre-cleanup`), low-bit tables and
+  soft labels (`../release-stage2-screens/result.md` in `archive/pre-cleanup`), [low-rank corrections and
   SmoothQuant on binary Q/K](../weight-space-programming/result.md) and
   [wide trees and KV quantization at B1](../verification-and-trees/result.md).
   Defer A1/A2 activations, per-128 FFN scales, BF16 teacher substitution and
@@ -524,7 +524,7 @@ commands. Verify the stored hashes with `sha256sum -c` in that directory using
 `receipts.sha256`. From the project root run `python3 artifacts/qat-readiness-20261225/runtime/report.py`
 to recompute synthetic projections and check underlying sources. Use
 `python3 artifacts/qat-readiness-20261225/extract.py --check` to verify
-[result.json](result.json). No extra GPU work is needed to check the reductions.
+result.json (`result.json` in `archive/pre-cleanup`). No extra GPU work is needed to check the reductions.
 
 Jobwatch queues 771–779 each completed, taking 532.4 seconds in aggregate.
 Per-job hashes, process IDs, births, boot and clocks are in the compact record.

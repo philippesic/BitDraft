@@ -79,7 +79,7 @@ overlap and split families. All 182 OpenHands traces were reconstructed from
 the original source. Shared system instructions and two forms of a logged
 thought acknowledgement would otherwise obscure task-level overlap checks.
 Hermes and ToolACE reserve each complete function definition across roles.
-The [data contract](../../docs/data.md#retrain-bank) describes the checks.
+The [data contract](../../docs/training.md#data-pipeline) describes the checks.
 
 The 948 curated DEV groups allocated to panels include 60 triage, 320 general,
 100 each for coding, reasoning, multilingual and tools, 60 agentic, 80 documents
@@ -176,7 +176,7 @@ these checks.
 
 ## Evidence and reproduction
 
-[Measurements and identities](result.json) record the model, GPU, runtime,
+Measurements and identities (`result.json` in `archive/pre-cleanup`) record the model, GPU, runtime,
 source snapshots, input receipts and counts. The local root is
 `artifacts/overnight-1226/`. `bank1/select.json` binds file and exclusion
 hashes. `bank1/checked.json` and `bank1/panels2/manifest.json` bind the bank
@@ -196,7 +196,7 @@ the frozen pre-admission-fix code. The read-only supervision audit was
 repeated with the updated ledger in b3b02bc5. The recheck reads retained
 evidence without rerunning training.
 
-The [review record](review.json) binds the three original result files,
+The review record (`review.json` in `archive/pre-cleanup`) binds the three original result files,
 the selector snapshot and the local verification scripts and logs. The
 follow-up checked 19,667 input and output files, 20 source snapshots and
 184 result receipts. No hashes differed. From the repository root,

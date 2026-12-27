@@ -1,0 +1,520 @@
+import math
+from dataclasses import dataclass
+from typing import Callable, cast
+
+import torch
+from torch import Tensor, nn
+from torch.autograd.function import FunctionCtx
+from torch.nn import functional as functional
+
+from bitdraft.config import FEED_FORWARD_GROUP, PARAMETER_GROUPS, PLAIN_GROUPS, Features
+from bitdraft.io import Record, integer, number
+
+FEATURE_ATTRIBUTES = {
+    "scale": "scale",
+    "clip": "log_clip",
+    "gain": "log_gain",
+    "midpoint": "midpoint",
+}
+PARAMETER_SUFFIXES = {
+    "latent_sign": "sign",
+    "scale": "scale",
+    "midpoint": "midpoint",
+    "log_gain": "gain",
+    "log_clip": "clip",
+}
+
+
+@dataclass(frozen=True)
+class Geometry:
+    hidden: int = 2560
+    intermediate: int = 9216
+    heads: int = 32
+    kv_heads: int = 8
+    head_dim: int = 128
+    layers: int = 6
+    slots: int = 16
+    taps: int = 8
+    window: int = 4096
+    epsilon: float = 1e-6
+    theta: float = 1e7
+
+    def __post_init__(self) -> None:
+        sizes = (
+            self.hidden,
+            self.intermediate,
+            self.heads,
+            self.kv_heads,
+            self.head_dim,
+            self.layers,
+            self.slots,
+            self.taps,
+            self.window,
+        )
+        if any(type(v) is not int or v < 1 for v in sizes):
+            raise ValueError("invalid geometry")
+        if self.heads % self.kv_heads or self.head_dim % 2:
+            raise ValueError("invalid grouped rotary geometry")
+        if (
+            not math.isfinite(self.epsilon)
+            or self.epsilon <= 0
+            or not math.isfinite(self.theta)
+            or self.theta <= 0
+        ):
+            raise ValueError("invalid numerical constants")
+
+    def to_dict(self) -> Record:
+        return {
+            "hidden": self.hidden,
+            "intermediate": self.intermediate,
+            "heads": self.heads,
+            "kv_heads": self.kv_heads,
+            "head_dim": self.head_dim,
+            "layers": self.layers,
+            "slots": self.slots,
+            "taps": self.taps,
+            "window": self.window,
+            "epsilon": self.epsilon,
+            "theta": self.theta,
+        }
+
+    @classmethod
+    def from_dict(cls, raw: Record | None) -> "Geometry":
+        if raw is None:
+            return cls()
+        d = cls()
+        if set(raw) - set(d.to_dict()):
+            raise ValueError("unknown geometry fields")
+        return cls(
+            hidden=integer(raw.get("hidden", d.hidden)),
+            intermediate=integer(raw.get("intermediate", d.intermediate)),
+            heads=integer(raw.get("heads", d.heads)),
+            kv_heads=integer(raw.get("kv_heads", d.kv_heads)),
+            head_dim=integer(raw.get("head_dim", d.head_dim)),
+            layers=integer(raw.get("layers", d.layers)),
+            slots=integer(raw.get("slots", d.slots)),
+            taps=integer(raw.get("taps", d.taps)),
+            window=integer(raw.get("window", d.window)),
+            epsilon=number(raw.get("epsilon", d.epsilon)),
+            theta=number(raw.get("theta", d.theta)),
+        )
+
+
+def rms(value: Tensor, weight: Tensor, epsilon: float) -> Tensor:
+    return value * torch.rsqrt(value.square().mean(-1, keepdim=True) + epsilon) * weight
+
+
+def rope(value: Tensor, positions: Tensor, theta: float) -> Tensor:
+    width = value.shape[-1]
+    frequency = torch.full((), theta, dtype=torch.float32, device=value.device).pow(
+        -torch.arange(0, width, 2, dtype=torch.float32, device=value.device) / width
+    )
+    angle = positions.float()[:, None] * frequency
+    angle = torch.cat((angle, angle), -1)[:, None, :]
+    half = width // 2
+    rotated = torch.cat((-value[..., half:], value[..., :half]), -1)
+    return value * angle.cos() + rotated * angle.sin()
+
+
+class Sign(torch.autograd.Function):
+    def __init__(self) -> None:
+        raise RuntimeError("Sign cannot be instantiated")
+
+    @staticmethod
+    def forward(ctx: FunctionCtx, value: Tensor) -> Tensor:
+        ctx.save_for_backward(value)
+        return torch.where(value >= 0, 1.0, -1.0)
+
+    @staticmethod
+    def backward(ctx: FunctionCtx, gradient: Tensor) -> Tensor:
+        (value,) = cast(tuple[Tensor], getattr(ctx, "saved_tensors"))
+        return gradient * (value.abs() <= 1)
+
+
+def hard_sign(value: Tensor) -> Tensor:
+    if value.dtype != torch.float32:
+        raise ValueError("latent signs must be F32")
+    return cast(Callable[[Tensor], Tensor], getattr(Sign, "apply"))(value)
+
+
+def cache_storage(value: Tensor) -> Tensor:
+    rounded = value.half().float()
+    if not bool(torch.isfinite(rounded).all()):
+        raise ValueError("F16 cache storage overflow")
+    return value + (rounded - value).detach()
+
+
+class Table(nn.Module):
+    operand: Tensor
+
+    def __init__(self, weight: Tensor) -> None:
+        super().__init__()
+        self.register_buffer("operand", weight.detach().float().clone())
+
+    def forward(self, value: Tensor) -> Tensor:
+        return functional.linear(value, self.operand)
+
+
+class FeedForwardTable(nn.Module):
+    def __init__(self, weight: Tensor) -> None:
+        super().__init__()
+        self.operand = nn.Parameter(weight.detach().float().clone())
+
+    def forward(self, value: Tensor) -> Tensor:
+        return functional.linear(value, self.operand)
+
+
+class Projection(nn.Module):
+    def __init__(self, weight: Tensor, bits: int, gain: nn.Parameter, clip: nn.Parameter) -> None:
+        super().__init__()
+        if bits not in (4, 8) or weight.ndim != 2 or not bool(torch.isfinite(weight).all()):
+            raise ValueError("invalid W1_M projection")
+        self.bits = bits
+        self.latent_sign = nn.Parameter(weight.detach().float().clone())
+        self.scale = nn.Parameter(weight.detach().float().abs().mean(-1))
+        self.midpoint = nn.Parameter(torch.zeros(weight.shape[0]))
+        self.log_gain = gain
+        self.log_clip = clip
+        self.statistics: Tensor | None = None
+        self.observed = 0
+        self.recorded: list[Tensor] | None = None
+
+    @property
+    def maximum(self) -> int:
+        return (1 << (self.bits - 1)) - 1
+
+    def quantize(self, value: Tensor) -> tuple[Tensor, Tensor]:
+        gained = value.float() * self.log_gain.exp()
+        if not bool(torch.isfinite(gained).all()):
+            raise ValueError("nonfinite quantizer input")
+        bound = self.log_clip.exp()
+        if not bool(torch.isfinite(bound).all() & (bound > 0).all()):
+            raise ValueError("invalid learned clipping bound")
+        maximum = self.maximum
+        clipped = torch.maximum(torch.minimum(gained, bound), -bound)
+        normalized = clipped * (maximum / bound)
+        rounded = normalized.round().clamp(-maximum, maximum)
+        if self.statistics is not None:
+            with torch.no_grad():
+                counts = torch.stack(((gained.abs() > bound).sum(), (rounded == 0).sum()))
+                self.statistics.add_(counts.to(self.statistics.dtype))
+                self.observed += gained.numel()
+        return normalized + (rounded - normalized).detach(), bound / maximum
+
+    def forward(self, value: Tensor) -> Tensor:
+        if self.recorded is not None:
+            self.recorded.append(value.detach())
+        codes, step = self.quantize(value)
+        scale = self.scale.clamp_min(0)
+        signs = hard_sign(self.latent_sign)
+        native = (functional.linear(codes, signs) * scale) * step + (
+            codes.sum(-1, keepdim=True) * step
+        ) * self.midpoint
+        values = codes * step
+        surrogate = (
+            functional.linear(values, signs) * scale + values.sum(-1, keepdim=True) * self.midpoint
+        )
+        return native.detach() + (surrogate - surrogate.detach())
+
+
+def bound_latents(model: nn.Module, multiple: float) -> None:
+    if not math.isfinite(multiple) or multiple <= 0:
+        raise ValueError("latent_multiple must be positive and finite")
+    with torch.no_grad():
+        for module in model.modules():
+            if isinstance(module, Projection):
+                latent = module.latent_sign
+                mean = latent.abs().mean(-1, keepdim=True)
+                bounded = (latent / torch.where(mean > 0, mean * multiple, 1.0)).clamp(-1, 1)
+                if not torch.equal(bounded >= 0, latent >= 0):
+                    raise ValueError("bounded latent scale changed a sign")
+                latent.copy_(bounded)
+
+
+def clamp_latents(model: nn.Module) -> None:
+    with torch.no_grad():
+        for module in model.modules():
+            if isinstance(module, Projection):
+                module.latent_sign.clamp_(-1, 1)
+
+
+def feature_parameters(model: nn.Module, group: str) -> list[nn.Parameter]:
+    attribute = FEATURE_ATTRIBUTES[group]
+    found: dict[int, nn.Parameter] = {}
+    for module in model.modules():
+        if isinstance(module, Projection):
+            parameter = cast(nn.Parameter, getattr(module, attribute))
+            found[id(parameter)] = parameter
+    return list(found.values())
+
+
+class Layer(nn.Module):
+    def __init__(
+        self, tensors: dict[str, Tensor], prefix: str, geometry: Geometry, plain: bool = False
+    ) -> None:
+        super().__init__()
+        self.geometry = geometry
+        self.attn_norm = nn.Parameter(tensors[prefix + "attn_norm.weight"].clone())
+        self.q_norm = nn.Parameter(tensors[prefix + "attn_q_norm.weight"].clone())
+        self.k_norm = nn.Parameter(tensors[prefix + "attn_k_norm.weight"].clone())
+        self.ffn_norm = nn.Parameter(tensors[prefix + "ffn_norm.weight"].clone())
+        self.query = Table(tensors[prefix + "attn_q.weight"])
+        self.key = Table(tensors[prefix + "attn_k.weight"])
+        self.value = Table(tensors[prefix + "attn_v.weight"])
+        self.output = Table(tensors[prefix + "attn_output.weight"])
+        self.gate: Projection | FeedForwardTable
+        self.up: Projection | FeedForwardTable
+        self.down: Projection | FeedForwardTable
+        if plain:
+            self.gate = FeedForwardTable(tensors[prefix + "ffn_gate.weight"])
+            self.up = FeedForwardTable(tensors[prefix + "ffn_up.weight"])
+            self.down = FeedForwardTable(tensors[prefix + "ffn_down.weight"])
+            return
+        gain = nn.Parameter(torch.zeros(geometry.hidden))
+        clip = nn.Parameter(torch.tensor(0.0))
+        self.gate = Projection(tensors[prefix + "ffn_gate.weight"], 4, gain, clip)
+        self.up = Projection(tensors[prefix + "ffn_up.weight"], 4, gain, clip)
+        self.down = Projection(
+            tensors[prefix + "ffn_down.weight"],
+            8,
+            nn.Parameter(torch.zeros(geometry.intermediate)),
+            nn.Parameter(torch.tensor(0.0)),
+        )
+
+    def context(self, encoded: Tensor, positions: Tensor) -> tuple[Tensor, Tensor]:
+        cfg = self.geometry
+        key = self.key.forward(encoded).view(-1, cfg.kv_heads, cfg.head_dim)
+        value = self.value.forward(encoded).view(-1, cfg.kv_heads, cfg.head_dim)
+        return cache_storage(rope(rms(key, self.k_norm, cfg.epsilon), positions, cfg.theta)), (
+            cache_storage(value)
+        )
+
+    def group(
+        self,
+        state: Tensor,
+        context: tuple[Tensor, Tensor],
+        positions: Tensor,
+        allowed: Tensor,
+        slot_allowed: Tensor | None,
+    ) -> Tensor:
+        cfg = self.geometry
+        count, slots, length = positions.shape[0], positions.shape[1], context[0].shape[0]
+        groups, heads = cfg.heads // cfg.kv_heads, cfg.kv_heads
+        flat = positions.reshape(-1)
+        norm = rms(state, self.attn_norm, cfg.epsilon)
+        query = rope(
+            rms(
+                self.query.forward(norm).view(-1, cfg.heads, cfg.head_dim), self.q_norm, cfg.epsilon
+            ),
+            flat,
+            cfg.theta,
+        )
+        key = cache_storage(
+            rope(
+                rms(self.key.forward(norm).view(-1, heads, cfg.head_dim), self.k_norm, cfg.epsilon),
+                flat,
+                cfg.theta,
+            )
+        )
+        value = cache_storage(self.value.forward(norm).view(-1, heads, cfg.head_dim))
+        query = (
+            query.view(count, slots, heads, groups, cfg.head_dim)
+            .permute(2, 0, 3, 1, 4)
+            .reshape(heads, count, groups * slots, cfg.head_dim)
+        )
+        scale = math.sqrt(cfg.head_dim)
+        context_scores = torch.matmul(
+            query.view(heads, count * groups * slots, cfg.head_dim), context[0].permute(1, 2, 0)
+        ).view(heads, count, groups, slots, length)
+        context_scores.div_(scale).masked_fill_(~allowed[None, :, None], -torch.inf)
+        slot_scores = torch.matmul(
+            query, key.view(count, slots, heads, cfg.head_dim).permute(2, 0, 3, 1)
+        ).view(heads, count, groups, slots, slots)
+        slot_scores.div_(scale)
+        if slot_allowed is not None:
+            slot_scores.masked_fill_(~slot_allowed, -torch.inf)
+        weights = functional.softmax(torch.cat((context_scores, slot_scores), -1), -1)
+        context_weights, slot_weights = weights.split_with_sizes([length, slots], -1)
+        attended = torch.matmul(
+            context_weights.view(heads, count * groups * slots, length),
+            context[1].permute(1, 0, 2),
+        ).view(heads, count, groups, slots, cfg.head_dim) + torch.matmul(
+            slot_weights.view(heads, count, groups * slots, slots),
+            value.view(count, slots, heads, cfg.head_dim).permute(2, 0, 1, 3),
+        ).view(heads, count, groups, slots, cfg.head_dim)
+        residual = state + self.output.forward(
+            attended.permute(1, 3, 0, 2, 4).reshape(count * slots, -1)
+        )
+        norm = rms(residual, self.ffn_norm, cfg.epsilon)
+        return residual + self.down.forward(
+            functional.silu(self.gate.forward(norm)) * self.up.forward(norm)
+        )
+
+
+class W1M(nn.Module):
+    vocabulary: Tensor
+
+    def __init__(
+        self,
+        tensors: dict[str, Tensor],
+        vocabulary: Tensor,
+        mask: int,
+        geometry: Geometry | None = None,
+        plain: bool = False,
+        features: Features | None = None,
+    ) -> None:
+        super().__init__()
+        cfg = Geometry() if geometry is None else geometry
+        if plain and features is not None and features != Features():
+            raise ValueError("plain feed-forward tables do not use binary feature switches")
+        if (
+            vocabulary.ndim != 2
+            or vocabulary.shape[1] != cfg.hidden
+            or type(mask) is not int
+            or not 0 <= mask < vocabulary.shape[0]
+            or not bool(torch.isfinite(vocabulary).all())
+        ):
+            raise ValueError("invalid frozen vocabulary geometry or mask")
+        self.geometry = cfg
+        self.plain = plain
+        self.features = Features() if features is None else features
+        self.mask = mask
+        self.source_sha256: str | None = None
+        self.baseline_sha256: str | None = None
+        self.vocabulary_sha256: str | None = None
+        self.gguf_metadata: tuple[tuple[str, object, int, int | None], ...] = ()
+        self.native_codes: tuple[tuple[str, tuple[int, ...], str, bytes], ...] = ()
+        self.feed_forward_types: tuple[tuple[str, str], ...] = ()
+        self.register_buffer("vocabulary", vocabulary.detach().float().clone())
+        self.fusion = Table(tensors["fc.weight"])
+        self.encoder_norm = nn.Parameter(tensors["enc.output_norm.weight"].clone())
+        self.output_norm = nn.Parameter(tensors["output_norm.weight"].clone())
+        self.blocks = nn.ModuleList(
+            [Layer(tensors, f"blk.{i}.", cfg, plain) for i in range(cfg.layers)]
+        )
+        if not plain:
+            self.apply_features(self.features)
+
+    def apply_features(self, features: Features) -> None:
+        if self.plain:
+            raise ValueError("plain feed-forward tables do not use binary feature switches")
+        self.features = features
+        for group in FEATURE_ATTRIBUTES:
+            trainable = group not in features.untrained
+            for parameter in feature_parameters(self, group):
+                parameter.requires_grad_(trainable)
+        self.verify_features()
+
+    def verify_features(self) -> None:
+        if self.plain:
+            return
+        for group in self.features.untrained:
+            for parameter in feature_parameters(self, group):
+                if parameter.requires_grad:
+                    raise ValueError("an untrained feature parameter requires gradients")
+                if group in self.features.off and bool((parameter != 0).any()):
+                    raise ValueError(group + " is off but its parameters are not at identity")
+
+    def block(self, slots: int | None) -> int:
+        size = self.geometry.slots if slots is None else slots
+        if type(size) is not int or not 1 <= size <= self.geometry.slots:
+            raise ValueError("block size must be between 1 and model slots")
+        return size
+
+    def scores(self, hidden: Tensor) -> Tensor:
+        return functional.linear(hidden, self.vocabulary)
+
+    def group_hidden(
+        self,
+        features: Tensor,
+        tokens: tuple[int, ...],
+        anchors: tuple[int, ...],
+        slots: int | None = None,
+        fused: bool = False,
+    ) -> Tensor:
+        cfg = self.geometry
+        if (
+            not anchors
+            or any(type(a) is not int or not 0 <= a < len(tokens) for a in anchors)
+            or features.ndim != 2
+            or features.dtype not in (torch.float16, torch.float32)
+            or features.shape != (len(tokens), cfg.hidden if fused else cfg.taps * cfg.hidden)
+            or any(type(t) is not int or not 0 <= t < self.vocabulary.shape[0] for t in tokens)
+        ):
+            raise ValueError("invalid model inputs")
+        size = self.block(slots)
+        device = self.vocabulary.device
+        starts = torch.tensor(anchors, device=device)
+        offsets = torch.arange(size, device=device)
+        positions = starts[:, None] + offsets[None, :]
+        last = max(anchors)
+        context_positions = torch.arange(last, device=device)
+        identifiers = torch.full((len(anchors), size), self.mask, device=device)
+        first: list[int] = [tokens[anchor] for anchor in anchors]
+        identifiers[:, 0] = torch.tensor(first, device=device)
+        state = functional.embedding(identifiers.reshape(-1), self.vocabulary)
+        values = features[:last].to(device).float()
+        encoded = rms(
+            values if fused else self.fusion.forward(values), self.encoder_norm, cfg.epsilon
+        )
+        visible = context_positions[None, None, :] < starts[:, None, None]
+        local = visible & (
+            (positions[:, :, None] - context_positions[None, None, :]).abs() < cfg.window
+        )
+        slot_local = (offsets[:, None] - offsets[None, :]).abs() < cfg.window
+        for index, module in enumerate(self.blocks):
+            block = cast(Layer, module)
+            final = index == cfg.layers - 1
+            state = block.group(
+                state,
+                block.context(encoded, context_positions),
+                positions,
+                visible if final else local,
+                None if final else slot_local,
+            )
+        return rms(state, self.output_norm, cfg.epsilon).view(len(anchors), size, cfg.hidden)
+
+    def forward(
+        self,
+        features: Tensor,
+        tokens: tuple[int, ...],
+        anchor: int,
+        slots: int | None = None,
+        fused: bool = False,
+    ) -> Tensor:
+        if type(anchor) is not int:
+            raise ValueError("invalid model inputs")
+        return self.scores(self.group_hidden(features, tokens, (anchor,), slots, fused)[0])
+
+    def named_projections(self) -> list[tuple[str, Projection]]:
+        return [
+            (f"blocks.{i}.{part}", proj)
+            for i, module in enumerate(self.blocks)
+            for part, proj in (
+                ("gate", cast(Layer, module).gate),
+                ("up", cast(Layer, module).up),
+                ("down", cast(Layer, module).down),
+            )
+            if isinstance(proj, Projection)
+        ]
+
+    def parameter_groups(self) -> dict[str, list[nn.Parameter]]:
+        names = PLAIN_GROUPS if self.plain else PARAMETER_GROUPS
+        groups: dict[str, list[nn.Parameter]] = {key: [] for key in names}
+        for name, parameter in self.named_parameters():
+            if not parameter.requires_grad:
+                continue
+            key = (
+                (FEED_FORWARD_GROUP if name.endswith(".operand") else "norm")
+                if self.plain
+                else PARAMETER_SUFFIXES.get(name.rsplit(".", 1)[-1], "norm")
+            )
+            groups[key].append(parameter)
+        return {key: values for key, values in groups.items() if values}
+
+    def resident_bytes(self) -> tuple[int, int]:
+        frozen = sum(v.numel() * v.element_size() for v in self.buffers()) + sum(
+            v.numel() * v.element_size() for v in self.parameters() if not v.requires_grad
+        )
+        trained = sum(v.numel() * v.element_size() for v in self.parameters() if v.requires_grad)
+        return frozen, trained

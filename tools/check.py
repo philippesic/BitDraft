@@ -153,10 +153,7 @@ def main() -> int:
                 else [Diagnostic("LINT", "owned Python")],
             )
             numerical_paths = [p for p in paths if p.startswith("tests/numerical/")]
-            model_paths = [
-                p for p in paths if p == "bitdraft/model.py" or p.startswith("bitdraft/numerical/")
-            ]
-            core_paths = [p for p in paths if p not in numerical_paths + model_paths]
+            core_paths = [p for p in paths if p not in numerical_paths]
             mypy_results = [
                 self_test.run_command(
                     [
@@ -184,8 +181,7 @@ def main() -> int:
                 )
                 + "\n[mypy-tests.numerical.*]\ndisallow_any_expr = false\ndisallow_untyped_calls = false\n"
             )
-            selected = model_paths + numerical_paths
-            if selected:
+            if numerical_paths:
                 mypy_results.append(
                     self_test.run_command(
                         [
@@ -196,7 +192,7 @@ def main() -> int:
                             "--show-error-codes",
                             "--config-file",
                             str(profile),
-                            *selected,
+                            *numerical_paths,
                         ],
                         root,
                     )

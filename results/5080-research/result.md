@@ -85,7 +85,7 @@ and 196,300 on documents, matched exactly across the four arms for each.
 | Documents | 52.7 / 327 | 54.3 / 322 | 48.4 / 304 | 50.0 / 288 | 51.0 / 313 | 50.7 / 291 |
 | llama.cpp | 51.4 / 341 | 50.5 / 320 | 57.4 / 370 | — | 54.4 / 339 | — |
 
-The [previously trained repo pair](../pack-screen/result.md) used 1,000
+The previously trained repo pair (`../pack-screen/result.md` in `archive/pre-cleanup`) used 1,000
 records and 4,000 updates. On 64 prompts from 60 disjoint test files the
 one-bit pack gained 9.12% over trained four-bit (7.13 to 11.22%) and
 8.39% over general one-bit (6.24 to 10.84%). Changing only the shortlist
@@ -167,7 +167,7 @@ justified a switch. No further training is scheduled.
 ## Evidence and reproduction
 
 [Requests](requests.csv) gives every arm in serving order. Row and cluster
-numbers are panel-local. [Structured results](result.json) identifies
+numbers are panel-local. Structured results (`result.json` in `archive/pre-cleanup`) identifies
 sources, training, measured checks and paired effects. Each paired entry
 lists intervals for acceptance difference in points, decode gain in percent
 and wall gain in percent, in that order. Forecast entries give prediction

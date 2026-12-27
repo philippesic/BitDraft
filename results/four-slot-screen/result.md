@@ -97,7 +97,7 @@ Only a matched retrain could measure the effect on acceptance.
 Reconstructing the eligible anchors independently from saved token streams
 and replay labels matched every journaled exposure in all four fits. All
 nine saved states had finite model and optimizer tensors, nonnegative Adam
-second moments and matching step counts. The [CPU recheck](../fresh-bank/review.json)
+second moments and matching step counts. The CPU recheck (`../fresh-bank/review.json` in `archive/pre-cleanup`)
 also reconciled 3,920 measured requests and 56 warmups across the 11 training
 and WSP panels. The minimum measured drafter count was 21 proposals per
 request. Recomputing 10,000 paired draws per cap reproduced the published
@@ -120,7 +120,7 @@ gate were kept out of screening. No model was promoted or discarded.
 
 ## Evidence and reproduction
 
-[Measurements and identities](result.json) bind the 5080, target, sources,
+Measurements and identities (`result.json` in `archive/pre-cleanup`) bind the 5080, target, sources,
 workloads, state and export hashes, exact per-source allocation, checks and
 measurements. Under `artifacts/overnight-1226/`, the presets, ordered groups,
 journals, model receipts and frozen sources are in `screen/qualify/`,

@@ -143,16 +143,16 @@ The runtime changes live in the [llama.cpp fork](https://github.com/philippesic/
 
 | Task | Guide |
 | --- | --- |
-| Set up the environment (Linux x86-64, Python 3.11, uv) | [Development](docs/development.md#setup) |
-| Prepare training data from prompts and a target | [Data](docs/data.md) |
-| Train or continue a drafter, and export it as GGUF | [Execution](docs/execution.md) |
-| Benchmark drafters for acceptance, speed and tool workflows | [Benchmarks](docs/benchmarks.md) |
-| Understand the code layout | [Architecture](docs/architecture.md) |
-| Look up a project term (Baseline, DEV, heldout24, …) | [Domain terms](docs/domain.md) |
+| Set up the single Python environment (Linux x86-64, Python 3.11, uv) | [Training & Setup](docs/training.md#setup) |
+| Prepare prompt banks, generate answers, replay and fuse features | [Training & Data](docs/training.md#data-pipeline) |
+| Train a drafter, calibrate, build shortlists or run WSP | [Model](docs/model.md) · [Training](docs/training.md) |
+| Benchmark drafters for acceptance, speed, release gate and tool workflows | [Evaluation](docs/evaluation.md) |
+| Understand the unified `bitdraft/` layout | [Architecture](docs/architecture.md) |
+| Run local checks and tests | [Checks](docs/checks.md) |
 
 Model weights, compiled runtimes and datasets are not stored in Git. They live under the ignored
-`artifacts/` folder ([storage guide](docs/storage.md)). Measured results and their limits are in
-[FINDINGS](FINDINGS.md) and [supported configurations](docs/support.md).
+`artifacts/` folder. Measured results and their limits are in
+[FINDINGS](FINDINGS.md) and [Evaluation](docs/evaluation.md).
 
 Training captures and evaluation prompts are not redistributed. Earlier results in
 `results/` use their own targets and runtime versions.

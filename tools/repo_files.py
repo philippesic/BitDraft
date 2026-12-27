@@ -50,9 +50,9 @@ def inventory(root: Path) -> tuple[dict[str, str], list[str]]:
             if path.is_symlink() or not path.resolve().is_relative_to(root):
                 escapes.append(name)
                 continue
-            files[name] = (
-                path.read_bytes().decode("utf-8", errors="replace") if path.exists() else ""
-            )
+            if not path.exists():
+                continue
+            files[name] = path.read_bytes().decode("utf-8", errors="replace")
         return files, sorted(set(escapes))
     finally:
         repo.close()

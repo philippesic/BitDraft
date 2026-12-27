@@ -1,0 +1,242 @@
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+from contextlib import contextmanager
+from http.client import HTTPResponse
+from pathlib import Path
+from typing import Iterator, cast
+
+from bitdraft.clock import now, pause
+from bitdraft.config import native_environment
+from bitdraft.io import Record, atomic_write_bytes, canonical_json, parse_json, record, write_json
+
+DEFAULT_SPECULATION: str = "draft-dflash"
+SPECULATION_TYPES: frozenset[str] = frozenset({DEFAULT_SPECULATION, "draft-dspark", "draft-mtp"})
+LIVE_TURNS: int = 16
+LIVE_SECONDS: float = 120.0
+MAX_RESPONSE_BYTES: int = 16 * 1024 * 1024
+
+
+def cuda_tool() -> str:
+    found = shutil.which("nvidia-smi")
+    if found is None:
+        raise ValueError("nvidia-smi not found on PATH")
+    return found
+
+
+def cuda_identity() -> str:
+    return subprocess.run(
+        [
+            cuda_tool(),
+            "--query-gpu=name,driver_version,memory.total,uuid",
+            "--format=csv,noheader",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=15,
+    ).stdout
+
+
+def process_owner(pid: int) -> Record:
+    stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+    birth = stat[stat.rindex(")") + 2 :].split()[19]
+    boot = Path("/proc/sys/kernel/random/boot_id").read_text(encoding="utf-8").strip()
+    return {"pid": pid, "boot": boot, "birth": birth}
+
+
+def port_number() -> int:
+    with socket.socket() as stream:
+        stream.bind(("127.0.0.1", 0))
+        return cast(tuple[str, int], stream.getsockname())[1]
+
+
+def request(port: int, endpoint: str, body: Record | None = None, timeout: float = 300.0) -> Record:
+    route = endpoint.lstrip("/")
+    query = urllib.request.Request(
+        f"http://127.0.0.1:{port}/{route}",
+        data=canonical_json(body) if body is not None else None,
+        headers={"Content-Type": "application/json"},
+    )
+    with cast(HTTPResponse, urllib.request.urlopen(query, timeout=timeout)) as response:
+        raw = response.read(MAX_RESPONSE_BYTES + 1)
+    if len(raw) > MAX_RESPONSE_BYTES:
+        raise ValueError("native response exceeds 16 MiB; preserve attempt and inspect limits")
+    return record(parse_json(raw.decode("utf-8")))
+
+
+def ready(port: int) -> bool:
+    try:
+        return request(port, "health", timeout=5.0).get("status") == "ok"
+    except (OSError, urllib.error.URLError, ValueError):
+        return False
+
+
+def completion_payload(
+    prompt: list[int],
+    max_tokens: int,
+    seed: int,
+    temperature: float = 0.0,
+    top_p: float = 1.0,
+    top_k: int = 0,
+    min_p: float = 0.0,
+) -> Record:
+    return {
+        "prompt": prompt,
+        "n_predict": max_tokens,
+        "temperature": temperature,
+        "seed": seed,
+        "top_p": top_p,
+        "top_k": top_k,
+        "min_p": min_p,
+        "cache_prompt": False,
+        "return_tokens": True,
+    }
+
+
+def server_argv(
+    binary: Path,
+    target: Path,
+    port: int,
+    context: int,
+    drafter: Path | None = None,
+    depth: int = 3,
+    speculation: str = DEFAULT_SPECULATION,
+    shortlist: Path | None = None,
+    slots: int = 1,
+    batch: int = 512,
+    unified_cache: bool = False,
+    context_checkpoints: bool = True,
+    cache_ram: int = 0,
+) -> list[str]:
+    if drafter is not None and speculation not in SPECULATION_TYPES:
+        raise ValueError(f"unsupported speculative mode: {speculation}")
+    argv = [
+        str(binary),
+        "-m",
+        str(target),
+        "-ngl",
+        "99",
+        "-c",
+        str(context),
+        "-np",
+        str(slots),
+        "-b",
+        str(batch),
+        "-ub",
+        "512",
+        "-t",
+        "4",
+        "-fa",
+        "on",
+        "--cache-type-k",
+        "f16",
+        "--cache-type-v",
+        "f16",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        str(port),
+        "--metrics",
+        "--jinja",
+        "--reasoning",
+        "off",
+        "--no-webui",
+        "--no-warmup",
+        "--cache-ram",
+        str(cache_ram),
+        "--spec-type",
+        speculation if drafter is not None else "none",
+        "-lv",
+        "3",
+    ]
+    if unified_cache:
+        argv.append("--kv-unified")
+    if drafter is not None:
+        argv.extend(
+            [
+                "-md",
+                str(drafter),
+                "-ngld",
+                "99",
+                "--cache-type-k-draft",
+                "f16",
+                "--cache-type-v-draft",
+                "f16",
+                "--spec-draft-n-max",
+                str(depth),
+                "--spec-draft-n-min",
+                "0",
+                "--spec-draft-p-min",
+                "0",
+                "--spec-draft-sampling",
+                "greedy",
+            ]
+        )
+        if shortlist is not None:
+            argv.extend(["--spec-draft-shortlist", str(shortlist)])
+    elif shortlist is not None:
+        raise ValueError("a vocabulary shortlist needs a drafter")
+    if not context_checkpoints:
+        argv.extend(["--ctx-checkpoints", "0"])
+    return argv
+
+
+@contextmanager
+def launch_server(
+    argv: list[str],
+    libraries: Path,
+    log_path: Path,
+    port: int,
+    device: str = "cuda",
+    consistent: int = 32,
+    startup_timeout: float = 180.0,
+) -> Iterator[int]:
+    environment = native_environment(libraries, device=device, consistent=consistent)
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    with log_path.open("wb") as log:
+        process: subprocess.Popen[bytes] = subprocess.Popen(
+            [sys.executable, "-B", "-m", "bitdraft.runtime.child", str(os.getpid()), *argv],
+            env=environment,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+        try:
+            deadline = now() + startup_timeout
+            while not ready(port):
+                if process.poll() is not None or now() >= deadline:
+                    raise ValueError(f"native server startup failed; inspect {log_path}")
+                pause(0.25)
+            write_json(log_path.parent / "server-owner.json", process_owner(process.pid))
+            atomic_write_bytes(
+                log_path.parent / "library-maps.txt",
+                Path(f"/proc/{process.pid}/maps").read_bytes(),
+            )
+            if device == "cuda":
+                atomic_write_bytes(
+                    log_path.parent / "resident-memory.txt",
+                    subprocess.run(
+                        [cuda_tool(), "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
+                        capture_output=True,
+                        check=True,
+                        timeout=15,
+                    ).stdout,
+                )
+            yield port
+        finally:
+            if process.poll() is None:
+                process.terminate()
+            try:
+                process.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=15)
+            write_json(
+                log_path.parent / "release.json",
+                {"returncode": process.returncode, "reaped": True},
+            )

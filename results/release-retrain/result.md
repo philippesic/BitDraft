@@ -194,7 +194,7 @@ drafting arms, because each round's accepted tokens arrive together. Average tim
 - Without the setting, most 1,024-token responses differ somewhere from target only, and target
   only itself changes in 32 of 40. W1_M ran 6.5% faster without it and no request stalled
   (longest 3.3 s), unlike the earlier runtime in
-  [decode consistency](../cuda-decode-consistency-cost/result.md).
+  decode consistency (`../cuda-decode-consistency-cost/result.md` in `archive/pre-cleanup`).
 - The published control file and shortlist load with the documented command.
 
 ### Training and selection screens

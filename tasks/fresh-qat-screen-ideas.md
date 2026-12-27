@@ -100,7 +100,7 @@ decisions. Run timing-sensitive work serially on this GPU.
    [18cefa06…](https://huggingface.co/Anbeeld/Qwen3.5-4B-DFlash-GGUF/blob/a79bafa7f383f8627f925250f547fe1ebbc43ff6/qwen35-4b-dflash-bf16.gguf).
    Regenerate the authenticated Q4_K vocabulary, initializer and independent DEV
    diagnostics. Verify all rows, token IDs, masks, prompts and gold logits.
-   For the [plain control](../docs/execution.md#plain-feed-forward-tables),
+   For the [plain control](../docs/model.md#w1_m-architecture),
    build and authenticate `benchmarks build-table-quantizer` against this runtime.
    Require a zero-update export matching the Baseline tensors, including all
    18 FFN tables. Use raw latents, `baseline-k` and the target Q6_K vocabulary.
@@ -124,11 +124,11 @@ decisions. Run timing-sensitive work serially on this GPU.
    bad verdict fixtures in [the audit](../results/qat-readiness/result.md#evaluation).
    Match greedy tokens and stop reasons to the same-build target. Verify sampled
    distributions with the native tests. Require live proposals in each eligible
-   session in [the runner](../benchmarks/runner.py), join arms by name and hash,
+   session in [the runner](../bitdraft/eval/compare.py), join arms by name and hash,
    and require a matching receipt before labeling sampled results qualified.
-   Match the actual arm's sidecar in [depth calibration](../benchmarks/calibration.py).
+   Match the actual arm's sidecar in [depth calibration](../bitdraft/eval/calibrate.py).
    Counterbalance categories within both orders before chunking the next
-   [versioned workload](../benchmarks/release_gate.py). Preserve frozen gates.
+   [versioned workload](../bitdraft/eval/gate.py). Preserve frozen gates.
 4. **Validate the selection workload.** Replay stock DFlash, stock with the same
    shortlist, same-data four-bit, released W1_M and WSP as applicable. Keep the
    as-shipped comparison separate. Freeze the triage groups before training.
@@ -160,11 +160,11 @@ roughly **2.4 hours** for the bank, four similar fits and short greedy DEV,
 **3.0 hours** including the old sampled pilot costs. This excludes setup,
 new controls, the four-bit arm, failures and longer DEV. Reprice after measuring
 the first shard, including its worst accumulation shape. Use
-[the run protocol](../docs/execution.md) and preflight for costly work.
+[the run protocol](../docs/training.md) and preflight for costly work.
 
 Generate and replay this bank once. Keep immutable streams and validated fused
 features until **all** arms, replicates and the four-bit control have consumed
-them. Keep a separate raw subset for WSP. [The current single-arm driver](../benchmarks/staged.py)
+them. Keep a separate raw subset for WSP. The current single-arm driver (`archive/pre-cleanup`)
 discards raw features after fusion and fused data after that arm. It also retires
 prior states. Give each arm its own state chain and verify restart before any
 retirement. Do not point that driver at shared inputs. Preserve cumulative
@@ -407,6 +407,6 @@ against the unchanged recipe on a larger fresh bank with a leave-one-out check f
 each costly change. Require an interrupted and resumed 16K train → export → native
 serve trial with every surviving feature active, compared with an uninterrupted
 run. Reprice the full bank from measured useful labels/s, storage and validation
-overhead. Follow [the existing evaluation levels and public gate](../docs/benchmarks.md#three-evaluation-levels)
+overhead. Follow [the existing evaluation levels and public gate](../docs/evaluation.md#comparisons)
 for qualification. A speed claim needs Level 3 and fresh confirmation.
-The [public gate](../docs/benchmarks.md#public-release-gate) remains separate.
+The [public gate](../docs/evaluation.md#public-release-gate) remains separate.

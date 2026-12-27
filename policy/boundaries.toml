@@ -1,5 +1,5 @@
 schema = 2
-pure = ["tools.contracts", "bitdraft.contracts"]
-forbidden = ["tools -> tests", "bitdraft -> tools", "bitdraft -> tests", "bitdraft -> benchmarks", "bitdraft.model -> bitdraft.training"]
-writers = ["bitdraft.data", "bitdraft.checkpoints.store", "bitdraft.lifecycle", "benchmarks.runner"]
-io_free = ["model", "bitdraft.model", "bitdraft.training", "bitdraft.contracts", "tools.contracts"]
+pure = ["tools.contracts"]
+forbidden = ["tools -> tests", "bitdraft -> tools", "bitdraft -> tests", "bitdraft.model -> bitdraft.train", "bitdraft.model -> bitdraft.eval", "bitdraft.train -> bitdraft.eval"]
+writers = ["bitdraft.checkpoints.store", "bitdraft.train.trainer", "bitdraft.data.replay", "bitdraft.eval.compare"]
+io_free = ["model", "bitdraft.model", "bitdraft.model.w1m", "tools.contracts"]

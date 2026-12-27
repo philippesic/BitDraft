@@ -78,7 +78,7 @@ output float was verified byte-for-byte against an independent CPU IEEE-754 refe
 `-fno-fast-math -ffp-contract=off` (0 mismatches across 31,236,096 floats), and CUPTI activity
 traces confirmed the exact CUDA kernels dispatched at every `n`.
 
-![6-layer FFN kernel scaling across n = 4..64](kernel-scaling.svg)
+!6-layer FFN kernel scaling across n = 4..64 (`kernel-scaling.svg` in `archive/pre-cleanup`)
 
 | Slots `n` (`d=3` equiv.) | `recovered_imma` (µs) | `DP4A` (µs) | `Q4_K` `dc=0` (µs) | IMMA vs `Q4_K` (`dc=0`) | `Q4_K` `dc=32` (µs) | IMMA vs `Q4_K` (`dc=32`) | IMMA vs DP4A | Dispatched `Q4_K` (`dc=0` / `dc=32`) | CPU exact |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |
@@ -110,7 +110,7 @@ F16 KV, `--cache-ram 0`, SSE streaming, greedy `temperature=0`, draft depth 3):
 3. **DEV-64 exact greedy (`dc=32`, 2 rotated passes):** Same 64 prompts with
    `GGML_CUDA_DECODE_CONSISTENT=32`.
 
-![Concurrent serving throughput and ITL Pareto frontier](serving-crossover.svg)
+!Concurrent serving throughput and ITL Pareto frontier (`serving-crossover.svg` in `archive/pre-cleanup`)
 
 #### DEV-64 mixed (128-cap, `dc=0`, 2 rotated passes, depth 3)
 
@@ -171,7 +171,7 @@ prefixes, `ignore_eos=True`, depth 3) were profiled with a CUPTI+NVTX instrument
 (`runtime-v11-prof`): Pass 1 recorded wall-clock server phases with CUDA graphs enabled; Pass 2
 recorded per-op GPU kernel durations with `BITDRAFT_NVTX_NODES=1`.
 
-![Per-round wall phase and CUPTI GPU kernel breakdown across B = 1, 2, 4, 8](round-breakdown.svg)
+!Per-round wall phase and CUPTI GPU kernel breakdown across B = 1, 2, 4, 8 (`round-breakdown.svg` in `archive/pre-cleanup`)
 
 | Mode / `B` | Target-only step (ms) | `W1_M` / `4b` round (ms) | `round / step` (`W1_M`) | Target verify (`W1_M`, ms) | Drafter fwd (`W1_M` / `4b`, ms) | GPU FFN (`W1_M` / `4b`, ms) | GPU Attn (ms) | GPU Vocab+Sel (ms) | GPU Handoff (ms) | Host+Verify (`W1_M`, ms) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -226,10 +226,10 @@ and disabling speculative decoding at `B ≥ 8` on short-output workloads or `B 
 
 ## Evidence and reproduction
 
-- **Compact structured measurements & chart inputs:** [`result.json`](result.json).
+- **Compact structured measurements & chart inputs:** `result.json` (`result.json` in `archive/pre-cleanup`).
 - **Figure regeneration:** `python3 artifacts/multislot-study/make_charts.py` regenerates
-  [`kernel-scaling.svg`](kernel-scaling.svg), [`serving-crossover.svg`](serving-crossover.svg),
-  [`round-breakdown.svg`](round-breakdown.svg), and [`result.json`](result.json) from the saved
+  `kernel-scaling.svg` (`kernel-scaling.svg` in `archive/pre-cleanup`), `serving-crossover.svg` (`serving-crossover.svg` in `archive/pre-cleanup`),
+  `round-breakdown.svg` (`round-breakdown.svg` in `archive/pre-cleanup`), and `result.json` (`result.json` in `archive/pre-cleanup`) from the saved
   study JSONs under `artifacts/multislot-study/`.
 - **Runtime changes:** `multislot_dflash_v1` in [`benchmarks/runtime_edits.py`](https://github.com/philippesic/BitDraft/blob/94c79bff21251fe1c9cec7078bfcc71406fa8828/benchmarks/runtime_edits.py),
   unit test [`tests/test_multislot_runtime.py`](https://github.com/philippesic/BitDraft/blob/94c79bff21251fe1c9cec7078bfcc71406fa8828/tests/test_multislot_runtime.py), and

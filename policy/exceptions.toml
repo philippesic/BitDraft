@@ -50,23 +50,3 @@ reason = "Pinned Hypothesis given decorator exposes an Any callable in its exter
 decision_id = "006-comment-ban-and-exceptions"
 owner = "Philip"
 review_condition = "Review when the declaration, discovery mechanism or pinned tool changes"
-
-[[exception]]
-rule_id = "VULTURE"
-path = "bitdraft/numerical/export.py"
-symbol = "fout"
-sha256 = "3ae3c729436209b23bdcbad4d91aa89431b72e1abb7872387cfdb1600ad21ecb"
-reason = "Pinned GGUF external protocol member consumed by the dependency; exercised by the bounded export conformance test"
-decision_id = "007-checks-and-review"
-owner = "Philip"
-review_condition = "GGUF protocol or export boundary changes"
-
-[[exception]]
-rule_id = "VULTURE"
-path = "bitdraft/numerical/export.py"
-symbol = "raw_dtype"
-sha256 = "6a0db4d62cd6d8b4a827b71c0f19d66201547b612bca5b20ebace3527c28990e"
-reason = "Pinned GGUF external protocol member consumed by the dependency; exercised by the bounded export conformance test"
-decision_id = "007-checks-and-review"
-owner = "Philip"
-review_condition = "GGUF protocol or export boundary changes"

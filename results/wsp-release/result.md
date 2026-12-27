@@ -55,7 +55,7 @@ File size excludes the target and working memory.
 ## Decision
 
 Release WSP as the compact model and keep W1_M for peak throughput. Long inputs fell
-1.4% below released DFlash. The [gate](../../benchmarks/definitions/release-gate-v1.json)
+1.4% below released DFlash. The [gate](../../bitdraft/eval/release-gate-v1.json)
 permits this regression within its guardrails. The unseen tool format is reported separately
 and does not determine the verdict.
 
@@ -69,7 +69,7 @@ and does not determine the verdict.
   using the [build instructions](../../release/RUNTIME.md). Use the [server command](../../README.md#quick-start)
   and Unsloth Qwen3.5-4B-Q4_K_M.gguf revision
   `e87f176479d0855a907a41277aca2f8ee7a09523`. Follow the
-  [benchmark guide](../../docs/benchmarks.md) and [control setup](../../release/CONTROL.md).
+  [benchmark guide](../../docs/evaluation.md) and [control setup](../../release/CONTROL.md).
   The WSP CUDA launch marker appeared only on the WSP arm. The independent
   [decoder](../../release/wsp/README.md) checks packed weights. Across 25 matrices at
   1, 4, 15, 17 and 32 positions, maximum relative L2 error was 5.27e-7 for direct

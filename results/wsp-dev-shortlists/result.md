@@ -79,12 +79,12 @@ the rerank open. This evidence covers the pinned compatible target only.
 The file saving does not remove runtime row storage. No startup speed,
 concurrency, sampled decoding, answer quality or release decision follows.
 The [v13 release result](../wsp-release/result.md) remains the public comparison.
-The [earlier derived-row study](../shortlist-derived-rows/result.md) used a
+The earlier derived-row study (`../shortlist-derived-rows/result.md` in `archive/pre-cleanup`) used a
 different drafter.
 
 ## Evidence and reproduction
 
-[Measurements](result.json) bind all model digests, shortlist checks, runtime
+Measurements (`result.json` in `archive/pre-cleanup`) bind all model digests, shortlist checks, runtime
 source, counters, prompt and prediction times, workload identities, comparisons
 and order. Native v14 `76617d22` used target `00fe7986`, full CUDA offload,
 depth three, context 32,768, consistency 32, one slot, one warmup per arm and

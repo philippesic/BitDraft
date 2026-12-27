@@ -4,10 +4,8 @@ import shutil
 import sys
 from pathlib import Path
 
-from bitdraft.capacity import backing_available
 from bitdraft.config import numerical_python
-from bitdraft.identity import source_identity
-from tools.policy_review import validate_report
+from tools.policy_review import content_digest, validate_report
 from tools.repo_files import hooks_path, inventory, read_json
 
 
@@ -28,22 +26,16 @@ def diagnose(root: Path) -> dict[str, object]:
         verification = (
             "stale" if validate_report(files, read_json(receipt)) else "current CPU proof"
         )
+    free_bytes = shutil.disk_usage(root).free
     return {
         "schema": 1,
         "check_python": sys.executable,
         "numerical_python": numerical_python(root),
         "hook": hook_status,
-        "wsl_available_bytes": shutil.disk_usage(root).free,
-        "backing_available_bytes": backing_available(),
+        "available_bytes": free_bytes,
         "verification": verification,
-        "source_sha256": source_identity(root),
+        "source_sha256": content_digest(files),
         "symlink_escapes": escapes,
-        "capabilities": {
-            "CPU": "run full gate for current evidence",
-            "GPU": "not assessed by this CPU diagnostic; see docs/support.md",
-            "native": "not assessed by this CPU diagnostic; see docs/support.md",
-            "benchmark": "available through python -m benchmarks; execution not assessed",
-        },
         "authority": "diagnostics and hashes do not authorize a run",
     }
 
