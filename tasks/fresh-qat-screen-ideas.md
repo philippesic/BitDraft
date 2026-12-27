@@ -9,6 +9,11 @@ compact WSP candidate separately if neither dominates. Keep the FFN binary.
 
 ## Authorized
 
+2026-12-27. Philip provisionally approved dataset repair, verification
+tooling and tests for later review. One agent is preparing the bank and
+qualification checks. The production size, mixture, training budget and
+1.3 benchmark design remain open. No bulk generation or production run.
+
 2026-12-27. Philip authorized follow-up work on local foundation issues,
 including NVFP4 installation and verification, corruption diagnosis,
 batch correctness, data isolation, metrics and pipeline tests. Audit the
