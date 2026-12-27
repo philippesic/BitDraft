@@ -10,9 +10,13 @@ compact WSP candidate separately if neither dominates. Keep the FFN binary.
 ## Authorized
 
 2026-12-27. Philip provisionally approved dataset repair, verification
-tooling and tests for later review. One agent is preparing the bank and
-qualification checks. The production size, mixture, training budget and
-1.3 benchmark design remain open. No bulk generation or production run.
+tooling and tests for later review. The [screening bank](../results/local-qualification/dataset-review.md)
+replaces all 26 quarantined TRAIN families, reserves 32 for calibration
+and splits the other 968 into two disjoint draws. The 56 human follow-ups
+and 58 issue-only controls are paired alternatives. Both builds matched
+byte for byte and all 140 shard bindings verified. No fresh generation
+or GPU trial ran. The production size, mixture, training budget and 1.3
+benchmark design remain open.
 
 2026-12-27. Philip authorized follow-up work on local foundation issues,
 including NVFP4 installation and verification, corruption diagnosis,
@@ -174,10 +178,9 @@ No production QAT or publication. See
 
 ## Next
 
-Before bulk capture, agree on the training mix and reserve calibration
-separately. Do not run either original 1,000-row writer manifest.
-Use the expanded TRAIN exclusions, rebuild the approved roster and check
-all NVFP4 shard bindings. Preserve the original Q4_K_M and NVFP4 inputs.
+Review the paired screen and agree on evaluation criteria before generation.
+Do not run either original 1,000-row writer manifest. Keep the screening
+calibration set separate. Preserve the original Q4_K_M and NVFP4 inputs.
 Check real writer and replay streams before scaling. Qualify sampled
 generation separately and compare target quality independently.
 
@@ -192,8 +195,8 @@ assumed. Consider a native joint WSP check at 1e-5 if size is a priority.
 
 Open beyond the broad pass, in priority order:
 
-1. Rebuild the approved roster after exclusions. Rebind every shard before
-   capture and check disk. Only 38 prior matched mix swaps contributed. Recheck the winner
+1. Verify the reviewed manifest and check disk before capture. Rebuild
+   and rebind if the roster changes. Only 38 prior matched mix swaps contributed. Recheck the winner
    against four-bit and remove each costly change in turn at larger scale.
 2. Keep the 320 general DEV groups reserved. Only 296 passed the wider
    split audit. Resolve or replace the 24 quarantined groups before

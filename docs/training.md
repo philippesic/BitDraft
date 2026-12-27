@@ -24,6 +24,25 @@ check tokenized prompt hashes and refuse repeated prompts. Fusion carries
 the mixture exclusions forward. Keep DEV-only exclusions separate from
 the identities disallowed for every role.
 
+## Screened NVFP4 inputs
+
+Use the [versioned bank and qualification commands](../results/local-qualification/dataset-review.md)
+for the December screening fixture. The pre-audit protection set is revoked
+for TRAIN. The original evidence remains available for historical checks.
+Keep the independent manifest hash. Each screened row binds the teacher,
+prompt, group, aliases, source provenance, exclusion digest and purpose.
+Keep the writer output tree intact, including shard receipts and its saved
+specification. Screened inputs require writer replay. Direct capture and
+mixing screened and legacy rows in the same selection are rejected.
+
+For a calibrated screened fit set `calibration_corpus` to the separate
+pinned TRAIN reserve. The two corpora must protect each other's identities
+and match the teacher and FC. Calibration rows cannot enter a fit or
+shortlist. With `min_labels: 3` and tails off, `matched_anchors` on each
+fit record restricts both training and ranking to the ordered admissible
+subset. Freeze four slots, the three-label ranking policy and logical
+group count for the matched comparison.
+
 ## Data pipeline
 
 1. **Curate bank**: `python -m bitdraft select-retrain SPEC OUT` → `bank.jsonl` + `protection.json`.

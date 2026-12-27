@@ -1,0 +1,81 @@
+from bitdraft.data.protection import canonical_identity
+from bitdraft.io import Record, record, string
+from bitdraft.supervision import record_names
+
+SUPERSEDED_PROTECTION = "1f9ffa1290c834758c643780a22bc4f198359ff53465b93c34ccff39fdb9dc23"
+
+
+def check_train_protection(protected: set[str]) -> None:
+    if len(protected) == 103726 and canonical_identity(sorted(protected)) == SUPERSEDED_PROTECTION:
+        raise ValueError("superseded December TRAIN exclusions, rebuild from split audit")
+
+
+def admission(
+    row: Record, prompt: str, target: str, protection: str, purpose: str, bank: str, provenance: str
+) -> Record:
+    if purpose not in {"fit", "calibration"}:
+        raise ValueError("unknown screening purpose")
+    return {
+        "schema": "train-screen-v1",
+        "purpose": purpose,
+        "bank_sha256": bank,
+        "provenance_sha256": provenance,
+        "target_sha256": target,
+        "protected_sha256": protection,
+        "identity_sha256": canonical_identity(
+            {
+                "id": row["id"],
+                "source": row["source"],
+                "group": row["group"],
+                "aliases": row["aliases"],
+                "topic": row["topic"],
+                "prompt": prompt,
+            }
+        ),
+    }
+
+
+class ScreenGuard:
+    def __init__(self, protected: set[str], purpose: str | None = None) -> None:
+        check_train_protection(protected)
+        self.protected = protected
+        self.purpose = purpose
+        self.protection: str | None = None
+        self.screened: bool | None = None
+        self.used: set[str] = set()
+
+    def check(self, row: Record, prompt: str, target: str, evidence: Record) -> None:
+        screened = "screen" in row
+        if self.screened is None:
+            self.screened = screened
+        if self.screened != screened:
+            raise ValueError("cannot mix screened and legacy records")
+        if not screened:
+            if "screen_sha256" in evidence:
+                raise ValueError("missing screen binding")
+            return
+        screen = record(row["screen"])
+        if self.protection is None:
+            self.protection = canonical_identity(sorted(self.protected))
+        if self.purpose is None:
+            self.purpose = string(screen["purpose"])
+        if (
+            row["role"] != "train"
+            or row["ancestry"] != "verified"
+            or screen
+            != admission(
+                row,
+                prompt,
+                target,
+                self.protection,
+                self.purpose,
+                string(screen["bank_sha256"]),
+                string(screen["provenance_sha256"]),
+            )
+            or evidence.get("screen_sha256") != canonical_identity(screen)
+        ):
+            raise ValueError("screen purpose, identity, target or exclusions differ")
+        names = record_names(row) | {prompt}
+        if names & self.used or names & self.protected:
+            raise ValueError("repeated or protected screening family")
+        self.used.update(names)

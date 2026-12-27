@@ -16,7 +16,15 @@ from bitdraft.data.protection import (
     protected_names,
     source_names,
 )
-from bitdraft.data.streams import Spans, replay_spans, token_stream, verify_tokenization
+from bitdraft.data.screen import ScreenGuard, check_train_protection
+from bitdraft.data.streams import (
+    Spans,
+    replay_spans,
+    shard_binding,
+    token_stream,
+    verified_shard,
+    verify_tokenization,
+)
 from bitdraft.data.tokenizer import Tokenizer
 from bitdraft.data.writer import load_bank, stream_aliases
 from bitdraft.io import (
@@ -317,6 +325,18 @@ def locate_streams(
                     verified.add(binding)
             protected.update(string(v).strip() for v in sequence(manifest["protected"]))
             target = string(manifest["target_sha256"])
+            if is_bank and any("screen" in record(v) for v in sequence(manifest["records"])):
+                spec = read_json(path.parent.parent / "specification.json")
+                ids = [string(record(v)["id"]) for v in sequence(manifest["records"])]
+                verified_shard(path, shard_binding(spec, ids))
+                for v in sequence(manifest["records"]):
+                    item_row = record(v)
+                    fields = record(manifest["provenance"])[string(item_row["id"])]
+                    if (
+                        canonical_identity(fields)
+                        != record(item_row.get("screen"))["provenance_sha256"]
+                    ):
+                        raise ValueError("writer provenance differs from screen")
             for value in sequence(manifest["records"]):
                 row = record(value)
                 name = string(row["id"])
@@ -343,6 +363,7 @@ def locate_streams(
                 rows[name] = row, path, target, is_bank
     if set(rows) != wanted:
         raise ValueError("replay selection missing from the authenticated inputs")
+    guard = ScreenGuard(protected)
     found: dict[str, Stream] = {}
     prompts: set[str] = set()
     identities: dict[str, tuple[str, bool]] = {}
@@ -354,6 +375,8 @@ def locate_streams(
         if item.target != target:
             raise ValueError("replay target disagrees with its manifest")
         prompt = canonical_identity({"tokens": list(item.tokens[: item.prompt_tokens])})
+        evidence = (item.source or {}) if is_bank else read_json(item.metadata)
+        guard.check(row, prompt, target, evidence)
         if prompt in protected:
             raise ValueError("protected tokenized TRAIN prompt")
         if prompt in prompts or name.strip() in identities:
@@ -427,6 +450,11 @@ def checked_metadata(
             eos_agreement=greedy[-1] in eog if item.origin["stop_type"] == "eos" else None,
         )
     return metadata | {
+        **(
+            {"screen_sha256": canonical_identity(item.row["screen"])}
+            if "screen" in item.row
+            else {}
+        ),
         "window_policy": item.policy,
         "raw_capture": raw_capture_ref,
         "target_sha256": target,
@@ -464,6 +492,8 @@ def capture(specification: Path, output: Path) -> Record:
     ):
         raise ValueError("unique nonempty capture selection required")
     rows, protected = load_bank(bank_path, selected_role, 0, exclusions=exclusions)
+    if selected_role == "train":
+        check_train_protection(protected)
     bank = {string(row["id"]): row for row in rows}
     if not set(selected_ids) <= set(bank):
         raise ValueError("capture selection missing from authenticated bank")
@@ -480,6 +510,8 @@ def capture(specification: Path, output: Path) -> Record:
     protected.update(string(v).strip() for v in sequence(read_json(exclusions)["identities"]))
     for key in selected_ids:
         row = bank[key]
+        if "screen" in row:
+            raise ValueError("screened rows require authenticated writer replay")
         aliases = source_names(row) | {string(row["token_sha256"]).strip()}
         if (
             row["role"] != selected_role

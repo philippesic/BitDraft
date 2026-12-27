@@ -583,6 +583,67 @@ def oasst_training(path: Path) -> Iterator[Record]:
             yield row
 
 
+def _reviewed_human(node: Record, role: str, parent: str | None) -> bool:
+    pii = record(record(node.get("labels") or {}).get("pii") or {})
+    return (
+        node.get("parent_id") == parent
+        and node.get("role") == role
+        and node.get("synthetic") is False
+        and node.get("model_name") is None
+        and node.get("review_result") is True
+        and node.get("deleted") is False
+        and pii.get("value") == 0
+        and number(pii.get("count", 0)) > 0
+        and bool(text_field(node.get("text")).strip())
+    )
+
+
+def reviewed_branches(path: Path, roots: dict[str, Record]) -> Iterator[Record]:
+    kind = "oasst2-trees"
+    approved_file(kind, sha256_file(path))
+    verify_companion(kind, path.parent)
+    members = {
+        string(r["message_id"]): string(r["message_tree_id"])
+        for r in parquet_rows(path.parent / "train.parquet", ["message_id", "message_tree_id"])
+    }
+    with gzip.open(path, "rt", encoding="utf8") as stream:
+        for line in stream:
+            tree = record(parse_json(line))
+            key = string(tree["message_tree_id"])
+            if key not in roots:
+                continue
+            root = record(tree["prompt"])
+            if flagged_tree(root) or not _reviewed_human(root, "prompter", None):
+                continue
+            for value in sequence(root["replies"]):
+                reply = record(value)
+                if (
+                    not _reviewed_human(reply, "assistant", string(root["message_id"]))
+                    or reply.get("rank") != 0
+                ):
+                    continue
+                for child in sequence(reply["replies"]):
+                    follow = record(child)
+                    if not _reviewed_human(follow, "prompter", string(reply["message_id"])):
+                        continue
+                    ids = [string(n["message_id"]) for n in (root, reply, follow)]
+                    if len(set(ids)) != 3 or not all(members.get(i) == key for i in ids):
+                        continue
+                    row = roots[key]
+                    messages = [
+                        {"role": role, "content": string(n["text"]).strip()}
+                        for role, n in (("user", root), ("assistant", reply), ("user", follow))
+                    ]
+                    if (
+                        row["messages"] != messages[:1]
+                        or row["source_key"] != key
+                        or row["source"] != "oasst2"
+                    ):
+                        raise ValueError("wrong OpenAssistant branch root")
+                    yield row | {"branch": ids, "aliases": ids, "messages": messages}
+    verify_companion(kind, path.parent)
+
+
 def edit_requests(path: Path) -> Iterator[Record]:
     for row in commitpack(path, repository_aliases=True):
         if row["source_license"] in {"mit", "apache-2.0", "bsd-3-clause", "bsd-2-clause", "isc"}:

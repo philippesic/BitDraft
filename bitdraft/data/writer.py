@@ -10,7 +10,9 @@ from bitdraft.data.protection import (
     canonical_identity,
     is_family_alias,
     protected_names,
+    source_names,
 )
+from bitdraft.data.screen import admission, check_train_protection
 from bitdraft.data.sources import validate_source
 from bitdraft.data.streams import (
     answer_tokens,
@@ -83,6 +85,10 @@ PROVENANCE = (
     "license",
     "repository",
     "revision",
+    "branch",
+    "trajectory_sha256",
+    "cut",
+    "parent_id",
 )
 
 
@@ -125,7 +131,26 @@ def stream_aliases(row: Record) -> list[str]:
     return aliases
 
 
+def screen_row(row: Record, target: str, protection: str, purpose: str) -> Record:
+    bare = {k: value for k, value in row.items() if k != "screen"}
+    fields = bare | {"aliases": stream_aliases(bare), "topic": bare["category"]}
+    screen = admission(
+        fields,
+        string(row["token_sha256"]),
+        target,
+        protection,
+        purpose,
+        canonical_identity(bare),
+        canonical_identity(provenance(bare)),
+    )
+    return bare | {"screen": screen}
+
+
 def validate_training_row(row: Record) -> None:
+    if row.get("source") == "wildchat" and [
+        record(v)["role"] for v in sequence(row["messages"])
+    ] != ["user"]:
+        raise ValueError("WildChat admits only the first user turn")
     if (
         row["role"] != "train"
         or row.get("inherited_role", "train") != "train"
@@ -203,7 +228,26 @@ def load_bank(
             raise ValueError("bank roles disagree with selection protection")
         protected.update(external)
     if role == "train" and rows:
+        if exclusions is not None:
+            extra = {string(v).strip() for v in sequence(read_json(exclusions)["identities"])}
+            if any(roles.get(name) == "train" for name in extra):
+                raise ValueError("protected identity in additional TRAIN exclusions")
+            protected.update(extra)
         _admit_train_rows(rows, protected)
+        if any("screen" in row for row in rows):
+            if protection is None or "sha256" not in protection:
+                raise ValueError("missing screen protection")
+            policy = record(rows[0].get("screen"))
+            target = string(policy["target_sha256"])
+            purpose = string(policy["purpose"])
+            digest = canonical_identity(sorted(protected))
+            used: set[str] = set()
+            for row in rows:
+                validate_source(row)
+                names = source_names(row) | {string(row["token_sha256"])}
+                if names & used or row != screen_row(row, target, digest, purpose):
+                    raise ValueError("screen bank identity, family or protection differs")
+                used.update(names)
     if order_seed is not None:
         return balanced(rows, order_seed), protected
     keyed = [
@@ -283,7 +327,10 @@ def stream_row(item: Item, response: Record, eog: frozenset[int], target: str) -
         "bank_row_sha256": canonical_identity(row),
         "thinking": row["thinking"] is True,
     }
+    if "screen" in row:
+        source["screen_sha256"] = canonical_identity(row["screen"])
     return {
+        **({"screen": row["screen"]} if "screen" in row else {}),
         "id": row["id"],
         "source": row["source"],
         "group": row["group"],
@@ -352,6 +399,9 @@ def write_bank(specification: Path, output: Path) -> Record:
         raise ValueError("bank writing generates bounded TRAIN slices only")
     order_seed = integer(raw["order_seed"]) if "order_seed" in raw else None
     rows, protected = load_bank(bank, role, seed, order_seed)
+    check_train_protection(protected)
+    if rows and "screen" in rows[0] and record(rows[0]["screen"])["target_sha256"] != target_sha:
+        raise ValueError("screen teacher differs from writer")
     rows = rows[first : first + count]
     if len(rows) != count:
         raise ValueError("bank slice extends past the TRAIN rows")
@@ -382,6 +432,13 @@ def write_bank(specification: Path, output: Path) -> Record:
             verified_shard(path, bindings[path])
             previous = read_json(path)
             saved_rows = [record(v) for v in sequence(previous["records"])]
+            if "screen" in batch[0] and (
+                previous.get("protection") != protection_ref
+                or previous.get("provenance")
+                != {string(item["id"]): provenance(item) for item in batch}
+                or [v.get("screen") for v in saved_rows] != [r["screen"] for r in batch]
+            ):
+                raise ValueError("writer shard differs from screen")
             if previous.get("target_sha256") != target_sha or [
                 (v["id"], record(v["source_row"])["bank_row_sha256"]) for v in saved_rows
             ] != [(row["id"], canonical_identity(row)) for row in batch]:

@@ -144,3 +144,19 @@ def capture_supervision(
         if len(available) >= effective_min:
             selected.append(Window(anchor, tuple(available)))
     return selected
+
+
+def training_windows(
+    row: Record, metadata: Record, min_labels: int, allow_tails: bool
+) -> list[Window]:
+    windows = capture_supervision(string(row["id"]), metadata, min_labels, allow_tails)
+    if "matched_anchors" not in row:
+        return windows
+    if min_labels != 3 or allow_tails or "screen" not in row:
+        raise ValueError("matched anchors require screened min3 supervision")
+    wanted = [integer(v) for v in sequence(row["matched_anchors"])]
+    chosen = set(wanted)
+    selected = [w for w in windows if w.anchor in chosen]
+    if not selected or wanted != [w.anchor for w in selected]:
+        raise ValueError("matched anchors must be ordered unique eligible positions")
+    return selected

@@ -2,6 +2,7 @@ import math
 import os
 import signal
 import tempfile
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, cast
@@ -218,6 +219,8 @@ class Telemetry:
 
 class Trainer:
     def __init__(self, model: W1M, corpus: TrainingCorpus, config: TrainConfig) -> None:
+        if corpus.calibration_only:
+            raise ValueError("calibration-only records cannot enter training")
         if corpus.fusion_sha256 is not None:
             actual_fusion = fusion_identity(model.fusion.operand)
             if actual_fusion != corpus.fusion_sha256:
@@ -829,14 +832,42 @@ def run_training(config: TrainConfig) -> Record:
         config.output.mkdir(parents=True, exist_ok=True)
         cal_record: Record | None = None
         if will_calibrate and config.calibration is not None:
-            cal_record = calibrate(
-                model,
-                corpus,
-                sample=config.calibration,
-                features=config.features,
-                slots=config.slots,
-                device_search=config.binary_update != "reference" and config.device == "cuda",
-            )
+            if corpus.screened and config.calibration_corpus is None:
+                raise ValueError("screened fits require separate calibration")
+            with (
+                TrainingCorpus(
+                    config.calibration_corpus,
+                    shape=geometry,
+                    slots=config.slots,
+                    min_labels=config.min_labels,
+                    verify=True,
+                    calibration_only=True,
+                )
+                if config.calibration_corpus
+                else nullcontext(corpus)
+            ) as calibration:
+                if calibration is not corpus and (
+                    not corpus.screened
+                    or not calibration.screened
+                    or calibration.target_sha256 != corpus.target_sha256
+                    or calibration.fusion_sha256 != corpus.fusion_sha256
+                    or calibration.screen_identities & corpus.screen_identities
+                    or not calibration.screen_identities <= corpus.screen_protected
+                    or not corpus.screen_identities <= calibration.screen_protected
+                ):
+                    raise ValueError(
+                        "calibration requires matched targets and disjoint screened families"
+                    )
+                cal_record = calibrate(
+                    model,
+                    calibration,
+                    sample=config.calibration,
+                    features=config.features,
+                    slots=config.slots,
+                    device_search=config.binary_update != "reference" and config.device == "cuda",
+                )
+                if calibration is not corpus:
+                    cal_record["corpus_sha256"] = calibration.dataset_sha256
             if config.optimization.latent_multiple is not None:
                 bound_latents(model, config.optimization.latent_multiple)
             write_json(config.output / "calibration.json", cal_record)

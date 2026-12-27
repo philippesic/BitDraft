@@ -16,6 +16,7 @@ import torch
 from torch import Tensor
 
 from bitdraft.config import MAXIMUM_SLOTS, Grouping, Shape
+from bitdraft.data.screen import ScreenGuard
 from bitdraft.io import (
     Record,
     integer,
@@ -29,7 +30,7 @@ from bitdraft.io import (
 from bitdraft.model.w1m import Geometry
 from bitdraft.supervision import Window as Window
 from bitdraft.supervision import capture_supervision as capture_supervision
-from bitdraft.supervision import prompt_identity, record_names
+from bitdraft.supervision import prompt_identity, record_names, training_windows
 from bitdraft.supervision import span_supervision as span_supervision
 
 FeatureArray: TypeAlias = (
@@ -182,9 +183,7 @@ def load_capture(
     if metadata.get("taps") != list(TAPS):
         raise ValueError("capture tap semantics mismatch")
     tokens = tuple(integer(v) for v in sequence(metadata["input_tokens"]))
-    selected = tuple(
-        capture_supervision(record_id, metadata, min_labels=min_labels, allow_tails=allow_tails)
-    )
+    selected = tuple(training_windows(entry, metadata, min_labels, allow_tails))
     feature_dtype = string(metadata.get("feature_dtype", "float32"))
     if feature_dtype not in ("float16", "float32"):
         raise ValueError("unsupported feature dtype: " + feature_dtype)
@@ -385,7 +384,9 @@ class TrainingCorpus:
         min_labels: int = 15,
         allow_tails: bool = False,
         verify: bool = False,
+        calibration_only: bool = False,
     ) -> None:
+        self.calibration_only = calibration_only
         if type(seed) is not int or seed < 0:
             raise ValueError("nonnegative seed required")
         if type(slots) is not int or not 2 <= slots <= MAXIMUM_SLOTS:
@@ -501,6 +502,7 @@ class TrainingCorpus:
                 if previous != name and not (family and shared):
                     raise ValueError(f"duplicate training identity or alias: {previous} and {name}")
         rows: list[CorpusRecord] = []
+        guard = ScreenGuard(protected, "calibration" if self.calibration_only else "fit")
         prompt_hashes: set[str] = set()
         for row, root in raw_items:
             record_id = string(row["id"]).strip()
@@ -517,14 +519,13 @@ class TrainingCorpus:
             if metadata.get("target_sha256", self.target_sha256) != self.target_sha256:
                 raise ValueError("record and corpus target_sha256 differ: " + record_id)
             prompt_hash = prompt_identity(metadata)
+            guard.check(row, prompt_hash, self.target_sha256, metadata)
             if prompt_hash in protected:
                 raise ValueError("protected tokenized prompt in training corpus: " + record_id)
             if prompt_hash in prompt_hashes:
                 raise ValueError("duplicate tokenized prompt in training corpus: " + record_id)
             prompt_hashes.add(prompt_hash)
-            selected = capture_supervision(
-                record_id, metadata, min_labels=self.min_labels, allow_tails=self.allow_tails
-            )
+            selected = training_windows(row, metadata, self.min_labels, self.allow_tails)
             anchors = tuple(w.anchor for w in selected)
             lengths = tuple(len(w.labels) for w in selected)
             topic = row.get("topic")
@@ -545,6 +546,9 @@ class TrainingCorpus:
                     aliases=tuple(string(v).strip() for v in sequence(row.get("aliases", []))),
                 )
             )
+        self.screened = guard.screened is True
+        self.screen_identities = guard.used
+        self.screen_protected = protected if self.screened else set()
         return tuple(rows)
 
     def _build_plan(self) -> None:

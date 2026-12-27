@@ -14,11 +14,11 @@ import pytest
 
 from bitdraft.cli import main as cli_main
 from bitdraft.data.bank import select_retrain
-from bitdraft.data.protection import canonical_identity
+from bitdraft.data.protection import canonical_identity, protected_names
 from bitdraft.data.replay import capture, replay_tokens
 from bitdraft.data.sources import ADAPTERS, TRAINING_FILES
-from bitdraft.data.tokenizer import Tokenizer
-from bitdraft.data.writer import write_bank
+from bitdraft.data.tokenizer import Tokenizer, json_rows
+from bitdraft.data.writer import load_bank, screen_row, write_bank
 from bitdraft.eval.compare import FilePin, run_comparison
 from bitdraft.eval.live import Sandbox, execute_task
 from bitdraft.io import (
@@ -34,7 +34,9 @@ from bitdraft.io import (
     sha256_file,
     write_json,
 )
+from bitdraft.model.shortlist import label_frequencies
 from bitdraft.runtime.server import launch_server, port_number, ready, server_argv
+from bitdraft.train.dataset import TrainingCorpus
 
 
 def test_local_runtime_relative_output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -166,6 +168,25 @@ def test_write_bank_end_to_end_and_tamper_refusal(
     (bank_dir / "bank.jsonl").write_text(
         "".join(canonical_json(row).decode("utf-8") for row in rows), encoding="utf-8"
     )
+    extra = write_json(tmp_path / "extra.json", {"identities": ["sp-0"]})
+    with pytest.raises(ValueError, match="additional TRAIN"):
+        load_bank(bank_dir / "bank.jsonl", "train", 42, exclusions=extra)
+    followup = bank_dir / "bad-history.jsonl"
+    followup.write_bytes(
+        canonical_json(
+            rows[0]
+            | {
+                "messages": [
+                    *sequence(rows[0]["messages"]),
+                    {"role": "assistant", "content": "no"},
+                    {"role": "user", "content": "continue"},
+                ]
+            }
+        )
+    )
+    with pytest.raises(ValueError, match="WildChat"):
+        load_bank(followup, "train", 42)
+
     spec_path = write_json(
         tmp_path / "write-spec.json",
         {
@@ -364,7 +385,9 @@ def test_live_execute_task_edits_sandbox_end_to_end(
     assert "return a + b" in sandbox.state()["pkg/app.py"]
 
 
+@pytest.mark.parametrize("screened", [False, True])
 def test_select_retrain_write_bank_and_replay_pipeline(
+    screened: bool,
     tmp_path: Path,
     fake_llama_server: Path,
     fake_tokenizer: Path,
@@ -457,6 +480,24 @@ def test_select_retrain_write_bank_and_replay_pipeline(
             "context_checkpoints": False,
         },
     )
+    if screened:
+        protection = canonical_identity(sorted(protected_names(bank_out / "protection.json")))
+        rows_to_write = [
+            screen_row(r, sha256_file(target), protection, "fit")
+            for r in json_rows(bank_out / "bank.jsonl")
+            if r["role"] == "train"
+        ]
+        selected_bank = bank_out / "screened.jsonl"
+        selected_bank.write_bytes(b"".join(canonical_json(r) for r in rows_to_write))
+        write_json(write_spec, read_json(write_spec) | {"bank": file_ref(selected_bank, tmp_path)})
+        bad = bank_out / "forged.jsonl"
+        bad.write_bytes(canonical_json(rows_to_write[0] | {"output_cap": 12}))
+        wrong = write_json(
+            tmp_path / "wrong.json",
+            read_json(write_spec) | {"bank": file_ref(bad, tmp_path), "count": 1},
+        )
+        with pytest.raises(ValueError, match="screen"):
+            write_bank(wrong, tmp_path / "invalid")
     written_out = tmp_path / "written-out"
     written = write_bank(write_spec, written_out)
     assert written["status"] == "complete"
@@ -523,6 +564,23 @@ def test_select_retrain_write_bank_and_replay_pipeline(
             resolve_ref(data["raw_capture"], meta.parent, True)
             if root == replay_out:
                 resolve_ref(record(data["token_replay"])["source_metadata"], meta.parent, True)
+    if screened:
+        path = replay_out / "corpus.json"
+        assert label_frequencies(path)
+        with TrainingCorpus(path, verify=True, min_labels=3) as corpus:
+            assert corpus.screened and len(corpus.rows) == 2
+        for field, value in (("protected", ["heldout24"]), ("target_sha256", "a" * 64)):
+            altered = write_json(replay_out / "changed.json", read_json(path) | {field: value})
+            with pytest.raises(ValueError, match="screen|target"):
+                label_frequencies(altered)
+            with pytest.raises(ValueError, match="screen|target"):
+                TrainingCorpus(altered, verify=True)
+        receipt = moved / written_out.name / "shards" / "streams-00000.receipt"
+        before = receipt.read_bytes()
+        write_json(receipt, read_json(receipt) | {"binding": "wrong"})
+        with pytest.raises(ValueError, match="shard"):
+            replay_tokens(replay_spec, replay_out)
+        receipt.write_bytes(before)
     saved = (direct / "progress.json").read_bytes()
     rows = sequence(read_json(direct / "progress.json")["records"])
     write_json(direct / "progress.json", {"records": rows[::-1]})
@@ -544,3 +602,79 @@ def test_select_retrain_write_bank_and_replay_pipeline(
     tap_file.write_bytes(b"\xff" * 8)
     with pytest.raises(ValueError):
         replay_tokens(replay_spec, replay_out)
+
+
+def test_reviewed_history_stays_in_one_tree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import gzip
+
+    from bitdraft.data.sources import COMPANIONS, candidate, reviewed_branches
+
+    root = candidate(
+        "oasst2",
+        "tree",
+        "tree",
+        "conversation",
+        "question",
+        [{"role": "user", "content": "Initial prompt"}],
+    )
+    source = tmp_path / "trees.jsonl.gz"
+    member = tmp_path / "train.parquet"
+    kind = "oasst2-trees"
+    pq.write_table(
+        pa.table({"message_id": ["tree", "reply", "next"], "message_tree_id": ["tree"] * 3}), member
+    )
+    monkeypatch.setitem(COMPANIONS, kind, (member.name, sha256_file(member)))
+    common: Record = {
+        "synthetic": False,
+        "model_name": None,
+        "review_result": True,
+        "deleted": False,
+        "labels": {"pii": {"value": 0, "count": 2}},
+    }
+    follow = common | dict(
+        message_id="next", role="prompter", text="Follow-up", parent_id="reply", replies=[]
+    )
+    reply = common | dict(
+        message_id="reply",
+        role="assistant",
+        text="Answer",
+        parent_id="tree",
+        replies=[follow],
+        rank=0,
+    )
+
+    def branch(change: Record) -> list[Record]:
+        prompt = common | dict(
+            message_id="tree",
+            role="prompter",
+            text="Initial prompt",
+            parent_id=None,
+            replies=[reply | change],
+        )
+        source.write_bytes(
+            gzip.compress(canonical_json({"message_tree_id": "tree", "prompt": prompt}))
+        )
+        monkeypatch.setitem(TRAINING_FILES[kind], sha256_file(source), source.name)
+        return list(reviewed_branches(source, {"tree": root}))
+
+    (valid,) = branch({})
+    assert valid["branch"] == ["tree", "reply", "next"] and len(sequence(valid["messages"])) == 3
+    changes: tuple[Record, ...] = (
+        {"review_result": None},
+        {"parent_id": "other"},
+        {"synthetic": True},
+        {"deleted": True},
+        {"role": "prompter"},
+        {"labels": {}},
+        {"rank": 1},
+        {"message_id": "missing"},
+        {"replies": [follow | {"parent_id": "wrong"}]},
+        {"replies": [follow | {"model_name": "other"}]},
+    )
+    for change in changes:
+        assert not branch(change)
+    member.write_bytes(b"changed")
+    with pytest.raises(ValueError, match="companion"):
+        branch({})
