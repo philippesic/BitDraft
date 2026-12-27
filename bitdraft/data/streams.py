@@ -9,7 +9,6 @@ from bitdraft.io import (
     file_ref,
     integer,
     read_json,
-    resolve_ref,
     sequence,
     sha256_bytes,
     string,
@@ -41,10 +40,10 @@ def verified_shard(path: Path, binding: str) -> Record:
     if not receipt.exists():
         raise ValueError("missing shard receipt: " + str(path))
     raw = read_json(receipt)
-    resolved = resolve_ref(raw["shard"], path.parent, verify=True)
-    if raw.get("binding") != binding or resolved != path.resolve():
+    actual = file_ref(path)
+    if raw.get("binding") != binding or raw.get("shard") != actual:
         raise ValueError("shard differs from its bank slice, specification or writer")
-    return file_ref(resolved)
+    return actual
 
 
 def replay_spans(metadata: Record) -> tuple[tuple[int, ...], Spans]:
@@ -67,11 +66,7 @@ def replay_spans(metadata: Record) -> tuple[tuple[int, ...], Spans]:
             raise ValueError("source record prompt length outside its token stream")
         spans = ((prompt - 1, len(tokens) - 1),)
     covered = tuple(position for first, last in spans for position in range(first, last + 1))
-    if (
-        not covered
-        or positions != covered
-        or (len(spans) == 1 and spans[0][0] + 1 != integer(metadata["prompt_tokens"]))
-    ):
+    if not covered or positions != covered or spans[0][0] + 1 != integer(metadata["prompt_tokens"]):
         raise ValueError("source record logit positions do not form its replay spans")
     return tokens, spans
 

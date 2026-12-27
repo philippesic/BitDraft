@@ -142,8 +142,13 @@ def validate_training_row(row: Record) -> None:
 
 def _admit_train_rows(rows: list[Record], protected: set[str]) -> None:
     identities: dict[str, tuple[str, bool]] = {}
+    prompts: set[str] = set()
     for row in rows:
         name = string(row["id"]).strip()
+        prompt = string(row["token_sha256"]).strip()
+        if prompt in prompts:
+            raise ValueError("duplicate TRAIN prompt: " + name)
+        prompts.add(prompt)
         group = string(row["group"]).strip()
         source = string(row["source"])
         aliases = stream_aliases(row)
@@ -160,7 +165,12 @@ def _admit_train_rows(rows: list[Record], protected: set[str]) -> None:
 
 
 def load_bank(
-    bank: Path, role: str, seed: int, order_seed: int | None = None
+    bank: Path,
+    role: str,
+    seed: int,
+    order_seed: int | None = None,
+    *,
+    exclusions: Path | None = None,
 ) -> tuple[list[Record], set[str]]:
     rows: list[Record] = []
     seen: set[str] = set()
@@ -185,6 +195,8 @@ def load_bank(
                 rows.append(row)
     protected = {"heldout24"} | {name for name, origin in roles.items() if origin == "dev"}
     if protection is not None:
+        if exclusions is not None and protection.get("sha256") == sha256_file(exclusions):
+            protection = protection | {"path": str(exclusions.resolve())}
         external = protected_names(resolve_ref(protection, bank.parent, verify=True))
         if not protected <= external or any(roles.get(name) == "train" for name in external):
             raise ValueError("bank roles disagree with selection protection")

@@ -7,7 +7,6 @@ from bitdraft.io import (
     Record,
     atomic_write_bytes,
     file_ref,
-    integer,
     read_json,
     record,
     resolve_ref,
@@ -26,6 +25,7 @@ from bitdraft.model.weights import (
     gguf_api,
     quant_type,
 )
+from bitdraft.supervision import capture_supervision, prompt_identity, record_names
 
 SHORTLIST_KEY = "dflash.vocab_shortlist"
 SHORTLIST_RULE = (
@@ -40,71 +40,7 @@ DERIVED_KEY = SHORTLIST_KEY + ".derived_type"
 MIXTURE_COMPONENTS = {"corpus-mixture-v1": "corpus-v1", "fused-mixture-v1": "fused-corpus-v1"}
 
 
-def _supervised_positions(metadata: Record) -> dict[int, int]:
-    tokens = tuple(integer(v) for v in sequence(metadata["input_tokens"]))
-    positions = tuple(integer(v) for v in sequence(metadata["logit_positions"]))
-    labels = tuple(integer(v) for v in sequence(metadata["greedy_ids"]))
-    eog = frozenset(integer(v) for v in sequence(metadata["eog_ids"]))
-    policy = string(metadata.get("window_policy", "full15"))
-    if policy not in ("full15", "up-to-15"):
-        raise ValueError("unsupported supervision policy: " + policy)
-    if len(positions) != len(labels) or positions != tuple(sorted(set(positions))):
-        raise ValueError("capture positions are not unique and ordered")
-    if any(v < 0 for v in (*tokens, *labels)):
-        raise ValueError("invalid token identity")
-    mapping = dict(zip(positions, labels, strict=True))
-    result: dict[int, int] = {}
-    if "supervised_spans" in metadata:
-        open_end = "replay" in metadata
-        spans: list[tuple[int, int]] = []
-        previous = -1
-        for value in sequence(metadata["supervised_spans"]):
-            first, last = (integer(item) for item in sequence(value))
-            if not previous < first <= last or last + (0 if open_end else 1) >= len(tokens):
-                raise ValueError("supervised spans must be ordered inside the sequence")
-            previous = last
-            spans.append((first, last))
-        if positions != tuple(pos for first, last in spans for pos in range(first, last + 1)):
-            raise ValueError("logit positions must cover supervised spans exactly")
-        for first, last in spans:
-            follows = [
-                mapping[pos] == tokens[pos + 1] and mapping[pos] not in eog
-                for pos in range(first, last)
-            ]
-            for anchor in range(first, last + 1):
-                end = anchor
-                while end - anchor < 14 and end < last and follows[end - first]:
-                    end += 1
-                length = end - anchor + 1
-                if length == 15 or policy == "up-to-15":
-                    for offset in range(length):
-                        result[anchor + 1 + offset] = mapping[anchor + offset]
-        return result
-    if any(value in eog for value in labels[:-1]):
-        raise ValueError("post-EOG label exposure")
-    prompt_tokens = integer(metadata["prompt_tokens"])
-    stop = (
-        next((i for i in range(prompt_tokens, len(tokens)) if tokens[i] in eog), len(tokens))
-        if eog
-        else len(tokens)
-    )
-    for anchor in positions:
-        if anchor < max(0, prompt_tokens - 1) or anchor >= stop:
-            continue
-        chain: list[int] = []
-        for offset in range(15):
-            pos = anchor + offset
-            if pos >= stop or pos not in mapping:
-                break
-            chain.append(mapping[pos])
-        if len(chain) == 15 or (policy == "up-to-15" and chain):
-            for offset, token in enumerate(chain):
-                result[anchor + 1 + offset] = token
-    return result
-
-
-def _corpus_sources(corpus_path: Path) -> list[tuple[Path, Record]]:
-    raw = read_json(corpus_path)
+def _corpus_sources(corpus_path: Path, raw: Record) -> list[tuple[Path, Record]]:
     schema = raw.get("schema")
     if isinstance(schema, str) and schema in MIXTURE_COMPONENTS:
         kind = MIXTURE_COMPONENTS[schema]
@@ -129,24 +65,37 @@ def _corpus_sources(corpus_path: Path) -> list[tuple[Path, Record]]:
 
 def label_frequencies(corpus_path: Path) -> list[tuple[int, int]]:
     counts: dict[int, int] = {}
-    for source_path, corpus in _corpus_sources(corpus_path):
-        protected = frozenset(
-            {"heldout24", *(string(v).strip() for v in sequence(corpus.get("protected", [])))}
-        )
+    raw = read_json(corpus_path)
+    sources = _corpus_sources(corpus_path, raw)
+    protected = {"heldout24", *(string(v).strip() for v in sequence(raw.get("protected", [])))}
+    for _, corpus in sources:
+        protected.update(string(v).strip() for v in sequence(corpus.get("protected", [])))
+    prompts: set[str] = set()
+    ids: set[str] = set()
+    for source_path, corpus in sources:
         root = source_path.parent
         for item in sequence(corpus["records"]):
             row = record(item)
             if row.get("role") != "train":
                 raise ValueError("label frequencies require TRAIN records only")
-            names = [string(row["id"]).strip()]
-            if row.get("group") is not None:
-                names.append(string(row["group"]).strip())
-            if "aliases" in row:
-                names.extend(string(v).strip() for v in sequence(row["aliases"]))
+            name = string(row["id"]).strip()
+            names = record_names(row)
             if any(name in protected or "heldout24" in name.lower() for name in names):
                 raise ValueError("protected or heldout24 record refused in label frequencies")
             metadata = read_json(resolve_ref(row["metadata"], root, verify=True))
-            for token in _supervised_positions(metadata).values():
+            prompt = prompt_identity(metadata)
+            if prompt in protected:
+                raise ValueError("protected tokenized prompt in label frequencies")
+            if prompt in prompts or name in ids:
+                raise ValueError("duplicate prompt or record in label frequencies")
+            prompts.add(prompt)
+            ids.add(name)
+            positions = {
+                window.anchor + offset: token
+                for window in capture_supervision(name, metadata)
+                for offset, token in enumerate(window.labels)
+            }
+            for token in positions.values():
                 counts[token] = counts.get(token, 0) + 1
     return [(token, counts[token]) for _, token in sorted((-c, t) for t, c in counts.items())]
 

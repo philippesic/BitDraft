@@ -6,6 +6,7 @@
 | --- | --- |
 | `bitdraft/model/` | W1_M 1-bit FFN & 4-bit control graph, weights, calibration, GGUF export, shortlists |
 | `bitdraft/wsp/` | Weight-space programming (WSP v1) formats, GPTQ quantization, QAT polish, export |
+| `bitdraft/supervision.py` | Shared capture windows, prompt identities and label boundaries for training and ranking |
 | `bitdraft/train/` | Single-process trainer, 8-tap/fused dataset loader, prefetch, fusing, DEV diagnostics |
 | `bitdraft/data/` | Prompt curation (`retrain-sources-v1.json`), contamination guards, writer, replay |
 | `bitdraft/runtime/` | Local `llama.cpp` runtime & helper builds, `llama-server` lifecycle, `child.py` |

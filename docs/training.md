@@ -17,6 +17,13 @@ Every prompt has one role: `train`, `dev`, `confirmation`, or `heldout`. `heldou
 
 Retrain bank selection (`python -m bitdraft select-retrain SPEC OUT`) draws only from the 15 audited permissive sources in [retrain-sources-v1.json](../bitdraft/data/retrain-sources-v1.json) and rejects missing quotas, duplicate keys, or cross-role collisions. Unique supervised positions are keyed by `(record_id, logit_position)`.
 
+Direct capture checks the bank's bound protection and supplied exclusions.
+A relocated subset can use the original protection file by matching digest.
+Training and shortlist ranking combine mixture and component exclusions,
+check tokenized prompt hashes and refuse repeated prompts. Fusion carries
+the mixture exclusions forward. Keep DEV-only exclusions separate from
+the identities disallowed for every role.
+
 ## Data pipeline
 
 1. **Curate bank**: `python -m bitdraft select-retrain SPEC OUT` → `bank.jsonl` + `protection.json`.

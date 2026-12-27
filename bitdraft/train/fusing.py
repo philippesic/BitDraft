@@ -156,6 +156,9 @@ def _fuse_single(
     for item in sequence(corpus["records"]):
         row = record(item)
         if row.get("role") != "train":
+            if "metadata" in row:
+                meta = resolve_ref(row["metadata"], source_path.parent, verify=True)
+                row = row | {"metadata": file_ref(meta)}
             rows.append(row)
             continue
         cell = dest_dir / sha256_bytes(string(row["id"]).encode("utf-8"))
@@ -240,6 +243,7 @@ def fuse_corpus(
             )
         mixture_manifest: Record = {
             "schema": "fused-mixture-v1",
+            "protected": raw.get("protected", []),
             "target_sha256": raw["target_sha256"],
             "fusion": fusion_desc,
             "source": file_ref(source_path),
