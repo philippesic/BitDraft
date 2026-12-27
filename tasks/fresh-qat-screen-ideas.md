@@ -8,6 +8,12 @@ compact WSP candidate separately if neither dominates. Keep the FFN binary.
 
 ## Authorized
 
+2026-12-27. Philip requested immediate background work on local 1.3
+prerequisites. Four Astra assignments cover non-disruptive host checks,
+the training roster and exclusions, a short maintained trainer restart
+rehearsal, and evaluation integrity. Model trials and cloud use remain
+separate decisions.
+
 2026-12-27. Philip requested local engineering follow-through on input
 integrity, maintained trainer speedups and local v14 correctness. Use
 short parity checks only. Additional screens remain a separate decision.
@@ -30,6 +36,11 @@ decision needs larger independent comparisons and a complete rehearsal
 of the chosen recipe.
 
 ## State
+
+2026-12-27. Prerequisite work is underway. Review the new local host and
+data receipts and the training and evaluation changes before relying on
+them. The runtime test now isolates its temporary Git repository during
+path-specific commits.
 
 2026-12-27. Philip deferred specialist parameter packs and selected the
 [SpaceB-Lab DFlash 2 conversion](https://huggingface.co/oneiron-dev/Qwen3.5-4B-DFlash2-GGUF)
