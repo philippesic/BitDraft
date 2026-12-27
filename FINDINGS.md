@@ -34,7 +34,10 @@ Both modes passed fresh-process restart and byte-identical export checks
 on 16 Q4_K_M pilot records while a concurrent read audit found no drift.
 Local v14 fixed cache ordering, overflow handling and WSP unpacking.
 Use one serving slot. Both overnight input discrepancies hit the same two
-cache-line offsets on each affected page. The root cause is still open.
+cache-line offsets on each affected page. The compromised drafter changed
+proposal or acceptance counts on 38/72 requests despite exact output.
+[Investigate memory stability](results/local-qualification/host-diagnosis.md)
+before long local QAT. The root cause is still open.
 [Engineering checks and limits](results/local-qualification/result.md).
 
 ### F058: What should go into the next 1.3 screen?

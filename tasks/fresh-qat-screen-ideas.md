@@ -52,7 +52,13 @@ token hashes survived the template change. Keep thinking explicit.
 The new writer and 125 shard bindings are in
 `artifacts/nvfp4-qualification-1227/` (manifest `df01da64`).
 
-2026-12-27. Multi-slot serving, host diagnosis, split integrity and
+2026-12-27. [Host diagnosis](../results/local-qualification/host-diagnosis.md)
+found both single-rank modules configured at 6400 MT/s against the CPU's
+5600 MT/s specification. Test memory stability first. The cause remains
+unresolved. The drafter incident changed counts on 38/72 requests with
+no change in greedy output. Keep independent original model hashes.
+
+2026-12-27. Multi-slot serving, split integrity and
 portable capture through export remain under investigation.
 The fresh 1,000-prompt screening bank contains
 1,604,820 input tokens. Agentic and document prompts supply 82.6% of
@@ -111,8 +117,11 @@ The combined trial and replacement specialist comparisons are complete.
 No production QAT or publication. See
 `artifacts/broad-1227/preflight.md` for the budget and extensions.
 
-- Before production on this host, verify memory offline at known-stable
-  settings with a Secure Boot-compatible diagnostic.
+- Before long QAT on this host, arrange a maintenance window for four
+  offline MemTest86 passes at stock settings, then compare the intended
+  configuration. Repeat a deterministic rehearsal with pinned inputs.
+  The signed image and recurrence detector are in
+  `artifacts/host-diagnosis-1227/`. No USB write or reboot has occurred.
   [Both cache incidents](../results/local-qualification/result.md#host-integrity)
   share the same two line offsets. The cause is unknown. Both direct reads
   matched. Keep `check-target/` under the current run and
