@@ -3,6 +3,7 @@ from typing import cast
 
 import numpy as np
 
+from bitdraft.data.screen import ScreenGuard
 from bitdraft.io import (
     Record,
     atomic_write_bytes,
@@ -25,7 +26,7 @@ from bitdraft.model.weights import (
     gguf_api,
     quant_type,
 )
-from bitdraft.supervision import capture_supervision, prompt_identity, record_names
+from bitdraft.supervision import prompt_identity, record_names, training_windows
 
 SHORTLIST_KEY = "dflash.vocab_shortlist"
 SHORTLIST_RULE = (
@@ -70,6 +71,7 @@ def label_frequencies(corpus_path: Path) -> list[tuple[int, int]]:
     protected = {"heldout24", *(string(v).strip() for v in sequence(raw.get("protected", [])))}
     for _, corpus in sources:
         protected.update(string(v).strip() for v in sequence(corpus.get("protected", [])))
+    guard = ScreenGuard(protected, "fit")
     prompts: set[str] = set()
     ids: set[str] = set()
     for source_path, corpus in sources:
@@ -84,6 +86,13 @@ def label_frequencies(corpus_path: Path) -> list[tuple[int, int]]:
                 raise ValueError("protected or heldout24 record refused in label frequencies")
             metadata = read_json(resolve_ref(row["metadata"], root, verify=True))
             prompt = prompt_identity(metadata)
+            if row.get("ancestry") != "verified":
+                raise ValueError("unverified shortlist provenance")
+            if metadata.get("target_sha256", corpus.get("target_sha256")) != corpus.get(
+                "target_sha256"
+            ):
+                raise ValueError("shortlist record target mismatch")
+            guard.check(row, prompt, string(corpus["target_sha256"]), metadata)
             if prompt in protected:
                 raise ValueError("protected tokenized prompt in label frequencies")
             if prompt in prompts or name in ids:
@@ -92,8 +101,12 @@ def label_frequencies(corpus_path: Path) -> list[tuple[int, int]]:
             ids.add(name)
             positions = {
                 window.anchor + offset: token
-                for window in capture_supervision(name, metadata)
-                for offset, token in enumerate(window.labels)
+                for window in training_windows(
+                    row, metadata, 3 if "matched_anchors" in row else 15, False
+                )
+                for offset, token in enumerate(
+                    window.labels[:3] if "matched_anchors" in row else window.labels
+                )
             }
             for token in positions.values():
                 counts[token] = counts.get(token, 0) + 1

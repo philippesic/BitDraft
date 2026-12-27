@@ -14,6 +14,7 @@ from bitdraft.io import (
     record,
     resolve_ref,
     sha256_bytes,
+    sha256_file,
     string,
 )
 
@@ -319,6 +320,7 @@ class TrainConfig:
     initial_export: bool = False
     geometry: Record | None = None
     binary_update: BinaryMode = "reference"
+    calibration_corpus: Path | None = None
 
     def __post_init__(self) -> None:
         if self.mode not in ("fresh", "resume", "continue", "branch"):
@@ -333,6 +335,8 @@ class TrainConfig:
             raise ValueError("updates must be positive")
         if self.plain != self.optimization.plain:
             raise ValueError("plain mode must match optimization step_sizes")
+        if self.calibration_corpus is not None and self.calibration is None:
+            raise ValueError("separate calibration corpus requires a calibration sample")
         if self.plain and self.calibration is not None:
             raise ValueError("plain 4-bit control does not use binary calibration")
         if self.binary_update not in ("reference", "guarded", "recompute"):
@@ -353,6 +357,8 @@ class TrainConfig:
             "calibration": None if self.calibration is None else self.calibration.encode(),
             "geometry": self.geometry,
         }
+        if self.calibration_corpus is not None:
+            payload["calibration_corpus"] = sha256_file(self.calibration_corpus)
         if self.binary_update != "reference":
             payload["binary_update"] = self.binary_update
         return sha256_bytes(canonical_json(payload))
@@ -487,6 +493,9 @@ class TrainConfig:
             optimization=opt,
             features=features,
             calibration=cal,
+            calibration_corpus=resolve_ref(raw["calibration_corpus"], base, verify=True)
+            if "calibration_corpus" in raw
+            else None,
             dev_corpus=None if dev_raw is None else resolve_ref(dev_raw, base, verify=True),
             dev_every=dev_every,
             checkpoint_every=integer(raw.get("checkpoint_every", 1000)),
