@@ -11,14 +11,14 @@ from typing import IO, cast
 from bitdraft.clock import now
 from bitdraft.config import native_environment
 from bitdraft.data.protection import (
-    bank_names,
     canonical_identity,
     is_family_alias,
     protected_names,
     source_names,
 )
 from bitdraft.data.streams import Spans, replay_spans, token_stream, verify_tokenization
-from bitdraft.data.tokenizer import Tokenizer, json_rows
+from bitdraft.data.tokenizer import Tokenizer
+from bitdraft.data.writer import load_bank, stream_aliases
 from bitdraft.io import (
     Record,
     atomic_write_bytes,
@@ -35,6 +35,7 @@ from bitdraft.io import (
     string,
     write_json,
 )
+from bitdraft.supervision import prompt_identity, record_names
 from bitdraft.train.dataset import load_capture
 
 CAPTURE_FIELDS = {
@@ -309,7 +310,10 @@ def locate_streams(
                 row = record(value)
                 name = string(row["id"])
                 if row["role"] != "train":
-                    protected.update(bank_names(row))
+                    protected.update(record_names(row))
+                    if not is_bank and "metadata" in row:
+                        meta = resolve_ref(row["metadata"], path.parent, verify=True)
+                        protected.add(prompt_identity(read_json(meta)))
                     if is_bank and row.get("source_row") is not None:
                         src = record(row["source_row"])
                         if "token_sha256" in src:
@@ -329,19 +333,35 @@ def locate_streams(
     if set(rows) != wanted:
         raise ValueError("replay selection missing from the authenticated inputs")
     found: dict[str, Stream] = {}
+    prompts: set[str] = set()
     identities: dict[str, tuple[str, bool]] = {}
     for name, (row, path, target, is_bank) in rows.items():
-        names = bank_names(row)
+        names = record_names(row)
         if row["role"] != "train" or row["ancestry"] != "verified" or names & protected:
             raise ValueError("token replay admits unprotected verified TRAIN records only")
         item = _banked_stream(row, path) if is_bank else _corpus_stream(row, path.parent, target)
         if item.target != target:
             raise ValueError("replay target disagrees with its manifest")
-        if canonical_identity({"tokens": list(item.tokens[: item.prompt_tokens])}) in protected:
+        prompt = canonical_identity({"tokens": list(item.tokens[: item.prompt_tokens])})
+        if prompt in protected:
             raise ValueError("protected tokenized TRAIN prompt")
+        if prompt in prompts or name.strip() in identities:
+            raise ValueError("duplicate replay prompt or identity: " + name)
+        prompts.add(prompt)
+        if item.source is not None:
+            source = item.source
+            if any(
+                source.get(field, row[field]) != row[field]
+                for field in ("id", "role", "group", "source")
+            ):
+                raise ValueError("replay source disagrees with selected TRAIN record")
+            if record_names(row | source) & protected or (
+                "source_key" in source and source_names(row | source) & protected
+            ):
+                raise ValueError("protected source identity in replay")
         source_name = string(row["source"])
         aliases = [string(v).strip() for v in sequence(row.get("aliases", []))]
-        identities[name] = (name, False)
+        identities[name.strip()] = (name, False)
         for alias in aliases:
             family = is_family_alias(source_name, alias, aliases)
             previous, shared = identities.setdefault(alias, (name, family))
@@ -423,7 +443,7 @@ def capture(specification: Path, output: Path) -> Record:
     heldout: set[str] = {"heldout24"}
     if "heldout_exclusions" in raw:
         excluded = resolve_ref(raw["heldout_exclusions"], root, verify=True)
-        heldout.update(string(v) for v in sequence(read_json(excluded)["identities"]))
+        heldout.update(string(v).strip() for v in sequence(read_json(excluded)["identities"]))
     selected_ids = tuple(string(value) for value in sequence(raw["ids"]))
     if (
         not selected_ids
@@ -431,7 +451,8 @@ def capture(specification: Path, output: Path) -> Record:
         or any(not key.replace("-", "").replace("_", "").isalnum() for key in selected_ids)
     ):
         raise ValueError("unique nonempty capture selection required")
-    bank = {string(row["id"]): row for row in json_rows(bank_path)}
+    rows, protected = load_bank(bank_path, selected_role, 0, exclusions=exclusions)
+    bank = {string(row["id"]): row for row in rows}
     if not set(selected_ids) <= set(bank):
         raise ValueError("capture selection missing from authenticated bank")
     dtype, policy = string(raw["feature_dtype"]), string(raw["window_policy"])
@@ -443,18 +464,11 @@ def capture(specification: Path, output: Path) -> Record:
         or limit < 1
     ):
         raise ValueError("invalid capture storage/context/objective bounds")
-    protected = {
-        "heldout24",
-        *(string(v) for v in sequence(read_json(exclusions)["identities"])),
-    }
+    protected.update(heldout)
+    protected.update(string(v).strip() for v in sequence(read_json(exclusions)["identities"]))
     for key in selected_ids:
         row = bank[key]
-        aliases = {
-            key,
-            string(row["source_key"]),
-            string(row["group"]),
-            *(string(value) for value in sequence(row.get("aliases", []))),
-        }
+        aliases = source_names(row) | {string(row["token_sha256"]).strip()}
         if (
             row["role"] != selected_role
             or aliases & heldout
@@ -483,8 +497,18 @@ def capture(specification: Path, output: Path) -> Record:
     else:
         atomic_write_bytes(output / "specification.json", canonical_json(raw))
     complete = {string(row["id"]) for row in prior}
-    if not complete <= set(selected_ids):
-        raise ValueError("capture progress contains unrelated records")
+    if tuple(string(row["id"]) for row in prior) != selected_ids[: len(prior)]:
+        raise ValueError("capture progress differs from selection")
+    for row in prior:
+        original = bank[string(row["id"])]
+        if (
+            any(row[field] != original[field] for field in ("role", "group", "source"))
+            or row["aliases"] not in (original.get("aliases", []), stream_aliases(original))
+            or prompt_identity(read_json(resolve_ref(row["metadata"], output, verify=True)))
+            != original["token_sha256"]
+        ):
+            raise ValueError("capture progress differs from source")
+        row["aliases"] = stream_aliases(original)
     progress = CaptureProgress(output, prior)
     attempt = _next_attempt(output)
     argv = _build_argv(binary, target, context, raw, root, replay=False)
@@ -581,7 +605,7 @@ def capture(specification: Path, output: Path) -> Record:
                         "source": row["source"],
                         "group": row["group"],
                         "topic": row["category"],
-                        "aliases": row.get("aliases", []),
+                        "aliases": stream_aliases(row),
                         "role": selected_role,
                         "ancestry": "verified",
                         "prior_use": "historical-training"

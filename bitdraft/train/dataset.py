@@ -18,17 +18,19 @@ from torch import Tensor
 from bitdraft.config import MAXIMUM_SLOTS, Grouping, Shape
 from bitdraft.io import (
     Record,
-    canonical_json,
     integer,
     read_json,
     record,
     resolve_ref,
     sequence,
-    sha256_bytes,
     sha256_file,
     string,
 )
 from bitdraft.model.w1m import Geometry
+from bitdraft.supervision import Window as Window
+from bitdraft.supervision import capture_supervision as capture_supervision
+from bitdraft.supervision import prompt_identity, record_names
+from bitdraft.supervision import span_supervision as span_supervision
 
 FeatureArray: TypeAlias = (
     np.ndarray[tuple[int, ...], np.dtype[np.float16]]
@@ -41,22 +43,6 @@ FINITE_BLOCK = 128 * 1024
 TAP_SEMANTICS = "zero_based_pre_block_input_all_tokens"
 FUSED_SEMANTICS = "fused_pre_encoder_norm_v1"
 HEX64 = re.compile(r"[0-9a-f]{64}")
-
-
-@dataclass(frozen=True)
-class Window:
-    anchor: int
-    labels: tuple[int, ...]
-
-    def __post_init__(self) -> None:
-        if (
-            type(self.anchor) is not int
-            or self.anchor < 0
-            or not isinstance(self.labels, tuple)
-            or not 1 <= len(self.labels) <= 15
-            or any(type(v) is not int or v < 0 for v in self.labels)
-        ):
-            raise ValueError("invalid supervision window")
 
 
 @overload
@@ -92,117 +78,6 @@ def position_count(items: Sequence[Window] | Sequence[int], lengths: Sequence[in
     return total
 
 
-def span_supervision(
-    record_id: str,
-    tokens: tuple[int, ...],
-    spans: tuple[tuple[int, int], ...],
-    positions: tuple[int, ...],
-    labels: tuple[int, ...],
-    eog: frozenset[int],
-    min_labels: int = 15,
-    open_end: bool = False,
-) -> list[Window]:
-    if not record_id.strip() or not spans:
-        raise ValueError("record id and supervised spans required")
-    if type(min_labels) is not int or not 1 <= min_labels <= 15:
-        raise ValueError("min_labels must be between 1 and 15")
-    previous = -1
-    for first, last in spans:
-        if not previous < first <= last or last + (0 if open_end else 1) >= len(tokens):
-            raise ValueError("supervised spans must be ordered inside the sequence")
-        previous = last
-    if len(labels) != len(positions) or positions != tuple(
-        position for first, last in spans for position in range(first, last + 1)
-    ):
-        raise ValueError("logit positions must cover the supervised spans exactly")
-    if any(type(v) is not int or v < 0 for v in (*tokens, *labels)):
-        raise ValueError("invalid token identity")
-    mapping = dict(zip(positions, labels, strict=True))
-    selected: list[Window] = []
-    for first, last in spans:
-        follows = [
-            mapping[position] == tokens[position + 1] and mapping[position] not in eog
-            for position in range(first, last)
-        ]
-        for anchor in range(first, last + 1):
-            end = anchor
-            while end - anchor < 14 and end < last and follows[end - first]:
-                end += 1
-            chain = tuple(mapping[position] for position in range(anchor, end + 1))
-            if len(chain) >= min_labels:
-                selected.append(Window(anchor, chain))
-    return selected
-
-
-def capture_supervision(
-    record_id: str,
-    metadata: Record,
-    min_labels: int = 15,
-    allow_tails: bool = False,
-) -> list[Window]:
-    if not record_id.strip():
-        raise ValueError("nonempty record_id required")
-    if type(min_labels) is not int or not 1 <= min_labels <= 15:
-        raise ValueError("min_labels must be between 1 and 15")
-    tokens = tuple(integer(v) for v in sequence(metadata["input_tokens"]))
-    positions = tuple(integer(v) for v in sequence(metadata["logit_positions"]))
-    labels = tuple(integer(v) for v in sequence(metadata["greedy_ids"]))
-    eog = frozenset(integer(v) for v in sequence(metadata["eog_ids"]))
-    policy = string(metadata.get("window_policy", "full15"))
-    if policy not in ("full15", "up-to-15"):
-        raise ValueError("explicit supported supervision policy required")
-    effective_min = 1 if allow_tails or (policy == "up-to-15" and min_labels == 15) else min_labels
-    if "supervised_spans" in metadata:
-        spans: list[tuple[int, int]] = []
-        for value in sequence(metadata["supervised_spans"]):
-            first, last = (integer(item) for item in sequence(value))
-            spans.append((first, last))
-        return span_supervision(
-            record_id,
-            tokens,
-            tuple(spans),
-            positions,
-            labels,
-            eog,
-            min_labels=effective_min,
-            open_end="replay" in metadata,
-        )
-    prompt_tokens = integer(metadata["prompt_tokens"])
-    if not 0 <= prompt_tokens <= len(tokens):
-        raise ValueError("invalid prompt length")
-    if len(positions) != len(labels) or positions != tuple(sorted(set(positions))):
-        raise ValueError("capture positions are not unique and ordered")
-    if any(type(p) is not int or not 0 <= p < len(tokens) for p in positions):
-        raise ValueError("capture position outside next-token range")
-    if any(type(v) is not int or v < 0 for v in (*tokens, *labels)):
-        raise ValueError("invalid token identity")
-    if any(value in eog for value in labels[:-1]):
-        raise ValueError("post-EOG label exposure")
-    terminal_eog = labels[-1] if labels and labels[-1] in eog else None
-    stop = (
-        next(
-            (idx for idx in range(prompt_tokens, len(tokens)) if tokens[idx] == terminal_eog),
-            len(tokens),
-        )
-        if terminal_eog is not None
-        else len(tokens)
-    )
-    mapping = dict(zip(positions, labels, strict=True))
-    selected: list[Window] = []
-    for anchor in positions:
-        if anchor < max(0, prompt_tokens - 1) or anchor >= stop:
-            continue
-        available: list[int] = []
-        for offset in range(15):
-            position = anchor + offset
-            if position >= stop or position not in mapping:
-                break
-            available.append(mapping[position])
-        if len(available) >= effective_min:
-            selected.append(Window(anchor, tuple(available)))
-    return selected
-
-
 def _is_family_alias(source: str, alias: str, aliases: Sequence[str]) -> bool:
     if alias.startswith("repository:"):
         return True
@@ -214,15 +89,17 @@ def _is_family_alias(source: str, alias: str, aliases: Sequence[str]) -> bool:
 
 
 def check_train_record(row: Record, protected: frozenset[str] = frozenset({"heldout24"})) -> None:
+    _check_record(row, {name.strip() for name in protected} | {"heldout24"})
+
+
+def _check_record(row: Record, blocked: set[str]) -> None:
     if string(row["role"]) != "train":
         raise ValueError("non-train record refused for training")
     if string(row["ancestry"]) != "verified":
         raise ValueError("unverified training record provenance")
     record_id = string(row["id"]).strip()
-    group = string(row["group"]).strip()
-    aliases = tuple(string(v).strip() for v in sequence(row.get("aliases", [])))
-    blocked = {name.strip() for name in protected} | {"heldout24"}
-    if any(name in blocked for name in (record_id, group, *aliases)):
+    string(row["group"])
+    if not blocked.isdisjoint(record_names(row)):
         raise ValueError("protected identity in training record: " + record_id)
 
 
@@ -525,10 +402,12 @@ class TrainingCorpus:
         self.verify = verify
         resolved = manifest_path.resolve()
         raw = read_json(resolved)
+        protected = {"heldout24", *(string(v).strip() for v in sequence(raw.get("protected", [])))}
         if raw.get("schema") == "fused-replay-min3-v1":
             min_labels = min(min_labels, 3)
             resolved = resolve_ref(raw["source"], resolved.parent, verify=verify)
             raw = read_json(resolved)
+            protected.update(string(v).strip() for v in sequence(raw.get("protected", [])))
         self.min_labels = min_labels
         self.manifest_path = resolved
         self.dataset_sha256 = sha256_file(resolved)
@@ -560,7 +439,7 @@ class TrainingCorpus:
             raise ValueError("unsupported corpus schema: " + str(schema))
         self.fused = self.fusion_sha256 is not None
         self.component_digests = tuple(sha256_file(path) for path in component_paths)
-        self.rows = self._load_components(component_paths)
+        self.rows = self._load_components(component_paths, protected)
         self.cache = CaptureCache(
             hidden=self.shape.hidden,
             min_labels=self.min_labels,
@@ -578,8 +457,7 @@ class TrainingCorpus:
     def close(self) -> None:
         self.cache.close()
 
-    def _load_components(self, paths: list[Path]) -> tuple[CorpusRecord, ...]:
-        protected: set[str] = {"heldout24"}
+    def _load_components(self, paths: list[Path], protected: set[str]) -> tuple[CorpusRecord, ...]:
         raw_items: list[tuple[Record, Path]] = []
         for path in paths:
             manifest = read_json(path)
@@ -598,19 +476,19 @@ class TrainingCorpus:
                 row = record(item)
                 role = string(row["role"])
                 if role != "train":
-                    protected.add(string(row["id"]).strip())
-                    protected.add(string(row["group"]).strip())
-                    protected.update(string(v).strip() for v in sequence(row.get("aliases", [])))
+                    protected.update(record_names(row))
+                    if "metadata" in row:
+                        meta = resolve_ref(row["metadata"], path.parent, verify=self.verify)
+                        protected.add(prompt_identity(read_json(meta)))
                     continue
                 train_count += 1
                 raw_items.append((row, path.parent))
             expected = manifest.get("expected_train")
             if expected is not None and integer(expected) != train_count:
                 raise ValueError("training count mismatch in " + str(path))
-        frozen_protected = frozenset(protected)
         identities: dict[str, tuple[str, bool]] = {}
         for row, _ in raw_items:
-            check_train_record(row, frozen_protected)
+            _check_record(row, protected)
             name = string(row["id"]).strip()
             source = string(row["source"])
             aliases = [string(v).strip() for v in sequence(row.get("aliases", []))]
@@ -638,14 +516,11 @@ class TrainingCorpus:
                 raise ValueError("record and corpus fusion_sha256 differ: " + record_id)
             if metadata.get("target_sha256", self.target_sha256) != self.target_sha256:
                 raise ValueError("record and corpus target_sha256 differ: " + record_id)
-            prompt_len = integer(metadata["prompt_tokens"])
-            prompt_hash = sha256_bytes(
-                canonical_json({"tokens": sequence(metadata["input_tokens"])[:prompt_len]})[:-1]
-            )
-            if prompt_hash in frozen_protected:
+            prompt_hash = prompt_identity(metadata)
+            if prompt_hash in protected:
                 raise ValueError("protected tokenized prompt in training corpus: " + record_id)
-            if len(paths) > 1 and prompt_hash in prompt_hashes:
-                raise ValueError("duplicate tokenized prompt across mixture: " + record_id)
+            if prompt_hash in prompt_hashes:
+                raise ValueError("duplicate tokenized prompt in training corpus: " + record_id)
             prompt_hashes.add(prompt_hash)
             selected = capture_supervision(
                 record_id, metadata, min_labels=self.min_labels, allow_tails=self.allow_tails

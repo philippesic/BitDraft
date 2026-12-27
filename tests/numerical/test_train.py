@@ -556,6 +556,34 @@ class TestTrainerAndPrefetch(unittest.TestCase):
                     torch.allclose(fused_c.load(0).features.float(), expected.float(), atol=1e-3)
                 )
 
+    def test_fusion_preserves_mixture_protection(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            geom = tiny_geometry(layers=1)
+            inputs = make_tiny_inputs(root, geometry=geom, records=1)
+            raw = read_json(inputs.corpus)
+            dev = record(sequence(read_json(inputs.dev_corpus)["records"])[0])
+            dev_meta = Path(str(record(dev["metadata"])["path"]))
+            dev["metadata"] = file_ref(dev_meta, root)
+            joined = write_json(
+                root / "joined.json", raw | {"records": [*sequence(raw["records"]), dev]}
+            )
+            mixture = write_json(
+                root / "mix.json",
+                {
+                    "schema": "corpus-mixture-v1",
+                    "target_sha256": raw["target_sha256"],
+                    "components": [{"kind": "corpus-v1", "source": file_ref(joined)}],
+                    "protected": ["train-0"],
+                },
+            )
+            result = fuse_corpus(
+                mixture, inputs.baseline, root / "fused", device="cpu", geometry=geom
+            )
+            manifest = Path(str(record(result["corpus"])["path"]))
+            with self.assertRaisesRegex(ValueError, "protected identity"):
+                TrainingCorpus(manifest, shape=geom, verify=True)
+
     def test_evaluate_dev_and_replay_agreement(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             geom = tiny_geometry(layers=1)
