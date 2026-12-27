@@ -625,10 +625,6 @@ def verify_response(
         or integer(response["tokens_evaluated"]) != len(prompt)
         or integer(timings["predicted_n"]) != tokens
         or integer(metrics["accepted"]) > tokens
-        or (
-            not speculative
-            and (integer(timings.get("draft_n", 0)) or integer(timings.get("draft_n_accepted", 0)))
-        )
         or number(timings["predicted_ms"]) < 0
         or number(timings["prompt_ms"]) < 0
     ):
@@ -656,7 +652,12 @@ def verify_response(
 
 
 def verify_panel(
-    spec: Comparison, folder: Path, comparison: FilePin, data: Record, rows: list[Record]
+    spec: Comparison,
+    folder: Path,
+    comparison: FilePin,
+    data: Record,
+    rows: list[Record],
+    signatures: dict[str, str] | None = None,
 ) -> None:
     if (
         data.get("specification_sha256") != comparison.sha256
@@ -669,7 +670,8 @@ def verify_panel(
     sessions = [(seed, arm) for seed in spec.sampling.seeds for arm in spec.arms]
     if len(launches) != len(sessions) or len(rows) != len(sessions) * len(spec.tasks):
         raise ValueError("incomplete gate execution")
-    signatures: dict[str, str] = {}
+    if signatures is None:
+        signatures = {}
     for position, (seed, arm) in enumerate(sessions):
         cell = folder / cell_name(spec, 0, 0, seed, arm)
         receipt = record(launches[position])
@@ -853,6 +855,7 @@ class Evidence:
     workloads: set[str]
     runs: set[tuple[str, ...]] = field(default_factory=set)
     arms: dict[str, tuple[str, int, str, str | None]] = field(default_factory=dict)
+    signatures: dict[str, dict[str, str]] = field(default_factory=dict)
 
     def load(
         self, values: object, names: list[str], drift: bool = False
@@ -919,11 +922,19 @@ class Evidence:
                 )
                 if self.arms.setdefault(arm.name, policy) != policy:
                     raise ValueError("gate drafter or serving policy changed between comparisons")
-            if not drift and len({self.arms[name][0] for name in names}) != len(names):
-                raise ValueError("gate roles require distinct drafter files")
+            models = {self.arms[name][0] for name in names}
+            if spec.target.sha256 in models or (not drift and len(models) != len(names)):
+                raise ValueError("gate roles require distinct target and drafter files")
             panel = [record(row) for row in sequence(data["rows"])]
             validate_rows(spec, panel)
-            verify_panel(spec, result.path.parent, comparison, data, panel)
+            verify_panel(
+                spec,
+                result.path.parent,
+                comparison,
+                data,
+                panel,
+                self.signatures.setdefault(spec.workload.sha256, {}),
+            )
             rows.extend(panel)
             sources.append(
                 {

@@ -23,6 +23,7 @@ from bitdraft.eval.metrics import (
     verify_generation,
 )
 from bitdraft.eval.stats import against_baseline, paired, partitions
+from bitdraft.eval.verifier import validate_sampler_result
 from bitdraft.io import (
     Record,
     atomic_write_bytes,
@@ -520,6 +521,11 @@ class Comparison:
             "diagnostic": self.diagnostic,
             "sampled": self.sampling.temperature > 0,
             "distribution_qualified": self.sampling.qualification is not None,
+            **(
+                {"qualification_sha256": self.sampling.qualification.sha256}
+                if self.sampling.qualification is not None
+                else {}
+            ),
             "temperature": self.sampling.temperature,
             "seeds": list(self.sampling.seeds),
             "role": self.role,
@@ -560,14 +566,11 @@ class Comparison:
             self.sampling.qualification.verify()
             qualification = read_json(self.sampling.qualification.path)
             if (
-                qualification.get("status") != "passed"
-                or qualification.get("eos_stopped") is not True
-                or qualification.get("target_sha256") != self.target.sha256
+                qualification.get("target_sha256") != self.target.sha256
                 or qualification.get("runtime_source_sha256") != self.source.sha256
-                or {string(v) for v in sequence(qualification.get("functions_tested", []))}
-                != {"sample-and-match", "rejection"}
             ):
                 raise ValueError("sampled verifier qualification does not bind this target/runtime")
+            validate_sampler_result(qualification, "cuda")
 
 
 def code_digest(root: Path | None = None) -> str:

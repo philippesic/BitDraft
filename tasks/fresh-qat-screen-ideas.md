@@ -38,9 +38,15 @@ of the chosen recipe.
 ## State
 
 2026-12-27. The [bounded host follow-up](../results/local-qualification/result.md#host-integrity)
-passed. Check the history of 94 lifetime unsafe shutdowns. The training,
-data and evaluation assignments remain open. The runtime test now
+passed. Check the history of 94 lifetime unsafe shutdowns. The training
+and data assignments remain open. The runtime test now
 isolates its temporary Git repository during path-specific commits.
+
+2026-12-27. [Evaluation checks](../docs/evaluation.md) now cover the eight
+archived verdict failures, target and drafter identity, drift signatures,
+speculation modes and native sampler receipts. New sampled comparisons
+bind the qualification digest. Older sampled results lacking it cannot
+qualify a standalone verdict. No live release gate ran.
 
 2026-12-27. Philip deferred specialist parameter packs and selected the
 [SpaceB-Lab DFlash 2 conversion](https://huggingface.co/oneiron-dev/Qwen3.5-4B-DFlash2-GGUF)
@@ -110,9 +116,8 @@ Open beyond the broad pass, in priority order:
    exclusions. Only 38 matched mix swaps contributed. Recheck the winner
    against four-bit and remove each costly change in turn at larger scale.
 2. Preserve the 320 independent general DEV groups and add fresh specialist
-   coverage. Include long, thinking, sampled and coding tasks. Harden the
-   [standalone verdict and sampled checks](../results/qat-readiness/result.md#evaluation)
-   before relying on them. Reprice full training and validation.
+   coverage. Include long, thinking, sampled and coding tasks. Collect
+   fresh sampled qualification evidence. Reprice full training and validation.
 3. For compact WSP, refit codes on representative TRAIN, compare frozen,
    joint, polish and ordinary paths, check FC, export, memory and serving.
    The shared-tokenizer prototype only tested reconstruction.

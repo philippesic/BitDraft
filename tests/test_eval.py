@@ -111,6 +111,8 @@ def test_metrics_verification_reconcile_and_aggregates() -> None:
     with pytest.raises(ValueError):
         verify_generation(resp, payload, speculative=False)
     assert native_counts(resp, True) == {"proposed": 6, "accepted": 3, "acceptance": 0.5}
+    with pytest.raises(ValueError, match="draft counters"):
+        native_counts(resp, False)
 
     log = (
         "#calls(b,g,a) = 1 1 1, #gen drafts = 1, #acc drafts = 1, #gen tokens = 3, #acc tokens = 1\n"
