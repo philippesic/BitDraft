@@ -96,20 +96,18 @@ def verify_generation(
         )
     ):
         raise ValueError("unrequested native penalty or dynamic temperature")
-    modes = string(settings["speculative.types"])
-    if (speculation in modes) != speculative:
+    modes = {mode.strip() for mode in string(settings["speculative.types"]).split(",")} - {"none"}
+    if modes != ({speculation} if speculative else set()):
         raise ValueError("actual native speculative mode differs from the selected arm")
 
 
 def native_counts(response: Record, speculative: bool) -> Record:
     timings = record(response["timings"])
-    if not speculative:
-        return {"proposed": 0, "accepted": 0, "acceptance": None}
     if ("draft_n" in timings) != ("draft_n_accepted" in timings):
         raise ValueError("incomplete native draft counters")
     proposed = integer(timings.get("draft_n", 0))
     accepted = integer(timings.get("draft_n_accepted", 0))
-    if not 0 <= accepted <= proposed:
+    if not 0 <= accepted <= proposed or (not speculative and proposed):
         raise ValueError("native draft counters inconsistent")
     return {
         "proposed": proposed,

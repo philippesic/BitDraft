@@ -1,6 +1,5 @@
 import subprocess
 from pathlib import Path
-from typing import cast
 
 from bitdraft.clock import now, pause
 from bitdraft.config import native_environment
@@ -9,6 +8,7 @@ from bitdraft.io import (
     atomic_write_bytes,
     file_ref,
     integer,
+    number,
     parse_json,
     read_json,
     record,
@@ -19,6 +19,70 @@ from bitdraft.io import (
     write_json,
 )
 from bitdraft.runtime.server import process_owner
+
+SAMPLER_ALGORITHMS = ("rejection", "sample-and-match")
+SAMPLER_TOLERANCE = 0.035 + 1e-7  # Allow float32 rounding at the native verifier boundary.
+SAMPLER_CASES = (
+    ((0.55, 0.35, 0.10), (0.10, 0.70, 0.20)),
+    ((0.55, 0.35, 0.10), (1.00, 0.00, 0.00)),
+    ((0.55, 0.35, 0.10), (0.55, 0.35, 0.10)),
+    ((0.00, 0.60, 0.40), (0.50, 0.50, 0.00)),
+)
+
+
+def validate_sampler_result(result: Record, device: str, trials: int | None = None) -> None:
+    eos = sequence(result.get("eos_returned_tokens", []))
+    matched = sequence(result.get("match_eos_returned_tokens", []))
+    if (
+        result.get("status") != "passed"
+        or result.get("process_reaped") is not True
+        or integer(result.get("returncode", -1)) != 0
+        or result.get("device") != device
+        or result.get("eos_stopped") is not True
+        or len(eos) != 1
+        or len(matched) != 1
+        or integer(eos[0]) < 0
+        or integer(eos[0]) != integer(matched[0])
+        or sorted(string(v) for v in sequence(result.get("functions_tested", [])))
+        != list(SAMPLER_ALGORITHMS)
+    ):
+        raise ValueError("native sampler process, device or EOS check failed")
+    remaining: set[tuple[str, tuple[float, ...], tuple[float, ...]]] = {
+        (algorithm, p, q) for algorithm in SAMPLER_ALGORITHMS for p, q in SAMPLER_CASES
+    }
+    for value in sequence(result.get("distribution_cases", [])):
+        case = record(value)
+        algorithm = string(case.get("algorithm"))
+        p = tuple(round(number(v), 6) for v in sequence(case.get("p")))
+        q = tuple(round(number(v), 6) for v in sequence(case.get("q")))
+        if (algorithm, p, q) not in remaining:
+            raise ValueError("unexpected or duplicate native sampler case")
+        remaining.remove((algorithm, p, q))
+        count = integer(case.get("trials"))
+        if trials is None:
+            trials = count
+        observed = [integer(v) for v in sequence(case.get("observed"))]
+        accepted = integer(case.get("accepted"))
+        expected = sum(
+            min(a, b) if algorithm == "rejection" else a * b for a, b in zip(p, q, strict=True)
+        )
+        if (
+            not 10000 <= count <= 100000
+            or count != trials
+            or len(observed) != len(p)
+            or sum(observed) != count
+            or min(observed) < 0
+            or not 0 <= accepted <= count
+            or abs(number(case.get("expected_acceptance")) - expected) > 1e-6
+            or abs(accepted / count - expected) > SAMPLER_TOLERANCE
+            or any(
+                abs(n / count - prob) > SAMPLER_TOLERANCE
+                for n, prob in zip(observed, p, strict=True)
+            )
+        ):
+            raise ValueError("native sampler observations disagree with the distribution test")
+    if remaining:
+        raise ValueError("incomplete native sampler distribution tests")
 
 
 def _resolve_sampler_inputs(
@@ -131,26 +195,28 @@ def verify_sampler(
                 process.kill()
             process.wait(timeout=15)
     result = read_json(output_dir / "stdout.json")
-    result["functions_tested"] = sorted(
-        {
-            string(record(case).get("algorithm", "rejection"))
-            for case in sequence(result["distribution_cases"])
-        }
-    )
     result.update(
         {
             "returncode": process.returncode,
             "process_reaped": True,
             "target_sha256": sha256_file(target_path),
-            "device": run_device,
             "runtime_source_sha256": source_sha,
         }
     )
     if not (output_dir / "library-maps.txt").exists():
         raise ValueError("actual sampler library mappings were not established")
+    try:
+        result["functions_tested"] = sorted(
+            {
+                string(record(case).get("algorithm"))
+                for case in sequence(result.get("distribution_cases"))
+            }
+        )
+        validate_sampler_result(result, run_device, run_trials)
+    except ValueError:
+        write_json(output_dir / "result.json", result | {"status": "failed"})
+        raise
     write_json(output_dir / "result.json", result)
-    if cast(int, process.returncode) != 0 or result["status"] != "passed":
-        raise ValueError("native sampler qualification failed; retained result identifies the gate")
     return result
 
 

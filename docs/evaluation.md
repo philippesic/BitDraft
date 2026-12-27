@@ -31,6 +31,13 @@ Match target precision, tokenizer/template, exact prompts and output caps, gener
 
 Greedy speculative arms must match target-only token IDs, text, and stop reasons on every request (standalone check: `python -m bitdraft verify-greedy SPEC OUT`). Sampled runs (temperature 0.7, top-p 0.9, 3 seeds) are qualified with `python -m bitdraft verify-sampler SPEC OUT` and paired by `(request, seed)`.
 
+Use the CUDA verifier's full `result.json` as the sampling qualification
+for a CUDA comparison. The runner checks the target and runtime hashes,
+process exit, EOS tokens and all four native distribution cases for each
+of sample-and-match and rejection. Qualified results record the receipt's
+SHA-256. DEV pilots can omit qualification by setting it to `null`. Their
+timings do not qualify a throughput claim.
+
 The comparison runner verifies pinned inputs before execution and again
 before accepting a result. Retain original fit or release digests when
 building a new specification. A freshly computed hash alone can record
@@ -50,3 +57,8 @@ python -m bitdraft gate-verdict SPEC OUT
 ```
 
 `prepare-gate` produces category-balanced v2 general splits (880 prompts across two reversed-order halves) plus thinking (320), sampled (242 × 3), long input (180), agentic replay (60), tool calls (120), and unseen ReAct tool format (120). `gate-verdict` checks full roster coverage, exact row/response receipts, stock & 4-bit control bounds, and opposite-order session drift.
+
+The target, candidate, stock and trained control must have distinct file
+hashes. Both drift arms repeat the stock model and serving policy. Their
+tokenized prompts and greedy outputs must match the corresponding general
+split, including the target's stop reason.
