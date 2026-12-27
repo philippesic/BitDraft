@@ -37,9 +37,14 @@ of the chosen recipe.
 
 ## State
 
+2026-12-27. The [new screening roster](../results/binary-rehearsal/result.md#independent-screening-roster)
+passed CPU validation. Use it independently of the prior bank. Reserve
+fresh calibration records before fitting and keep the 60 new agentic
+repositories separate for replay. Generation and replay have not run.
+
 2026-12-27. The [bounded host follow-up](../results/local-qualification/result.md#host-integrity)
-passed. Check the history of 94 lifetime unsafe shutdowns. The training
-and data assignments remain open. The runtime test now
+passed. Check the history of 94 lifetime unsafe shutdowns. The trainer
+rehearsal remains open. The runtime test now
 isolates its temporary Git repository during path-specific commits.
 
 2026-12-27. [Evaluation checks](../docs/evaluation.md) now cover the eight
@@ -112,11 +117,12 @@ assumed. Consider a native joint WSP check at 1e-5 if size is a priority.
 
 Open beyond the broad pass, in priority order:
 
-1. Extend the 192-prompt bank with fresh groups and audit historical
-   exclusions. Only 38 matched mix swaps contributed. Recheck the winner
+1. Capture the independent 1,000-prompt roster in bounded shards after
+   checking disk. Only 38 prior matched mix swaps contributed. Recheck the winner
    against four-bit and remove each costly change in turn at larger scale.
-2. Preserve the 320 independent general DEV groups and add fresh specialist
-   coverage. Include long, thinking, sampled and coding tasks. Collect
+2. Keep the 320 general DEV groups reserved. Resolve or replace the ten
+   possible historical DEV overlaps before claiming independence.
+   Include long, thinking, sampled and coding tasks. Collect
    fresh sampled qualification evidence. Reprice full training and validation.
 3. For compact WSP, refit codes on representative TRAIN, compare frozen,
    joint, polish and ordinary paths, check FC, export, memory and serving.

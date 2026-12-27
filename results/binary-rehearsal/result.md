@@ -54,6 +54,24 @@ unified KV with a 131,072-token shared context. Timing includes startup.
 | 32 | 512 | 58.9 | 21 | 8 |
 | 32 | 1,024 | 57.3 | 20 | 7 |
 
+## Independent screening roster
+
+December 27 CPU follow-up. The separate 1,000 TRAIN prompts and 60
+agentic DEV prompts matched all 1,060 source and token checks. The 100
+TRAIN and 60 DEV SWE repositories are distinct. No overlap surfaced in
+the available historical exclusions, protected sets or 3,952 SPEED-Bench
+requests. Both agentic lengths reuse the same 60 repositories and measure
+replay only. The 125 eight-record writer shards are planned. No responses
+or training features were generated for this roster.
+
+Reconstructing the older split added 42 possible historical DEV
+repositories. It flagged one old calibration prompt, three pilot prompts,
+one swap parent and ten reserved general DEV groups among others. The
+split establishes eligibility only. Historical selections remain incomplete.
+Keep the old pilot for reproducibility and use the new roster separately.
+Retain `artifacts/data-followup-1227/` including manifest `e2092d19`,
+validation `5e6c28c5`, source licenses and supplemental exclusions.
+
 ## Speed and memory
 
 The combined experiment bounds the sign master, uses a straight-through
