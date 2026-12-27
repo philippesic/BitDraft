@@ -1,4 +1,7 @@
 from collections.abc import Iterator
+from pathlib import Path
+
+from pyarrow import Table
 
 class RecordBatch:
     def to_pylist(self) -> list[object]: ...
@@ -8,3 +11,5 @@ class ParquetFile:
     def iter_batches(
         self, size: int = ..., /, columns: list[str] | None = ...
     ) -> Iterator[RecordBatch]: ...
+
+def write_table(table: Table, where: str | Path) -> None: ...

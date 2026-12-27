@@ -143,7 +143,10 @@ def fake_llama_server(tmp_path: Path) -> Path:
                             content = "Fixed pkg/app.py and verified."
                             tokens = [504, 505, 99]
                     else:
-                        base = [10, 11, 12, 99]
+                        if n_predict >= 20:
+                            base = [*range(200, 218), 99]
+                        else:
+                            base = [10, 11, 12, 99]
                         if mismatch:
                             base = [10, 999, 12, 99]
                         tokens = base[: max(1, min(n_predict, len(base)))]
@@ -220,6 +223,7 @@ def fake_tokenizer(tmp_path: Path) -> Path:
         """
         import json
         import sys
+        import zlib
 
         print(
             json.dumps(
@@ -241,10 +245,61 @@ def fake_tokenizer(tmp_path: Path) -> Path:
                 )
             else:
                 prompt = str(req.get("text", ""))
-            toks = [100 + (ord(c) % 40) for c in prompt[:20]] or [100]
+            words = prompt.split() or ["empty"]
+            toks = [100 + (zlib.crc32(w.encode("utf-8")) % 50000) for w in words]
             print(
                 json.dumps({"prompt": prompt, "tokens": toks, "n_tokens": len(toks)}),
                 flush=True,
             )
+        """,
+    )
+
+
+@pytest.fixture()
+def fake_capture(tmp_path: Path) -> Path:
+    return _write_executable(
+        tmp_path / "fake-capture",
+        """
+        import json
+        import sys
+        from pathlib import Path
+
+        TAPS = (2, 6, 10, 14, 18, 22, 26, 30)
+        HIDDEN = 2560
+
+        print(json.dumps({"ready": True}), flush=True)
+        for raw in sys.stdin:
+            if not raw.strip():
+                continue
+            req = json.loads(raw)
+            out = Path(req["output"])
+            out.mkdir(parents=True, exist_ok=True)
+            tokens = [int(t) for t in req["tokens"]]
+            spans = req["spans"]
+            dtype = str(req["feature_dtype"])
+            width = 2 if dtype == "float16" else 4
+            suffix = "f16" if dtype == "float16" else "f32"
+            positions = [p for first, last in spans for p in range(int(first), int(last) + 1)]
+            greedy = [
+                tokens[p + 1] if p + 1 < len(tokens) else 99
+                for p in positions
+            ]
+            payload = bytes(len(tokens) * HIDDEN * width)
+            for tap in TAPS:
+                (out / f"layer-{tap}.{suffix}").write_bytes(payload)
+            meta = {
+                "input_tokens": tokens,
+                "prompt_tokens": int(spans[0][0]) + 1,
+                "logit_positions": positions,
+                "greedy_ids": greedy,
+                "eog_ids": [99],
+                "taps": list(TAPS),
+                "feature_semantics": "zero_based_pre_block_input_all_tokens",
+                "feature_dtype": dtype,
+                "supervised_spans": spans,
+                "replay": req["replay"],
+            }
+            (out / "capture.json").write_text(json.dumps(meta), encoding="utf-8")
+            print(json.dumps({"status": "complete", "output": str(out)}), flush=True)
         """,
     )

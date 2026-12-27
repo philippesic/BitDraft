@@ -168,6 +168,8 @@ def _capture_process(
             if process.wait(timeout=30) != 0:
                 raise ValueError("native capture did not exit cleanly")
         finally:
+            if process.stdin is not None and not process.stdin.closed:
+                process.stdin.close()
             if process.poll() is None:
                 process.terminate()
                 try:
@@ -175,6 +177,8 @@ def _capture_process(
                 except subprocess.TimeoutExpired:
                     process.kill()
                     process.wait(timeout=15)
+            if process.stdout is not None and not process.stdout.closed:
+                process.stdout.close()
 
 
 def _validate_cell(record_id: str, cell: Path, meta_ref: Record, files: list[Record]) -> Record:

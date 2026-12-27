@@ -8,10 +8,14 @@ import sys
 import time
 from pathlib import Path
 
+import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 
 from bitdraft.cli import main as cli_main
+from bitdraft.data.bank import select_retrain
 from bitdraft.data.protection import canonical_identity
+from bitdraft.data.replay import replay_tokens
 from bitdraft.data.sources import ADAPTERS, TRAINING_FILES
 from bitdraft.data.tokenizer import Tokenizer
 from bitdraft.data.writer import write_bank
@@ -26,6 +30,7 @@ from bitdraft.io import (
     read_json,
     record,
     sequence,
+    sha256_file,
     write_json,
 )
 from bitdraft.runtime.server import launch_server, port_number, ready, server_argv
@@ -293,3 +298,133 @@ def test_live_execute_task_edits_sandbox_end_to_end(
     assert summary["completed"] is True
     assert summary["turns"] == 2 and len(responses) == 2
     assert "return a + b" in sandbox.state()["pkg/app.py"]
+
+
+def test_select_retrain_write_bank_and_replay_pipeline(
+    tmp_path: Path,
+    fake_llama_server: Path,
+    fake_tokenizer: Path,
+    fake_capture: Path,
+    fake_nvidia_smi: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    target = tmp_path / "target.gguf"
+    target.write_bytes(b"fake-target-model")
+
+    clean_questions = [f"Problem {k}: find {k + 3} * {k + 7} plus {k * 2 + 1}?" for k in range(30)]
+    protected_q = "Protected math prompt that must never enter TRAIN or DEV."
+    gate_q = "Gate benchmark prompt held out for confirmation testing."
+    questions = [
+        *clean_questions,
+        clean_questions[0],
+        clean_questions[0].upper(),
+        "Send the solution to student@example.com immediately.",
+        protected_q,
+        gate_q,
+    ]
+    parquet_path = tmp_path / "orca-test.parquet"
+    pq.write_table(pa.table({"question": questions}), parquet_path)
+
+    repo, lic, rev, _adapter = ADAPTERS["orca-math"]
+    monkeypatch.setitem(TRAINING_FILES["orca-math"], sha256_file(parquet_path), parquet_path.name)
+
+    protected_key = canonical_identity({"orca-math": protected_q})
+    exclusions_path = write_json(
+        tmp_path / "exclusions.json",
+        {"identities": ["heldout24", f"orca-math:{protected_key}"]},
+    )
+    gate_path = tmp_path / "gate.jsonl"
+    gate_path.write_text(canonical_json({"text": gate_q}).decode("utf-8"), encoding="utf-8")
+    select_spec = write_json(
+        tmp_path / "select-spec.json",
+        {
+            "schema": "retrain-bank-v1",
+            "target": file_ref(target, base=tmp_path),
+            "tokenizer": file_ref(fake_tokenizer, base=tmp_path),
+            "seed": 8101,
+            "sources": [
+                {
+                    "kind": "orca-math",
+                    "artifact": file_ref(parquet_path, base=tmp_path),
+                    "repository": repo,
+                    "revision": rev,
+                    "license": lic,
+                    "limit": len(questions),
+                }
+            ],
+            "exclusions": [file_ref(exclusions_path, base=tmp_path)],
+            "gate": [file_ref(gate_path, base=tmp_path)],
+            "dev_permille": 250,
+            "quotas": {"reasoning/arithmetic": 2},
+            "dev_quotas": {"reasoning/arithmetic": 1},
+            "thinking": {"reasoning": 0.0},
+            "sampled": {"share": 0.0, "temperature": 0.7, "top_p": 0.9},
+            "output_caps": {"default": 32},
+            "conventions": ["native"],
+            "maximum_input_tokens": 2048,
+        },
+    )
+    bank_out = tmp_path / "bank-out"
+    selected = select_retrain(select_spec, bank_out)
+    assert selected["train"] == 2 and selected["dev"] == 1
+    rejected = record(selected["rejected"])
+    assert integer(rejected["protected"]) >= 1
+    assert integer(rejected["contact_or_secret"]) >= 1
+    assert integer(rejected["gate_overlap"]) >= 1
+    assert integer(rejected["related_group"]) >= 1
+    assert integer(rejected["duplicate_text"]) >= 1
+
+    write_spec = write_json(
+        tmp_path / "write-spec.json",
+        {
+            "schema": "bank-writing-v1",
+            "binary": file_ref(fake_llama_server, base=tmp_path),
+            "tokenizer": file_ref(fake_tokenizer, base=tmp_path),
+            "target": file_ref(target, base=tmp_path),
+            "bank": file_ref(bank_out / "bank.jsonl", base=tmp_path),
+            "eog_ids": [99],
+            "role": "train",
+            "first": 0,
+            "count": 2,
+            "seed": 8101,
+            "concurrency": 1,
+            "slot_context": 1024,
+            "shard_records": 2,
+            "context_checkpoints": False,
+        },
+    )
+    written_out = tmp_path / "written-out"
+    written = write_bank(write_spec, written_out)
+    assert written["status"] == "complete"
+    row_ids = [str(v) for v in sequence(written["row_ids"])]
+    assert len(row_ids) == 2
+
+    replay_spec = write_json(
+        tmp_path / "replay-spec.json",
+        {
+            "schema": "token-replay-v1",
+            "binary": file_ref(fake_capture, base=tmp_path),
+            "target": file_ref(target, base=tmp_path),
+            "streams": [file_ref(written_out / "shards" / "streams-00000.json", base=tmp_path)],
+            "ids": row_ids,
+            "feature_dtype": "float16",
+            "context": 1024,
+            "chunk": 32,
+            "capture_limit_bytes": 64 * 1024 * 1024,
+        },
+    )
+    replay_out = tmp_path / "replay-out"
+    replayed = replay_tokens(replay_spec, replay_out)
+    assert replayed["status"] == "complete" and replayed["records"] == 2
+    assert (replay_out / "corpus.json").is_file()
+
+    # Second call exercises verified idempotent resume without recapturing.
+    resumed = replay_tokens(replay_spec, replay_out)
+    assert resumed["records"] == 2
+    assert len(list(replay_out.glob("attempt-*"))) == 2
+
+    # Tampering with a materialized tap file must fail verification on resume.
+    tap_file = replay_out / "attempt-0" / row_ids[0] / "layer-2.f16"
+    tap_file.write_bytes(b"\xff" * 8)
+    with pytest.raises(ValueError):
+        replay_tokens(replay_spec, replay_out)
