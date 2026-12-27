@@ -85,6 +85,7 @@ def fake_llama_server(tmp_path: Path) -> Path:
         port = int(argv[argv.index("--port") + 1])
         drafter = argv[argv.index("-md") + 1] if "-md" in argv else None
         spec_type = argv[argv.index("--spec-type") + 1] if "--spec-type" in argv else "none"
+        mode = Path(drafter).stem if drafter else ""
         mismatch = drafter is not None and "mismatch" in Path(drafter).name
         if drafter is not None and Path(drafter).name == "change-target.gguf":
             target = Path(argv[argv.index("-m") + 1])
@@ -127,6 +128,8 @@ def fake_llama_server(tmp_path: Path) -> Path:
                 if self.path == "/tokenize":
                     text = str(body.get("content", ""))
                     toks = [100 + (ord(c) % 40) for c in text[:24]] or [100]
+                    if mode == "prompt-drift":
+                        toks[0] += 1
                     self._send({"tokens": toks})
                     return
                 if self.path == "/completion":
@@ -158,6 +161,9 @@ def fake_llama_server(tmp_path: Path) -> Path:
                             tokens.append(99)
                         content = " ".join(str(t) for t in tokens)
                     stop_type = "eos" if tokens[-1] == 99 else "limit"
+                    if mode == "sampled-variant":
+                        tokens = [14, 15, 16, 17, 99]
+                        content = "another sample"
                     draft_n = 3 if drafter is not None else 0
                     draft_acc = 2 if drafter is not None else 0
                     if drafter is not None:
@@ -175,7 +181,10 @@ def fake_llama_server(tmp_path: Path) -> Path:
                             "content": content,
                             "stop_type": stop_type,
                             "stopping_word": "",
-                            "truncated": False,
+                            "truncated": mode == "truncated",
+                            "stop": mode != "unfinished",
+                            "tokens_predicted": len(tokens) + (mode == "prediction-count"),
+                            "tokens_evaluated": len(prompt) + (mode == "input-count"),
                             "generation_settings": {
                                 "seed": body.get("seed", 0),
                                 "top_k": body.get("top_k", 0),
@@ -195,9 +204,10 @@ def fake_llama_server(tmp_path: Path) -> Path:
                                 "draft_n": draft_n,
                                 "draft_n_accepted": draft_acc,
                                 "prompt_ms": 2.0,
-                                "predicted_ms": 8.0,
+                                "predicted_ms": -1.0 if mode == "negative-time" else 8.0,
+                                "cache_n": int(mode == "cached"),
                                 "prompt_n": len(prompt),
-                                "predicted_n": len(tokens),
+                                "predicted_n": len(tokens) + (mode == "timing-count"),
                             },
                         }
                     )

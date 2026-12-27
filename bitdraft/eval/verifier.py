@@ -145,6 +145,14 @@ def _resolve_sampler_inputs(
     return binary_path, target_path, lib_paths, trials, device, sha256_file(source_path), argv, spec
 
 
+def mapped_files(maps: bytes) -> set[Path]:
+    return {
+        Path(fields[5].decode("utf-8"))
+        for line in maps.splitlines()
+        if len(fields := line.split(None, 5)) == 6 and fields[5].startswith(b"/")
+    }
+
+
 def verify_sampler(
     binary: Path,
     output_dir: Path,
@@ -156,7 +164,7 @@ def verify_sampler(
     source: Path | None = None,
 ) -> Record:
     (
-        _binary_path,
+        binary_path,
         target_path,
         lib_paths,
         run_trials,
@@ -167,6 +175,7 @@ def verify_sampler(
     ) = _resolve_sampler_inputs(binary, target, libraries, trials, device, source)
     if not 10000 <= run_trials <= 100000 or not lib_paths or output_dir.exists():
         raise ValueError("bounded trials, authenticated libraries and a new output required")
+    inputs = {path: sha256_file(path) for path in (binary_path, target_path, *lib_paths)}
     output_dir.mkdir(parents=True, exist_ok=False)
     write_json(output_dir / "specification.json", spec)
     with (
@@ -185,7 +194,7 @@ def verify_sampler(
             deadline = now() + 30
             while process.poll() is None and now() < deadline:
                 maps = Path(f"/proc/{process.pid}/maps").read_bytes()
-                if all(str(ref).encode("utf-8") in maps for ref in lib_paths):
+                if set(lib_paths) <= mapped_files(maps):
                     atomic_write_bytes(output_dir / "library-maps.txt", maps)
                     break
                 pause(0.05)
@@ -199,13 +208,17 @@ def verify_sampler(
         {
             "returncode": process.returncode,
             "process_reaped": True,
-            "target_sha256": sha256_file(target_path),
+            "target_sha256": inputs[target_path],
+            "library_sha256": {path.name: inputs[path] for path in lib_paths},
+            "verifier_sha256": inputs[binary_path],
             "runtime_source_sha256": source_sha,
         }
     )
     if not (output_dir / "library-maps.txt").exists():
         raise ValueError("actual sampler library mappings were not established")
     try:
+        if any(sha256_file(path) != digest for path, digest in inputs.items()):
+            raise ValueError("native sampler inputs changed during qualification")
         result["functions_tested"] = sorted(
             {
                 string(record(case).get("algorithm"))
@@ -275,21 +288,34 @@ def verify_greedy(spec_path: Path, output_dir: Path) -> Record:
     root = spec_path.resolve().parent
     comparison_path = resolve_ref(raw["comparison"], root, verify=True)
     result = read_json(comparison_path)
-    if result.get("diagnostic") is not True or result["status"] != "complete":
+    if (
+        result.get("diagnostic") is not True
+        or result["status"] != "complete"
+        or result.get("sampled") is not False
+    ):
         raise ValueError("greedy oracle requires a complete diagnostic comparison")
     summaries = record(result["summary"])
     logs = record(raw["logs"])
     expected_arms = set(summaries) - {"target"}
-    if set(logs) != expected_arms:
+    baseline = record(summaries.get("target", {}))
+    if (
+        baseline.get("correct") is not True
+        or integer(baseline.get("proposed"))
+        or integer(baseline.get("accepted"))
+    ):
+        raise ValueError("greedy oracle requires a correct target-only reference")
+    if not expected_arms or set(logs) != expected_arms:
         raise ValueError("trace logs must cover every speculative arm")
     verified: Record = {}
     for name, value in logs.items():
         log_path = resolve_ref(value, root, verify=True)
         trace = reduce_verifier_trace(log_path.read_text(encoding="utf-8").splitlines())
         summary = record(summaries[name])
-        if summary["correct"] is not True or (trace["proposed"], trace["accepted"]) != (
-            summary["proposed"],
-            summary["accepted"],
+        if (
+            summary["correct"] is not True
+            or trace["rounds"] == trace["rolled_back_rounds"]
+            or (trace["proposed"], trace["accepted"])
+            != (integer(summary["proposed"]), integer(summary["accepted"]))
         ):
             raise ValueError("oracle counters and native comparison disagree")
         verified[name] = trace

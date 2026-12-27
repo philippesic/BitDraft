@@ -19,13 +19,11 @@ from bitdraft.eval.compare import (
 from bitdraft.eval.metrics import (
     compact_json,
     json_sha256,
-    native_counts,
     reconcile,
     server_seconds,
     signature,
     totals,
-    valid_sample,
-    verify_generation,
+    verify_completion,
 )
 from bitdraft.eval.stats import against_baseline, partitions
 from bitdraft.io import (
@@ -340,6 +338,7 @@ def execute_task(
     followup = task.get("followup")
     phase_checks: list[Record] = []
     context_tokens: list[int] = []
+    prompt_hashes: list[str] = []
     stop_repeated = task.get("scenario") == "agentic-coding"
     previous_content: str | None = None
     loop: Record | None = None
@@ -369,6 +368,7 @@ def execute_task(
             )
         ]
         context_tokens.append(len(identifiers))
+        prompt_hashes.append(json_sha256(identifiers))
         if len(identifiers) + cap > context:
             reason = "context-limit"
             break
@@ -379,9 +379,7 @@ def execute_task(
         request_seconds = now() - start
         model_seconds += request_seconds
         responses.append(response)
-        verify_generation(response, query, speculative, speculation)
-        if not valid_sample(response, cap):
-            raise ValueError("live native response has invalid tokens or stopping")
+        counters = verify_completion(response, query, speculative, speculation)
         content = response["content"]
         if not isinstance(content, str):
             raise ValueError("native content is not text")
@@ -394,14 +392,13 @@ def execute_task(
                 "tokens": len(sequence(response["tokens"])),
                 "model_seconds": duplicate_model_seconds,
                 "excluded_seconds": excluded_seconds,
-                "native": native_counts(response, speculative),
+                "native": counters,
             }
             messages.append({"role": "assistant", "content": content})
             reason = "repeated-assistant"
             break
         previous_content = content
         tokens += len(sequence(response["tokens"]))
-        counters = native_counts(response, speculative)
         proposed += integer(counters["proposed"])
         accepted += integer(counters["accepted"])
         try:
@@ -475,6 +472,7 @@ def execute_task(
             "checks": checks,
             "turns": len(responses),
             "context_tokens": context_tokens,
+            "prompt_sha256": prompt_hashes,
             "tokens": tokens,
             "wall_seconds": elapsed,
             "raw_wall_seconds": raw_elapsed,
@@ -636,6 +634,7 @@ def _run_live_leased(
                         fingerprint = json_sha256(
                             {
                                 "responses": [signature(value) for value in generated],
+                                "prompts": row["prompt_sha256"],
                                 "files": state,
                                 "passed": row["completed"],
                             }
@@ -705,6 +704,7 @@ def _run_live_leased(
             ),
             "scope": "controlled live filesystem/tool tasks; all tasks and failures count; deployment transfer requires application traces",
         }
+        spec.verify()
         atomic_write_bytes(output_dir / "result.json", compact_json(result))
         return result
     except BaseException as error:

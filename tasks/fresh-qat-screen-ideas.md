@@ -63,11 +63,12 @@ passed during GPU training. The 94 lifetime unsafe shutdowns have no
 timestamps connecting them to the incidents. The runtime test now
 isolates its temporary Git repository during path-specific commits.
 
-2026-12-27. [Evaluation checks](../docs/evaluation.md) now cover the eight
-archived verdict failures, target and drafter identity, drift signatures,
-speculation modes and native sampler receipts. New sampled comparisons
-bind the qualification digest. Older sampled results lacking it cannot
-qualify a standalone verdict. No live release gate ran.
+2026-12-27. [Evaluation checks](../docs/evaluation.md) cover the eight
+archived verdict failures, drift, sampled receipts, paired groups and
+native request and verification counters. The [CPU audit](../results/local-qualification/metrics.md)
+checked saved evidence. Opt into `bitdraft-1.3-nvfp4` for new primary
+comparisons and collect fresh sampler library receipts. No live release
+gate ran. The frozen v1 gate is separate.
 
 2026-12-27. Philip deferred specialist parameter packs and selected the
 [SpaceB-Lab DFlash 2 conversion](https://huggingface.co/oneiron-dev/Qwen3.5-4B-DFlash2-GGUF)

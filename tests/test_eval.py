@@ -336,3 +336,60 @@ def test_live_calls_and_sandbox(tmp_path: Path) -> None:
     assert box.state()["pkg/app.py"] == "a = 1\nb = 20\n"
     with pytest.raises(ValueError):
         box.invoke("read_file", {"path": "../checks/check.py"})
+
+
+@pytest.mark.parametrize(
+    "fault", ["split-group", "duplicate", "category", "scenario", "query", "time", "counts"]
+)
+def test_paired_integrity(fault: str) -> None:
+    rows = [
+        _row(arm, f"g{i}", f"t{i}", "math", 1, 10, 5)
+        for i in range(3)
+        for arm in ("candidate", "baseline")
+    ]
+    if fault in {"split-group", "duplicate"}:
+        rows.extend(
+            [row | {"group": "extra", "rep": int(fault == "split-group")} for row in rows[:2]]
+        )
+    elif fault == "query":
+        rows[0]["request_sha256"] = "another request"
+    elif fault == "time":
+        rows[0]["wall_seconds"] = 0
+        rows[1]["wall_seconds"] = 0
+        rows.extend([row | {"rep": 1, "wall_seconds": 1} for row in rows[:2]])
+    elif fault == "counts":
+        rows[0]["native"] = {"proposed": 2, "accepted": 3}
+    else:
+        rows[0][fault] = "wrong"
+    with pytest.raises(ValueError):
+        paired(rows, "candidate", "baseline", draws=100)
+
+
+@pytest.mark.parametrize("control", ["stock", "custom"])
+def test_request_weighting_and_named_control(control: str) -> None:
+    rows: list[Record] = []
+    for group in ("one", "two"):
+        for seed, tokens, seconds, proposed, accepted in [(1, 20, 2, 15, 12), (2, 80, 3, 85, 28)]:
+            for arm in ("candidate", control):
+                rows.append(
+                    _row(
+                        arm,
+                        group,
+                        group,
+                        "math",
+                        seconds * (1 if arm == "candidate" else 2),
+                        proposed,
+                        accepted if arm == "candidate" else 0,
+                    )
+                    | {"tokens": tokens, "seed": seed}
+                )
+    result = record(
+        by_scenario(rows, paired_control=control if control == "custom" else None)["general"]
+    )
+    summary = record(record(result["summary"])["candidate"])
+    assert summary["tokens_per_second"] == 20
+    assert summary["acceptance"] == 0.4
+    assert summary["speed_vs_" + control] == 2
+    pair = record(record(result["comparisons"])["candidate/" + control])
+    assert pair["groups"] == 2 and pair["speed_ratio"] == 2
+    assert pair["acceptance_difference"] == 0.4

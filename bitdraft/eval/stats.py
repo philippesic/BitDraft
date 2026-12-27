@@ -8,6 +8,17 @@ MERGED = "merged-sparse-strata"
 Measures = tuple[float, float | None]
 
 
+def validate_measurement(row: Record) -> None:
+    native = record(row["native"])
+    if (
+        number(row["wall_seconds"]) <= 0
+        or integer(row["tokens"]) < (0 if "completed" in row else 1)
+        or not 0 <= integer(native["accepted"]) <= integer(native["proposed"])
+        or (row.get("arm") == "target" and native["proposed"] != 0)
+    ):
+        raise ValueError("invalid request time, token count or draft counters")
+
+
 def _sampler(groups: dict[str, list[Record]]) -> Callable[[list[str]], Measures]:
     tokens = {name: sum(integer(row["tokens"]) for row in rows) for name, rows in groups.items()}
     times = {name: [number(row["wall_seconds"]) for row in rows] for name, rows in groups.items()}
@@ -60,12 +71,6 @@ def against_baseline(rows: list[Record], control: str | None = None) -> Record:
     return {name: paired(rows, name, baseline, family=len(candidates)) for name in candidates}
 
 
-def _request_keys(rows: list[Record]) -> set[tuple[str, int, int]]:
-    return {
-        (string(row["task"]), integer(row["rep"]), integer(row.get("seed", 8101))) for row in rows
-    }
-
-
 def paired(
     rows: list[Record],
     candidate: str,
@@ -79,22 +84,28 @@ def paired(
     if draws < 100 or type(family) is not int or family < 1:
         raise ValueError("at least 100 bootstrap draws required")
     grouped: dict[str, dict[str, list[Record]]] = defaultdict(lambda: defaultdict(list))
+    tasks: dict[str, tuple[str, object, object]] = {}
+    requests: dict[tuple[str, int, int], dict[str, object]] = {}
     for row in rows:
         arm = string(row["arm"])
-        if arm in {candidate, baseline}:
-            grouped[string(row["group"])][arm].append(row)
+        if arm not in {candidate, baseline}:
+            continue
+        validate_measurement(row)
+        task, group = string(row["task"]), string(row["group"])
+        identity = group, row.get("category"), row.get("scenario")
+        if tasks.setdefault(task, identity) != identity:
+            raise ValueError("task changed source group, category or scenario")
+        key = task, integer(row["rep"]), integer(row.get("seed", 8101))
+        match = requests.setdefault(key, {})
+        if arm in match:
+            raise ValueError("duplicate request in paired comparison")
+        match[arm] = row.get("request_sha256")
+        grouped[group][arm].append(row)
     names = sorted(grouped)
-    if not names or any(set(grouped[name]) != {candidate, baseline} for name in names):
-        raise ValueError("paired comparison requires both arms in every source group")
-    for name in names:
-        left = _request_keys(grouped[name][candidate])
-        right = _request_keys(grouped[name][baseline])
-        if (
-            len(left) != len(grouped[name][candidate])
-            or len(right) != len(grouped[name][baseline])
-            or left != right
-        ):
-            raise ValueError("unmatched requests or repeats in comparison")
+    if not names or any(
+        len(match) != 2 or match[candidate] != match[baseline] for match in requests.values()
+    ):
+        raise ValueError("unmatched requests or repeats in comparison")
 
     sample_candidate = _sampler({name: grouped[name][candidate] for name in names})
     candidate_estimate = sample_candidate(names)

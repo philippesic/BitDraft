@@ -3,7 +3,7 @@ import re
 from collections.abc import Sequence
 from typing import cast
 
-from bitdraft.eval.stats import paired
+from bitdraft.eval.stats import paired, validate_measurement
 from bitdraft.io import Record, integer, number, record, sequence, sha256_bytes, string
 from bitdraft.runtime.server import DEFAULT_SPECULATION
 
@@ -116,6 +116,39 @@ def native_counts(response: Record, speculative: bool) -> Record:
     }
 
 
+def verify_completion(
+    response: Record, query: Record, speculative: bool, speculation: str
+) -> Record:
+    verify_generation(response, query, speculative, speculation)
+    prompt = sequence(query["prompt"])
+    timings = record(response["timings"])
+    tokens = len(sequence(response["tokens"]))
+    counts = native_counts(response, speculative)
+    if (
+        not prompt
+        or any(integer(token) < 0 for token in prompt)
+        or not valid_sample(response, integer(query["n_predict"]))
+        or response.get("stop") is not True
+        or not isinstance(response.get("content"), str)
+        or response.get("stopping_word") != ""
+        or integer(response.get("tokens_evaluated")) != len(prompt)
+        or integer(response.get("tokens_predicted")) != tokens
+        or integer(timings.get("predicted_n")) != tokens
+        or integer(counts["accepted"]) > tokens
+        or number(timings.get("predicted_ms")) < 0
+        or number(timings.get("prompt_ms")) < 0
+        or (
+            not query["cache_prompt"]
+            and (
+                integer(timings.get("cache_n")) != 0
+                or integer(timings.get("prompt_n")) != len(prompt)
+            )
+        )
+    ):
+        raise ValueError("invalid native response, token counts, timings or stopping")
+    return counts
+
+
 def rounds(requests: int, tokens: int, proposed: int, accepted: int) -> Record:
     derived = tokens - accepted - requests
     if not proposed or derived <= 0:
@@ -154,12 +187,17 @@ def server_totals(rows: list[Record]) -> Record:
 def totals(rows: list[Record]) -> Record:
     if not rows:
         raise ValueError("empty comparison")
+    for row in rows:
+        validate_measurement(row)
     seconds = sum(number(row["wall_seconds"]) for row in rows)
     tokens = sum(integer(row["tokens"]) for row in rows)
     proposed = sum(integer(record(row["native"])["proposed"]) for row in rows)
     accepted = sum(integer(record(row["native"])["accepted"]) for row in rows)
-    if seconds <= 0:
-        raise ValueError("nonpositive measured request time")
+    verified = (
+        sum(integer(row["verification_rounds"]) for row in rows)
+        if all("verification_rounds" in row for row in rows)
+        else None
+    )
     return {
         "requests": len(rows),
         "tokens": tokens,
@@ -172,15 +210,19 @@ def totals(rows: list[Record]) -> Record:
         "cap_hits": sum(row.get("stop_type") == "limit" for row in rows),
         "eos_stops": sum(row.get("stop_type") == "eos" for row in rows),
         **rounds(len(rows), tokens, proposed, accepted),
+        "verification_rounds": verified,
+        "accepted_per_verification_round": accepted / verified if verified else None,
         **server_totals(rows),
     }
 
 
-def relative_speed(summaries: Record, metric: str = "tokens_per_second") -> Record:
+def relative_speed(
+    summaries: Record, metric: str = "tokens_per_second", paired_control: str | None = None
+) -> Record:
     references = {
         name: number(record(summaries[name])[metric])
-        for name in ("target", "baseline")
-        if name in summaries
+        for name in ("target", "baseline", "stock", paired_control)
+        if name is not None and name in summaries
     }
     return {
         arm: {
@@ -205,6 +247,8 @@ def unit_totals(rows: list[Record]) -> Record:
         )
         for field in (
             "derived_rounds",
+            "verification_rounds",
+            "accepted_per_verification_round",
             "accepted_per_round",
             "emitted_per_round",
             "proposed_per_round",
@@ -239,13 +283,13 @@ def draft_statistics(log: str) -> list[Record]:
     return rows
 
 
-def reconcile(log: str, responses: list[Record], warmups: int) -> None:
+def reconcile(log: str, responses: list[Record], warmups: int) -> list[int]:
     pattern = r"#calls\(b,g,a\) =\s*(\d+)\s+(\d+)\s+(\d+), #gen drafts =\s*(\d+), #acc drafts =\s*(\d+), #gen tokens =\s*(\d+), #acc tokens =\s*(\d+)"
     matches = list(re.finditer(pattern, log))
     if len(matches) != len(responses):
         raise ValueError("native final log does not reconcile with request count")
-    last_proposed, last_accepted = 0, 0
-    activated = False
+    last_proposed, last_accepted, last_rounds = 0, 0, 0
+    measured: list[int] = []
     for index, (match, response) in enumerate(zip(matches, responses, strict=True), 1):
         if int(match[1]) != index:
             raise ValueError("native request boundary is ambiguous")
@@ -256,10 +300,19 @@ def reconcile(log: str, responses: list[Record], warmups: int) -> None:
             timings["accepted"],
         ):
             raise ValueError("native response and independent final log disagree")
-        activated |= index > warmups and proposed > last_proposed
-        last_proposed, last_accepted = proposed, accepted
-    if not activated:
+        count = int(match[3]) - last_rounds
+        if (
+            count < 0
+            or count > proposed - last_proposed
+            or bool(count) != (proposed > last_proposed)
+        ):
+            raise ValueError("native verification rounds disagree with proposals")
+        if index > warmups:
+            measured.append(count)
+        last_proposed, last_accepted, last_rounds = proposed, accepted, int(match[3])
+    if not any(measured):
         raise ValueError("fallback-only speculative session after warmup")
+    return measured
 
 
 def by_scenario(
@@ -268,6 +321,7 @@ def by_scenario(
     sampled: bool = False,
     arm_bytes: dict[str, int] | None = None,
     resident_gpu_mib: Record | None = None,
+    paired_control: str | None = None,
 ) -> Record:
     task_map = {string(task["id"]): task for task in tasks}
     names = sorted({string(row["arm"]) for row in rows})
@@ -287,8 +341,10 @@ def by_scenario(
         assigned = scenario == "agentic-coding" and all("completed" in row for row in selected)
         comparisons: Record = {}
         for name in names:
-            for control in ("target", "baseline", "prior-leader"):
-                if name == control or control not in names:
+            for control in dict.fromkeys(
+                ("target", "baseline", "stock", "prior-leader", paired_control)
+            ):
+                if control is None or name == control or control not in names:
                     continue
                 comparisons[name + "/" + control] = paired(
                     [{**row, "tokens": 1} for row in selected] if assigned else selected,
@@ -317,6 +373,7 @@ def by_scenario(
                     for name in names
                 },
                 "assigned_tasks_per_second" if assigned else "tokens_per_second",
+                paired_control,
             ),
             "comparisons": comparisons,
             "speed_measure": "assigned tasks per second, including failed tasks and tools"
