@@ -49,7 +49,7 @@ passed. All three drafters matched the target on ten synthetic greedy
 prompts each. Native NVFP4 kernels ran in both traces. Synthetic replay
 matched all 346 labels and 145,510,400 feature values. All 1,060 prompt
 token hashes survived the template change. Keep thinking explicit.
-The new writer and 125 shard bindings are in
+The original 125 shard bindings predate quarantine. Preserve them in
 `artifacts/nvfp4-qualification-1227/` (manifest `df01da64`).
 
 2026-12-27. [Host diagnosis](../results/local-qualification/host-diagnosis.md)
@@ -58,8 +58,14 @@ found both single-rank modules configured at 6400 MT/s against the CPU's
 unresolved. The drafter incident changed counts on 38/72 requests with
 no change in greedy output. Keep independent original model hashes.
 
-2026-12-27. Multi-slot serving, split integrity and
-portable capture through export remain under investigation.
+2026-12-27. [Portable staging](../results/local-qualification/portable-smoke.md)
+passed on two old TRAIN fixtures. Moving the NVFP4 inputs and checkpoint
+preserved the resumed model, Adam state, RNG and exported GGUF. Repeat
+with the chosen training recipe before scaling.
+
+Keep original fused files for exact resume. CPU re-fusion changed 1,207
+of 302,080 values compared with CUDA. Multi-slot serving remains open.
+
 The fresh 1,000-prompt screening bank contains
 1,604,820 input tokens. Agentic and document prompts supply 82.6% of
 those tokens. Only 62 prompts contain an earlier assistant message, all
@@ -156,9 +162,10 @@ No production QAT or publication. See
 
 ## Next
 
-Before bulk capture, finish the split audit and agree on the training mix.
-Reserve calibration separately. Rebuild and check the NVFP4 writer bindings
-if the roster, exclusions or runtime change. Preserve the Q4_K_M writer.
+Before bulk capture, agree on the training mix and reserve calibration
+separately. Do not run either original 1,000-row writer manifest.
+Use the expanded TRAIN exclusions, rebuild the approved roster and check
+all NVFP4 shard bindings. Preserve the original Q4_K_M and NVFP4 inputs.
 Check real writer and replay streams before scaling. Qualify sampled
 generation separately and compare target quality independently.
 

@@ -16,6 +16,7 @@ from bitdraft.io import (
     canonical_json,
     integer,
     number,
+    rebase_ref,
     record,
     sequence,
     sha256_file,
@@ -784,7 +785,14 @@ class Trainer:
                 else None,
             }
             self._log(summary)
-            write_json(cfg.output / "result.json", summary)
+            write_json(
+                cfg.output / "result.json",
+                summary
+                | {
+                    "checkpoint": str(final_ckpt.relative_to(cfg.output)),
+                    "export": rebase_ref(final_export, cfg.output),
+                },
+            )
             return summary
         finally:
             signal.signal(signal.SIGTERM, prev_term)

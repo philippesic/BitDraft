@@ -23,7 +23,7 @@ def shard_binding(specification: Record, ids: list[str]) -> str:
 
 def publish_shard(path: Path, payload: bytes, binding: str) -> Record:
     shard_ref: Record = {
-        "path": str(path.resolve()),
+        "path": path.name,
         "sha256": sha256_bytes(payload),
         "bytes": len(payload),
     }
@@ -32,7 +32,7 @@ def publish_shard(path: Path, payload: bytes, binding: str) -> Record:
         canonical_json({"binding": binding, "shard": shard_ref}),
     )
     atomic_write_bytes(path, payload)
-    return shard_ref
+    return shard_ref | {"path": str(path.resolve())}
 
 
 def verified_shard(path: Path, binding: str) -> Record:
@@ -41,7 +41,10 @@ def verified_shard(path: Path, binding: str) -> Record:
         raise ValueError("missing shard receipt: " + str(path))
     raw = read_json(receipt)
     actual = file_ref(path)
-    if raw.get("binding") != binding or raw.get("shard") != actual:
+    if raw.get("binding") != binding or raw.get("shard") not in (
+        actual,
+        actual | {"path": path.name},
+    ):
         raise ValueError("shard differs from its bank slice, specification or writer")
     return actual
 

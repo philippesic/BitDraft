@@ -171,8 +171,13 @@ def test_capture_honors_bound_bank_exclusions(tmp_path: Path) -> None:
 
 def test_shard_receipt_requires_content_pin(tmp_path: Path) -> None:
     shard = tmp_path / "streams-00000.json"
-    publish_shard(shard, b'{"records":[1]}', "binding")
+    absolute = publish_shard(shard, b'{"records":[1]}', "binding")
+    assert verified_shard(shard, "binding") == absolute
+    write_json(shard.with_suffix(".receipt"), {"binding": "binding", "shard": absolute})
+    assert verified_shard(shard, "binding") == absolute
     shard.write_bytes(b'{"records":[2]}')
+    with pytest.raises(ValueError):
+        verified_shard(shard, "binding")
     write_json(shard.with_suffix(".receipt"), {"binding": "binding", "shard": {"path": str(shard)}})
     with pytest.raises(ValueError):
         verified_shard(shard, "binding")

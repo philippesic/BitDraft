@@ -64,7 +64,14 @@ outputs with the pinned Q4_K_M CPU tokenizer. Verified all 125 planned
 eight-record shard bindings, role separation, 103,726 protected identities,
 1,450 supplemental identities and both agentic workloads. The original
 writer plan includes quarantined rows. Rebuild and bind the approved
-roster separately before any run. NVFP4 requires its own check.
+roster separately before any run.
+
+The [NVFP4 roster](nvfp4.md) passed the same ID and shard binding checks.
+The 26 exclusions touch 25 of the 125 shards and include 15 code prompts,
+five tool prompts, three writing prompts, two documents and one agentic
+prompt. Applying the expanded exclusions to a temporary copy rejected
+the full roster and admitted exactly 974 TRAIN rows after filtering. All
+60 agentic DEV records were protected. No writer configuration was replaced.
 
 No fresh internal duplicate or protected text hit surfaced against 8,739
 indexed texts, the retained SWE tasks or all 3,952 SPEED-Bench rows. The

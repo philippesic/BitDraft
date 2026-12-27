@@ -15,7 +15,7 @@ import pytest
 from bitdraft.cli import main as cli_main
 from bitdraft.data.bank import select_retrain
 from bitdraft.data.protection import canonical_identity
-from bitdraft.data.replay import replay_tokens
+from bitdraft.data.replay import capture, replay_tokens
 from bitdraft.data.sources import ADAPTERS, TRAINING_FILES
 from bitdraft.data.tokenizer import Tokenizer
 from bitdraft.data.writer import write_bank
@@ -29,6 +29,7 @@ from bitdraft.io import (
     number,
     read_json,
     record,
+    resolve_ref,
     sequence,
     sha256_file,
     write_json,
@@ -189,6 +190,22 @@ def test_write_bank_end_to_end_and_tamper_refusal(
     assert result["status"] == "complete"
     assert sorted(str(x) for x in sequence(result["row_ids"])) == ["train-0", "train-1"]
     assert write_bank(spec_path, out) == result
+
+    unpinned = write_json(
+        tmp_path / "bare.json",
+        read_json(spec_path) | {"target": target.name, "bank": "bank/bank.jsonl"},
+    )
+    bare_out = tmp_path / "bare"
+    write_bank(unpinned, bare_out)
+    target.write_bytes(b"fake-changed-model")
+    with pytest.raises(ValueError, match="teacher"):
+        write_bank(unpinned, bare_out)
+    target.write_bytes(b"fake-target-weights")
+    original = (bank_dir / "bank.jsonl").read_bytes()
+    (bank_dir / "bank.jsonl").write_bytes(original.replace(b"Explain item", b"Rewrite item"))
+    with pytest.raises(ValueError, match="bank rows"):
+        write_bank(unpinned, bare_out)
+    (bank_dir / "bank.jsonl").write_bytes(original)
 
     shard = out / "shards" / "streams-00000.json"
     shard.write_bytes(shard.read_bytes() + b" ")
@@ -465,9 +482,61 @@ def test_select_retrain_write_bank_and_replay_pipeline(
     assert replayed["status"] == "complete" and replayed["records"] == 2
     assert (replay_out / "corpus.json").is_file()
 
-    # Second call exercises verified idempotent resume without recapturing.
+    capture_spec = write_json(
+        tmp_path / "capture-spec.json",
+        {
+            "schema": "native-hard-capture-v1",
+            "binary": file_ref(fake_capture, tmp_path),
+            "tokenizer": file_ref(fake_tokenizer, tmp_path),
+            "target": file_ref(target, tmp_path),
+            "bank": file_ref(bank_out / "bank.jsonl", tmp_path),
+            "exclusions": file_ref(bank_out / "protection.json", tmp_path),
+            "ids": row_ids,
+            "feature_dtype": "float16",
+            "context": 1024,
+            "window_policy": "full15",
+            "capture_limit_bytes": 64 * 1024 * 1024,
+        },
+    )
+    capture(capture_spec, tmp_path / "direct")
+    moved = tmp_path / "new" / "location"
+    moved.mkdir(parents=True)
+    for path in list(tmp_path.iterdir()):
+        if path != moved.parent and path != fake_nvidia_smi.parent:
+            path.rename(moved / path.name)
+    replay_out = moved / replay_out.name
+    replay_spec = moved / replay_spec.name
+    direct = moved / "direct"
+    relocated_bank = moved / bank_out.name
+    for key in ("bank", "protection"):
+        resolve_ref(read_json(relocated_bank / "result.json")[key], relocated_bank, True)
+    assert write_bank(moved / write_spec.name, moved / written_out.name)["row_ids"] == row_ids
+    capture(moved / capture_spec.name, direct)
+    for root in (direct, replay_out):
+        manifest = read_json(resolve_ref(read_json(root / "result.json")["corpus"], root, True))
+        assert manifest["target_sha256"] == sha256_file(moved / target.name)
+        assert [record(v)["id"] for v in sequence(manifest["records"])] == row_ids
+        for entry in sequence(manifest["records"]):
+            meta = resolve_ref(record(entry)["metadata"], root, True)
+            assert meta.is_relative_to(root / "attempt-0")
+            data = read_json(meta)
+            resolve_ref(data["raw_capture"], meta.parent, True)
+            if root == replay_out:
+                resolve_ref(record(data["token_replay"])["source_metadata"], meta.parent, True)
+    saved = (direct / "progress.json").read_bytes()
+    rows = sequence(read_json(direct / "progress.json")["records"])
+    write_json(direct / "progress.json", {"records": rows[::-1]})
+    with pytest.raises(ValueError, match="progress"):
+        capture(moved / capture_spec.name, direct)
+    first, second = (record(v) for v in rows)
+    write_json(direct / "progress.json", {"records": [first | {"files": second["files"]}, second]})
+    with pytest.raises(ValueError, match="selected bank row"):
+        capture(moved / capture_spec.name, direct)
+    (direct / "progress.json").write_bytes(saved)
+
     resumed = replay_tokens(replay_spec, replay_out)
     assert resumed["records"] == 2
+    assert record(replayed["corpus"])["sha256"] == record(resumed["corpus"])["sha256"]
     assert len(list(replay_out.glob("attempt-*"))) == 2
 
     # Tampering with a materialized tap file must fail verification on resume.

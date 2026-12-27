@@ -2,7 +2,8 @@
 
 2026-12-27, RTX 5080. The pinned NVFP4 target passed single-slot
 greedy serving and synthetic replay on [patched local v14](result.md#local-v14)
-at `1bdbc810`. Use the new writer bindings for this roster. The Q4_K_M
+at `1bdbc810`. The [subsequent split audit](split-audit.md) quarantined
+26 prompts. Keep these original bindings for reproducibility only. The Q4_K_M
 writer remains unchanged. No fresh roster responses, fit, selection,
 sampled qualification, heldout evaluation or speed claim.
 

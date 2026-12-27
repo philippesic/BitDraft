@@ -118,11 +118,7 @@ def sha256_file(path: Path) -> str:
 
 def file_ref(path: Path, base: Path | None = None) -> Record:
     resolved = path.resolve()
-    display = (
-        resolved.relative_to(base.resolve()).as_posix()
-        if base is not None and resolved.is_relative_to(base.resolve())
-        else str(resolved)
-    )
+    display = str(resolved) if base is None else os.path.relpath(resolved, base.resolve())
     return {
         "path": display,
         "sha256": sha256_file(resolved),
@@ -145,3 +141,13 @@ def resolve_ref(raw: object, base: Path, verify: bool = False) -> Path:
         if "sha256" in ref and sha256_file(resolved) != string(ref["sha256"]):
             raise ValueError(f"sha256 mismatch for {resolved}")
     return resolved
+
+
+def rebase_ref(raw: object, base: Path, *, source: Path | None = None) -> Record:
+    ref: Record = {"path": raw} if isinstance(raw, str) else record(raw)
+    path = Path(string(ref["path"]))
+    if not path.is_absolute():
+        if source is None:
+            raise ValueError("relative file reference requires a source directory")
+        path = source.resolve() / path
+    return ref | {"path": os.path.relpath(path, base.resolve())}

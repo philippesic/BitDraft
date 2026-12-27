@@ -43,7 +43,7 @@ from tests.numerical.fixtures import make_tiny_inputs, tiny_geometry
 
 
 def _first_meta(corpus_json: Path) -> Path:
-    return Path(
+    return corpus_json.parent / Path(
         str(record(record(sequence(read_json(corpus_json)["records"])[0])["metadata"])["path"])
     )
 

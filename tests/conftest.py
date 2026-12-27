@@ -290,7 +290,7 @@ def fake_capture(tmp_path: Path) -> Path:
             out = Path(req["output"])
             out.mkdir(parents=True, exist_ok=True)
             tokens = [int(t) for t in req["tokens"]]
-            spans = req["spans"]
+            spans = req.get("spans", [[len(tokens) - 1, len(tokens) - 1]])
             dtype = str(req["feature_dtype"])
             width = 2 if dtype == "float16" else 4
             suffix = "f16" if dtype == "float16" else "f32"
@@ -311,9 +311,11 @@ def fake_capture(tmp_path: Path) -> Path:
                 "taps": list(TAPS),
                 "feature_semantics": "zero_based_pre_block_input_all_tokens",
                 "feature_dtype": dtype,
-                "supervised_spans": spans,
-                "replay": req["replay"],
             }
+            if "spans" in req:
+                meta["supervised_spans"] = spans
+            if "replay" in req:
+                meta["replay"] = req["replay"]
             (out / "capture.json").write_text(json.dumps(meta), encoding="utf-8")
             print(json.dumps({"status": "complete", "output": str(out)}), flush=True)
         """,

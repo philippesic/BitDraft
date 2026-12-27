@@ -28,6 +28,11 @@ and the local backup outside this repository.
 
 ### F059: What is ready for the next local screen?
 
+The [split audit](results/local-qualification/split-audit.md) retained
+974/1,000 TRAIN, 296/320 general DEV and 60/60 agentic DEV. Rebuild
+the writer after the data decision. Preserve original fused features
+for [exact restarts](results/local-qualification/portable-smoke.md).
+
 The trainer now has opt-in guarded updates and sign recomputation. Device
 calibration reproduced the full initializer in 18.92 s versus 37.41 s.
 Both modes passed fresh-process restart and byte-identical export checks
