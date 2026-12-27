@@ -1,9 +1,0 @@
-{
-  "rule": "pin_lock",
-  "command": "component",
-  "input": {},
-  "files": {},
-  "exit": 0,
-  "path": "uv.lock",
-  "native": []
-}

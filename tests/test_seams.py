@@ -1,0 +1,295 @@
+from __future__ import annotations
+
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from bitdraft.cli import main as cli_main
+from bitdraft.data.protection import canonical_identity
+from bitdraft.data.sources import ADAPTERS, TRAINING_FILES
+from bitdraft.data.tokenizer import Tokenizer
+from bitdraft.data.writer import write_bank
+from bitdraft.eval.compare import FilePin, run_comparison
+from bitdraft.eval.live import Sandbox, execute_task
+from bitdraft.io import (
+    Record,
+    canonical_json,
+    file_ref,
+    integer,
+    number,
+    read_json,
+    record,
+    sequence,
+    write_json,
+)
+from bitdraft.runtime.server import launch_server, port_number, ready, server_argv
+
+
+def test_child_death_pact_and_server_lifecycle(
+    tmp_path: Path, fake_llama_server: Path, fake_nvidia_smi: Path
+) -> None:
+    pid_file = tmp_path / "child.pid"
+    parent = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import os, subprocess, sys, time; "
+                "p = subprocess.Popen([sys.executable, '-B', '-m', 'bitdraft.runtime.child', "
+                "str(os.getpid()), sys.executable, '-c', 'import time; time.sleep(60)']); "
+                f"open({str(pid_file)!r}, 'w').write(str(p.pid)); "
+                "time.sleep(60)"
+            ),
+        ]
+    )
+    deadline = time.monotonic() + 5.0
+    while not pid_file.exists() or not pid_file.read_text().strip():
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+    child_pid = int(pid_file.read_text().strip())
+    parent.send_signal(signal.SIGKILL)
+    parent.wait(timeout=5)
+    deadline = time.monotonic() + 5.0
+    while Path(f"/proc/{child_pid}").exists():
+        if time.monotonic() >= deadline:
+            os.kill(child_pid, signal.SIGKILL)
+            pytest.fail("child process survived parent SIGKILL despite PR_SET_PDEATHSIG")
+        time.sleep(0.05)
+
+    target = tmp_path / "target.gguf"
+    target.write_bytes(b"fake-target")
+    port = port_number()
+    log_path = tmp_path / "srv" / "server.log"
+    argv = server_argv(fake_llama_server, target, port, context=1024)
+    with launch_server(argv, fake_llama_server.parent, log_path, port, device="cuda") as active:
+        assert active == port and ready(active)
+    assert read_json(log_path.parent / "release.json")["reaped"] is True
+    assert not ready(port)
+
+
+def test_write_bank_end_to_end_and_tamper_refusal(
+    tmp_path: Path, fake_llama_server: Path, fake_tokenizer: Path, fake_nvidia_smi: Path
+) -> None:
+    target = tmp_path / "target.gguf"
+    target.write_bytes(b"fake-target-weights")
+
+    bank_dir = tmp_path / "bank"
+    bank_dir.mkdir()
+    write_json(
+        bank_dir / "protection.json",
+        {"schema": "bank-protection-v1", "identities": ["heldout24", "dev-secret"]},
+    )
+    repo, lic, rev, _adapter = ADAPTERS["wildchat"]
+    approved_sha = next(iter(TRAINING_FILES["wildchat"]))
+    rows: list[Record] = []
+    with Tokenizer(fake_tokenizer, target, tmp_path / "prep-tok.log") as tok:
+        for i in range(2):
+            msgs: list[Record] = [{"role": "user", "content": f"Explain item {i}."}]
+            rendered = tok.render(msgs, [], thinking=False)
+            toks = tok.tokenize(rendered)
+            rows.append(
+                {
+                    "id": f"train-{i}",
+                    "group": f"grp-{i}",
+                    "source": "wildchat",
+                    "source_key": f"sk-{i}",
+                    "source_sha256": approved_sha,
+                    "source_license": lic,
+                    "repository": repo,
+                    "license": lic,
+                    "revision": rev,
+                    "category": "general",
+                    "subtype": "conversation",
+                    "convention": "native",
+                    "role": "train",
+                    "ancestry": "verified",
+                    "split": f"sp-{i}",
+                    "aliases": [f"al-{i}"],
+                    "messages": msgs,
+                    "tools": [],
+                    "thinking": False,
+                    "sampling": None,
+                    "output_cap": 16,
+                    "input_tokens": len(toks),
+                    "token_sha256": canonical_identity({"tokens": list(toks)}),
+                    "template_sha256": tok.template_sha256,
+                }
+            )
+    (bank_dir / "bank.jsonl").write_text(
+        "".join(canonical_json(row).decode("utf-8") for row in rows), encoding="utf-8"
+    )
+    spec_path = write_json(
+        tmp_path / "write-spec.json",
+        {
+            "schema": "bank-writing-v1",
+            "binary": file_ref(fake_llama_server, base=tmp_path),
+            "tokenizer": file_ref(fake_tokenizer, base=tmp_path),
+            "target": file_ref(target, base=tmp_path),
+            "bank": file_ref(bank_dir / "bank.jsonl", base=tmp_path),
+            "eog_ids": [99],
+            "role": "train",
+            "first": 0,
+            "count": 2,
+            "seed": 8101,
+            "concurrency": 1,
+            "slot_context": 1024,
+            "shard_records": 2,
+            "context_checkpoints": False,
+        },
+    )
+    out = tmp_path / "written"
+    result = write_bank(spec_path, out)
+    assert result["status"] == "complete"
+    assert sorted(str(x) for x in sequence(result["row_ids"])) == ["train-0", "train-1"]
+    assert write_bank(spec_path, out) == result
+
+    shard = out / "shards" / "streams-00000.json"
+    shard.write_bytes(shard.read_bytes() + b" ")
+    with pytest.raises(ValueError):
+        write_bank(spec_path, out)
+
+    leaked_dir = tmp_path / "leaked-bank"
+    leaked_dir.mkdir()
+    write_json(
+        leaked_dir / "protection.json",
+        {"schema": "bank-protection-v1", "identities": ["heldout24"]},
+    )
+    leaked_rows = [rows[0] | {"aliases": ["heldout24"]}]
+    (leaked_dir / "bank.jsonl").write_text(
+        "".join(canonical_json(row).decode("utf-8") for row in leaked_rows), encoding="utf-8"
+    )
+    leaked_spec = write_json(
+        tmp_path / "leaked-spec.json",
+        read_json(spec_path)
+        | {"bank": file_ref(leaked_dir / "bank.jsonl", base=tmp_path), "count": 1},
+    )
+    with pytest.raises(ValueError, match="protected"):
+        write_bank(leaked_spec, tmp_path / "leaked-out")
+
+
+def _comparison_spec(
+    tmp_path: Path,
+    fake_llama_server: Path,
+    drafter_name: str,
+) -> Path:
+    lib = tmp_path / "libggml.so"
+    lib.write_bytes(b"fake-lib")
+    source = write_json(
+        tmp_path / "runtime-build.json",
+        {
+            "verification_trace": False,
+            "artifacts": [
+                FilePin.capture(fake_llama_server).to_record(),
+                FilePin.capture(lib).to_record(),
+            ],
+        },
+    )
+    target = tmp_path / "target.gguf"
+    target.write_bytes(b"fake-target")
+    drafter = tmp_path / drafter_name
+    drafter.write_bytes(b"fake-drafter")
+    workload = write_json(
+        tmp_path / "workload.json",
+        {
+            "schema": 1,
+            "tasks": [
+                {
+                    "id": f"task-{i}",
+                    "group": f"grp-{i}",
+                    "role": "dev",
+                    "category": "code" if i < 2 else "math",
+                    "messages": [{"role": "user", "content": f"Solve item {i}."}],
+                    "output_cap": 8,
+                }
+                for i in range(4)
+            ],
+        },
+    )
+    return write_json(
+        tmp_path / f"compare-{drafter_name}.json",
+        {
+            "schema": "native-comparison-v1",
+            "source": FilePin.capture(source).to_record(),
+            "binary": FilePin.capture(fake_llama_server).to_record(),
+            "libraries": [FilePin.capture(lib).to_record()],
+            "target": FilePin.capture(target).to_record(),
+            "arms": [
+                {"name": "target", "drafter": None},
+                {"name": "cand", "drafter": FilePin.capture(drafter).to_record()},
+            ],
+            "workload": FilePin.capture(workload).to_record(),
+            "repeats": 1,
+            "warmups": 1,
+            "context": 1024,
+            "depth": 3,
+            "role": "dev",
+            "tier": "screen",
+        },
+    )
+
+
+def test_run_comparison_matching_greedy_mismatch_and_cli_dispatch(
+    tmp_path: Path,
+    fake_llama_server: Path,
+    fake_nvidia_smi: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    ok_spec = _comparison_spec(tmp_path, fake_llama_server, "cand.gguf")
+    rc = cli_main(["compare", str(ok_spec), str(tmp_path / "cmp-ok")])
+    assert rc == 0
+    result = record(json.loads(capsys.readouterr().out))
+    assert result["status"] == "complete"
+    rows = [record(r) for r in sequence(result["rows"])]
+    assert len(rows) == 8 and all(r["correct"] is True for r in rows)
+    cand_rows = [r for r in rows if r["arm"] == "cand"]
+    expected_tps = sum(integer(r["tokens"]) for r in cand_rows) / sum(
+        number(r["wall_seconds"]) for r in cand_rows
+    )
+    cand_summary = record(record(result["summary"])["cand"])
+    assert number(cand_summary["tokens_per_second"]) == pytest.approx(expected_tps)
+
+    bad_spec = _comparison_spec(tmp_path, fake_llama_server, "mismatch.gguf")
+    with pytest.raises(ValueError, match="mismatch"):
+        run_comparison(bad_spec, tmp_path / "cmp-bad")
+    assert (tmp_path / "cmp-bad" / "failure.json").is_file()
+
+
+def test_live_execute_task_edits_sandbox_end_to_end(
+    tmp_path: Path, fake_llama_server: Path, fake_nvidia_smi: Path
+) -> None:
+    target = tmp_path / "live-target.gguf"
+    target.write_bytes(b"fake-live-target")
+    port = port_number()
+    argv = server_argv(fake_llama_server, target, port, context=2048)
+    sandbox = Sandbox(
+        tmp_path / "sandbox",
+        {
+            "schema": 1,
+            "files": {"pkg/app.py": "def add(a: int, b: int) -> int:\n    return a - b\n"},
+            "checks": (
+                "import sys\n"
+                "sys.path.insert(0, '/work')\n"
+                "from pkg.app import add\n"
+                "assert add(2, 3) == 5\n"
+                "print('ACCEPTANCE_CHECKS_PASSED')\n"
+            ),
+        },
+    )
+    task: Record = {
+        "id": "live-1",
+        "messages": [{"role": "user", "content": "Fix add() in pkg/app.py."}],
+        "output_cap": 64,
+    }
+    with launch_server(argv, fake_llama_server.parent, tmp_path / "live.log", port, device="cuda"):
+        summary, _messages, responses = execute_task(
+            port, task, sandbox, context=2048, speculative=False
+        )
+    assert summary["completed"] is True
+    assert summary["turns"] == 2 and len(responses) == 2
+    assert "return a + b" in sandbox.state()["pkg/app.py"]

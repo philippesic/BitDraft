@@ -12,32 +12,27 @@
 | `bitdraft/eval/` | Paired comparisons, metrics, stratified bootstrap, depth calibration, verifiers, release gate, live sandbox |
 | `bitdraft/cli.py` | Unified CLI (`python -m bitdraft <command>`) |
 | `bitdraft/config.py`, `io.py`, `clock.py` | Typed configs, JSON/hash IO helpers, monotonic/CUDA clock |
+| `experiments/` | Tracked low-friction lab lane for short-lived probes/ablations (≤ 8 files; exempt from `mypy`/owner rules) |
 | `native/` | C++ helpers compiled against the runtime (`capture`, `quantize-table`, `tokenize`, `verifier-test`, `verifier-trace`) |
-| `release/` | Public model cards, data card, notice, and `wsp/expand.cpp` reference decoder |
-| `results/` | Active and published December findings (earlier history in git tag `archive/pre-cleanup`) |
-| `tasks/` | Active multi-session work (`fresh-qat-screen-ideas.md`) |
-| `tools/`, `policy/`, `tests/` | Check gate (`tools/check.py`), rules, CPU & numerical test suites |
-| `artifacts/` | Gitignored datasets, model weights, compiled runtimes, and run outputs |
+| `release/` | Public external publishing artifacts (HuggingFace model card, data card, notice, `wsp/expand.cpp`) |
+| `docs/`, `FINDINGS.md`, `results/`, `tasks/` | Current truth (`docs/`), research memory (`FINDINGS.md`, `results/`), active multi-session work (`tasks/`) |
+| `check`, `tools/check.py`, `tests/` | Verification gate (`./check`), invariants, CPU, seam, numerical and opt-in runtime suites |
+| `artifacts/` | Gitignored datasets, model weights, compiled runtimes and run outputs |
 
 ## Boundaries
 
-Enforced by [boundaries](../policy/boundaries.toml) and `import-linter`:
+Enforced mechanically by [tools/check.py](../tools/check.py):
 
-- `bitdraft` never imports `tools` or `tests`; `tools` never imports `tests`.
-- `bitdraft.model` never imports `bitdraft.train` or `bitdraft.eval`; `bitdraft.train` never imports `bitdraft.eval`.
-- `bitdraft.model.w1m` and `tools.contracts` do no file or process IO.
-- Environment variables are read only in `bitdraft/config.py` and `tools/config.py`.
-- Clocks and CUDA sync live in `bitdraft/clock.py`.
+- `bitdraft` never imports `tools`, `tests` or `experiments`; `tools` never imports `tests` or `experiments`.
+- `bitdraft.model` never imports `train`, `eval` or `runtime`; `bitdraft.train` and `bitdraft.wsp` never import `eval` or `runtime`.
+- `bitdraft/model/w1m.py` stays free of file and process IO.
+- Environment variables are read only in `bitdraft/config.py`; clocks and CUDA sync live in `bitdraft/clock.py`; RNG calls inside `bitdraft/` take explicit seeds/generators.
 
 ## Entries and flows
 
 | Flow | State | Path | Symbol | Trigger |
 | --- | --- | --- | --- | --- |
-| setup | active | pyproject.toml | check | `uv sync --locked --group check --extra numerical --no-build` |
-| check | active | tools/check.py | main | Developer; `--full` from `.githooks/pre-commit` |
-| doctor | active | tools/doctor.py | diagnose | Developer |
-| selftest | active | tools/self_test.py | run_corpus | Proof stage and `--self-test` |
-| policy | active | tools/policy_review.py | verification_report | Passing full check |
+| check | active | tools/check.py | main | `./check`, `./check --full` (`.githooks/pre-commit`), `./check --runtime` |
 | cli | active | bitdraft/cli.py | main | `python -m bitdraft <command>` |
 | model | active | bitdraft/model/w1m.py | W1M | Model graph and forward pass |
 | weights | active | bitdraft/model/weights.py | load_w1m | Weight loading and `load_fc` |
@@ -56,7 +51,3 @@ Enforced by [boundaries](../policy/boundaries.toml) and `import-linter`:
 | compare | active | bitdraft/eval/compare.py | run_comparison | Paired multi-arm evaluation |
 | gate | active | bitdraft/eval/gate.py | gate_verdict | Public release gate v4 verdict |
 | live | active | bitdraft/eval/live.py | run_live | Sandboxed multi-turn coding eval |
-
-## Reserved benchmark interfaces
-
-Extension guards require declared IDs, schema/digest metadata and discovery-owned dispatch for files ending in `_adapter.py`, `_workload.py` or `_dataset.py`.

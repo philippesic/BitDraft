@@ -1,6 +1,7 @@
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable, cast
+from typing import cast
 
 import torch
 from torch import Tensor, nn
@@ -127,14 +128,14 @@ class Sign(torch.autograd.Function):
 
     @staticmethod
     def backward(ctx: FunctionCtx, gradient: Tensor) -> Tensor:
-        (value,) = cast(tuple[Tensor], getattr(ctx, "saved_tensors"))
+        (value,) = cast(tuple[Tensor], ctx.saved_tensors)  # type: ignore[attr-defined]
         return gradient * (value.abs() <= 1)
 
 
 def hard_sign(value: Tensor) -> Tensor:
     if value.dtype != torch.float32:
         raise ValueError("latent signs must be F32")
-    return cast(Callable[[Tensor], Tensor], getattr(Sign, "apply"))(value)
+    return cast(Callable[[Tensor], Tensor], Sign.apply)(value)
 
 
 def cache_storage(value: Tensor) -> Tensor:

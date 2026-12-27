@@ -5,10 +5,11 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
+from collections.abc import Iterator
 from contextlib import contextmanager
 from http.client import HTTPResponse
 from pathlib import Path
-from typing import Iterator, cast
+from typing import cast
 
 from bitdraft.clock import now, pause
 from bitdraft.config import native_environment

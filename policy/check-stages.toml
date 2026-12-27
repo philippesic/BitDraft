@@ -1,3 +1,0 @@
-schema = 1
-active = ["bootstrap", "repository", "comments", "ruff", "mypy", "architecture", "dependencies", "documentation", "cpu", "proofs"]
-status = ["native unavailable", "runtime verify unavailable", "source parity unavailable", "benchmark unavailable"]

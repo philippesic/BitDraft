@@ -1,8 +1,8 @@
 import os
+from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterator
 
 from bitdraft.clock import now
 from bitdraft.config import project_root

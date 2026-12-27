@@ -4,6 +4,22 @@ Active and published research conclusions. Earlier November 2026 findings (`F001
 and their raw measurement records are archived verbatim in Git tag `archive/pre-cleanup`
 and the local backup outside this repository.
 
+## Summary index
+
+| ID | Status | Headline takeaway | Detail |
+| --- | --- | --- | --- |
+| F055 | active | Startup-derived WSP shortlists save 35.4 MB with identical counts; 65K rows adds ~1 pt acceptance, flat speed | [wsp-dev-shortlists](results/wsp-dev-shortlists/result.md) |
+| F054 | dead-end | Three-label admission on 4-bit gave +0.11 pts (CI −0.21..+0.41) for +24% step time; keep `full15` control | [four-slot-screen](results/four-slot-screen/result.md) |
+| F053 | active-caveat | Single-slot writer + `--ctx-checkpoints 0` gave 100% replay parity; 1 malformed TRAIN prompt & 1 DEV contact found — rebuild bank before reuse | [fresh-bank](results/fresh-bank/result.md) |
+| F052 | active | Separate admission vs. per-prompt step weighting before scaling QAT (1 prompt took ~5% of steps under old rule) | [qat-readiness](results/qat-readiness/result.md) |
+| F051 | active-release | 166 MB W1_M WSP (−40.6% size) passes Q4_K_M gate at 1.007× DFlash general / 1.238× tools; original W1_M stays faster | [wsp-release](results/wsp-release/result.md) |
+| F050 | active | Spike-channel FP16 + weighted-ALS GPTQ compresses non-FFN W1_M weights 279 → 166 MB with minimal offline loss | [weight-space-programming](results/weight-space-programming/result.md) |
+| F049 | active / dead-end | `SAFE_FUSION`+`SPLIT_KV=8`+`WIDE_MMVQ` lifted exact decode +7.5%/+22.2%; batch-1 KV quant & wide draft trees failed | [verification-and-trees](results/verification-and-trees/result.md) |
+| F048 | active | `multislot_dflash_v1` + tiled IMMA passes 704/704 mixed stress runs; beats target through B=6 (128-cap) / B=8 (512-cap) | [multislot-scaling](results/multislot-scaling/result.md) |
+| F047 | dead-end / active | Signed Hadamard hurt W1 (46.1% vs 49.9%); domain-specialized W1_M led 4-bit control +9.1% on llama.cpp code | [5080-research](results/5080-research/result.md) |
+| F042 | active-release | 279 MB W1_M (825K updates, 100K prompts) ran 1.058× stock DFlash & 1.061× 4-bit control on public gate | [release-retrain](results/release-retrain/result.md) |
+| F034 | active | 4-bit accepts more per round on matched data; W1_M wins or ties serving speed via cheaper 1-bit FFN & compact vocab | [one-bit-attribution](results/one-bit-attribution/result.md) |
+
 ## Training and evaluation audits
 
 ### F055: What does WSP shortlist size buy on fresh DEV?

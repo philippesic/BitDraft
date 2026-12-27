@@ -23,7 +23,7 @@ python -m bitdraft calibrate-depth SPEC OUT
 
 Match target precision, tokenizer/template, exact prompts and output caps, generation policy, runtime, draft depth, KV type, and data role across arms. Complete-request throughput is always total emitted tokens divided by total HTTP request wall seconds; acceptance is total accepted drafts divided by total proposed drafts (excluding target correction/bonus tokens).
 
-Greedy speculative arms must match target-only token IDs, text, and stop reasons on every request. Sampled runs (temperature 0.7, top-p 0.9, 3 seeds) are qualified with `python -m bitdraft verify-sampler SPEC OUT` and paired by `(request, seed)`.
+Greedy speculative arms must match target-only token IDs, text, and stop reasons on every request (standalone check: `python -m bitdraft verify-greedy SPEC OUT`). Sampled runs (temperature 0.7, top-p 0.9, 3 seeds) are qualified with `python -m bitdraft verify-sampler SPEC OUT` and paired by `(request, seed)`.
 
 ## Selection
 

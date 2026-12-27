@@ -1,9 +1,10 @@
 import json
 import subprocess
 from collections import Counter
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Iterator, cast
+from typing import cast
 
 import pyarrow.parquet
 

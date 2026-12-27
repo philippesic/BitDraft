@@ -101,7 +101,7 @@ decisions. Run timing-sensitive work serially on this GPU.
    Regenerate the authenticated Q4_K vocabulary, initializer and independent DEV
    diagnostics. Verify all rows, token IDs, masks, prompts and gold logits.
    For the [plain control](../docs/model.md#w1_m-architecture),
-   build and authenticate `benchmarks build-table-quantizer` against this runtime.
+   build and authenticate `python -m bitdraft build-helpers` against this runtime.
    Require a zero-update export matching the Baseline tensors, including all
    18 FFN tables. Use raw latents, `baseline-k` and the target Q6_K vocabulary.
    Keep binary-only initialization, calibration and arithmetic flags off. A

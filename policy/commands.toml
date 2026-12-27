@@ -1,4 +1,0 @@
-schema = 1
-public = ["tools.check", "tools.doctor", "bitdraft.__main__"]
-private = ["bitdraft.runtime.child"]
-deferred = []

@@ -1,6 +1,5 @@
 import math
 import os
-import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, Protocol
@@ -50,25 +49,6 @@ def project_root(start: Path | None = None) -> Path:
         if (candidate / "pyproject.toml").is_file():
             return candidate
     return Path.cwd().resolve()
-
-
-def numerical_python(root: Path | None = None) -> str:
-    explicit = os.environ.get("BINARY_NUMERICAL_PYTHON")
-    if explicit:
-        return explicit
-    base = project_root() if root is None else root.resolve()
-    venv_python = base / ".venv/bin/python"
-    return str(venv_python) if venv_python.is_file() else sys.executable
-
-
-def cpu_environment() -> dict[str, str]:
-    env = dict(os.environ)
-    env["PYTHONDONTWRITEBYTECODE"] = "1"
-    env["CUDA_VISIBLE_DEVICES"] = ""
-    tmp = project_root() / "artifacts/cache/tmp"
-    tmp.mkdir(parents=True, exist_ok=True)
-    env["TMPDIR"] = str(tmp)
-    return env
 
 
 def native_environment(

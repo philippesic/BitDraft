@@ -21,7 +21,7 @@ drafter’s hidden states. The public evaluation supplied no calibration or trai
 
 - 100,000 TRAIN prompts, drawn from 14 of the 15 audited sources (bigcode/commitpackft contributes
   no TRAIN prompt)
-  (`benchmarks/definitions/retrain-sources-v1.json`); one pass in a category- and
+  (`bitdraft/data/retrain-sources-v1.json`); one pass in a category- and
   length-balanced order (`order_seed` 9401, 100 stages of 1,000 prompts).
 - Every supervised response is written by the target, Qwen3.5-4B Q4_K_M, in the project's
   runtime: thinking on and off, greedy and sampled. Training labels are the target's own

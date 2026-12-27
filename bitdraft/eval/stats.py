@@ -1,6 +1,6 @@
 import random
 from collections import Counter, defaultdict
-from typing import Callable
+from collections.abc import Callable
 
 from bitdraft.io import Record, integer, number, record, string
 

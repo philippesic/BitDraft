@@ -9,12 +9,12 @@ Implemented in [w1m.py](../bitdraft/model/w1m.py). Default geometry: 6 transform
 1. **Feature fusion (`fc.weight`)**: projects 8 concatenated target layers (20,480 → 2,560) into drafter context. Fused training corpora pre-compute this step (`fused.f16`) while `fc.weight` stays frozen.
 2. **Block drafting**: 1 anchor token + `k - 1` mask tokens attend causally to context and bidirectionally within their own block. KV cache values round through FP16 with straight-through gradients (`cache_storage`).
 3. **One-bit feed-forward (`Projection`)**: 18 FFN projections use 1 sign bit per weight (`>= 0 → +1`, STE on `[-1, 1]`), nonnegative per-row scale, per-row midpoint, learned input gain and clipping bound (4-bit gate/up inputs, 8-bit down inputs). `bound_latents` initializes latents scaled by `multiple × row mean |w|` and clamps them to `[-1, 1]` after each step.
-4. **4-bit control (`FeedForwardTable`)**: replaces the 18 binary projections with F32 matrices exported via `native/quantize-table` to match Baseline's Q4_K/Q6_K tensor types byte-for-byte at update 0.
+4. **4-bit control (`FeedForwardTable`)**: replaces the 18 binary projections with F32 matrices exported via `native/quantize-table.cpp` to match Baseline's Q4_K/Q6_K tensor types byte-for-byte at update 0.
 5. **Tied vocabulary & shortlists**: [shortlist.py](../bitdraft/model/shortlist.py) ranks TRAIN-only target tokens to emit `shortlist.i32`, `drafter-shortlist.gguf`, `drafter-shortlist-only.gguf` (`token_embd.shortlist`), or `drafter-shortlist-derived.gguf` (rebuilt at server startup from target Q6_K rows).
 
 ## Weight-space programming (WSP v1)
 
-Implemented in [bitdraft/wsp/](../bitdraft/wsp/export.py) and documented at the byte level in [release/wsp/README.md](../release/wsp/README.md):
+Implemented in `bitdraft/wsp/{formats,quantize,polish,export}.py` ([export.py](../bitdraft/wsp/export.py); CLI: `wsp-polish`, `wsp-export`, `wsp-verify`) and documented at the byte level in [release/wsp/README.md](../release/wsp/README.md):
 
 - Keeps the 18 one-bit FFN projections unchanged.
 - Compresses the 24 attention matrices to 2–4 bits per weight (group size 128) with FP16 spike-channel residuals on columns `[0, 850]` (Q) and `[0, 177, 850]` (K/V), plus 4-bit Layer-0 V head 5.

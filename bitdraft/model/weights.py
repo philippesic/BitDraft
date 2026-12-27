@@ -1,7 +1,8 @@
 import hashlib
 import json
+from collections.abc import Sequence
 from pathlib import Path
-from typing import BinaryIO, Protocol, Sequence, TypeAlias, cast
+from typing import BinaryIO, Protocol, TypeAlias, cast
 
 import gguf
 import numpy as np

@@ -1,9 +1,0 @@
-{
-  "rule": "pin_tool",
-  "command": "component",
-  "input": {},
-  "files": {},
-  "exit": 0,
-  "path": "environment",
-  "native": []
-}

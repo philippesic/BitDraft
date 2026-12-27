@@ -1,32 +1,32 @@
 # BitDraft
 
-Trains, compresses (WSP v1), exports and benchmarks W1_M drafters (W1A4/A8 FFN, Q4K head) for Qwen3.5-4B on `llama.cpp`.
+Trains, compresses (WSP v1), exports and benchmarks W1_M speculative drafters (W1A4/A8 FFN, Q4K head) for Qwen3.5-4B on `llama.cpp`.
 `heldout24` and its aliases never enter training, calibration, shortlist ranking, or selection.
 
-Checkout: `~/BitDraft` on the RTX 5080 host. Remote: `git@github.com:philippesic/BitDraft.git` (`origin`, Apache-2.0).
-Large datasets, model weights, compiled runtimes and run outputs live in ignored `artifacts/`.
-Single Python environment: `uv sync --locked --group check --extra numerical --no-build`.
+Checkout: `~/BitDraft` on the RTX 5080 host (`git@github.com:philippesic/BitDraft.git`, Apache-2.0).
+Weights, datasets, compiled runtimes and run outputs live in ignored `artifacts/`.
+Single Python environment: `uv sync --locked --group check --extra numerical --no-build` (run CLI as `.venv/bin/python -m bitdraft <command>`).
 
-## Navigation
+## Task routing
 
-- [README](README.md): public overview, headline W1_M/WSP results and quick start.
-- [Architecture](docs/architecture.md): unified `bitdraft/` tree, layer boundaries and CLI entries.
-- [Model](docs/model.md): W1_M 1-bit FFN, 4-bit control and WSP v1 layout.
-- [Training](docs/training.md): setup, data curation/replay/fusing, QAT training, calibration and shortlists.
-- [Evaluation](docs/evaluation.md): local runtime, paired comparisons, stats, depth calibration, release gate and live sandbox.
-- [Checks](docs/checks.md): `tools/check.py`, comment ban and repair table.
-- [FINDINGS](FINDINGS.md): active and published research conclusions (`archive/pre-cleanup` holds earlier history).
-- [Tasks](tasks/README.md): active multi-session work convention.
+| Work | Read first | Entry / check |
+| --- | --- | --- |
+| Code or architecture edit | [Architecture](docs/architecture.md) | `./check` (fast), `./check --full` (commit) |
+| W1_M model, export or WSP | [Model](docs/model.md) | `python -m bitdraft wsp-export` / `wsp-verify` |
+| Data curation, replay or QAT | [Training](docs/training.md) | `python -m bitdraft train` / `select-retrain` |
+| Runtime, benchmarks or gate | [Evaluation](docs/evaluation.md) | `python -m bitdraft compare` / `gate-verdict` |
+| Checks, budgets or tests | [Checks](docs/checks.md) | `./check --full`, `./check --runtime` |
+| Prior findings or open work | [FINDINGS](FINDINGS.md), [Tasks](tasks/README.md) | Update `FINDINGS.md` in place; tag + delete old runs |
 
-## Code and checks
+## Code, tests and docs
 
-- Unified package under `bitdraft/{model,wsp,train,data,runtime,eval}/` with one CLI (`python -m bitdraft`).
-- Strict typing (`mypy --strict`, `disallow_any_expr = true`), zero comments/docstrings (`policy/exceptions.toml` for machine directives), clean imports (`policy/boundaries.toml`).
-- Quick check: `uv run --locked --no-sync --offline python tools/check.py`.
-- Full commit gate: add `--full` (run by `.githooks/pre-commit`, enabled with `git config core.hooksPath .githooks`).
+- **Core vs. lab:** keep strict code in `bitdraft/` (`ruff`, `mypy --strict`, layer boundaries, tests). Put throwaway probes/ablations in `experiments/` (exempt from `mypy` and owner rules; capped at 8 files — promote winners to `bitdraft/` or delete).
+- **Comments:** rely on clear names and types; a comment should exist only if it answers a non-obvious `why` (e.g., bit-packing layout, numerical or hardware quirk).
+- **Tests:** when fixing a bug or changing a boundary/file format, add or extend a seam test through public entrypoints (using shared fixtures in `tests/conftest.py`) rather than mocking internal helpers. Never skip tests.
+- **Verification:** `./check` (fast, partial), `./check --full` (commit gate via `.githooks/pre-commit`, enabled with `git config core.hooksPath .githooks`), `./check --runtime` (opt-in C++ & real-GGUF parity).
 
 ## Experiments
 
-- Serialize RTX 5080 GPU jobs through `pueue` group `gpu` using `jobwatch`.
+- Serialize RTX 5080 GPU jobs through `pueue` group `gpu` via `jobwatch`.
 - Keep greedy comparisons exact with `GGML_CUDA_DECODE_CONSISTENT=32` and `--cache-ram 0`; report complete-request throughput (total tokens / total HTTP wall seconds) and keep general, specialist, thinking, sampled and agentic scenarios separate.
-- Keep `docs/` current, `tasks/` for open work, and `results/` for compact durable conclusions (with `## Artifact disposition`).
+- Keep `docs/` current, `tasks/` short and rewritten in place, and `results/` compact markdown only (with `## Artifact disposition`); never commit new raw JSON/CSV/SVG dumps.
