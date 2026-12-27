@@ -55,9 +55,12 @@ passed CPU validation. Use it independently of the prior bank. Reserve
 fresh calibration records before fitting and keep the 60 new agentic
 repositories separate for replay. Generation and replay have not run.
 
-2026-12-27. The [bounded host follow-up](../results/local-qualification/result.md#host-integrity)
-passed. Check the history of 94 lifetime unsafe shutdowns. The trainer
-rehearsal remains open. The runtime test now
+2026-12-27. All four local prerequisite assignments returned results.
+Both accelerated modes passed the [trainer restart and export rehearsal](../results/local-qualification/result.md#trainer)
+on 16 Q4_K_M pilot records. Repeat with the chosen NVFP4 recipe and
+verify native serving. [Pinned reads](../results/local-qualification/result.md#host-integrity)
+passed during GPU training. The 94 lifetime unsafe shutdowns have no
+timestamps connecting them to the incidents. The runtime test now
 isolates its temporary Git repository during path-specific commits.
 
 2026-12-27. [Evaluation checks](../docs/evaluation.md) now cover the eight
@@ -84,9 +87,8 @@ The combined trial and replacement specialist comparisons are complete.
 No production QAT or publication. See
 `artifacts/broad-1227/preflight.md` for the budget and extensions.
 
-- Before production, verify memory offline at known-stable settings
-  with a Secure Boot-compatible diagnostic and compare pinned reads
-  under representative GPU load.
+- Before production on this host, verify memory offline at known-stable
+  settings with a Secure Boot-compatible diagnostic.
   [Both cache incidents](../results/local-qualification/result.md#host-integrity)
   share the same two line offsets. The cause is unknown. Both direct reads
   matched. Keep `check-target/` under the current run and

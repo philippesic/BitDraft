@@ -367,6 +367,101 @@ class TestTrainerAndPrefetch(unittest.TestCase):
                 for prev, cur in zip(before, m1.parameters(), strict=True):
                     self.assertTrue(torch.equal(prev, cur.detach()))
 
+    def test_resume_rejects_changed_capture_inputs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            geom = tiny_geometry(layers=1)
+            inputs = make_tiny_inputs(root, geometry=geom, records=1)
+            cfg = replace(
+                _cfg(root / "base", inputs),
+                updates=1,
+                geometry=geom.to_dict(),
+                binary_update="recompute",
+            )
+            first = run_training(cfg)
+            resume = replace(
+                cfg,
+                output=root / "resume",
+                mode="resume",
+                parent=Path(str(first["checkpoint"])),
+                updates=2,
+            )
+            row = record(sequence(read_json(inputs.corpus)["records"])[0])
+            metadata = Path(str(record(row["metadata"])["path"]))
+            original = metadata.read_bytes()
+            metadata.write_bytes(original[:-1] + b" ")
+            with self.assertRaisesRegex(ValueError, "sha256 mismatch"):
+                run_training(resume)
+            metadata.write_bytes(original)
+            feature = Path(str(record(sequence(row["files"])[0])["path"]))
+            data = bytearray(feature.read_bytes())
+            data[0] ^= 1
+            feature.write_bytes(data)
+            with self.assertRaisesRegex(ValueError, "feature file sha256 mismatch"):
+                run_training(resume)
+            self.assertFalse((resume.output / "result.json").exists())
+            data[0] ^= 1
+            feature.write_bytes(data)
+            resumed = run_training(resume)
+            whole = run_training(replace(cfg, output=root / "whole", updates=2))
+            self.assertEqual(resumed["last_loss"], whole["last_loss"])
+            self.assertEqual(record(resumed["export"])["sha256"], record(whole["export"])["sha256"])
+            self.assertEqual(record(resumed["binary_counts"])["adam"], 1)
+
+    def test_exact_resume_rejects_damaged_state_before_copy(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            geom = tiny_geometry(layers=1)
+            inputs = make_tiny_inputs(root, geometry=geom, records=1)
+            cfg = replace(_cfg(root, inputs), binary_update="recompute")
+            model = load_w1m(inputs.source, inputs.baseline, inputs.vocabulary, geometry=geom)
+            with TrainingCorpus(inputs.corpus, shape=geom) as corpus:
+                source = Trainer(copy.deepcopy(model), corpus, cfg)
+                source.step()
+                checkpoint = source.save_checkpoint()
+                trainer = Trainer(model, corpus, cfg)
+                version = model.output_norm._version
+                for fault in (
+                    "missing",
+                    "order",
+                    "step",
+                    "nan",
+                    "variance",
+                    "cursor",
+                    "rng",
+                    "alias",
+                ):
+                    with self.subTest(fault=fault):
+                        state = torch.load(checkpoint, weights_only=True)
+                        optimizer = state["optimizer"]
+                        moments = optimizer["state"]
+                        if fault == "missing":
+                            del moments[0]
+                        elif fault == "order":
+                            optimizer["param_groups"][0]["params"].reverse()
+                        elif fault == "step":
+                            moments[0]["step"].add_(1)
+                        elif fault == "nan":
+                            moments[0]["exp_avg"].fill_(float("nan"))
+                        elif fault == "variance":
+                            moments[0]["exp_avg_sq"].fill_(-1)
+                        elif fault == "cursor":
+                            state["cursor"] = 0
+                        elif fault == "rng":
+                            state["rng"] = state["rng"][:-1]
+                        else:
+                            name = "blocks.0.up.log_gain"
+                            state["model"][name] = state["model"][name] + 1
+                        damaged = root / "damaged.pt"
+                        torch.save(state, damaged)
+                        with self.assertRaisesRegex(ValueError, "checkpoint"):
+                            trainer.restore(damaged)
+                        self.assertEqual(model.output_norm._version, version)
+                        self.assertFalse(trainer.optimizer.state)
+                        self.assertEqual(trainer.updates, 0)
+                trainer.restore(checkpoint)
+                self.assertEqual(trainer.last_loss, source.last_loss)
+
     def test_checkpoint_resume_continue_and_branch(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             geom = tiny_geometry(layers=1)
@@ -425,10 +520,15 @@ class TestTrainerAndPrefetch(unittest.TestCase):
             inputs = make_tiny_inputs(Path(tmp), geometry=geom, records=2)
             with (
                 TrainingCorpus(inputs.corpus, seed=8101, shape=geom, slots=4) as corpus,
-                CaptureCache(hidden=geom.hidden, max_entries=1) as cache,
+                CaptureCache(hidden=geom.hidden, max_entries=1, verify=True) as cache,
             ):
                 row0 = corpus.rows[0]
                 sync0 = cache.load(row0.entry, row0.root)
+                damaged = copy.deepcopy(row0.entry)
+                record(sequence(damaged["files"])[0])["sha256"] = "0" * 64
+                cache.prefetch(row0.cache_key, damaged, row0.root)
+                with self.assertRaisesRegex(ValueError, "feature file sha256 mismatch"):
+                    cache.get(row0.cache_key, row0.entry, row0.root)
                 cache.prefetch(row0.cache_key, row0.entry, row0.root)
                 self.assertTrue(
                     torch.equal(

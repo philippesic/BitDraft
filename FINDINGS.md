@@ -30,6 +30,8 @@ and the local backup outside this repository.
 
 The trainer now has opt-in guarded updates and sign recomputation. Device
 calibration reproduced the full initializer in 18.92 s versus 37.41 s.
+Both modes passed fresh-process restart and byte-identical export checks
+on 16 Q4_K_M pilot records while a concurrent read audit found no drift.
 Local v14 fixed cache ordering, overflow handling and WSP unpacking.
 Use one serving slot. Both overnight input discrepancies hit the same two
 cache-line offsets on each affected page. The root cause is still open.

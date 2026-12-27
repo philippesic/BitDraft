@@ -28,9 +28,11 @@ views and a short read. NVMe SMART showed no media errors, error-log
 entries or critical warnings. The 94 lifetime unsafe shutdowns across
 117 power cycles have no timestamp linking them to either incident.
 
-Verify memory at known-stable settings offline, then compare buffered
-and direct reads with original pins during a GPU-active rehearsal.
-Retain both views on any discrepancy. No reboot or host setting changes.
+Two more cycles during reference training matched all 5,762 blocks
+per view against the original model data. All four scans overlapped
+GPU activity above 50%. No new telemetry errors surfaced. The original
+faults remain unexplained. Verify memory at known-stable settings offline.
+Retain all views on any discrepancy. No reboot or host setting changes.
 
 ## Trainer
 
@@ -58,9 +60,19 @@ state matched, covering 104 trainable tensors. Peak allocation was
 13.99 GiB for reference and guarded, 12.50 GiB for recompute. A prior
 development check also passed from an uncalibrated start at full rates.
 Input pins matched before and after each run. The final checks used
-the maintained code without replacing model methods. The complete
-chosen recipe still needs a fresh-process restart, export and native
-comparison on the larger bank.
+the maintained code without replacing model methods.
+
+The fresh-process rehearsal at `1e5bc4e1` used 16 Q4_K_M TRAIN pilot
+records, 63 updates and 18,996 scored labels. All 45 input pins passed.
+Both accelerated modes resumed after update 44 with the seven-piece
+anchor at 16,409. Their traces, final weights, gradients, Adam state and
+RNG matched reference. Each mode made 1,494 TF32 calls across the run,
+with zero in reference. Only recompute regenerated signs (1,494).
+Each resumed full and 65,536-token GGUF matched its uninterrupted
+counterpart byte for byte. Training peaked at 14.11 GiB for guarded
+and 12.53 GiB for recompute, rising to 13.74 GiB for recompute including
+checkpoint and export. Repeat with the chosen NVFP4 recipe and test
+native serving on the larger bank.
 
 ## Local v14
 
@@ -94,6 +106,8 @@ Philip owns the local evidence. Keep `artifacts/host-1227/`,
 `artifacts/host-followup-1227/` and the
 [incident snapshots](../binary-rehearsal/result.md#artifact-disposition)
 through resolution of the host problem. Retain `artifacts/integration-1227/`,
+`artifacts/trainer-followup-1227/` (39 GiB, including reproduction notes
+and timing alignment with `host-followup-1227/trainer_20261227_144412/`),
 `artifacts/runtime-fix-1227/`, both v14 revisions and their pinned inputs
 through the next trainer and runtime decision. No prior evidence retired.
 With the repo on PYTHONPATH, use the project interpreter on `cal.py`
