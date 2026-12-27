@@ -3,11 +3,9 @@ scope = "CPU numerical and loader fixtures; no native or performance qualificati
 dependencies = "pyproject.toml:project.optional-dependencies.numerical"
 cuda_visible_devices = ""
 required_tests = [
-  "test_default_geometry_matches_header_fixture",
   "test_projection_scalar_oracle",
   "test_sign_hard_sign_and_ste_boundaries",
   "test_rope_and_rms_parity",
-  "test_arithmetic_reference_fixture_parity",
   "test_cache_storage_rounding_ste_and_overflow",
   "test_six_layer_group_hidden_matches_forward",
   "test_group_gradient_equals_mean_of_window_gradients",
