@@ -3,7 +3,8 @@ from pathlib import Path
 
 import pytest
 
-from bitdraft.eval import gate
+from bitdraft.eval import compare, gate
+from bitdraft.eval.calibrate import calibrate_depth
 from bitdraft.eval.compare import (
     Comparison,
     cell_name,
@@ -13,7 +14,7 @@ from bitdraft.eval.compare import (
     run_comparison,
 )
 from bitdraft.eval.metrics import compact_json, json_sha256, native_counts, server_seconds
-from bitdraft.eval.verifier import verify_sampler
+from bitdraft.eval.verifier import verify_greedy, verify_sampler
 from bitdraft.io import Record, file_ref, read_json, record, sequence, string, write_json
 from bitdraft.runtime.server import completion_payload
 
@@ -141,7 +142,12 @@ with (root / 'libggml.so').open('rb') as lib, mmap.mmap(lib.fileno(), 0, access=
         },
     )
     if trials == 10000:
-        assert verify_sampler(spec, out)["status"] == "passed"
+        receipt = verify_sampler(spec, out)
+        assert receipt["status"] == "passed"
+        assert receipt["library_sha256"] == {
+            "libggml.so": file_ref(tmp_path / "libggml.so")["sha256"]
+        }
+        assert receipt["verifier_sha256"] == file_ref(helper)["sha256"]
     else:
         with pytest.raises(ValueError, match="distribution test"):
             verify_sampler(spec, out)
@@ -230,6 +236,7 @@ def _panel(folder: Path, raw: Record, fault: str) -> Record:
                     "stop_type": "eos",
                     "stopping_word": "",
                     "truncated": False,
+                    "stop": True,
                     "tokens_predicted": 4,
                     "tokens_evaluated": 1,
                     "generation_settings": query
@@ -247,6 +254,8 @@ def _panel(folder: Path, raw: Record, fault: str) -> Record:
                         else "none,none",
                     },
                     "timings": {
+                        "prompt_n": 1,
+                        "cache_n": 0,
                         "predicted_n": 4,
                         "prompt_ms": 1,
                         "predicted_ms": 2,
@@ -277,6 +286,16 @@ def _panel(folder: Path, raw: Record, fault: str) -> Record:
                         "wall_seconds": 0.75 if arm.name == "candidate" else 1.0,
                     }
                 )
+            if arm.drafter is not None:
+                (cell / "server.log").write_text(
+                    "".join(
+                        f"#calls(b,g,a) = {i} {i} {i}, #gen drafts = {i}, #acc drafts = {i}, "
+                        f"#gen tokens = {i * 3}, #acc tokens = {i * 2}\n"
+                        for i in range(1, len(spec.tasks) + 1)
+                    )
+                )
+                for row in rows[start:]:
+                    row["verification_rounds"] = 2 if fault == "wrong-rounds" else 1
             _file(cell / "measurements.json", {"rows_sha256": json_sha256(rows[start:])})
     result = spec.result_metadata() | {
         "status": "complete",
@@ -318,6 +337,7 @@ def _panel(folder: Path, raw: Record, fault: str) -> Record:
         ("drift-prompt", "gate prompt"),
         ("receipt", "comparison protocol"),
         ("wrong-mode", "speculative mode"),
+        ("wrong-rounds", "verification rounds"),
     ],
 )
 def test_standalone_verdict(
@@ -403,3 +423,186 @@ def test_standalone_verdict(
     else:
         assert gate.gate_verdict(spec, out)["passed"] is True
         assert record(read_json(out / "verdict.json")["drift"])["complete"] is True
+
+
+@pytest.mark.parametrize(
+    "mode",
+    [
+        "prediction-count",
+        "input-count",
+        "timing-count",
+        "negative-time",
+        "unfinished",
+        "cached",
+        "truncated",
+        "prompt-drift",
+        "sampled-prompt-drift",
+        "sampled-variant",
+    ],
+)
+def test_comparison_native_evidence(
+    tmp_path: Path, comparison: Record, fake_nvidia_smi: Path, mode: str
+) -> None:
+    sampled = mode.startswith("sampled-")
+    name = "prompt-drift" if mode == "sampled-prompt-drift" else mode
+    record(sequence(comparison["arms"])[1])["drafter"] = _file(tmp_path / name, name)
+    if sampled:
+        comparison["sampling"] = _sampling(None, 9201, 9202)
+    else:
+        comparison["workload"] = _workload(tmp_path / "general.json", "general", "dev")
+    path = write_json(tmp_path / "spec.json", comparison)
+    out = tmp_path / "out"
+    if mode == "sampled-variant":
+        result = run_comparison(path, out)
+        summary = record(result["summary"])
+        assert record(summary["target"])["tokens"] == 16
+        assert record(summary["candidate"])["tokens"] == 20
+        assert record(summary["candidate"])["verification_rounds"] == 4
+        assert record(summary["candidate"])["accepted_per_verification_round"] == 2
+        assert result["distribution_qualified"] is False
+    else:
+        with pytest.raises(ValueError, match="native|prompt"):
+            run_comparison(path, out)
+        assert not (out / "result.json").exists()
+
+
+@pytest.mark.parametrize("mode", ["empty", "sampled", "bad-target", "valid"])
+def test_greedy_verifier_needs_diagnostic_arms(tmp_path: Path, mode: str) -> None:
+    summary: Record = {"target": {"correct": mode != "bad-target", "proposed": 0, "accepted": 0}}
+    logs: Record = {}
+    if mode != "empty":
+        summary["candidate"] = {"correct": True, "proposed": 1, "accepted": 1}
+        trace = {
+            "proposed": [1],
+            "accepted_tokens": [1, 2],
+            "target_argmax": [1, 2],
+            "replay": False,
+            "committed": True,
+            "rejection": False,
+            "eog_ids": [99],
+        }
+        log = tmp_path / "server.log"
+        log.write_bytes(b"BINARY_VERIFIER_TRACE " + compact_json(trace))
+        logs["candidate"] = file_ref(log)
+    result = _file(
+        tmp_path / "result.json",
+        {
+            "status": "complete",
+            "diagnostic": True,
+            "sampled": mode == "sampled",
+            "summary": summary,
+        },
+    )
+    path = write_json(tmp_path / "trace.json", {"schema": 1, "comparison": result, "logs": logs})
+    if mode == "valid":
+        assert verify_greedy(path, tmp_path / "out")["status"] == "passed"
+    else:
+        with pytest.raises(ValueError, match="greedy|target|arm"):
+            verify_greedy(path, tmp_path / "out")
+
+
+def test_nvfp4_profile(tmp_path: Path, comparison: Record, monkeypatch: pytest.MonkeyPatch) -> None:
+    def load(**updates: object) -> Comparison:
+        return Comparison.load(write_json(tmp_path / "spec.json", comparison | updates))
+
+    assert "target_profile" not in load().result_metadata()
+    comparison["target_profile"] = "bitdraft-1.3-nvfp4"
+    with pytest.raises(ValueError, match="pinned"):
+        load()
+    pin = "5447bdb8596601fa20f41e849da0a15fca7da389d3ffdab6d0aeb64634064fa5"
+    declared = record(comparison["target"]) | {"sha256": pin}
+    spec = load(target=declared)
+    assert spec.result_metadata()["target_sha256"] == pin
+    assert spec.result_metadata()["target_profile"] == comparison["target_profile"]
+    for arm, expected in zip(spec.arms, ["none", "draft-dflash"], strict=True):
+        argv = spec.server_args(arm, 9001)
+        assert argv[argv.index("--spec-type") + 1] == expected
+    with pytest.raises(ValueError, match="sha256 mismatch"):
+        spec.verify()
+    with pytest.raises(ValueError, match="MTP"):
+        load(target=declared, speculation={"candidate": "draft-mtp"})
+    with pytest.raises(ValueError, match="frozen v1"):
+        load(
+            target=declared,
+            tier="gate",
+            role="confirmation",
+            workload=_workload(tmp_path / "gate.json", "general", "confirmation"),
+        )
+
+    monkeypatch.setattr(compare, "NVFP4_SHA256", record(comparison["target"])["sha256"])
+    receipt = _qualification(comparison)
+    for libraries in [None, {"libggml.so": "other"}]:
+        faulty = receipt if libraries is None else receipt | {"library_sha256": libraries}
+        with pytest.raises(ValueError, match="libraries"):
+            load(sampling=_sampling(_file(tmp_path / "bad.json", faulty), 9201)).verify()
+    receipt["library_sha256"] = {"libggml.so": file_ref(tmp_path / "libggml.so")["sha256"]}
+    load(sampling=_sampling(_file(tmp_path / "ok.json", receipt), 9201)).verify()
+
+
+def test_rotated_session_receipts(
+    tmp_path: Path, comparison: Record, fake_nvidia_smi: Path
+) -> None:
+    comparison.update(
+        tier="comparison",
+        warmups=1,
+        workload=_workload(tmp_path / "general.json", "general", "dev"),
+    )
+    out = tmp_path / "rotated"
+    result = run_comparison(write_json(tmp_path / "spec.json", comparison), out)
+    launches = [record(launch) for launch in sequence(result["launches"])]
+    assert [launch["arm"] for launch in launches] == ["target", "candidate", "candidate", "target"]
+    for position, launch in enumerate(launches):
+        folder = out / string(launch["cell"])
+        rows = [
+            record(row) for row in sequence(result["rows"]) if record(row)["launch"] == position
+        ]
+        assert len(rows) == 1 and rows[0]["correct"] is True
+        assert read_json(folder / "measurements.json") == {"rows_sha256": json_sha256(rows)}
+    summary = record(record(result["summary"])["candidate"])
+    assert (
+        summary["requests"],
+        summary["verification_rounds"],
+        summary["proposed"],
+        summary["accepted"],
+    ) == (2, 2, 6, 4)
+
+
+@pytest.mark.parametrize(
+    ("mode", "cost_tasks"),
+    [("mismatch", 1), ("survival-drift", 1), ("survival-drift", 2), ("valid", 2)],
+)
+def test_exact_calibration_references(
+    tmp_path: Path, comparison: Record, fake_nvidia_smi: Path, mode: str, cost_tasks: int
+) -> None:
+    drafter = _file(tmp_path / f"{mode}.gguf", mode)
+    record(sequence(comparison["arms"])[1])["drafter"] = drafter
+    workload = tmp_path / "general.json"
+    _workload(workload, "general", "dev")
+    data = read_json(workload)
+    record(sequence(data["tasks"])[0])["output_cap"] = 32
+    comparison["workload"] = _file(workload, data)
+    plan = write_json(
+        tmp_path / "calibrate.json",
+        {
+            "schema": "depth-calibration-v1",
+            "comparison": _file(tmp_path / "base.json", comparison),
+            "drafter": drafter,
+            "tasks": 2,
+            "cost_tasks": cost_tasks,
+            "survival_cap": 16,
+            "cost_cap": 24,
+            "max_depth": 2,
+            "exact": True,
+        },
+    )
+    out = tmp_path / "out"
+    if mode == "valid":
+        calibrate_depth(plan, out)
+        extra = sequence(read_json(out / "survival-target" / "rows.json")["rows"])
+        assert len(extra) == 1 and record(extra[0])["task"] == "general-0"
+        assert record(extra[0])["output_cap"] == 16
+        assert len(sequence(read_json(out / "cost-d0" / "rows.json")["rows"])) == 2
+        return
+    with pytest.raises(ValueError, match="greedy output"):
+        calibrate_depth(plan, out)
+    assert (out / "failure.json").is_file() and not (out / "calibration.json").exists()

@@ -18,11 +18,9 @@ from bitdraft.eval.metrics import (
     compact_json,
     draft_statistics,
     json_sha256,
-    native_counts,
     reconcile,
     signature,
-    valid_sample,
-    verify_generation,
+    verify_completion,
 )
 from bitdraft.io import (
     Record,
@@ -154,18 +152,17 @@ def _measure(
             started = now()
             response = request(port, "completion", query, timeout=900.0)
             elapsed = now() - started
-            verify_generation(response, query, speculative, spec.speculation_of(arm.name))
-            if not valid_sample(response, limit):
-                raise ValueError("invalid native tokens or stopping")
+            counts = verify_completion(response, query, speculative, spec.speculation_of(arm.name))
             responses.append(response)
             if index:
                 timings = record(response["timings"])
-                counts = native_counts(response, speculative)
                 rows.append(
                     {
                         "task": task["id"],
                         "category": task["category"],
                         "input_tokens": len(identifiers),
+                        "prompt_sha256": json_sha256(identifiers),
+                        "output_cap": limit,
                         "tokens": len(sequence(response["tokens"])),
                         "stop_type": response["stop_type"],
                         "wall_seconds": elapsed,
@@ -324,11 +321,56 @@ def predict(survival_rows: Sequence[Record], costs: Sequence[Record], depth: int
     }
 
 
+def _check_references(
+    plan: Calibration, output_dir: Path, deep: Record, sessions: list[Record]
+) -> None:
+    prompts: dict[str, str] = {}
+    outputs: dict[tuple[str, int], str] = {}
+
+    def add_target(session: Record) -> None:
+        for row in map(record, sequence(session["rows"])):
+            task = string(row["task"])
+            prompt = string(row["prompt_sha256"])
+            if prompts.setdefault(task, prompt) != prompt:
+                raise ValueError("calibration target prompt changed across caps")
+            outputs[task, integer(row["output_cap"])] = string(row["output_sha256"])
+
+    add_target(sessions[0])
+    missing = tuple(
+        task
+        for task in plan.tasks
+        if (string(task["id"]), min(plan.survival_cap, integer(task["output_cap"]))) not in outputs
+    )
+    if plan.exact and missing:
+        add_target(
+            _measure(
+                plan.spec,
+                True,
+                Arm("target", None),
+                0,
+                missing,
+                plan.survival_cap,
+                output_dir / "survival-target",
+            )
+        )
+    for session in [deep, *sessions[1:]]:
+        for row in map(record, sequence(session["rows"])):
+            task = string(row["task"])
+            key = task, integer(row["output_cap"])
+            if (task in prompts and prompts[task] != row["prompt_sha256"]) or (
+                plan.exact and outputs.get(key) != row["output_sha256"]
+            ):
+                raise ValueError("calibration prompt or exact greedy output differs from target")
+
+
 def calibrate_depth(spec_path: Path, output_dir: Path) -> Record:
+    original = FilePin.capture(spec_path)
     plan = Calibration.load(spec_path)
     plan.spec.verify()
     plan.drafter.verify()
     drafter = calibration_arm(plan.spec, plan.drafter)
+    if plan.drafter.sha256 == plan.spec.target.sha256:
+        raise ValueError("target and calibration drafter must be distinct")
     shortlist = plan.spec.shortlist_of(drafter.name)
     if output_dir.exists():
         raise ValueError("calibration output must be new; preserve prior attempts")
@@ -360,9 +402,16 @@ def calibrate_depth(spec_path: Path, output_dir: Path) -> Record:
             )
             for depth in range(plan.max_depth + 1)
         ]
+        _check_references(plan, output_dir, deep, sessions)
         costs = [round_cost(value) for value in sessions]
         survival_rows = [record(row) for row in sequence(deep["rows"])]
         model = predict(survival_rows, costs, plan.max_depth)
+        original.verify()
+        plan.comparison.verify()
+        plan.spec.verify()
+        plan.drafter.verify()
+        if code_digest() != code:
+            raise ValueError("calibration source changed during execution")
     except BaseException as error:
         atomic_write_bytes(
             output_dir / "failure.json",
@@ -372,7 +421,8 @@ def calibrate_depth(spec_path: Path, output_dir: Path) -> Record:
     result: Record = {
         "schema": "depth-calibration-result-v1",
         "status": "complete",
-        "specification": FilePin.capture(spec_path).to_record(),
+        "specification": original.to_record(),
+        "target_profile": plan.spec.target_profile,
         "comparison": plan.comparison.to_record(),
         "identities": {
             "runtime_build": plan.spec.source.to_record(),

@@ -21,13 +21,12 @@ from bitdraft.eval.compare import (
 from bitdraft.eval.metrics import (
     compact_json,
     json_sha256,
-    native_counts,
+    reconcile,
     reported_band,
     server_seconds,
     signature,
     task_scenario,
-    valid_sample,
-    verify_generation,
+    verify_completion,
 )
 from bitdraft.eval.stats import paired
 from bitdraft.io import (
@@ -591,9 +590,9 @@ def verify_response(
     folder: Path,
     position: int,
     index: int,
-    row: Record,
+    row: Record | None,
     signatures: dict[str, str],
-) -> None:
+) -> Record:
     query = read_json(folder / f"{index}-request.json")
     response = read_json(folder / f"{index}-response.json")
     prompt = [integer(tok) for tok in sequence(query["prompt"])]
@@ -615,24 +614,14 @@ def verify_response(
     ):
         raise ValueError("gate request differs from frozen protocol")
     speculative = arm.drafter is not None
-    verify_generation(response, query, speculative, spec.speculation_of(arm.name))
+    metrics = verify_completion(response, query, speculative, spec.speculation_of(arm.name))
     tokens = len(sequence(response["tokens"]))
-    timings = record(response["timings"])
-    metrics = native_counts(response, speculative)
-    if (
-        not valid_sample(response, cap)
-        or integer(response["tokens_predicted"]) != tokens
-        or integer(response["tokens_evaluated"]) != len(prompt)
-        or integer(timings["predicted_n"]) != tokens
-        or integer(metrics["accepted"]) > tokens
-        or number(timings["predicted_ms"]) < 0
-        or number(timings["prompt_ms"]) < 0
-    ):
-        raise ValueError("invalid native gate response")
     key = string(task["id"])
     matched = json_sha256([prompt, None if sampling.temperature else signature(response)])
     if signatures.setdefault(key, matched) != matched:
         raise ValueError("gate prompt or greedy output differs from target")
+    if row is None:
+        return response
     fields: Record = {
         **measurement_receipt(position, index, query, response),
         "arm": arm.name,
@@ -649,6 +638,7 @@ def verify_response(
     }
     if compact_json({k: row.get(k) for k in fields}) != compact_json(fields):
         raise ValueError("gate measurement differs from native session")
+    return response
 
 
 def verify_panel(
@@ -680,8 +670,33 @@ def verify_panel(
             raise ValueError("gate launch identity mismatch")
         start = position * len(spec.tasks)
         measured = rows[start : start + len(spec.tasks)]
+        responses = [
+            verify_response(
+                spec,
+                arm,
+                seed,
+                spec.tasks[i % len(spec.tasks)],
+                cell,
+                position,
+                i,
+                None,
+                signatures,
+            )
+            for i in range(spec.warmups)
+        ]
         for index, (task, row) in enumerate(zip(spec.tasks, measured, strict=True), spec.warmups):
-            verify_response(spec, arm, seed, task, cell, position, index, row, signatures)
+            responses.append(
+                verify_response(spec, arm, seed, task, cell, position, index, row, signatures)
+            )
+        if arm.drafter is not None:
+            counts = reconcile(
+                (cell / "server.log").read_text(encoding="utf-8", errors="replace"),
+                responses,
+                spec.warmups,
+            )
+            for row, count in zip(measured, counts, strict=True):
+                if "verification_rounds" in row and integer(row["verification_rounds"]) != count:
+                    raise ValueError("gate verification rounds disagree with native session")
         if read_json(cell / "measurements.json") != {"rows_sha256": json_sha256(measured)}:
             raise ValueError("gate rows differ from saved session measurements")
 
@@ -998,7 +1013,9 @@ def gate_verdict(spec_path: Path, output_dir: Path) -> Record:
         pair = [string(drift_raw["first"]), string(drift_raw["second"])]
         drift_rows, drift_sources = evidence.load(drift_raw["results"], pair, drift=True)
         stock_name = string(comparators.get("stock", pair[0]))
-        if any(evidence.arms[name] != evidence.arms[stock_name] for name in pair):
+        if evidence.arms[stock_name][0] != STOCK or any(
+            evidence.arms[name] != evidence.arms[stock_name] for name in pair
+        ):
             raise ValueError("drift arms must repeat the stock model and serving policy")
         drift_gaps = coverage(drift_rows, ["target", *pair], {PRIMARY: expected[PRIMARY]})
         positions = [

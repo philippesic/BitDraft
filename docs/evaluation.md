@@ -43,6 +43,42 @@ before accepting a result. Retain original fit or release digests when
 building a new specification. A freshly computed hash alone can record
 a bad cached copy as a new reference. See [F057](../results/binary-rehearsal/result.md#input-integrity).
 
+### BitDraft 1.3 target
+
+Set `"target_profile": "bitdraft-1.3-nvfp4"` in a comparison specification
+to require the November Qwen3.5-4B NVFP4 file
+(`5447bdb8596601fa20f41e849da0a15fca7da389d3ffdab6d0aeb64634064fa5`).
+The profile checks the target pin, disables built-in MTP and checks the
+server's mapped runtime libraries. It records the profile and target hash
+in results. Use a separate unprofiled comparison for Q4_K_M transfer.
+The 1.3 profile is unavailable to the frozen v1 release gate.
+
+For sampled qualification, include the runtime's GGML, llama and
+llama-common libraries loaded by the verifier in the sampler specification.
+Fresh receipts bind their names and digests and the verifier binary hash.
+The 1.3 profile requires matching library evidence. Older receipts without
+that evidence remain specific to the unprofiled workflow.
+
+### Measurement checks
+
+The runner checks tokenized prompts across arms, repeats and seeds. Each
+completion must finish without truncation, match its declared input and
+output counts, and report valid timings. Uncached requests must process
+the entire prompt. The speculative server log must reconcile with every
+HTTP response, including warmups. Only measured requests enter totals.
+The standalone verdict repeats the log check. Retain the full session
+directories, including warmup requests, responses and logs.
+
+Use `verification_rounds` and `accepted_per_verification_round` for native
+verification calls. The older `derived_rounds` and associated per-round
+ratios estimate decoding steps from emitted tokens minus accepted drafts
+minus requests. Fallback steps and stops inside a verified block can
+separate the two counts. See the [CPU audit](../results/local-qualification/metrics.md).
+Exact depth calibration checks every cost and survival output against
+the target at the same prompt and effective output cap. Missing pairs
+run in a separate target-only session under `survival-target/`. Its
+timings stay outside the depth cost estimates.
+
 ## Selection
 
 [stats.py](../bitdraft/eval/stats.py) computes stratified paired source-group bootstrap 95% intervals (keeping repeats and seeds within each source group together). A development candidate improves on a control only when the paired lower bound clears parity without regressing specialist or agentic completion strata. Keep general, thinking, sampled, long-context, tool-call, and agentic-coding results separate rather than pooling them.

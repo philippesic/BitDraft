@@ -10,7 +10,6 @@ from bitdraft.eval.metrics import (
     by_scenario,
     compact_json,
     json_sha256,
-    native_counts,
     reconcile,
     relative_speed,
     reported_band,
@@ -19,11 +18,10 @@ from bitdraft.eval.metrics import (
     signature,
     task_scenario,
     totals,
-    valid_sample,
-    verify_generation,
+    verify_completion,
 )
 from bitdraft.eval.stats import against_baseline, paired, partitions
-from bitdraft.eval.verifier import validate_sampler_result
+from bitdraft.eval.verifier import mapped_files, validate_sampler_result
 from bitdraft.io import (
     Record,
     atomic_write_bytes,
@@ -49,6 +47,9 @@ from bitdraft.runtime.server import (
     request,
     server_argv,
 )
+
+NVFP4_PROFILE = "bitdraft-1.3-nvfp4"
+NVFP4_SHA256 = "5447bdb8596601fa20f41e849da0a15fca7da389d3ffdab6d0aeb64634064fa5"
 
 LIVE_TIERS: frozenset[str] = frozenset(
     {"live", "agentic-slice", "agentic-suite", "agentic-confirmation"}
@@ -82,6 +83,7 @@ OPTIONAL_FIELDS: frozenset[str] = frozenset(
         "speculation",
         "shortlists",
         "paired_control",
+        "target_profile",
     }
 )
 TASK_REQUIRED: frozenset[str] = frozenset(
@@ -188,6 +190,7 @@ class Comparison:
     speculation: tuple[tuple[str, str], ...] = ()
     shortlists: tuple[tuple[str, FilePin], ...] = ()
     paired_control: str | None = None
+    target_profile: str | None = None
 
     @classmethod
     def load(cls, path: Path) -> "Comparison":
@@ -381,11 +384,20 @@ class Comparison:
             raise ValueError(
                 "paired_control requires fresh greedy comparisons with two measured drafters"
             )
+        target = FilePin.parse(raw["target"], root)
+        profile = string(raw["target_profile"]) if "target_profile" in raw else None
+        if profile is not None:
+            if profile != NVFP4_PROFILE or target.sha256 != NVFP4_SHA256:
+                raise ValueError("expected the pinned BitDraft 1.3 NVFP4 target")
+            if tier == "gate":
+                raise ValueError("the 1.3 target profile is separate from the frozen v1 gate")
+            if any(mode == "draft-mtp" for _, mode in speculation):
+                raise ValueError("the NVFP4 target profile requires built-in MTP off")
         return cls(
             FilePin.parse(raw["source"], root),
             FilePin.parse(raw["binary"], root),
             tuple(FilePin.parse(v, root) for v in sequence(raw["libraries"])),
-            FilePin.parse(raw["target"], root),
+            target,
             tuple(arms),
             workload,
             tasks,
@@ -402,6 +414,7 @@ class Comparison:
             speculation,
             shortlists,
             control,
+            profile,
         )
 
     def depth_of(self, name: str) -> int:
@@ -516,6 +529,11 @@ class Comparison:
     def result_metadata(self) -> Record:
         return {
             "protocol": self.reference_protocol(),
+            **(
+                {"target_profile": self.target_profile, "target_sha256": self.target.sha256}
+                if self.target_profile is not None
+                else {}
+            ),
             "paired_control": self.paired_control,
             "arm_depths": self.arm_depths(),
             "diagnostic": self.diagnostic,
@@ -543,6 +561,13 @@ class Comparison:
             *(shortlist for _, shortlist in self.shortlists),
         ):
             ref.verify()
+        if any(
+            arm.drafter is not None
+            and arm.drafter.sha256 == self.target.sha256
+            and self.speculation_of(arm.name) != "draft-mtp"
+            for arm in self.arms
+        ):
+            raise ValueError("target and external drafter files must be distinct")
         if not self.libraries:
             raise ValueError("explicit native library identities required")
         built = read_json(self.source.path)
@@ -571,6 +596,22 @@ class Comparison:
             ):
                 raise ValueError("sampled verifier qualification does not bind this target/runtime")
             validate_sampler_result(qualification, "cuda")
+            if self.target_profile is not None or "library_sha256" in qualification:
+                libraries = {ref.path.name: ref.sha256 for ref in self.libraries}
+                required = {
+                    name
+                    for name in libraries
+                    if name.startswith(("libggml", "libllama-common.", "libllama.so"))
+                }
+                observed = record(qualification.get("library_sha256", {}))
+                if (
+                    not observed
+                    or not required <= observed.keys()
+                    or any(libraries.get(name) != digest for name, digest in observed.items())
+                ):
+                    raise ValueError(
+                        "sampled verifier libraries differ from the comparison runtime"
+                    )
 
 
 def code_digest(root: Path | None = None) -> str:
@@ -692,6 +733,8 @@ def prompt_tokens(port: int, task: Record, cap: int, context: int) -> list[int]:
             )["tokens"]
         )
     ]
+    if not identifiers or min(identifiers) < 0:
+        raise ValueError("invalid native prompt tokens")
     ancestry = record(task.get("ancestry", {}))
     if (
         "token_sha256" in ancestry
@@ -727,6 +770,10 @@ def arm_session(spec: Comparison, arm: Arm, cell_dir: Path, consistent: int = 32
         device="cuda",
         consistent=consistent,
     ) as active_port:
+        if spec.target_profile is not None:
+            loaded = mapped_files((cell_dir / "library-maps.txt").read_bytes())
+            if any(ref.path not in loaded for ref in spec.libraries):
+                raise ValueError("native server did not map the pinned runtime libraries")
         yield active_port
 
 
@@ -749,6 +796,8 @@ def _run_leased(spec_path: Path, output_dir: Path, spec: Comparison) -> Record:
     rows: list[Record] = []
     arm_elapsed = {arm.name: 0.0 for arm in spec.arms}
     references: dict[str, Record] = {}
+    prompts: dict[str, str] = {}
+    measurements: dict[Path, list[Record]] = {}
     pending: dict[str, list[tuple[Record, Record | None]]] = {}
     try:
         for rep, group, selected, arms, seed in execution_blocks(spec):
@@ -766,6 +815,10 @@ def _run_leased(spec_path: Path, output_dir: Path, spec: Comparison) -> Record:
                     for index, task in enumerate(tasks):
                         cap = integer(task["output_cap"])
                         identifiers = prompt_tokens(port, task, cap, spec.context)
+                        key = string(task["id"])
+                        digest = json_sha256(identifiers)
+                        if prompts.setdefault(key, digest) != digest:
+                            raise ValueError("tokenized prompt changed between requests: " + key)
                         query = completion_payload(
                             identifiers,
                             cap,
@@ -782,17 +835,14 @@ def _run_leased(spec_path: Path, output_dir: Path, spec: Comparison) -> Record:
                         atomic_write_bytes(
                             cell_dir / f"{index}-response.json", compact_json(response)
                         )
-                        verify_generation(
+                        metrics = verify_completion(
                             response,
                             query,
                             arm.drafter is not None,
                             spec.speculation_of(arm.name),
                         )
-                        if not valid_sample(response, cap):
-                            raise ValueError("invalid native tokens or stopping")
                         responses.append(response)
                         current = signature(response)
-                        key = string(task["id"])
                         if arm.name == "target" and not spec.sampling.temperature:
                             if key in references and references[key] != current:
                                 raise ValueError("target-only generation is not repeatable")
@@ -812,7 +862,6 @@ def _run_leased(spec_path: Path, output_dir: Path, spec: Comparison) -> Record:
                             if key in references
                             else None
                         )
-                        metrics = native_counts(response, arm.drafter is not None)
                         row: Record | None = None
                         if index >= spec.warmups:
                             row = {
@@ -853,20 +902,22 @@ def _run_leased(spec_path: Path, output_dir: Path, spec: Comparison) -> Record:
                             raise ValueError(
                                 "greedy token/text/stopping mismatch: " + arm.name + "/" + key
                             )
-                if spec.repeats == 1:
-                    atomic_write_bytes(
-                        cell_dir / "measurements.json",
-                        compact_json({"rows_sha256": json_sha256(rows[start:])}),
-                    )
+                measurements[cell_dir] = rows[start:]
                 arm_elapsed[arm.name] += now() - began_arm
                 if arm.drafter is not None:
-                    reconcile(
+                    verified = reconcile(
                         (cell_dir / "server.log").read_text(encoding="utf-8", errors="replace"),
                         responses,
                         spec.warmups,
                     )
+                    for measurement, count in zip(measurements[cell_dir], verified, strict=True):
+                        measurement["verification_rounds"] = count
         if pending:
             raise ValueError("unverified requests remain without a target-only reference")
+        for folder, measured in measurements.items():
+            atomic_write_bytes(
+                folder / "measurements.json", compact_json({"rows_sha256": json_sha256(measured)})
+            )
         if code_digest() != code_identity:
             raise ValueError(
                 "executed source changed during comparison; preserve and rerun affected evidence"
@@ -880,12 +931,18 @@ def _run_leased(spec_path: Path, output_dir: Path, spec: Comparison) -> Record:
                     "depth": depths[name],
                 }
                 for name in names
-            }
+            },
+            paired_control=spec.paired_control,
         )
         resident_gpu_mib: Record = {
             arm.name: max(
-                float(path.read_text(encoding="utf-8").strip())
-                for path in output_dir.glob("*-" + arm.name + "/resident-memory.txt")
+                float(
+                    (output_dir / string(launch["cell"]) / "resident-memory.txt")
+                    .read_text(encoding="utf-8")
+                    .strip()
+                )
+                for launch in launches
+                if launch["arm"] == arm.name
             )
             for arm in spec.arms
         }
@@ -912,6 +969,7 @@ def _run_leased(spec_path: Path, output_dir: Path, spec: Comparison) -> Record:
                 sampled=spec.sampling.temperature > 0,
                 arm_bytes=arm_bytes,
                 resident_gpu_mib=resident_gpu_mib,
+                paired_control=spec.paired_control,
             ),
             "by_category": partitions(
                 rows,
