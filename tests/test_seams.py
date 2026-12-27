@@ -37,6 +37,9 @@ from bitdraft.runtime.server import launch_server, port_number, ready, server_ar
 
 
 def test_local_runtime_relative_output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    git_vars = subprocess.check_output(["git", "rev-parse", "--local-env-vars"], text=True)
+    for name in git_vars.splitlines():
+        monkeypatch.delenv(name, raising=False)
     source = tmp_path / "source"
     source.mkdir()
     subprocess.run(["git", "init", "-q"], cwd=source, check=True)
