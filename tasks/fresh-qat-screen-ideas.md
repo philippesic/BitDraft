@@ -31,6 +31,14 @@ of the chosen recipe.
 
 ## State
 
+2026-12-27. Philip deferred specialist parameter packs and selected the
+[SpaceB-Lab DFlash 2 conversion](https://huggingface.co/oneiron-dev/Qwen3.5-4B-DFlash2-GGUF)
+for a future comparison against the target and stock DFlash. Its six-layer
+checkpoint and 98K head differ from the November five-layer screen.
+Measure exact greedy agreement separately from throughput. Keep specialist
+evaluation in scope. The rest of the 1.3 feature list is still under
+discussion. No new run, cloud transfer or spending approved.
+
 2026-12-27. [Local engineering checks](../results/local-qualification/result.md)
 cover host diagnostics, opt-in guarded updates, sign recomputation, device
 calibration and a separate patched v14 build. The trainer still defaults to
@@ -75,7 +83,7 @@ No production QAT or publication. See
 
 ## Next
 
-Philip to choose additional screens. The highest-value replication is a
+Settle the remaining screens with Philip. The highest-value replication is a
 larger fresh bank, testing rates below and around 0.5× at equal exposure
 and equal elapsed time. Include a low-rate full15 control to separate
 admission from learning rate. Compare packed and matched pieces at 116
