@@ -1,4 +1,5 @@
 import bisect
+import hashlib
 import math
 import random
 import re
@@ -254,7 +255,7 @@ def _read_exact(path: Path, destination: memoryview, expected_sha256: str | None
             filled += count
         if source.read(1):
             raise ValueError("feature file exceeds expected size: " + str(path))
-    if expected_sha256 is not None and sha256_bytes(bytes(target)) != expected_sha256:
+    if expected_sha256 is not None and hashlib.sha256(target).hexdigest() != expected_sha256:
         raise ValueError("feature file sha256 mismatch: " + str(path))
 
 
@@ -452,12 +453,7 @@ class CaptureCache:
             self._pending = None
         while len(self._entries) >= self.max_entries:
             self._entries.popitem(last=False)
-        capture: Capture | None = None
-        if future is not None and future.exception() is None:
-            capture = future.result()
-        del future
-        if capture is None:
-            capture = self.load(entry, root)
+        capture = future.result() if future is not None else self.load(entry, root)
         self._entries[key] = capture
         return capture
 

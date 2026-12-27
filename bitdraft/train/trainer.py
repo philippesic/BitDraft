@@ -506,6 +506,46 @@ class Trainer:
                 continue
             old.unlink(missing_ok=True)
 
+    def _verify_adam(self, saved: Record, updates: int, cursor: int) -> None:
+        groups = sequence(saved["param_groups"])
+        current = sequence(cast(Record, self.optimizer.state_dict())["param_groups"])
+        if len(groups) != len(current):
+            raise ValueError("checkpoint Adam group count mismatch")
+        for group, fresh in zip(groups, current, strict=True):
+            for key in ("name", "params", "betas", "eps", "weight_decay", "amsgrad", "maximize"):
+                if record(group).get(key) != record(fresh)[key]:
+                    raise ValueError("checkpoint Adam group mismatch: " + key)
+        states = saved.get("state")
+        params = [p for group in self.optimizer.param_groups for p in group["params"]]
+        if not isinstance(states, dict):
+            raise ValueError("invalid checkpoint Adam state")
+        if not states and cursor == 0:
+            return
+        if set(states) != set(range(len(params))):
+            raise ValueError("checkpoint Adam parameter coverage mismatch")
+        age: float | None = None
+        for index, param in enumerate(params):
+            state = record(states[index])
+            step = state.get("step")
+            if not torch.is_tensor(step) or step.ndim != 0 or step.dtype != torch.float32:
+                raise ValueError("invalid checkpoint Adam step")
+            count = float(step)
+            if not count.is_integer() or not max(1, cursor) <= count <= updates:
+                raise ValueError("checkpoint Adam step outside update range")
+            if age is not None and count != age:
+                raise ValueError("inconsistent checkpoint Adam steps")
+            age = count
+            for key in ("exp_avg", "exp_avg_sq"):
+                value = state.get(key)
+                if (
+                    not torch.is_tensor(value)
+                    or value.shape != param.shape
+                    or value.dtype != param.dtype
+                    or not bool(torch.isfinite(value).all())
+                    or (key == "exp_avg_sq" and bool(value.amin() < 0))
+                ):
+                    raise ValueError("invalid checkpoint Adam moment: " + key)
+
     def restore(self, path: Path, mode: Literal["resume", "continue", "branch"] = "resume") -> None:
         if mode not in ("resume", "continue", "branch"):
             raise ValueError("restore mode must be resume, continue, or branch")
@@ -529,16 +569,50 @@ class Trainer:
         saved_recipe = string(state["recipe"]) if "recipe" in state else string(state["config"])
         if mode == "resume" and saved_recipe != self.recipe:
             raise ValueError("resume recipe mismatch")
+        saved_updates = integer(state["updates"])
+        saved_cursor = integer(state["cursor"])
+        lineage = [string(v) for v in sequence(state.get("lineage", []))]
+        saved_loss = None
         if mode == "resume":
             saved_clocks = Clocks.parse(state.get("clocks", state.get("accounting")))
             if saved_clocks.dataset != self.corpus.dataset_sha256:
                 raise ValueError("resume dataset mismatch")
             if "resume_inputs" in state and state["resume_inputs"] != self._resume_inputs():
                 raise ValueError("resume input mismatch")
+            if state.get("last_loss") is not None:
+                saved_loss = number(state["last_loss"])
+            if schema == "checkpoint-v2":
+                if not 0 <= saved_cursor <= saved_updates or (
+                    not lineage and saved_cursor != saved_updates
+                ):
+                    raise ValueError("checkpoint cursor and updates disagree")
+                self._verify_adam(record(state["optimizer"]), saved_updates, saved_cursor)
+        if mode in ("resume", "continue"):
+            rng = state["rng"]
+            if (
+                not torch.is_tensor(rng)
+                or rng.dtype != torch.uint8
+                or rng.shape != torch.get_rng_state().shape
+            ):
+                raise ValueError("invalid checkpoint CPU RNG state")
+            cuda_states: list[Tensor] = []
+            if current_device == "cuda":
+                saved_rng = sequence(state.get("cuda_rng"))
+                if len(saved_rng) != torch.cuda.device_count():
+                    raise ValueError("checkpoint CUDA RNG device count mismatch")
+                for index, value in enumerate(saved_rng):
+                    if (
+                        not torch.is_tensor(value)
+                        or value.dtype != torch.uint8
+                        or value.shape != torch.cuda.get_rng_state(index).shape
+                    ):
+                        raise ValueError("invalid checkpoint CUDA RNG state")
+                    cuda_states.append(value)
         saved_model = record(state["model"])
         expected = dict(self.model.named_parameters(remove_duplicate=False))
         if set(saved_model) != set(expected):
             raise ValueError("checkpoint parameter coverage mismatch")
+        shared: dict[Tensor, Tensor] = {}
         for name, value in saved_model.items():
             if (
                 not torch.is_tensor(value)
@@ -547,6 +621,9 @@ class Trainer:
                 or not bool(torch.isfinite(value).all())
             ):
                 raise ValueError("checkpoint tensor shape, dtype, or finiteness mismatch: " + name)
+            first = shared.setdefault(expected[name], value)
+            if first is not value and not torch.equal(first, value):
+                raise ValueError("checkpoint tied parameter mismatch: " + name)
             if (
                 self._binary is not None
                 and name.endswith(".latent_sign")
@@ -558,10 +635,7 @@ class Trainer:
                 param.copy_(cast(Tensor, saved_model[name]))
         if self._binary is not None:
             self._binary.refresh()
-        saved_updates = integer(state["updates"])
-        saved_cursor = integer(state["cursor"])
         parent_sha = sha256_file(path)
-        lineage = [string(v) for v in sequence(state.get("lineage", []))]
         if mode in ("resume", "continue"):
             opt_state = record(state["optimizer"])
             saved_groups = sequence(opt_state["param_groups"])
@@ -579,19 +653,15 @@ class Trainer:
             self.optimizer.load_state_dict(
                 cast(dict[str, object], {**opt_state, "param_groups": merged_groups})
             )
-            rng = state["rng"]
-            if not torch.is_tensor(rng) or rng.dtype != torch.uint8:
-                raise ValueError("invalid CPU RNG state")
-            torch.set_rng_state(rng)
-            cuda_rng = state.get("cuda_rng")
+            torch.set_rng_state(cast(Tensor, rng))
             if current_device == "cuda":
-                cuda_states = [cast(Tensor, v) for v in sequence(cuda_rng)]
                 torch.cuda.set_rng_state_all(cuda_states)
             self.updates = saved_updates
             self.cursor = saved_cursor if mode == "resume" else 0
             self.lineage = lineage if mode == "resume" else [*lineage, parent_sha]
             if mode == "resume":
                 self.clocks = saved_clocks
+                self.last_loss = saved_loss
         else:
             self.cursor = 0
             self.updates = (
@@ -732,6 +802,7 @@ def run_training(config: TrainConfig) -> Record:
         slots=config.slots,
         min_labels=config.min_labels,
         allow_tails=config.allow_tails,
+        verify=True,
     ) as corpus:
         will_calibrate = config.mode == "fresh" and config.calibration is not None
         model = load_w1m(
