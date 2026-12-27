@@ -162,3 +162,18 @@ def test_cli_parser_all_subcommands() -> None:
         ("gate-verdict", ["gate-verdict", "spec.json", "out"]),
     ):
         assert parser.parse_args(argv, namespace=_Parsed()).command == expected
+
+
+@pytest.mark.parametrize(
+    "key", ["source", "baseline", "vocabulary", "corpus", "parent", "dev_corpus", "table_quantizer"]
+)
+def test_train_rejects_changed_file_pin(tmp_path: Path, key: str) -> None:
+    blob = tmp_path / "file"
+    blob.write_bytes(b"original")
+    config = write_json(
+        tmp_path / "config.json",
+        {"source": "file", "vocabulary": "file", "corpus": "file", key: file_ref(blob, tmp_path)},
+    )
+    blob.write_bytes(b"tampered")
+    with pytest.raises(ValueError, match="sha256 mismatch"):
+        TrainConfig.from_file(config)

@@ -28,6 +28,7 @@ from bitdraft.io import (
     integer,
     parse_json,
     read_json,
+    rebase_ref,
     record,
     resolve_ref,
     sequence,
@@ -181,15 +182,25 @@ def _capture_process(
                 process.stdout.close()
 
 
-def _validate_cell(record_id: str, cell: Path, meta_ref: Record, files: list[Record]) -> Record:
+def _publish_cell(record_id: str, root: Path, cell: Path, metadata: Record) -> Record:
+    meta_path = atomic_write_bytes(cell / "training-metadata.json", canonical_json(metadata))
+    meta_ref = file_ref(meta_path, root)
+    files = [
+        file_ref(path, root)
+        for path in sorted(cell.iterdir())
+        if path.is_file() and path != meta_path
+    ]
     checked = load_capture(
-        {"id": record_id, "metadata": meta_ref, "files": files}, cell, verify=True
+        {"id": record_id, "metadata": meta_ref, "files": files}, root, verify=True
     )
-    return {
+    validation = {
         "status": "passed",
         "supervision_windows": len(checked.windows),
         "materialized_bytes": checked.bytes,
     }
+    path = atomic_write_bytes(cell / "validation.json", canonical_json(validation))
+    files.append(file_ref(path, root))
+    return {"metadata": meta_ref, "files": files}
 
 
 def _next_attempt(root: Path) -> Path:
@@ -359,6 +370,7 @@ def checked_metadata(
     target: str,
     raw_capture_ref: Record,
     soft: int = 0,
+    directory: Path | None = None,
 ) -> Record:
     positions = tuple(pos for first, last in item.spans for pos in range(first, last + 1))
     if (
@@ -380,7 +392,7 @@ def checked_metadata(
     ):
         raise ValueError("replayed tokens, positions or storage differ from the request")
     provenance: Record = {
-        "source_metadata": file_ref(item.metadata),
+        "source_metadata": file_ref(item.metadata, directory),
         "tokens_sha256": canonical_identity({"tokens": list(item.tokens)}),
     }
     if item.origin is not None:
@@ -477,14 +489,20 @@ def capture(specification: Path, output: Path) -> Record:
             raise ValueError("cannot resume capture with a changed specification")
         if (output / "progress.json").exists():
             prior = [record(v) for v in sequence(read_json(output / "progress.json")["records"])]
+            if tuple(string(row["id"]) for row in prior) != selected_ids[: len(prior)]:
+                raise ValueError("capture progress differs from the selection")
             for row in prior:
-                for value in (row["metadata"], *sequence(row["files"])):
-                    resolve_ref(value, output, verify=True)
+                metadata = read_json(resolve_ref(row["metadata"], output, verify=True))
+                if metadata.get("target_sha256") != target_sha or row["role"] != selected_role:
+                    raise ValueError("capture progress differs from the selected teacher or role")
+                files = [resolve_ref(v, output, verify=True) for v in sequence(row["files"])]
+                if [read_json(p) for p in files if p.name == "source.json"] != [
+                    bank[string(row["id"])]
+                ]:
+                    raise ValueError("capture progress differs from the selected bank row")
     else:
         atomic_write_bytes(output / "specification.json", canonical_json(raw))
     complete = {string(row["id"]) for row in prior}
-    if not complete <= set(selected_ids):
-        raise ValueError("capture progress contains unrelated records")
     progress = CaptureProgress(output, prior)
     attempt = _next_attempt(output)
     argv = _build_argv(binary, target, context, raw, root, replay=False)
@@ -561,20 +579,10 @@ def capture(specification: Path, output: Path) -> Record:
                     )
                 derived = metadata | {
                     "window_policy": policy,
-                    "raw_capture": file_ref(destination / "capture.json"),
+                    "raw_capture": file_ref(destination / "capture.json", destination),
                     "target_sha256": target_sha,
                 }
-                meta_path = destination / "training-metadata.json"
-                atomic_write_bytes(meta_path, canonical_json(derived))
-                meta_ref = file_ref(meta_path)
-                files = [
-                    file_ref(path)
-                    for path in sorted(destination.iterdir())
-                    if path.is_file() and path.name != "training-metadata.json"
-                ]
-                checked = _validate_cell(key, destination, meta_ref, files)
-                atomic_write_bytes(destination / "validation.json", canonical_json(checked))
-                files.append(file_ref(destination / "validation.json"))
+                cell = _publish_cell(key, output, destination, derived)
                 progress.append(
                     {
                         "id": key,
@@ -587,8 +595,7 @@ def capture(specification: Path, output: Path) -> Record:
                         "prior_use": "historical-training"
                         if row.get("prior_use") == "historical_train"
                         else "unknown",
-                        "metadata": meta_ref,
-                        "files": files,
+                        **cell,
                     }
                 )
                 complete.add(key)
@@ -610,7 +617,9 @@ def capture(specification: Path, output: Path) -> Record:
             "maximum_feature_bytes": forecast,
             "corpus": file_ref(output / "corpus.json"),
         }
-        write_json(output / "result.json", result)
+        write_json(
+            output / "result.json", result | {"corpus": rebase_ref(result["corpus"], output)}
+        )
         return result
     except BaseException as error:
         write_json(
@@ -668,11 +677,21 @@ def replay_tokens(specification: Path, output: Path) -> Record:
             item = streams[string(row["id"])]
             if any(row.get(k) != v for k, v in item.row.items() if k not in {"metadata", "files"}):
                 raise ValueError("replay progress differs from the selected record")
-            for value in (row["metadata"], *sequence(row["files"])):
+            for value in sequence(row["files"]):
                 resolve_ref(value, output, verify=True)
-            metadata = read_json(resolve_ref(row["metadata"], output, verify=True))
+            meta_path = resolve_ref(row["metadata"], output, verify=True)
+            metadata = read_json(meta_path)
+            source_ref = record(record(metadata["token_replay"])["source_metadata"])
+            directory = None if Path(string(source_ref["path"])).is_absolute() else meta_path.parent
             if metadata != checked_metadata(
-                item, metadata, dtype, chunk, item.target, record(metadata["raw_capture"]), soft
+                item,
+                metadata,
+                dtype,
+                chunk,
+                item.target,
+                record(metadata["raw_capture"]),
+                soft,
+                directory,
             ):
                 raise ValueError("replay progress metadata differs from the selected record")
     else:
@@ -717,8 +736,9 @@ def replay_tokens(specification: Path, output: Path) -> Record:
                     dtype,
                     chunk,
                     target_sha,
-                    file_ref(destination / "capture.json"),
+                    file_ref(destination / "capture.json", destination),
                     soft,
+                    destination,
                 )
                 if item.source is not None:
                     atomic_write_bytes(destination / "source.json", canonical_json(item.source))
@@ -735,24 +755,14 @@ def replay_tokens(specification: Path, output: Path) -> Record:
                             {
                                 "route": "token-replay-v1",
                                 "chunk": chunk,
-                                "source_metadata": file_ref(item.metadata),
+                                "source_metadata": file_ref(item.metadata, destination),
                             },
                         )
                     ),
                 )
-                meta_path = destination / "training-metadata.json"
-                atomic_write_bytes(meta_path, canonical_json(derived))
-                meta_ref = file_ref(meta_path)
-                files = [
-                    file_ref(path)
-                    for path in sorted(destination.iterdir())
-                    if path.is_file() and path.name != "training-metadata.json"
-                ]
-                checked = _validate_cell(key, destination, meta_ref, files)
-                atomic_write_bytes(destination / "validation.json", canonical_json(checked))
-                files.append(file_ref(destination / "validation.json"))
+                cell = _publish_cell(key, output, destination, derived)
                 row = {k: v for k, v in item.row.items() if k not in {"metadata", "files"}}
-                progress.append(row | {"metadata": meta_ref, "files": files})
+                progress.append(row | cell)
                 complete.add(key)
         progress.close()
         manifest: Record = {
@@ -773,7 +783,9 @@ def replay_tokens(specification: Path, output: Path) -> Record:
             "retokenised": False,
             "corpus": file_ref(output / "corpus.json"),
         }
-        write_json(output / "result.json", result)
+        write_json(
+            output / "result.json", result | {"corpus": rebase_ref(result["corpus"], output)}
+        )
         return result
     except BaseException as error:
         write_json(

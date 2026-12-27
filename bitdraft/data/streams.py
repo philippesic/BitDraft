@@ -24,7 +24,7 @@ def shard_binding(specification: Record, ids: list[str]) -> str:
 
 def publish_shard(path: Path, payload: bytes, binding: str) -> Record:
     shard_ref: Record = {
-        "path": str(path.resolve()),
+        "path": path.name,
         "sha256": sha256_bytes(payload),
         "bytes": len(payload),
     }
@@ -33,7 +33,7 @@ def publish_shard(path: Path, payload: bytes, binding: str) -> Record:
         canonical_json({"binding": binding, "shard": shard_ref}),
     )
     atomic_write_bytes(path, payload)
-    return shard_ref
+    return shard_ref | {"path": str(path.resolve())}
 
 
 def verified_shard(path: Path, binding: str) -> Record:

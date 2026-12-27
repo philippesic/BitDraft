@@ -26,6 +26,7 @@ from bitdraft.io import (
     integer,
     number,
     read_json,
+    rebase_ref,
     record,
     resolve_ref,
     sequence,
@@ -404,5 +405,12 @@ def select_retrain(specification: Path, output: Path) -> Record:
         "bank": file_ref(bank),
         "protection": file_ref(protection),
     }
-    write_json(output / "result.json", summary)
+    write_json(
+        output / "result.json",
+        summary
+        | {
+            "bank": rebase_ref(summary["bank"], output),
+            "protection": binding,
+        },
+    )
     return summary

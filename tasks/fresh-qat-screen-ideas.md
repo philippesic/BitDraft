@@ -52,8 +52,13 @@ token hashes survived the template change. Keep thinking explicit.
 The new writer and 125 shard bindings are in
 `artifacts/nvfp4-qualification-1227/` (manifest `df01da64`).
 
-2026-12-27. Multi-slot serving, host diagnosis, split integrity, evaluation
-logic and portable capture through export remain under investigation.
+2026-12-27. [Portable staging](../results/local-qualification/portable-smoke.md)
+passed on two old TRAIN fixtures. Moving the NVFP4 inputs and checkpoint
+preserved the resumed model, Adam state, RNG and exported GGUF. Repeat
+with the chosen training recipe before scaling.
+
+2026-12-27. Multi-slot serving, host diagnosis, split integrity and evaluation
+logic remain under investigation.
 The fresh 1,000-prompt screening bank contains
 1,604,820 input tokens. Agentic and document prompts supply 82.6% of
 those tokens. Only 62 prompts contain an earlier assistant message, all

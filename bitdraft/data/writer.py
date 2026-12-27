@@ -30,6 +30,7 @@ from bitdraft.io import (
     number,
     parse_json,
     read_json,
+    rebase_ref,
     record,
     resolve_ref,
     sequence,
@@ -358,7 +359,7 @@ def write_bank(specification: Path, output: Path) -> Record:
             raise ValueError("writer protection differs from its bank")
     else:
         atomic_write_bytes(protection, protection_bytes)
-    protection_ref = file_ref(protection)
+    protection_ref = file_ref(protection, shards_dir)
     bindings: dict[Path, str] = {}
     pending: list[tuple[int, Path, list[Record]]] = []
     for index, start in enumerate(range(0, count, shard_records)):
@@ -367,23 +368,31 @@ def write_bank(specification: Path, output: Path) -> Record:
         bindings[path] = shard_binding(raw, [string(row["id"]) for row in batch])
         if path.exists():
             verified_shard(path, bindings[path])
+            previous = read_json(path)
+            saved_rows = [record(v) for v in sequence(previous["records"])]
+            if previous.get("target_sha256") != target_sha or [
+                (v["id"], record(v["source_row"])["bank_row_sha256"]) for v in saved_rows
+            ] != [(row["id"], canonical_identity(row)) for row in batch]:
+                raise ValueError("writer shard differs from the selected teacher or bank rows")
         else:
             pending.append((index, path, batch))
     if set(shards_dir.glob("streams-*.json")) - set(bindings):
         raise ValueError("unexpected shards in writer output")
     if (output / "result.json").exists():
         result = read_json(output / "result.json")
+        saved = [
+            record(v) | {"path": str(resolve_ref(v, output))} for v in sequence(result["shards"])
+        ]
         if (
             result.get("schema") != "bank-writing-result-v2"
             or pending
-            or result["shards"]
-            != [verified_shard(path, binding) for path, binding in bindings.items()]
+            or saved != [verified_shard(path, binding) for path, binding in bindings.items()]
             or result["row_ids"] != [row["id"] for row in rows]
             or result["rows_sha256"] != canonical_identity(result["row_ids"])
             or result["status"] != "complete"
         ):
             raise ValueError("writer result differs from its recorded shards")
-        return result
+        return result | {"shards": saved}
     port = port_number()
     server_context = integer(raw.get("server_context", slot_context * concurrency))
     batch_size = integer(raw.get("batch", 512))
@@ -489,5 +498,5 @@ def write_bank(specification: Path, output: Path) -> Record:
         "rows_sha256": canonical_identity([string(row["id"]) for row in rows]),
         "row_ids": [string(row["id"]) for row in rows],
     }
-    write_json(output / "result.json", result)
+    write_json(output / "result.json", result | {"shards": [rebase_ref(v, output) for v in files]})
     return result

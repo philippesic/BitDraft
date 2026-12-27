@@ -13,6 +13,7 @@ from bitdraft.io import (
     canonical_json,
     file_ref,
     read_json,
+    rebase_ref,
     record,
     resolve_ref,
     sequence,
@@ -107,19 +108,38 @@ def _fuse_record(
         for handle in handles:
             handle.close()
     relative_l2 = math.sqrt(error_sq / norm_sq) if norm_sq else 0.0
-    files: list[Record] = [file_ref(out_path)]
+    files: list[Record] = [file_ref(out_path, cell_dir.parent)]
     for name, src_path in sorted(by_name.items()):
         dest = cell_dir / name
-        atomic_write_bytes(dest, src_path.read_bytes())
-        files.append(file_ref(dest))
+        if name == "token-stream.json":
+            stream = read_json(src_path)
+            origin = record(stream.get("origin", {}))
+            if "source_metadata" in origin:
+                origin["source_metadata"] = rebase_ref(
+                    origin["source_metadata"], cell_dir, source=src_path.parent
+                )
+            payload = canonical_json(stream)
+        else:
+            payload = src_path.read_bytes()
+        atomic_write_bytes(dest, payload)
+        files.append(file_ref(dest, cell_dir.parent))
+    replay = record(metadata.get("token_replay", {}))
+    if "source_metadata" in replay:
+        replay["source_metadata"] = rebase_ref(
+            replay["source_metadata"], cell_dir, source=meta_path.parent
+        )
+    if "raw_capture" in metadata:
+        metadata["raw_capture"] = rebase_ref(
+            metadata["raw_capture"], cell_dir, source=meta_path.parent
+        )
     fused_meta = metadata | {
         "feature_semantics": FUSED_SEMANTICS,
         "feature_dtype": "float16" if out_half else "float32",
         "feature_shape": [count, hidden],
         "fusion_sha256": fusion_sha256,
         "fused_source": {
-            "metadata": file_ref(meta_path),
-            "features": [file_ref(path) for path in tap_paths],
+            "metadata": file_ref(meta_path, cell_dir),
+            "features": [file_ref(path, cell_dir) for path in tap_paths],
             "feature_dtype": source_dtype,
         },
     }
@@ -130,10 +150,10 @@ def _fuse_record(
         "tokens": count,
         "relative_l2": relative_l2,
         "max_absolute": max_abs,
-        "converted": file_ref(out_path),
+        "converted": file_ref(out_path, cell_dir),
     }
     atomic_write_bytes(cell_dir / "fusion-measurement.json", canonical_json(measurement))
-    converted = dict(row) | {"metadata": file_ref(fused_meta_path), "files": files}
+    converted = dict(row) | {"metadata": file_ref(fused_meta_path, cell_dir.parent), "files": files}
     return converted, measurement
 
 
@@ -147,6 +167,7 @@ def _fuse_single(
     out_half: bool,
     chunk_rows: int,
     measurements: list[Record],
+    output_root: Path,
 ) -> Path:
     corpus = read_json(source_path)
     if corpus.get("schema") != 1:
@@ -156,6 +177,13 @@ def _fuse_single(
     for item in sequence(corpus["records"]):
         row = record(item)
         if row.get("role") != "train":
+            if "metadata" in row:
+                row["metadata"] = rebase_ref(row["metadata"], dest_dir, source=source_path.parent)
+            if "files" in row:
+                row["files"] = [
+                    rebase_ref(ref, dest_dir, source=source_path.parent)
+                    for ref in sequence(row["files"])
+                ]
             rows.append(row)
             continue
         cell = dest_dir / sha256_bytes(string(row["id"]).encode("utf-8"))
@@ -170,14 +198,22 @@ def _fuse_single(
             chunk_rows,
         )
         rows.append(converted)
-        measurements.append(measurement)
+        measurements.append(
+            measurement
+            | {"converted": rebase_ref(measurement["converted"], output_root, source=cell)}
+        )
     manifest: Record = {
         "schema": "fused-corpus-v1",
         "target_sha256": corpus["target_sha256"],
         "protected": corpus["protected"],
         "expected_train": corpus["expected_train"],
-        "fusion": fusion_desc,
-        "source": file_ref(source_path),
+        "fusion": fusion_desc
+        | {
+            "frozen_baseline": rebase_ref(
+                fusion_desc["frozen_baseline"], dest_dir, source=output_root
+            )
+        },
+        "source": file_ref(source_path, dest_dir),
         "records": rows,
     }
     out_manifest = dest_dir / "corpus.json"
@@ -216,6 +252,9 @@ def fuse_corpus(
         "frozen_format": "baseline-k",
         "frozen_baseline": file_ref(baseline_path),
     }
+    portable_fusion = fusion_desc | {
+        "frozen_baseline": rebase_ref(fusion_desc["frozen_baseline"], output_dir)
+    }
     output_dir.mkdir(parents=True, exist_ok=False)
     measurements: list[Record] = []
     if schema == "corpus-mixture-v1":
@@ -230,21 +269,23 @@ def fuse_corpus(
                     comp_path,
                     output_dir / f"component-{idx}",
                     operand,
-                    fusion_desc,
+                    portable_fusion,
                     fusion_sha256,
                     cfg.hidden,
                     out_half,
                     rows,
                     measurements,
+                    output_dir,
                 )
             )
         mixture_manifest: Record = {
             "schema": "fused-mixture-v1",
             "target_sha256": raw["target_sha256"],
-            "fusion": fusion_desc,
-            "source": file_ref(source_path),
+            "fusion": portable_fusion,
+            "source": file_ref(source_path, output_dir),
             "components": [
-                {"kind": "fused-corpus-v1", "source": file_ref(path)} for path in produced
+                {"kind": "fused-corpus-v1", "source": file_ref(path, output_dir)}
+                for path in produced
             ],
         }
         out_manifest = output_dir / "mixture.json"
@@ -255,12 +296,13 @@ def fuse_corpus(
             source_path,
             output_dir,
             operand,
-            fusion_desc,
+            portable_fusion,
             fusion_sha256,
             cfg.hidden,
             out_half,
             rows,
             measurements,
+            output_dir,
         )
         corpus_format = "fused-corpus-v1"
     write_json(output_dir / "measurements.json", {"arrays": measurements})
@@ -278,5 +320,8 @@ def fuse_corpus(
         "feature_bytes": total_bytes,
         "maximum_relative_l2": max_rel_l2,
     }
-    write_json(output_dir / "result.json", result)
+    write_json(
+        output_dir / "result.json",
+        result | {"corpus": rebase_ref(result["corpus"], output_dir), "fusion": portable_fusion},
+    )
     return result

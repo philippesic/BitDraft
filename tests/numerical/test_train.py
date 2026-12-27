@@ -25,6 +25,7 @@ from bitdraft.io import (
     file_ref,
     read_json,
     record,
+    resolve_ref,
     sequence,
     write_json,
 )
@@ -207,7 +208,11 @@ class TestTrainerAndPrefetch(unittest.TestCase):
             summary = run_training(guarded)
             self.assertEqual(summary["binary_update"], "guarded")
             self.assertEqual(record(summary["binary_counts"])["adam"], 2)
-            self.assertEqual(summary, read_json(guarded.output / "result.json"))
+            saved = read_json(guarded.output / "result.json")
+            saved["checkpoint"] = str(resolve_ref(saved["checkpoint"], guarded.output))
+            export = record(saved["export"])
+            export["path"] = str(resolve_ref(export, guarded.output, verify=True))
+            self.assertEqual(summary, saved)
 
     def assert_training_equal(self, expected: Trainer, actual: Trainer) -> None:
         self.assertEqual(expected.last_loss, actual.last_loss)
@@ -634,3 +639,54 @@ class TestTrainerAndPrefetch(unittest.TestCase):
                     inputs.corpus, make_replay("retok", 0.0, True), hidden=geom.hidden
                 )["identities_exact"]
             )
+
+
+def test_resume_after_moving_fused_mixture(tmp_path: Path) -> None:
+    stage = tmp_path / "stage"
+    geom = tiny_geometry(layers=1)
+    inputs = make_tiny_inputs(stage, geometry=geom)
+    mixture = write_json(
+        stage / "mixture.json",
+        {
+            "schema": "corpus-mixture-v1",
+            "target_sha256": read_json(inputs.corpus)["target_sha256"],
+            "components": [{"kind": "corpus-v1", "source": file_ref(inputs.corpus, stage)}],
+        },
+    )
+    fuse_corpus(mixture, inputs.baseline, stage / "fused", device="cpu", geometry=geom)
+    manifest = stage / "fused" / "mixture.json"
+    spec: Record = {
+        "source": file_ref(inputs.source, stage),
+        "baseline": file_ref(inputs.baseline, stage),
+        "vocabulary": file_ref(inputs.vocabulary, stage),
+        "corpus": file_ref(manifest, stage),
+        "geometry": geom.to_dict(),
+        "device": "cpu",
+        "updates": 2,
+        "checkpoint_every": 1,
+        "binary_update": "recompute",
+        "telemetry": False,
+    }
+    whole = run_training(
+        TrainConfig.from_file(write_json(stage / "train.json", spec), stage / "full")
+    )
+    checkpoint = stage / "full" / "checkpoints" / "step-0000001.pt"
+    write_json(
+        stage / "resume.json", spec | {"mode": "resume", "parent": file_ref(checkpoint, stage)}
+    )
+    moved = stage.rename(tmp_path / "moved")
+    full = moved / "full"
+    result = read_json(full / "result.json")
+    assert resolve_ref(result["checkpoint"], full).is_file()
+    resolve_ref(result["export"], full, verify=True)
+    fused = moved / "fused"
+    for manifest_path in (fused / "mixture.json", fused / "component-0" / "corpus.json"):
+        data = read_json(manifest_path)
+        resolve_ref(record(data["fusion"])["frozen_baseline"], manifest_path.parent, True)
+        resolve_ref(data["source"], manifest_path.parent, True)
+        assert str(stage) not in manifest_path.read_text()
+    resumed = run_training(TrainConfig.from_file(moved / "resume.json", moved / "resumed"))
+    assert resumed["last_loss"] == whole["last_loss"]
+    assert record(resumed["clocks"])["dataset"] == record(spec["corpus"])["sha256"]
+    assert record(resumed["binary_counts"])["adam"] == 1
+    assert record(resumed["export"])["sha256"] == record(whole["export"])["sha256"]

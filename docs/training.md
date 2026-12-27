@@ -24,6 +24,26 @@ Retrain bank selection (`python -m bitdraft select-retrain SPEC OUT`) draws only
 3. **Replay teacher features**: `python -m bitdraft replay-tokens SPEC OUT` (or `capture` for DEV 8-tap captures) via `native/capture.cpp`. Verify parity with `python -m bitdraft replay-agreement REF REPLAY`.
 4. **Pre-fuse frozen FC**: `python -m bitdraft fuse CORPUS BASELINE OUT` streams 8-tap FP16 features through Baseline's `fc.weight` into `fused.f16` (8× smaller).
 
+## Moving a staged run
+
+Keep the original specifications, pinned inputs and outputs under one root.
+Use `file_ref(path, spec.parent)` for each input, including the teacher,
+runtime, ordered stream shards, training manifests and resume checkpoint.
+Resolve saved references against the directory of the file containing them.
+For example, a writer shard points to `../protection.json` and a corpus row
+points into its attempt directory. Use the original specification to resume.
+The copy in the output directory records the original request.
+
+Move the whole tree without changing its internal layout. Keep the original
+fused bytes. [CPU and CUDA fusion](../results/local-qualification/portable-smoke.md)
+can round differently. Commands return
+absolute output paths for immediate use. The saved bank, writer, capture,
+replay, fusion and training results use paths relative to their own directory.
+Rebase a saved pin for a new spec with
+`rebase_ref(pin, spec.parent, source=result.parent)`. Command logs retain
+the execution paths. Legacy absolute references still require their original
+locations. Rewriting a manifest changes its digest and invalidates exact resume.
+
 ## Training configuration and supervision
 
 Training runs take a JSON config parsed by [TrainConfig](../bitdraft/config.py): model paths (`source`, `baseline`, `vocabulary`), `corpus` (`corpus-v1`, `fused-corpus-v1`, `corpus-mixture-v1`, `fused-mixture-v1`, or `fused-replay-min3-v1`), `mode` (`fresh`, `resume`, `continue`, `branch`), `slots` (default 4), `min_labels` (`15` for `full15`, `3` for 3-label admission, or `allow_tails: true`), `grouping` (`max_windows`, `activation_bytes`, `device_bytes`, optional `logical_windows`), `optimization` (AdamW group step sizes, cosine/constant schedule, `latent_scale`), `features`, optional `calibration`, and optional `plain: true` for the 4-bit control.
@@ -62,7 +82,8 @@ Preserve the ordered corpus manifest and the original recipe, including the
 schedule endpoint. Set `mode` to `resume`, `parent` to the saved checkpoint and
 `updates` to the desired cumulative total. Use `continue` for a new corpus.
 
-The training command checks supplied SHA-256 pins for component manifests,
+The training command checks supplied SHA-256 pins for the model inputs,
+top-level corpus, parent checkpoint, quantizer, DEV spec, component manifests,
 capture metadata and feature bytes as it reads them. A failed prefetch
 propagates when consumed. Use hashed file references for reproducible runs.
 Bare paths carry no content guarantee.

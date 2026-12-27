@@ -462,13 +462,15 @@ class TrainConfig:
             else (base / "run-output").resolve()
         )
         return cls(
-            source=resolve_ref(raw["source"], base),
-            baseline=resolve_ref(baseline_raw, base),
-            vocabulary=resolve_ref(raw["vocabulary"], base),
-            corpus=resolve_ref(raw["corpus"], base),
+            source=resolve_ref(raw["source"], base, verify=True),
+            baseline=resolve_ref(baseline_raw, base, verify=True),
+            vocabulary=resolve_ref(raw["vocabulary"], base, verify=True),
+            corpus=resolve_ref(raw["corpus"], base, verify=True),
             output=out_path,
             mode=mode,
-            parent=None if raw.get("parent") is None else resolve_ref(raw["parent"], base),
+            parent=None
+            if raw.get("parent") is None
+            else resolve_ref(raw["parent"], base, verify=True),
             device=device,
             seed=integer(raw.get("seed", 8101)),
             updates=updates,
@@ -479,13 +481,13 @@ class TrainConfig:
             table_quantizer=(
                 None
                 if raw.get("table_quantizer") is None
-                else resolve_ref(raw["table_quantizer"], base)
+                else resolve_ref(raw["table_quantizer"], base, verify=True)
             ),
             grouping=grouping,
             optimization=opt,
             features=features,
             calibration=cal,
-            dev_corpus=None if dev_raw is None else resolve_ref(dev_raw, base),
+            dev_corpus=None if dev_raw is None else resolve_ref(dev_raw, base, verify=True),
             dev_every=dev_every,
             checkpoint_every=integer(raw.get("checkpoint_every", 1000)),
             keep_checkpoints=integer(raw.get("keep_checkpoints", 2)),
