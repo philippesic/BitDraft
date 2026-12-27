@@ -2,7 +2,8 @@
 
 ## Goal
 
-Recover general-purpose acceptance without giving up the tool and agentic gains.
+Use Qwen3.5-4B NVFP4 as the primary 1.3 target. Recover general-purpose
+acceptance without giving up the tool and agentic gains.
 Measure time to a useful model on the RTX 5080. Carry a speed candidate and a
 compact WSP candidate separately if neither dominates. Keep the FFN binary.
 
@@ -36,6 +37,18 @@ decision needs larger independent comparisons and a complete rehearsal
 of the chosen recipe.
 
 ## State
+
+2026-12-27. Philip selected NVFP4 as the main 1.3 target. Use the
+[November target](https://huggingface.co/FreedomAISVR/Qwen3.5-4B-MTP-NVFP4-GGUF/blob/40d7da0f7f9ad67fb21e4d6b699064fbcaf63a34/qwen35-4b-mtp-nvfp4.gguf)
+for new teacher responses, replay features, calibration, selection and
+primary measurements. Its published SHA-256 matches the archived pin
+`5447bdb8596601fa20f41e849da0a15fca7da389d3ffdab6d0aeb64634064fa5`.
+Keep built-in MTP off for target-only and external drafter comparisons.
+Carry Q4_K_M as a secondary transfer check with the same drafter.
+Keep the existing Q4_K_M rehearsal as pipeline evidence only.
+Preserve the frozen v1 release gate and historical results. Before 1.3
+qualification, version the gate for the new primary target and produce
+fresh target-specific controls and sampled receipts.
 
 2026-12-27. The [new screening roster](../results/binary-rehearsal/result.md#independent-screening-roster)
 passed CPU validation. Use it independently of the prior bank. Reserve
@@ -106,6 +119,13 @@ No production QAT or publication. See
 
 ## Next
 
+Before capture, obtain and verify the pinned NVFP4 file. Keep the original
+Q4_K_M writer manifest (`00fe7986`) immutable. Revalidate the fresh prompts,
+template, token IDs, stop rules and derived vocabulary on NVFP4, then
+generate a separate writer configuration and shard bindings. Check B1
+target-only, stock and BitDraft greedy parity against NVFP4, replay and
+actual kernel dispatch before scaling. Compare target quality separately.
+
 Settle the remaining screens with Philip. The highest-value replication is a
 larger fresh bank, testing rates below and around 0.5× at equal exposure
 and equal elapsed time. Include a low-rate full15 control to separate
@@ -154,16 +174,16 @@ decisions. Run timing-sensitive work serially on this GPU.
 
 ### 0. Make a result trustworthy
 
-1. **Rebuild one reproducible start.** Use the intended deployment Q4_K_M target
-   throughout. I propose the local `00fe7986…` revision. The retained training sets
-   bind `38742092…`. Recover and hash-check the original BF16 drafter
+1. **Rebuild one reproducible start.** Use the pinned NVFP4 target throughout.
+   Older Q4_K_M captures bind `00fe7986…` or `38742092…` and stay separate.
+   Recover and hash-check the original BF16 drafter
    [18cefa06…](https://huggingface.co/Anbeeld/Qwen3.5-4B-DFlash-GGUF/blob/a79bafa7f383f8627f925250f547fe1ebbc43ff6/qwen35-4b-dflash-bf16.gguf).
    Regenerate the authenticated Q4_K vocabulary, initializer and independent DEV
    diagnostics. Verify all rows, token IDs, masks, prompts and gold logits.
    For the [plain control](../docs/model.md#w1_m-architecture),
    build and authenticate `python -m bitdraft build-helpers` against this runtime.
    Require a zero-update export matching the Baseline tensors, including all
-   18 FFN tables. Use raw latents, `baseline-k` and the target Q6_K vocabulary.
+   18 FFN tables. Use raw latents, `baseline-k` and verify the target vocabulary format.
    Keep binary-only initialization, calibration and arithmetic flags off. A
    converted fine-tuned control is a separate warm start. If old captures are used
    for debugging, keep them in a wholly old-target lane.
