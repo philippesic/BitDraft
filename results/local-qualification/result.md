@@ -18,9 +18,18 @@ originals read-only. Direct disk reads matched the original pins.
 
 The available kernel journals, filesystem and PCIe counters identified
 no cause. Memory controller telemetry was unavailable. The offset pattern
-suggests a shared fault and cannot identify a component. Verify memory at
-known-stable settings offline, check storage health, then compare buffered
-and direct reads with original pins during a representative rehearsal.
+suggests a shared fault and cannot identify a component.
+
+On December 27, a 36.5-second CPU check read the affected target and
+drafter twice in opposite orders. Buffered, direct and mapped reads
+matched all 12 original file hash checks and 5,762 block comparisons.
+The checker rejected both archived faults, three agreeing but incorrect
+views and a short read. NVMe SMART showed no media errors, error-log
+entries or critical warnings. The 94 lifetime unsafe shutdowns across
+117 power cycles have no timestamp linking them to either incident.
+
+Verify memory at known-stable settings offline, then compare buffered
+and direct reads with original pins during a GPU-active rehearsal.
 Retain both views on any discrepancy. No reboot or host setting changes.
 
 ## Trainer
@@ -81,7 +90,8 @@ before attributing a cause or qualifying multi-request serving.
 
 ## Artifact disposition
 
-Philip owns the local evidence. Keep `artifacts/host-1227/` and the
+Philip owns the local evidence. Keep `artifacts/host-1227/`,
+`artifacts/host-followup-1227/` and the
 [incident snapshots](../binary-rehearsal/result.md#artifact-disposition)
 through resolution of the host problem. Retain `artifacts/integration-1227/`,
 `artifacts/runtime-fix-1227/`, both v14 revisions and their pinned inputs

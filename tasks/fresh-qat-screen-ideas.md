@@ -37,10 +37,10 @@ of the chosen recipe.
 
 ## State
 
-2026-12-27. Prerequisite work is underway. Review the new local host and
-data receipts and the training and evaluation changes before relying on
-them. The runtime test now isolates its temporary Git repository during
-path-specific commits.
+2026-12-27. The [bounded host follow-up](../results/local-qualification/result.md#host-integrity)
+passed. Check the history of 94 lifetime unsafe shutdowns. The training,
+data and evaluation assignments remain open. The runtime test now
+isolates its temporary Git repository during path-specific commits.
 
 2026-12-27. Philip deferred specialist parameter packs and selected the
 [SpaceB-Lab DFlash 2 conversion](https://huggingface.co/oneiron-dev/Qwen3.5-4B-DFlash2-GGUF)
@@ -60,8 +60,9 @@ The combined trial and replacement specialist comparisons are complete.
 No production QAT or publication. See
 `artifacts/broad-1227/preflight.md` for the budget and extensions.
 
-- Before production, verify memory offline at known-stable settings,
-  check storage health and compare buffered and direct reads under load.
+- Before production, verify memory offline at known-stable settings
+  with a Secure Boot-compatible diagnostic and compare pinned reads
+  under representative GPU load.
   [Both cache incidents](../results/local-qualification/result.md#host-integrity)
   share the same two line offsets. The cause is unknown. Both direct reads
   matched. Keep `check-target/` under the current run and
