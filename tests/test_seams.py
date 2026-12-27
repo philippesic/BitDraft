@@ -298,6 +298,17 @@ def test_run_comparison_matching_greedy_mismatch_and_cli_dispatch(
     assert (tmp_path / "cmp-bad" / "failure.json").is_file()
 
 
+def test_comparison_rechecks_target_after_successful_responses(
+    tmp_path: Path, fake_llama_server: Path, fake_nvidia_smi: Path
+) -> None:
+    spec = _comparison_spec(tmp_path, fake_llama_server, "change-target.gguf")
+    out = tmp_path / "changed"
+    with pytest.raises(ValueError, match="artifact sha256 mismatch"):
+        run_comparison(spec, out)
+    assert read_json(out / "failure.json")["completed_requests"] == 8
+    assert not (out / "result.json").exists()
+
+
 def test_live_execute_task_edits_sandbox_end_to_end(
     tmp_path: Path, fake_llama_server: Path, fake_nvidia_smi: Path
 ) -> None:

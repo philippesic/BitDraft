@@ -25,6 +25,11 @@ Match target precision, tokenizer/template, exact prompts and output caps, gener
 
 Greedy speculative arms must match target-only token IDs, text, and stop reasons on every request (standalone check: `python -m bitdraft verify-greedy SPEC OUT`). Sampled runs (temperature 0.7, top-p 0.9, 3 seeds) are qualified with `python -m bitdraft verify-sampler SPEC OUT` and paired by `(request, seed)`.
 
+The comparison runner verifies pinned inputs before execution and again
+before accepting a result. Retain original fit or release digests when
+building a new specification. A freshly computed hash alone can record
+a bad cached copy as a new reference. See [F057](../results/binary-rehearsal/result.md#input-integrity).
+
 ## Selection
 
 [stats.py](../bitdraft/eval/stats.py) computes stratified paired source-group bootstrap 95% intervals (keeping repeats and seeds within each source group together). A development candidate improves on a control only when the paired lower bound clears parity without regressing specialist or agentic completion strata. Keep general, thinking, sampled, long-context, tool-call, and agentic-coding results separate rather than pooling them.

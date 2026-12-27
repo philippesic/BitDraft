@@ -86,6 +86,10 @@ def fake_llama_server(tmp_path: Path) -> Path:
         drafter = argv[argv.index("-md") + 1] if "-md" in argv else None
         spec_type = argv[argv.index("--spec-type") + 1] if "--spec-type" in argv else "none"
         mismatch = drafter is not None and "mismatch" in Path(drafter).name
+        if drafter is not None and Path(drafter).name == "change-target.gguf":
+            target = Path(argv[argv.index("-m") + 1])
+            assert target.read_bytes() == b"fake-target"
+            target.write_bytes(b"fake-targEt")
         live_mode = "--live-fixture" in argv or (drafter is not None and "live" in Path(drafter).name)
         if not live_mode and "-m" in argv:
             live_mode = "live" in Path(argv[argv.index("-m") + 1]).name

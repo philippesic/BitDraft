@@ -8,74 +8,73 @@ compact WSP candidate separately if neither dominates. Keep the FFN binary.
 
 ## Authorized
 
-2026-12-26 22:49 PST. Philip chose a broad local first pass until about
-11:00 PST December 27. Prioritize quick comparisons and sample the costlier
-ideas, then decide tomorrow what merits more screening. Local code changes
-and RTX 5080 screening only. No production QAT or publication. The prior
-overnight allocation and its two reviews are complete. The 40-hour proposal
-below remains unapproved.
+2026-12-26 22:49 PST. Philip chose a broad local first pass on the RTX
+5080 through about 11:00 PST December 27. Prioritize quick comparisons and
+sample the costlier ideas. Decide separately which ideas warrant more time.
+The earlier allocation and both reviews are complete. The 25–40 hour
+proposal below remains unapproved.
 
-On 2026-12-25 Philip requested a swarm audit and material cleanup. Keep
-runtime v14 local. No use of heldout24 or aliases in training, calibration or
-selection. Keep public gates and confirmation material out of selection.
-No release, external upload or shared infrastructure change is authorized.
+Keep runtime v14 local. No use of heldout24 or aliases in training, calibration
+or selection. Keep public gates and confirmation material out of selection.
+No production QAT, release, upload or shared infrastructure change.
 
 ## Done when
 
-Philip picks a set of screens for a separately budgeted experiment, or retires this
-proposal. A full QAT decision comes after the integrated 5080 rehearsal below.
+Philip selects any additional pre-QAT trials or retires the proposal.
+The broad first pass is a separate bounded investigation. A production
+decision needs larger independent comparisons and a complete rehearsal
+of the chosen recipe.
 
 ## State
 
-2026-12-26. New first pass under way in `artifacts/broad-1227/`. See
-`preflight.md` there for scope, thresholds and stop rules. Confirmed on CPU
-that exact resume allowed reordered records. Repair and requalify first.
-The previous overnight screen and two reviews are complete. The
-[initial audit](../results/qat-readiness/result.md) and cleanup preceded
-these measurements. Keep the local CPU rechecks in `artifacts/review-1226/`
-through the next training decision.
+2026-12-27. Broad local pass closed. GPU work ended at 10:51 PST.
+The combined trial and replacement specialist comparisons are complete.
+No production QAT or publication. See
+`artifacts/broad-1227/preflight.md` for the budget and extensions.
 
-- [F053](../results/fresh-bank/result.md) pins the 1,000 TRAIN and 1,081
-  curated DEV bank and a separate 100 authored diagnostics. Freeze the writer
-  to one slot, no context checkpoints and 32-token replay for this setup.
-  The 928-row slice agreed on all 279,284 greedy transitions. The reviews
-  found one malformed sampled ToolACE TRAIN prompt and an email pattern in
-  one unscored SWE DEV tool argument. Historical exclusions remain incomplete.
-  Keep the three near-duplicates in the
-  32-row rehearsal reserve out of any independent calibration.
-- [F054](../results/four-slot-screen/result.md) covers a planned GPU restart
-  and both four-bit passes on two seeds. No large shared regression appeared
-  on triage. Three-label admission added about a quarter more update time
-  with an unresolved +0.11 point acceptance change at cap 512.
-- [F055](../results/wsp-dev-shortlists/result.md) covers matched startup
-  derivation, 65,536-row and reranked WSP screens in both orders. Carry
-  the larger derived option for acceptance and the original W1_M speed
-  reference. Verify new shortlist provenance before packaging.
-- General DEV (320 families), specialist panels, thinking, sampled and
-  the public gate were not scored for these decisions. The original
-  TRAIN set and release artifacts remain intact.
-
-Local evidence in `artifacts/overnight-1226/` occupies about 193 GiB. Keep
-the original streams, fusion, raw feature captures, training states, inputs
-and supporting records through the next screen decision. About 76 GiB was
-free at closeout with a 60 GiB reserve. Price storage again before further
-fits. The main raw features account for 86,098,247,680 bytes. Decide whether
-to retain them for FC and WSP tests or keep a stratified subset and verify
-replay before authorized retirement. No shared data deletion is planned.
+- Before production, investigate the two file-cache discrepancies in
+  [F057](../results/binary-rehearsal/result.md#input-integrity). Both
+  direct reads matched. Keep `check-target/` under the current run and
+  exclude `sp8-*` and `repeat-*`. The verified replacement reproduced
+  control counts. No shared infrastructure change was made.
+- [F058](../results/binary-screen/result.md) covers the two-shuffle binary
+  screen. Start the next comparison around half the original peak rates,
+  min3 and 116 windows. Keep the original control. Lower rates explained
+  much of the batch-size effect. The best tested rate is at the low end.
+- [F057](../results/binary-rehearsal/result.md) covers the rebuilt bank,
+  exact writer and replay, plain zero-update parity, guarded arithmetic
+  and fresh-process restart. Preserve 32 separate calibration records.
+  The existing 192 pilot and 40 swap records overlap the full TRAIN roster.
+  Preserve the parent group identities before making an extension.
+- [F056](../results/runtime-screen/result.md) found exactness failures at
+  four slots. Keep B1, normal serving checkpoints and consistency 32.
+  Original WSP weights remain the size reference. The local cache and
+  unpack fixes and wider integer tiles need native qualification.
+- The 320 general DEV families remain reserved. Keep the 60-family
+  diagnostic, 60-family triage and extra 72 specialist families marked
+  as seen, including aliases and other views of each source. Historical
+  exclusions are incomplete. Do not use the original F053 bank for new fits.
+- Retain `artifacts/broad-1227/`, `artifacts/overnight-1226/` and
+  `artifacts/review-1226/` through Philip's next screening decision.
+  The old work supports [F053](../results/fresh-bank/result.md),
+  [F054](../results/four-slot-screen/result.md) and
+  [F055](../results/wsp-dev-shortlists/result.md). Retain both the original
+  and rebuilt source streams. Check disk before expanding raw captures.
 
 ## Next
 
-Before reuse, rebuild the bank and affected agentic DEV slices with the
-corrected selector. Refill quotas, freeze the new protection file, verify
-separation and repeat writer agreement on the changed inputs. Preserve the
-old bank for reproducing the pilot.
+Philip to choose additional screens. The highest-value replication is a
+larger fresh bank, testing rates below and around 0.5× at equal exposure
+and equal elapsed time. Include a low-rate full15 control to separate
+admission from learning rate. Compare packed and matched pieces at 116
+and a 58-window control. Resolve the possible agentic loss from coalescing
+at half rates. Check the winner on untouched groups and repeat
+the 16K restart with the exact candidate. No further GPU allocation is
+assumed. Consider a native joint WSP check at 1e-5 if size is a priority.
 
-Decide on the matched binary A–D experiment below and its disk budget.
-Keep full15, AdamW and cosine as the control. Separate the effect of
-admission from update grouping. Avoid spending a full QAT run on the
-expanded pool based on the four-bit pilot. Rebuild calibration from
-independent TRAIN inputs, and qualify the actual binary export and serving
-path before proceeding to a larger experiment.
+The remaining text preserves the original proposal for reference.
+Use the latest findings above to distinguish completed first passes
+from larger experiments and deployment requirements.
 
 **Suggested ceiling for screening on one 5080.** Price each stage again after
 the first rehearsal. These are spending limits to consider, not measured costs

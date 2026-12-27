@@ -931,6 +931,7 @@ def _run_leased(spec_path: Path, output_dir: Path, spec: Comparison) -> Record:
             "code_sha256": code_identity,
             "scientific": scientific_scope(spec.sampling),
         }
+        spec.verify()
         atomic_write_bytes(output_dir / "result.json", compact_json(result))
         return result
     except BaseException as error:

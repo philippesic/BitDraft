@@ -8,9 +8,12 @@ and the local backup outside this repository.
 
 | ID | Status | Headline takeaway | Detail |
 | --- | --- | --- | --- |
+| F058 | active-caveat | Halving peak rates improved both batch sizes. Keep 116 windows for speed and recheck on more unique data | [binary-screen](results/binary-screen/result.md) |
+| F057 | active | Guarded binary pass took 12% less time with identical final weights. Fresh-process restart matched through native serving | [binary-rehearsal](results/binary-rehearsal/result.md) |
+| F056 | active-caveat | Keep B1 and WSP weights. Four-slot outputs diverged and all nine reductions lost specialist acceptance | [runtime-screen](results/runtime-screen/result.md) |
 | F055 | active | Startup-derived WSP shortlists save 35.4 MB with identical counts; 65K rows adds ~1 pt acceptance, flat speed | [wsp-dev-shortlists](results/wsp-dev-shortlists/result.md) |
 | F054 | dead-end | Three-label admission on 4-bit gave +0.11 pts (CI −0.21..+0.41) for +24% step time; keep `full15` control | [four-slot-screen](results/four-slot-screen/result.md) |
-| F053 | active-caveat | Single-slot writer + `--ctx-checkpoints 0` gave 100% replay parity; 1 malformed TRAIN prompt & 1 DEV contact found — rebuild bank before reuse | [fresh-bank](results/fresh-bank/result.md) |
+| F053 | active-caveat | Single-slot writer + `--ctx-checkpoints 0` gave 100% replay parity; old bank superseded by corrected F057 inputs | [fresh-bank](results/fresh-bank/result.md) |
 | F052 | active | Separate admission vs. per-prompt step weighting before scaling QAT (1 prompt took ~5% of steps under old rule) | [qat-readiness](results/qat-readiness/result.md) |
 | F051 | active-release | 166 MB W1_M WSP (−40.6% size) passes Q4_K_M gate at 1.007× DFlash general / 1.238× tools; original W1_M stays faster | [wsp-release](results/wsp-release/result.md) |
 | F050 | active | Spike-channel FP16 + weighted-ALS GPTQ compresses non-FFN W1_M weights 279 → 166 MB with minimal offline loss | [weight-space-programming](results/weight-space-programming/result.md) |
@@ -21,6 +24,35 @@ and the local backup outside this repository.
 | F034 | active | 4-bit accepts more per round on matched data; W1_M wins or ties serving speed via cheaper 1-bit FFN & compact vocab | [one-bit-attribution](results/one-bit-attribution/result.md) |
 
 ## Training and evaluation audits
+
+### F058: What should go into the next 1.3 screen?
+
+Packed min3 at half rates improved from 40.43% to 42.81% at cap 512
+relative to balanced full15. Halving rates alone gained 1.96 points
+at 58 windows and 1.16 at 116. The larger update's advantage shrank to
+0.21 points at matched lower rates. Pack for speed. The best tested rate
+was on the boundary. Packing lost 1.52 points against the same half-rate
+116-window update with separate pieces on fresh agentic prompts,
+with a wide interval. Recheck that trade-off before committing to QAT.
+[Paired native screens, outliers and WSP](results/binary-screen/result.md).
+
+### F057: Can we use faster training and recover an interrupted binary fit?
+
+The guarded path matched the full pass in both shuffles and took 162.5 s
+instead of 184.7 s. Sign recomputation saved 1.49 GiB. Exact restart now
+rejects a reordered dataset. A fresh process resumed before a 16K anchor
+and reproduced both exports and every native count. Two later buffered
+model reads differed from disk. The verified replacement passed. Resolve
+host stability before production.
+[Controls, inputs and restart evidence](results/binary-rehearsal/result.md).
+
+### F056: Which serving and size changes are credible?
+
+Single-slot comparisons stayed exact with the isolated cache fixes.
+Four-slot greedy outputs still diverged under controlled admission. The
+16-position FFN tile saved about 21% in isolation. Sharing tokenizer fields
+saved 10.93 MB raw but only 2.42 MB beyond zstd 19.
+[Native controls, kernels and nine WSP variants](results/runtime-screen/result.md).
 
 ### F055: What does WSP shortlist size buy on fresh DEV?
 

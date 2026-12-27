@@ -122,6 +122,17 @@ def summarize(rows):
     return result
 
 
+def checked_drafter(path):
+    actual = file_ref(path)
+    receipt = path.parent / "result.json"
+    if path.name in ("short.gguf", "plain.gguf") and receipt.is_file():
+        key = "compact" if path.name == "short.gguf" else "export"
+        expected = read_json(receipt)[key]
+        if any(actual[k] != expected[k] for k in ("sha256", "bytes")):
+            raise ValueError(f"drafter differs from fit receipt: {path}")
+    return actual
+
+
 def native(output, panel, arms, count=None, cap=None, reverse=False, sampling=None):
     assert not output.exists()
     spec_path = output.with_suffix(".json")
@@ -134,7 +145,10 @@ def native(output, panel, arms, count=None, cap=None, reverse=False, sampling=No
     write_json(workload, {"schema": 1, "tasks": tasks})
     source = ROOT / "v14/runtime.json"
     binary, *libs = read_json(source)["artifacts"]
-    entries = [{"name": key, "drafter": file_ref(p)} for key, p in arms.items()]
+    target = file_ref(TARGET)
+    if target != read_json(DATA / "pilot.json")["target"]:
+        raise ValueError("target differs from writer input")
+    entries = [{"name": key, "drafter": checked_drafter(p)} for key, p in arms.items()]
     if reverse:
         entries.reverse()
     cfg = dict(
@@ -142,7 +156,7 @@ def native(output, panel, arms, count=None, cap=None, reverse=False, sampling=No
         source=file_ref(source),
         binary=binary,
         libraries=libs,
-        target=file_ref(TARGET),
+        target=target,
         workload=file_ref(workload),
         arms=[{"name": "target", "drafter": None}, *entries],
         repeats=1,
