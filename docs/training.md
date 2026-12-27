@@ -30,6 +30,23 @@ Training runs take a JSON config parsed by [TrainConfig](../bitdraft/config.py):
 
 Supervision (`capture_supervision`) builds greedy chains stopping at the first disagreement or end-of-generation token (`logit[p]` predicts `token[p + 1]`). Each optimizer step processes one sequence group bounded by `Grouping.windows()` (with multi-piece gradient accumulation when `logical_windows` exceeds the physical memory limit) and chunks the vocabulary head in 128-row slices.
 
+### Binary update modes
+
+Set `binary_update` in the training JSON. The default `reference` keeps the
+original arithmetic and checkpoint recipe. Choose `guarded` for speed or
+`recompute` to recover memory by regenerating signs during backward. Both
+require bounded F32 binary masters. Keep the same mode for exact resume.
+
+The accelerated modes check the master bounds on entry and restore, track
+changes between updates and check cache and quantizer validity before Adam.
+Use one training thread with autocast off and IEEE F32 matmul. Only the
+integer-valued forward dot temporarily enables CUDA TF32. Its result must
+fit the exact F32 integer range. Inspect `binary_counts` for actual use.
+
+For fresh CUDA calibration these modes evaluate the same clip grid on device
+in bounded batches. Check `bound_search` and compare `values_sha256` with
+the reference for a new workload. Grouping rows can change reduction order.
+
 ## Module owners and limits
 
 - `bitdraft.train.trainer` owns single-process training, atomic checkpoints (keep-last-K), `metrics.jsonl`, `Telemetry`, and final GGUF export (`python -m bitdraft train CONFIG [OUT]`; fixed DEV eval via `eval-dev`).

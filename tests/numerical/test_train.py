@@ -2,12 +2,14 @@ import copy
 import hashlib
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 import torch
 
 from bitdraft.config import (
+    BinaryMode,
     Features,
     Grouping,
     Optimization,
@@ -24,14 +26,15 @@ from bitdraft.io import (
     read_json,
     record,
     sequence,
+    write_json,
 )
 from bitdraft.model.calibration import TRUST_MULTIPLE, calibrate, choose_bound, fit_rows
 from bitdraft.model.w1m import Projection, bound_latents, clamp_latents, feature_parameters
 from bitdraft.model.weights import load_fc, load_w1m
-from bitdraft.train.dataset import CaptureCache, TrainingCorpus
+from bitdraft.train.dataset import Capture, CaptureCache, TrainingCorpus, Window
 from bitdraft.train.diagnostics import evaluate_dev, replay_agreement
 from bitdraft.train.fusing import fuse_corpus
-from bitdraft.train.trainer import Trainer
+from bitdraft.train.trainer import Trainer, run_training
 from tests.numerical.fixtures import TinyInputs, make_tiny_inputs, tiny_geometry
 
 
@@ -109,10 +112,18 @@ class TestCalibrationAndFeatures(unittest.TestCase):
                     latent_multiple=None,
                 )
                 m_b = copy.deepcopy(m_a)
-                self.assertEqual(
-                    calibrate(m_a, corpus, sample=Sample(2, 2, 7), slots=4)["values_sha256"],
-                    calibrate(m_b, corpus, sample=Sample(2, 2, 7), slots=4)["values_sha256"],
-                )
+                m_c = copy.deepcopy(m_a)
+                sample = Sample(2, 2, 7)
+                reference = calibrate(m_a, corpus, sample=sample, slots=4)
+                self.assertEqual(reference, calibrate(m_b, corpus, sample=sample, slots=4))
+                accelerated = calibrate(m_c, corpus, sample=sample, slots=4, device_search=True)
+                self.assertEqual(reference.pop("bound_search"), "reference")
+                self.assertEqual(accelerated.pop("bound_search"), "device")
+                self.assertEqual(accelerated, reference)
+                with torch.no_grad():
+                    m_c.named_projections()[0][1].log_gain.fill_(float("nan"))
+                with self.assertRaisesRegex(ValueError, "finite"):
+                    calibrate(m_c, corpus, sample=sample, slots=4, device_search=True)
 
     def test_feature_switches_exclude_and_fix_params(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -164,6 +175,156 @@ class TestCalibrationAndFeatures(unittest.TestCase):
 
 
 class TestTrainerAndPrefetch(unittest.TestCase):
+    def test_guarded_training_from_file_and_control_recipe(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            geom = tiny_geometry(layers=1)
+            inputs = make_tiny_inputs(Path(tmp), geometry=geom, records=1)
+            spec: Record = {
+                "source": str(inputs.source),
+                "baseline": str(inputs.baseline),
+                "vocabulary": str(inputs.vocabulary),
+                "corpus": str(inputs.corpus),
+                "geometry": geom.to_dict(),
+                "updates": 2,
+                "device": "cpu",
+            }
+
+            def parse(**options: object) -> TrainConfig:
+                return TrainConfig.from_file(write_json(Path(tmp) / "cfg.json", spec | options))
+
+            default = parse()
+            self.assertEqual(default.binary_update, "reference")
+            self.assertEqual(default.recipe_hash(), parse(binary_update="reference").recipe_hash())
+            guarded = parse(binary_update="guarded")
+            self.assertNotEqual(default.recipe_hash(), guarded.recipe_hash())
+            self.assertNotEqual(
+                guarded.recipe_hash(), parse(binary_update="recompute").recipe_hash()
+            )
+            with self.assertRaisesRegex(ValueError, "binary_update"):
+                parse(binary_update="invalid")
+            with self.assertRaisesRegex(ValueError, "bounded binary"):
+                parse(binary_update="guarded", plain=True)
+            summary = run_training(guarded)
+            self.assertEqual(summary["binary_update"], "guarded")
+            self.assertEqual(record(summary["binary_counts"])["adam"], 2)
+            self.assertEqual(summary, read_json(guarded.output / "result.json"))
+
+    def assert_training_equal(self, expected: Trainer, actual: Trainer) -> None:
+        self.assertEqual(expected.last_loss, actual.last_loss)
+        self.assertEqual(expected.last_gradient_norm, actual.last_gradient_norm)
+        self.assertEqual((expected.cursor, expected.updates), (actual.cursor, actual.updates))
+        for left, right in zip(expected.model.parameters(), actual.model.parameters(), strict=True):
+            self.assertTrue(torch.equal(left, right))
+            assert left.grad is not None and right.grad is not None
+            self.assertTrue(torch.equal(left.grad, right.grad))
+            for name in ("step", "exp_avg", "exp_avg_sq"):
+                self.assertTrue(
+                    torch.equal(
+                        expected.optimizer.state[left][name], actual.optimizer.state[right][name]
+                    )
+                )
+
+    def test_guarded_updates_match_split_reference_and_exact_resume(self) -> None:
+        class ScreenTrainer(Trainer):
+            calls = 0
+
+            def group_loss(
+                self,
+                capture: Capture,
+                windows: tuple[Window, ...],
+                slots: int,
+                total_windows: int | None = None,
+            ) -> torch.Tensor:
+                self.calls += 1
+                return super().group_loss(capture, windows, slots, total_windows)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            geom = tiny_geometry(layers=2)
+            inputs = make_tiny_inputs(Path(tmp), geometry=geom, records=2)
+            cfg = _cfg(Path(tmp), inputs, telemetry=True)
+            model = load_w1m(inputs.source, inputs.baseline, inputs.vocabulary, geometry=geom)
+            with TrainingCorpus(inputs.corpus, seed=8101, shape=geom, slots=4) as corpus:
+                cap, windows, _ = corpus.sample(0)
+                reference = ScreenTrainer(copy.deepcopy(model), corpus, cfg)
+                reference.update(cap, windows[:3], slots=4, piece_limit=1)
+                self.assertEqual(reference.calls, 3)
+                modes: tuple[BinaryMode, ...] = ("guarded", "recompute")
+                for mode in modes:
+                    with self.subTest(mode=mode):
+                        fast = replace(cfg, binary_update=mode)
+                        trainer = ScreenTrainer(copy.deepcopy(model), corpus, fast)
+                        trainer.update(cap, windows[:3], slots=4, piece_limit=1)
+                        self.assertEqual(trainer.calls, 3)
+                        self.assert_training_equal(reference, trainer)
+                        counts = trainer.binary_counts
+                        self.assertEqual(counts["sign"], 18)
+                        self.assertEqual(counts["checks"], 60)
+                        self.assertEqual(counts["cache"], 24)
+                        self.assertEqual(counts["clamps"], 1)
+                        self.assertEqual(counts["adam"], 1)
+                        self.assertEqual(counts["tf32_calls"], 0)
+                        self.assertEqual(counts["recomputed"], 18 if mode == "recompute" else 0)
+                        self.assertEqual(counts["packs"], counts["recomputed"])
+                        ckpt = trainer.save_checkpoint()
+                        with self.assertRaisesRegex(ValueError, "recipe mismatch"):
+                            reference.restore(ckpt)
+                        trainer.step()
+                        resumed = Trainer(copy.deepcopy(model), corpus, fast)
+                        resumed.restore(ckpt)
+                        resumed.step()
+                        self.assert_training_equal(trainer, resumed)
+                self.assertFalse(any(reference.binary_counts.values()))
+
+    def test_guarded_updates_reject_unsafe_inputs_before_adam(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            geom = tiny_geometry(layers=1)
+            inputs = make_tiny_inputs(Path(tmp), geometry=geom, records=1)
+            cfg = replace(_cfg(Path(tmp), inputs), binary_update="recompute")
+            with self.assertRaisesRegex(ValueError, "bounded binary"):
+                replace(cfg, optimization=Optimization(latent_multiple=None))
+            model = load_w1m(inputs.source, inputs.baseline, inputs.vocabulary, geometry=geom)
+            projection = model.named_projections()[0][1]
+            with TrainingCorpus(inputs.corpus, seed=8101, shape=geom, slots=4) as corpus:
+                trainer = Trainer(model, corpus, cfg)
+                with torch.autocast("cpu"), self.assertRaisesRegex(ValueError, "F32 arithmetic"):
+                    trainer.step()
+                with torch.no_grad():
+                    projection.log_gain.fill_(1000.0)
+                with self.assertRaisesRegex(ValueError, "nonfinite cache, quantizer input"):
+                    trainer.step()
+                cap, windows, _ = corpus.sample(0)
+                with self.assertRaisesRegex(ValueError, "nonfinite quantizer input"):
+                    trainer.group_loss(cap, windows[:1], slots=4)
+                self.assertFalse(trainer.optimizer.state)
+                self.assertEqual((trainer.cursor, trainer.updates), (0, 0))
+                with torch.no_grad():
+                    projection.log_gain.zero_()
+                trainer.step()
+                self.assertEqual(trainer.binary_counts["adam"], 1)
+                ckpt = trainer.save_checkpoint()
+                state = torch.load(ckpt, weights_only=True)
+                state["model"]["blocks.0.gate.latent_sign"][0, 0] = 2
+                torch.save(state, ckpt)
+                version = projection.latent_sign._version
+                with self.assertRaisesRegex(ValueError, "checkpoint sign master"):
+                    trainer.restore(ckpt)
+                self.assertEqual(projection.latent_sign._version, version)
+
+                def mutate_before_recompute(grad: torch.Tensor) -> None:
+                    with torch.no_grad():
+                        projection.latent_sign[0, 0] = 2
+
+                with (
+                    model.output_norm.register_hook(mutate_before_recompute),
+                    self.assertRaisesRegex(ValueError, "rematerialized operand changed"),
+                ):
+                    trainer.step()
+                with self.assertRaisesRegex(ValueError, "changed outside update"):
+                    trainer.step()
+                with self.assertRaisesRegex(ValueError, "outside .*1,1"):
+                    Trainer(model, corpus, cfg)
+                self.assertEqual(trainer.binary_counts["adam"], 1)
+
     def test_trainer_piece_accumulation_cosine_and_nonfinite_abort(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             geom = tiny_geometry(layers=1)

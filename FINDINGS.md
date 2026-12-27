@@ -8,6 +8,7 @@ and the local backup outside this repository.
 
 | ID | Status | Headline takeaway | Detail |
 | --- | --- | --- | --- |
+| F059 | active-caveat | Guarded trainer and local v14 pass single-slot checks. Qualify host memory before long QAT | [local-qualification](results/local-qualification/result.md) |
 | F058 | active-caveat | Halving peak rates improved both batch sizes. Keep 116 windows for speed and recheck on more unique data | [binary-screen](results/binary-screen/result.md) |
 | F057 | active | Guarded binary pass took 12% less time with identical final weights. Fresh-process restart matched through native serving | [binary-rehearsal](results/binary-rehearsal/result.md) |
 | F056 | active-caveat | Keep B1 and WSP weights. Four-slot outputs diverged and all nine reductions lost specialist acceptance | [runtime-screen](results/runtime-screen/result.md) |
@@ -24,6 +25,15 @@ and the local backup outside this repository.
 | F034 | active | 4-bit accepts more per round on matched data; W1_M wins or ties serving speed via cheaper 1-bit FFN & compact vocab | [one-bit-attribution](results/one-bit-attribution/result.md) |
 
 ## Training and evaluation audits
+
+### F059: What is ready for the next local screen?
+
+The trainer now has opt-in guarded updates and sign recomputation. Device
+calibration reproduced the full initializer in 18.92 s versus 37.41 s.
+Local v14 fixed cache ordering, overflow handling and WSP unpacking.
+Use one serving slot. Both overnight input discrepancies hit the same two
+cache-line offsets on each affected page. The root cause is still open.
+[Engineering checks and limits](results/local-qualification/result.md).
 
 ### F058: What should go into the next 1.3 screen?
 

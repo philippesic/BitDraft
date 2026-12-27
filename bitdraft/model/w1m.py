@@ -10,6 +10,7 @@ from torch.nn import functional as functional
 
 from bitdraft.config import FEED_FORWARD_GROUP, PARAMETER_GROUPS, PLAIN_GROUPS, Features
 from bitdraft.io import Record, integer, number
+from bitdraft.model.binary_update import BinaryUpdate
 
 FEATURE_ATTRIBUTES = {
     "scale": "scale",
@@ -138,9 +139,13 @@ def hard_sign(value: Tensor) -> Tensor:
     return cast(Callable[[Tensor], Tensor], Sign.apply)(value)
 
 
-def cache_storage(value: Tensor) -> Tensor:
+def cache_storage(value: Tensor, update: BinaryUpdate | None = None) -> Tensor:
     rounded = value.half().float()
-    if not bool(torch.isfinite(rounded).all()):
+    finite = torch.isfinite(rounded).all()
+    if update is not None:
+        update.checks.append(finite)
+        update.counts["cache"] += 1
+    elif not bool(finite):
         raise ValueError("F16 cache storage overflow")
     return value + (rounded - value).detach()
 
@@ -184,12 +189,18 @@ class Projection(nn.Module):
     def maximum(self) -> int:
         return (1 << (self.bits - 1)) - 1
 
-    def quantize(self, value: Tensor) -> tuple[Tensor, Tensor]:
+    def quantize(self, value: Tensor, update: BinaryUpdate | None = None) -> tuple[Tensor, Tensor]:
         gained = value.float() * self.log_gain.exp()
-        if not bool(torch.isfinite(gained).all()):
+        finite = torch.isfinite(gained).all()
+        if update is not None:
+            update.checks.append(finite)
+        elif not bool(finite):
             raise ValueError("nonfinite quantizer input")
         bound = self.log_clip.exp()
-        if not bool(torch.isfinite(bound).all() & (bound > 0).all()):
+        valid = torch.isfinite(bound).all() & (bound > 0).all()
+        if update is not None:
+            update.checks.append(valid)
+        elif not bool(valid):
             raise ValueError("invalid learned clipping bound")
         maximum = self.maximum
         clipped = torch.maximum(torch.minimum(gained, bound), -bound)
@@ -202,19 +213,26 @@ class Projection(nn.Module):
                 self.observed += gained.numel()
         return normalized + (rounded - normalized).detach(), bound / maximum
 
-    def forward(self, value: Tensor) -> Tensor:
+    def forward(self, value: Tensor, update: BinaryUpdate | None = None) -> Tensor:
         if self.recorded is not None:
             self.recorded.append(value.detach())
-        codes, step = self.quantize(value)
+        codes, step = self.quantize(value, update)
         scale = self.scale.clamp_min(0)
-        signs = hard_sign(self.latent_sign)
-        native = (functional.linear(codes, signs) * scale) * step + (
-            codes.sum(-1, keepdim=True) * step
-        ) * self.midpoint
+        if update is None:
+            signs = hard_sign(self.latent_sign)
+            dot = functional.linear(codes, signs)
+        else:
+            signs = update.signs(self.latent_sign, self.maximum)
+            with torch.no_grad():
+                dot = update.native_dot(codes, signs)
+        native = (dot * scale) * step + (codes.sum(-1, keepdim=True) * step) * self.midpoint
         values = codes * step
-        surrogate = (
-            functional.linear(values, signs) * scale + values.sum(-1, keepdim=True) * self.midpoint
+        product = (
+            functional.linear(values, signs)
+            if update is None
+            else update.surrogate_dot(values, signs, self.latent_sign)
         )
+        surrogate = product * scale + values.sum(-1, keepdim=True) * self.midpoint
         return native.detach() + (surrogate - surrogate.detach())
 
 
@@ -247,6 +265,20 @@ def feature_parameters(model: nn.Module, group: str) -> list[nn.Parameter]:
             parameter = cast(nn.Parameter, getattr(module, attribute))
             found[id(parameter)] = parameter
     return list(found.values())
+
+
+def _cache(value: Tensor, update: BinaryUpdate | None) -> Tensor:
+    return cache_storage(value) if update is None else cache_storage(value, update)
+
+
+def _project(
+    layer: Projection | FeedForwardTable, value: Tensor, update: BinaryUpdate | None
+) -> Tensor:
+    if update is None:
+        return layer.forward(value)
+    if not isinstance(layer, Projection):
+        raise ValueError("guarded updates require binary projections")
+    return layer.forward(value, update)
 
 
 class Layer(nn.Module):
@@ -282,12 +314,14 @@ class Layer(nn.Module):
             nn.Parameter(torch.tensor(0.0)),
         )
 
-    def context(self, encoded: Tensor, positions: Tensor) -> tuple[Tensor, Tensor]:
+    def context(
+        self, encoded: Tensor, positions: Tensor, update: BinaryUpdate | None = None
+    ) -> tuple[Tensor, Tensor]:
         cfg = self.geometry
         key = self.key.forward(encoded).view(-1, cfg.kv_heads, cfg.head_dim)
         value = self.value.forward(encoded).view(-1, cfg.kv_heads, cfg.head_dim)
-        return cache_storage(rope(rms(key, self.k_norm, cfg.epsilon), positions, cfg.theta)), (
-            cache_storage(value)
+        return _cache(rope(rms(key, self.k_norm, cfg.epsilon), positions, cfg.theta), update), (
+            _cache(value, update)
         )
 
     def group(
@@ -297,6 +331,7 @@ class Layer(nn.Module):
         positions: Tensor,
         allowed: Tensor,
         slot_allowed: Tensor | None,
+        update: BinaryUpdate | None = None,
     ) -> Tensor:
         cfg = self.geometry
         count, slots, length = positions.shape[0], positions.shape[1], context[0].shape[0]
@@ -310,14 +345,15 @@ class Layer(nn.Module):
             flat,
             cfg.theta,
         )
-        key = cache_storage(
+        key = _cache(
             rope(
                 rms(self.key.forward(norm).view(-1, heads, cfg.head_dim), self.k_norm, cfg.epsilon),
                 flat,
                 cfg.theta,
-            )
+            ),
+            update,
         )
-        value = cache_storage(self.value.forward(norm).view(-1, heads, cfg.head_dim))
+        value = _cache(self.value.forward(norm).view(-1, heads, cfg.head_dim), update)
         query = (
             query.view(count, slots, heads, groups, cfg.head_dim)
             .permute(2, 0, 3, 1, 4)
@@ -347,9 +383,8 @@ class Layer(nn.Module):
             attended.permute(1, 3, 0, 2, 4).reshape(count * slots, -1)
         )
         norm = rms(residual, self.ffn_norm, cfg.epsilon)
-        return residual + self.down.forward(
-            functional.silu(self.gate.forward(norm)) * self.up.forward(norm)
-        )
+        gated = functional.silu(_project(self.gate, norm, update)) * _project(self.up, norm, update)
+        return residual + _project(self.down, gated, update)
 
 
 class W1M(nn.Module):
@@ -432,6 +467,7 @@ class W1M(nn.Module):
         anchors: tuple[int, ...],
         slots: int | None = None,
         fused: bool = False,
+        update: BinaryUpdate | None = None,
     ) -> Tensor:
         cfg = self.geometry
         if (
@@ -468,10 +504,11 @@ class W1M(nn.Module):
             final = index == cfg.layers - 1
             state = block.group(
                 state,
-                block.context(encoded, context_positions),
+                block.context(encoded, context_positions, update),
                 positions,
                 visible if final else local,
                 None if final else slot_local,
+                update,
             )
         return rms(state, self.output_norm, cfg.epsilon).view(len(anchors), size, cfg.hidden)
 

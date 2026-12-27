@@ -131,23 +131,46 @@ def _select_sequences(items: Sequence[SampledSequence], sample: Sample | None) -
     return _make_selection(chosen, sample)
 
 
-def rounding_error(gained: Tensor, bound: Tensor, maximum: int, tables: Tensor) -> Tensor:
+def _rounding_delta(gained: Tensor, bound: Tensor, maximum: int) -> Tensor:
     clipped = torch.maximum(torch.minimum(gained, bound), -bound)
     rounded = (clipped * (maximum / bound)).round().clamp(-maximum, maximum)
-    difference = (rounded * (bound / maximum) - gained).reshape(-1, gained.shape[-1])
+    return rounded * (bound / maximum) - gained
+
+
+def rounding_error(gained: Tensor, bound: Tensor, maximum: int, tables: Tensor) -> Tensor:
+    difference = _rounding_delta(gained, bound, maximum).reshape(-1, gained.shape[-1])
     return functional.linear(difference, tables).double().square().sum()
+
+
+def _bounds(peak: float) -> list[float]:
+    if not math.isfinite(peak) or peak <= 0:
+        raise ValueError("calibration inputs must be finite and not all zero")
+    return [
+        peak * math.pow(10.0, BOUND_DECADES * (index / BOUND_CANDIDATES - 1.0))
+        for index in range(BOUND_CANDIDATES + 1)
+    ]
+
+
+def _device_bound(projection: Projection, inputs: Sequence[Tensor], tables: Tensor) -> float:
+    flat = torch.cat([value.reshape(-1, value.shape[-1]) for value in inputs])
+    gained = flat.float() * projection.log_gain.detach().exp()
+    candidates = _bounds(float(gained.abs().max()))
+    bounds = gained.new_tensor(candidates).reshape(-1, 1, 1)
+    batch = max(1, min(32, 8_000_000 // (gained.shape[0] * max(tables.shape))))
+    errors = []
+    for bound in bounds.split(batch):
+        delta = _rounding_delta(gained, bound, projection.maximum)
+        errors.append(functional.linear(delta, tables).double().square().sum((1, 2)))
+    scores = torch.cat(errors)
+    if not bool(torch.isfinite(scores).all()):
+        raise ValueError("nonfinite calibration error")
+    return candidates[int(scores.argmin())]
 
 
 def choose_bound(projection: Projection, inputs: Sequence[Tensor], tables: Tensor) -> float:
     gain = projection.log_gain.detach().exp()
     gained = [value.float() * gain for value in inputs]
-    peak = max(float(value.abs().max()) for value in gained)
-    if not math.isfinite(peak) or peak <= 0:
-        raise ValueError("calibration inputs must be finite and not all zero")
-    candidates = [
-        peak * math.pow(10.0, BOUND_DECADES * (index / BOUND_CANDIDATES - 1.0))
-        for index in range(BOUND_CANDIDATES + 1)
-    ]
+    candidates = _bounds(max(float(value.abs().max()) for value in gained))
     device = gained[0].device
     errors = [
         float(
@@ -226,6 +249,8 @@ def calibrate(
     features: Features | None = None,
     slots: int = 4,
     byte_budget: int | None = None,
+    *,
+    device_search: bool = False,
 ) -> Record:
     if isinstance(source, Selection):
         selection = source
@@ -237,6 +262,7 @@ def calibrate(
         selection = select(source, sample, byte_budget)
     fit_midpoint = (model.features if features is None else features).midpoint == "learned"
     tables: Record = {}
+    search = _device_bound if device_search else choose_bound
     for index, module in enumerate(model.blocks):
         block = cast(Layer, module)
         gate, up, down = block.gate, block.up, block.down
@@ -264,7 +290,7 @@ def calibrate(
             finally:
                 first.recorded = None
             sources = torch.cat([projection.latent_sign.detach() for _, projection in stage])
-            bound = choose_bound(first, inputs, sources)
+            bound = search(first, inputs, sources)
             with torch.no_grad():
                 first.log_clip.fill_(math.log(bound))
             del sources
@@ -284,6 +310,7 @@ def calibrate(
             digest.update(cast(ArrayLike, data.numpy()).tobytes())
     return {
         "sample": selection.record,
+        "bound_search": "device" if device_search else "reference",
         "slots": slots,
         "fitted": {
             "clip": "bound minimizing input rounding MSE on a geometric grid",

@@ -11,6 +11,12 @@ python -m bitdraft build-helpers RUNTIME_DIR OUT
 
 [server.py](../bitdraft/runtime/server.py) launches `llama-server` via [child.py](../bitdraft/runtime/child.py) (`PR_SET_PDEATHSIG` death pact) with `GGML_CUDA_DECODE_CONSISTENT=32` and `--cache-ram 0` by default.
 
+Use a single serving slot and normal context checkpoints for local v14
+comparisons. The row cache and unpack corrections live in a separate
+local build. Multiple slots can still change greedy outputs. Preserve
+the exact runtime inventory alongside each result. See the
+[runtime screen](../results/runtime-screen/result.md).
+
 ## Comparisons
 
 Run paired multi-arm evaluations with:

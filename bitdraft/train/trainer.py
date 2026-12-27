@@ -22,6 +22,7 @@ from bitdraft.io import (
     string,
     write_json,
 )
+from bitdraft.model.binary_update import BinaryUpdate, binary_counts
 from bitdraft.model.calibration import calibrate
 from bitdraft.model.export import export_plain, export_w1m
 from bitdraft.model.w1m import W1M, Geometry, Projection, bound_latents, clamp_latents
@@ -234,6 +235,17 @@ class Trainer:
         self.lineage: list[str] = []
         self.clocks = Clocks(dataset=corpus.dataset_sha256)
         self._projections = tuple(model.named_projections())
+        self.binary_counts = binary_counts()
+        self._active_binary: BinaryUpdate | None = None
+        self._binary = (
+            None
+            if config.binary_update == "reference"
+            else BinaryUpdate(
+                [module.latent_sign for _, module in self._projections],
+                config.binary_update == "recompute",
+                self.binary_counts,
+            )
+        )
         self._frozen = {name: (buf, buf._version) for name, buf in model.named_buffers()}
         rates = config.optimization.step_sizes
         param_groups = model.parameter_groups()
@@ -319,6 +331,7 @@ class Trainer:
             tuple(w.anchor for w in windows),
             size,
             capture.fused,
+            self._active_binary,
         )
         rows, labels, weights = self._label_tensors(windows, size, total_windows or len(windows))
         selected = hidden.view(-1, hidden.shape[-1]).index_select(0, rows)
@@ -346,10 +359,13 @@ class Trainer:
     ) -> float:
         feature_version = capture.features._version
         multiplier = self.config.optimization.schedule.multiplier(self.updates)
+        if self._binary is not None:
+            self._binary.begin()
         if self.telemetry is not None:
             self.telemetry.begin(self.updates, self.clocks)
             self.telemetry.attach()
         self.optimizer.zero_grad(set_to_none=True)
+        self._active_binary = self._binary
         try:
             if piece_limit is None:
                 pieces = 1
@@ -364,8 +380,11 @@ class Trainer:
                         capture, windows[start : start + piece_limit], slots, len(windows)
                     )
         finally:
+            self._active_binary = None
             if self.telemetry is not None:
                 self.telemetry.detach()
+        if self._binary is not None:
+            self._binary.verify()
         groups = cast(list[dict[str, object]], self.optimizer.param_groups)
         if self.telemetry is not None:
             self.telemetry.gradients(
@@ -391,6 +410,8 @@ class Trainer:
                 module.scale.clamp_(min=0)
         if self.config.optimization.latent_multiple is not None:
             clamp_latents(self.model)
+            if self._binary is not None:
+                self._binary.after_clamp()
         if (self.updates + 1) % FINITE_SCAN_UPDATES == 0:
             self.verify_finite()
         self.verify_frozen()
@@ -526,9 +547,17 @@ class Trainer:
                 or not bool(torch.isfinite(value).all())
             ):
                 raise ValueError("checkpoint tensor shape, dtype, or finiteness mismatch: " + name)
+            if (
+                self._binary is not None
+                and name.endswith(".latent_sign")
+                and bool(value.abs().amax() > 1)
+            ):
+                raise ValueError("checkpoint sign master outside [-1,1]")
         with torch.no_grad():
             for name, param in expected.items():
                 param.copy_(cast(Tensor, saved_model[name]))
+        if self._binary is not None:
+            self._binary.refresh()
         saved_updates = integer(state["updates"])
         saved_cursor = integer(state["cursor"])
         parent_sha = sha256_file(path)
@@ -603,6 +632,7 @@ class Trainer:
                 {
                     "event": "start",
                     "mode": cfg.mode,
+                    "binary_update": cfg.binary_update,
                     "recipe": self.recipe,
                     "updates": self.updates,
                     "target_updates": cfg.updates,
@@ -637,6 +667,7 @@ class Trainer:
                             "loss": loss,
                             "mean_loss": sum(losses) / len(losses),
                             "gradient_norm": self.last_gradient_norm,
+                            "binary_counts": self.binary_counts,
                             "clocks": self.clocks.encode(),
                             **({"telemetry": telem} if telem is not None else {}),
                         }
@@ -666,6 +697,8 @@ class Trainer:
             summary: Record = {
                 "event": "complete",
                 "outcome": outcome,
+                "binary_update": cfg.binary_update,
+                "binary_counts": self.binary_counts,
                 "recipe": self.recipe,
                 "updates": self.updates,
                 "cursor": self.cursor,
@@ -723,6 +756,7 @@ def run_training(config: TrainConfig) -> Record:
                 sample=config.calibration,
                 features=config.features,
                 slots=config.slots,
+                device_search=config.binary_update != "reference" and config.device == "cuda",
             )
             if config.optimization.latent_multiple is not None:
                 bound_latents(model, config.optimization.latent_multiple)

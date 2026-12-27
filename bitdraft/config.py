@@ -2,7 +2,7 @@ import math
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import Literal, Protocol, cast
 
 from bitdraft.io import (
     Record,
@@ -24,6 +24,7 @@ MAXIMUM_SLOTS = 16
 ROW_COPIES = 15.0
 ROW_TOKEN_COPIES = 1.25
 CONTEXT_COPIES = 1.0
+BinaryMode = Literal["reference", "guarded", "recompute"]
 
 
 class Shape(Protocol):
@@ -317,6 +318,7 @@ class TrainConfig:
     telemetry: bool = True
     initial_export: bool = False
     geometry: Record | None = None
+    binary_update: BinaryMode = "reference"
 
     def __post_init__(self) -> None:
         if self.mode not in ("fresh", "resume", "continue", "branch"):
@@ -333,6 +335,10 @@ class TrainConfig:
             raise ValueError("plain mode must match optimization step_sizes")
         if self.plain and self.calibration is not None:
             raise ValueError("plain 4-bit control does not use binary calibration")
+        if self.binary_update not in ("reference", "guarded", "recompute"):
+            raise ValueError("binary_update must be reference, guarded, or recompute")
+        if self.binary_update != "reference" and self.optimization.latent_multiple is None:
+            raise ValueError("accelerated updates require bounded binary latents")
 
     def recipe_hash(self) -> str:
         payload: Record = {
@@ -347,6 +353,8 @@ class TrainConfig:
             "calibration": None if self.calibration is None else self.calibration.encode(),
             "geometry": self.geometry,
         }
+        if self.binary_update != "reference":
+            payload["binary_update"] = self.binary_update
         return sha256_bytes(canonical_json(payload))
 
     @classmethod
@@ -485,4 +493,5 @@ class TrainConfig:
             telemetry=boolean(raw["telemetry"]) if "telemetry" in raw else True,
             initial_export=boolean(raw["initial_export"]) if "initial_export" in raw else False,
             geometry=record(raw["geometry"]) if raw.get("geometry") is not None else None,
+            binary_update=cast(BinaryMode, string(raw.get("binary_update", "reference"))),
         )

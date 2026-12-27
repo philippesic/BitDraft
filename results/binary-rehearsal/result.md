@@ -2,8 +2,9 @@
 
 For the next 1.3 experiments, keep the verified single-slot data, the guarded
 binary training path and the exact restart checks. Recompute signs where
-memory is tight. The larger feature cache bought little. The optimizations
-live in the lab. The default training recipe is unchanged.
+memory is tight. The larger feature cache bought little. These measurements
+used lab code. The [maintained modes](../local-qualification/result.md)
+are opt-in. The default training recipe is unchanged.
 
 Local screen on December 26–27, 2026. RTX 5080, PyTorch 2.14.0+cu130,
 expandable segments, 15 GiB allocator ceiling. Started from `3f1f91e6`

@@ -8,6 +8,10 @@ compact WSP candidate separately if neither dominates. Keep the FFN binary.
 
 ## Authorized
 
+2026-12-27. Philip requested local engineering follow-through on input
+integrity, maintained trainer speedups and local v14 correctness. Use
+short parity checks only. Additional screens remain a separate decision.
+
 2026-12-26 22:49 PST. Philip chose a broad local first pass on the RTX
 5080 through about 11:00 PST December 27. Prioritize quick comparisons and
 sample the costlier ideas. Decide separately which ideas warrant more time.
@@ -27,14 +31,21 @@ of the chosen recipe.
 
 ## State
 
+2026-12-27. [Local engineering checks](../results/local-qualification/result.md)
+cover host diagnostics, opt-in guarded updates, sign recomputation, device
+calibration and a separate patched v14 build. The trainer still defaults to
+reference arithmetic. Keep serving at one slot.
+
 2026-12-27. Broad local pass closed. GPU work ended at 10:51 PST.
 The combined trial and replacement specialist comparisons are complete.
 No production QAT or publication. See
 `artifacts/broad-1227/preflight.md` for the budget and extensions.
 
-- Before production, investigate the two file-cache discrepancies in
-  [F057](../results/binary-rehearsal/result.md#input-integrity). Both
-  direct reads matched. Keep `check-target/` under the current run and
+- Before production, verify memory offline at known-stable settings,
+  check storage health and compare buffered and direct reads under load.
+  [Both cache incidents](../results/local-qualification/result.md#host-integrity)
+  share the same two line offsets. The cause is unknown. Both direct reads
+  matched. Keep `check-target/` under the current run and
   exclude `sp8-*` and `repeat-*`. The verified replacement reproduced
   control counts. No shared infrastructure change was made.
 - [F058](../results/binary-screen/result.md) covers the two-shuffle binary
@@ -48,8 +59,9 @@ No production QAT or publication. See
   Preserve the parent group identities before making an extension.
 - [F056](../results/runtime-screen/result.md) found exactness failures at
   four slots. Keep B1, normal serving checkpoints and consistency 32.
-  Original WSP weights remain the size reference. The local cache and
-  unpack fixes and wider integer tiles need native qualification.
+  Original WSP weights remain the size reference. Cache and unpack
+  corrections passed the local single-slot checks. Wider integer tiles
+  still need native qualification.
 - The 320 general DEV families remain reserved. Keep the 60-family
   diagnostic, 60-family triage and extra 72 specialist families marked
   as seen, including aliases and other views of each source. Historical
@@ -71,6 +83,22 @@ and a 58-window control. Resolve the possible agentic loss from coalescing
 at half rates. Check the winner on untouched groups and repeat
 the 16K restart with the exact candidate. No further GPU allocation is
 assumed. Consider a native joint WSP check at 1e-5 if size is a priority.
+
+Open beyond the broad pass, in priority order:
+
+1. Extend the 192-prompt bank with fresh groups and audit historical
+   exclusions. Only 38 matched mix swaps contributed. Recheck the winner
+   against four-bit and remove each costly change in turn at larger scale.
+2. Preserve the 320 independent general DEV groups and add fresh specialist
+   coverage. Include long, thinking, sampled and coding tasks. Harden the
+   [standalone verdict and sampled checks](../results/qat-readiness/result.md#evaluation)
+   before relying on them. Reprice full training and validation.
+3. For compact WSP, refit codes on representative TRAIN, compare frozen,
+   joint, polish and ordinary paths, check FC, export, memory and serving.
+   The shared-tokenizer prototype only tested reconstruction.
+4. For serving speed, integrate and time the exact 16-position FFN and
+   eligible GPU top-1 paths separately. Verify WSP dispatch and profile
+   target prefill. Keep concurrency separate until target drift is resolved.
 
 The remaining text preserves the original proposal for reference.
 Use the latest findings above to distinguish completed first passes
