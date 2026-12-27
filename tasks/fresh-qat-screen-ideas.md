@@ -44,9 +44,17 @@ of the chosen recipe.
 
 ## State
 
-2026-12-27. Six follow-ups are in progress covering NVFP4, multi-slot
-serving, host diagnosis, split integrity, evaluation logic and portable
-capture through export. The fresh 1,000-prompt screening bank contains
+2026-12-27. [NVFP4 installation and single-slot checks](../results/local-qualification/nvfp4.md)
+passed. All three drafters matched the target on ten synthetic greedy
+prompts each. Native NVFP4 kernels ran in both traces. Synthetic replay
+matched all 346 labels and 145,510,400 feature values. All 1,060 prompt
+token hashes survived the template change. Keep thinking explicit.
+The new writer and 125 shard bindings are in
+`artifacts/nvfp4-qualification-1227/` (manifest `df01da64`).
+
+2026-12-27. Multi-slot serving, host diagnosis, split integrity, evaluation
+logic and portable capture through export remain under investigation.
+The fresh 1,000-prompt screening bank contains
 1,604,820 input tokens. Agentic and document prompts supply 82.6% of
 those tokens. Only 62 prompts contain an earlier assistant message, all
 agentic. Measure scored labels and update weights separately after replay.
@@ -134,12 +142,11 @@ No production QAT or publication. See
 
 ## Next
 
-Before capture, obtain and verify the pinned NVFP4 file. Keep the original
-Q4_K_M writer manifest (`00fe7986`) immutable. Revalidate the fresh prompts,
-template, token IDs, stop rules and derived vocabulary on NVFP4, then
-generate a separate writer configuration and shard bindings. Check B1
-target-only, stock and BitDraft greedy parity against NVFP4, replay and
-actual kernel dispatch before scaling. Compare target quality separately.
+Before bulk capture, finish the split audit and agree on the training mix.
+Reserve calibration separately. Rebuild and check the NVFP4 writer bindings
+if the roster, exclusions or runtime change. Preserve the Q4_K_M writer.
+Check real writer and replay streams before scaling. Qualify sampled
+generation separately and compare target quality independently.
 
 Settle the remaining screens with Philip. The highest-value replication is a
 larger fresh bank, testing rates below and around 0.5× at equal exposure
