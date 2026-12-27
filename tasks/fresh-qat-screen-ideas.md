@@ -9,6 +9,12 @@ compact WSP candidate separately if neither dominates. Keep the FFN binary.
 
 ## Authorized
 
+2026-12-27. Philip authorized follow-up work on local foundation issues,
+including NVFP4 installation and verification, corruption diagnosis,
+batch correctness, data isolation, metrics and pipeline tests. Audit the
+training data first, then discuss the benchmark workloads. Keep the
+production mix and benchmark choices open.
+
 2026-12-27. Philip requested immediate background work on local 1.3
 prerequisites. Four Astra assignments cover non-disruptive host checks,
 the training roster and exclusions, a short maintained trainer restart
@@ -37,6 +43,13 @@ decision needs larger independent comparisons and a complete rehearsal
 of the chosen recipe.
 
 ## State
+
+2026-12-27. Six follow-ups are in progress covering NVFP4, multi-slot
+serving, host diagnosis, split integrity, evaluation logic and portable
+capture through export. The fresh 1,000-prompt screening bank contains
+1,604,820 input tokens. Agentic and document prompts supply 82.6% of
+those tokens. Only 62 prompts contain an earlier assistant message, all
+agentic. Measure scored labels and update weights separately after replay.
 
 2026-12-27. Philip selected NVFP4 as the main 1.3 target. Use the
 [November target](https://huggingface.co/FreedomAISVR/Qwen3.5-4B-MTP-NVFP4-GGUF/blob/40d7da0f7f9ad67fb21e4d6b699064fbcaf63a34/qwen35-4b-mtp-nvfp4.gguf)
