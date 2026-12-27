@@ -268,6 +268,20 @@ class Trainer:
         if checks and not bool(torch.stack(checks).all()):
             raise ValueError("nonfinite model parameter detected")
 
+    def _resume_inputs(self) -> Record:
+        return {
+            "dataset": self.corpus.dataset_sha256,
+            "components": self.corpus.component_digests,
+            "min_labels": self.corpus.min_labels,
+            "tails": self.corpus.allow_tails,
+            "slots": self.corpus.slots,
+            "seed": self.corpus.seed,
+            "grouping": self.corpus.grouping.encode(),
+            "source": self.model.source_sha256,
+            "baseline": self.model.baseline_sha256,
+            "vocabulary": self.model.vocabulary_sha256,
+        }
+
     def _label_tensors(
         self, windows: tuple[Window, ...], size: int, total_windows: int
     ) -> tuple[Tensor, Tensor, Tensor]:
@@ -425,6 +439,7 @@ class Trainer:
         state: dict[str, object] = {
             "schema": "checkpoint-v2",
             "recipe": self.recipe,
+            "resume_inputs": self._resume_inputs(),
             "updates": self.updates,
             "cursor": self.cursor,
             "last_loss": self.last_loss,
@@ -493,6 +508,12 @@ class Trainer:
         saved_recipe = string(state["recipe"]) if "recipe" in state else string(state["config"])
         if mode == "resume" and saved_recipe != self.recipe:
             raise ValueError("resume recipe mismatch")
+        if mode == "resume":
+            saved_clocks = Clocks.parse(state.get("clocks", state.get("accounting")))
+            if saved_clocks.dataset != self.corpus.dataset_sha256:
+                raise ValueError("resume dataset mismatch")
+            if "resume_inputs" in state and state["resume_inputs"] != self._resume_inputs():
+                raise ValueError("resume input mismatch")
         saved_model = record(state["model"])
         expected = dict(self.model.named_parameters(remove_duplicate=False))
         if set(saved_model) != set(expected):
@@ -541,10 +562,7 @@ class Trainer:
             self.cursor = saved_cursor if mode == "resume" else 0
             self.lineage = lineage if mode == "resume" else [*lineage, parent_sha]
             if mode == "resume":
-                clock_key = "clocks" if "clocks" in state else "accounting"
-                if clock_key in state:
-                    self.clocks = Clocks.parse(state[clock_key])
-                    self.clocks.dataset = self.corpus.dataset_sha256
+                self.clocks = saved_clocks
         else:
             self.cursor = 0
             self.updates = (

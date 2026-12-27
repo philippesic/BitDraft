@@ -563,6 +563,7 @@ class TrainingCorpus:
         else:
             raise ValueError("unsupported corpus schema: " + str(schema))
         self.fused = self.fusion_sha256 is not None
+        self.component_digests = tuple(sha256_file(path) for path in component_paths)
         self.rows = self._load_components(component_paths)
         self.cache = CaptureCache(
             hidden=self.shape.hidden,

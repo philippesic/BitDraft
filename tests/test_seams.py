@@ -36,6 +36,39 @@ from bitdraft.io import (
 from bitdraft.runtime.server import launch_server, port_number, ready, server_argv
 
 
+def test_local_runtime_relative_output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=source, check=True)
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.org",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "Fixture",
+        ],
+        cwd=source,
+        check=True,
+    )
+    build = tmp_path / "build"
+    binaries = build / "bin"
+    binaries.mkdir(parents=True)
+    (binaries / "llama-server").write_bytes(b"server")
+    (binaries / "libllama.so").write_bytes(b"library")
+    (build / "CMakeCache.txt").write_text(
+        f"CMAKE_HOME_DIRECTORY:INTERNAL={source}\nCMAKE_CACHEFILE_DIR:INTERNAL={build}\n"
+    )
+    monkeypatch.chdir(tmp_path)
+    assert cli_main(["local-runtime", "source", "build", "out"]) == 0
+    manifest = read_json(tmp_path / "out/runtime.json")
+    assert manifest["source_bundle"] == file_ref(tmp_path / "out/source.tar.gz")
+
+
 def test_child_death_pact_and_server_lifecycle(
     tmp_path: Path, fake_llama_server: Path, fake_nvidia_smi: Path
 ) -> None:

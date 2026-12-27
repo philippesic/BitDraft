@@ -72,7 +72,7 @@ def local_runtime(checkout: Path, build_dir: Path, output: Path) -> Record:
     if output.exists():
         raise ValueError("runtime inventory output must be new")
     output.mkdir(parents=True, exist_ok=False)
-    bundle = output / "source.tar.gz"
+    bundle = output.resolve() / "source.tar.gz"
     _git(source, "archive", "--format=tar.gz", "--prefix=source/", "-o", str(bundle), commit)
     result: Record = {
         "status": "observed",

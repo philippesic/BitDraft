@@ -38,3 +38,8 @@ Supervision (`capture_supervision`) builds greedy chains stopping at the first d
 - `bitdraft.wsp` owns WSP quantization, polish (`wsp-polish`), export (`wsp-export`), and verification (`wsp-verify`).
 - Long GPU jobs on the 5080 host are serialized through `pueue` group `gpu` via `jobwatch`.
 - Portable tests in `tests/numerical/` use reduced CPU geometry and do not certify RTX 5080 throughput, memory headroom, or native CUDA kernel parity; qualify full-size changes on GPU with `GGML_CUDA_DECODE_CONSISTENT=32` and the native runtime.
+
+For exact resume, preserve the ordered corpus manifest. New checkpoints bind the
+component manifests, effective sampling and window policy, and loaded model inputs.
+Earlier checkpoints only establish the dataset identity stored in their clocks.
+Use `continue` for an intentional change of corpus.

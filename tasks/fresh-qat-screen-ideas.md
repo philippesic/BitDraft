@@ -8,12 +8,12 @@ compact WSP candidate separately if neither dominates. Keep the FFN binary.
 
 ## Authorized
 
-2026-12-26. Philip authorized overnight data and benchmark work, fixes,
-high-confidence screening on the local 5080 and Astra and Neon reviews.
-The overnight allocation is complete. The 40-hour plan and full QAT remain
-proposals. Philip wants to take part in the next training decision.
-Later on 2026-12-26 Philip asked for two more review rounds. These cover
-the saved evidence and fixes on CPU. No further GPU allocation is active.
+2026-12-26 22:49 PST. Philip chose a broad local first pass until about
+11:00 PST December 27. Prioritize quick comparisons and sample the costlier
+ideas, then decide tomorrow what merits more screening. Local code changes
+and RTX 5080 screening only. No production QAT or publication. The prior
+overnight allocation and its two reviews are complete. The 40-hour proposal
+below remains unapproved.
 
 On 2026-12-25 Philip requested a swarm audit and material cleanup. Keep
 runtime v14 local. No use of heldout24 or aliases in training, calibration or
@@ -27,8 +27,10 @@ proposal. A full QAT decision comes after the integrated 5080 rehearsal below.
 
 ## State
 
-2026-12-26. The overnight screen and two follow-up reviews with Astra and
-Neon are complete. No active allocation or timing marker. The
+2026-12-26. New first pass under way in `artifacts/broad-1227/`. See
+`preflight.md` there for scope, thresholds and stop rules. Confirmed on CPU
+that exact resume allowed reordered records. Repair and requalify first.
+The previous overnight screen and two reviews are complete. The
 [initial audit](../results/qat-readiness/result.md) and cleanup preceded
 these measurements. Keep the local CPU rechecks in `artifacts/review-1226/`
 through the next training decision.

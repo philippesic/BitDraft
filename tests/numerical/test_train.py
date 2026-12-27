@@ -226,6 +226,20 @@ class TestTrainerAndPrefetch(unittest.TestCase):
                 for pr, ps in zip(m_ref.parameters(), m_res.parameters(), strict=True):
                     self.assertTrue(torch.equal(pr.detach(), ps.detach()))
 
+                original = read_json(inputs.corpus)
+                original["records"] = list(reversed(sequence(original["records"])))
+                changed = inputs.corpus.with_name("reordered.json")
+                atomic_write_bytes(changed, canonical_json(original))
+                with TrainingCorpus(changed, seed=8101, shape=geom, slots=4) as reordered:
+                    rejected = Trainer(m_res, reordered, cfg)
+                    with self.assertRaisesRegex(ValueError, "resume dataset mismatch"):
+                        rejected.restore(ckpt)
+                    self.assertEqual(rejected.cursor, 0)
+                    self.assertFalse(rejected.optimizer.state)
+                with TrainingCorpus(inputs.corpus, seed=8102, shape=geom, slots=4) as shuffled:
+                    with self.assertRaisesRegex(ValueError, "resume input mismatch"):
+                        Trainer(m_res, shuffled, cfg).restore(ckpt)
+
                 t_cont = Trainer(
                     load_w1m(inputs.source, inputs.baseline, inputs.vocabulary, geometry=geom),
                     corpus,
