@@ -15,7 +15,12 @@ Use a single serving slot and normal context checkpoints for local v14
 comparisons. The row cache and unpack corrections live in a separate
 local build. Multiple slots can still change greedy outputs. Preserve
 the exact runtime inventory alongside each result. See the
-[runtime screen](../results/runtime-screen/result.md).
+[runtime screen](../results/runtime-screen/result.md). The separate
+[multi-slot candidate](../results/local-qualification/batch-fix.md)
+isolates prompt processing, separates KV streams and keeps vector
+attention for small verification batches. Its greedy tests used the
+single-slot target as an external reference. Always check both concurrent
+arms against that reference, since both can agree and still drift from B1.
 
 ## Comparisons
 

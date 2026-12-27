@@ -64,7 +64,14 @@ preserved the resumed model, Adam state, RNG and exported GGUF. Repeat
 with the chosen training recipe before scaling.
 
 Keep original fused files for exact resume. CPU re-fusion changed 1,207
-of 302,080 values compared with CUDA. Multi-slot serving remains open.
+of 302,080 values compared with CUDA.
+
+2026-12-27. All six foundation follow-ups have reported. The
+[isolated runtime candidate](../results/local-qualification/batch-fix.md)
+matched B1 greedy outputs and draft counts on 222 Q4_K_M entries across
+B2/B4/B8, 16 mixed-length and 24 slot-reuse entries, and 16 NVFP4 B4
+entries. The NVFP4 panel reused six prompts. Keep official serving and
+the training writer at B1. No speed measurement or shared runtime change.
 
 The fresh 1,000-prompt screening bank contains
 1,604,820 input tokens. Agentic and document prompts supply 82.6% of
@@ -193,7 +200,9 @@ Open beyond the broad pass, in priority order:
    The shared-tokenizer prototype only tested reconstruction.
 4. For serving speed, integrate and time the exact 16-position FFN and
    eligible GPU top-1 paths separately. Verify WSP dispatch and profile
-   target prefill. Keep concurrency separate until target drift is resolved.
+   target prefill. For concurrency, check the isolated candidate on broader
+   NVFP4 inputs at B2/B4/B8, including long contexts, then measure prefill
+   latency and throughput separately from batched verification.
 
 The remaining text preserves the original proposal for reference.
 Use the latest findings above to distinguish completed first passes

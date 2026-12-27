@@ -38,7 +38,9 @@ calibration reproduced the full initializer in 18.92 s versus 37.41 s.
 Both modes passed fresh-process restart and byte-identical export checks
 on 16 Q4_K_M pilot records while a concurrent read audit found no drift.
 Local v14 fixed cache ordering, overflow handling and WSP unpacking.
-Use one serving slot. Both overnight input discrepancies hit the same two
+The [opt-in multi-slot fix](results/local-qualification/batch-fix.md)
+passed short greedy checks through B8 on Q4_K_M and at B4 on NVFP4.
+Keep B1 for benchmarks. Both overnight input discrepancies hit the same two
 cache-line offsets on each affected page. The compromised drafter changed
 proposal or acceptance counts on 38/72 requests despite exact output.
 [Investigate memory stability](results/local-qualification/host-diagnosis.md)
