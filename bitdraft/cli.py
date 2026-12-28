@@ -13,6 +13,8 @@ from bitdraft.eval.calibrate import calibrate_depth
 from bitdraft.eval.compare import run_comparison
 from bitdraft.eval.gate import gate_verdict, prepare_gate
 from bitdraft.eval.live import run_live
+from bitdraft.eval.suite13_report import report
+from bitdraft.eval.suite13_run import STAGES, prepare_suite, stage_rows
 from bitdraft.eval.verifier import verify_greedy, verify_sampler
 from bitdraft.io import Record
 from bitdraft.model.shortlist import build_shortlist
@@ -162,6 +164,12 @@ def build_parser() -> argparse.ArgumentParser:
         cmd_p.add_argument("spec", type=Path)
         cmd_p.add_argument("output", type=Path)
 
+    suite = sub.add_parser("suite13")
+    suite.add_argument("action", choices=("prepare", "report", *STAGES))
+    suite.add_argument("artifacts", type=Path)
+    suite.add_argument("prepared", type=Path)
+    suite.add_argument("--run", type=Path)
+    suite.add_argument("--release", type=Path)
     return parser
 
 
@@ -169,6 +177,22 @@ def main(argv: Sequence[str] | None = None) -> int:
     ns = build_parser().parse_args(list(sys.argv[1:] if argv is None else argv))
     args = cast(dict[str, object], vars(ns))
     cmd = _str(args, "command")
+    if cmd == "suite13":
+        root = _path(args, "artifacts").resolve()
+        out = _path(args, "prepared").resolve()
+        action = _str(args, "action")
+        spec = _opt_path(args, "release")
+        run = _opt_path(args, "run")
+        if action == "prepare":
+            if spec or run:
+                raise ValueError("prepare uses only the artifact and output directories")
+            return _emit(prepare_suite(root, out))
+        if run is None:
+            raise ValueError("measurement and report require --run")
+        if action == "report":
+            return _emit(report(root, out, run.resolve(), spec))
+        rows = stage_rows(root, out, run.resolve(), action, spec, True)
+        return _emit(dict(stage=action, requests=len(rows)))
     if cmd == "train":
         cfg = TrainConfig.from_file(_path(args, "config"), _opt_path(args, "output"))
         return _emit(run_training(cfg))

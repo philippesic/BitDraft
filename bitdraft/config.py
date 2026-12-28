@@ -506,3 +506,7 @@ class TrainConfig:
             geometry=record(raw["geometry"]) if raw.get("geometry") is not None else None,
             binary_update=cast(BinaryMode, string(raw.get("binary_update", "reference"))),
         )
+
+
+def fixed_slot_environment() -> dict[str, str]:
+    return {key: value for key, value in os.environ.items() if key.startswith("BITDRAFT_")}

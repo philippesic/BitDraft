@@ -50,5 +50,6 @@ Enforced mechanically by [tools/check.py](../tools/check.py):
 | replay | active | bitdraft/data/replay.py | replay_tokens | Teacher feature capture and replay |
 | runtime | active | bitdraft/runtime/server.py | launch_server | Native `llama-server` lifecycle |
 | compare | active | bitdraft/eval/compare.py | run_comparison | Paired multi-arm evaluation |
+| suite13 | active | bitdraft/eval/suite13_run.py | stage_rows | Compact NVFP4 validation and release measurements |
 | gate | active | bitdraft/eval/gate.py | gate_verdict | Public release gate v4 verdict |
 | live | active | bitdraft/eval/live.py | run_live | Sandboxed multi-turn coding eval |
