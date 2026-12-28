@@ -806,3 +806,195 @@ def test_reviewed_history_stays_in_one_tree(
     member.write_bytes(b"changed")
     with pytest.raises(ValueError, match="companion"):
         branch({})
+
+
+def test_write_bank_opt_in_drafter_guards_and_replay_agreement(
+    tmp_path: Path,
+    fake_llama_server: Path,
+    fake_tokenizer: Path,
+    fake_capture: Path,
+    fake_nvidia_smi: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    target = tmp_path / "target.gguf"
+    target.write_bytes(b"fake-target-weights")
+    drafter = tmp_path / "w1m.gguf"
+    drafter.write_bytes(b"fake-w1m-drafter")
+    shortlist = tmp_path / "shortlist.i32"
+    shortlist.write_bytes(b"fake-shortlist")
+
+    bank_dir = tmp_path / "bank"
+    bank_dir.mkdir()
+    write_json(
+        bank_dir / "protection.json",
+        {"schema": "bank-protection-v1", "identities": ["heldout24"]},
+    )
+    repo, lic, rev, _adapter = ADAPTERS["wildchat"]
+    approved_sha = next(iter(TRAINING_FILES["wildchat"]))
+    rows: list[Record] = []
+    with Tokenizer(fake_tokenizer, target, tmp_path / "prep-tok.log") as tok:
+        for i in range(2):
+            msgs: list[Record] = [{"role": "user", "content": f"Draft prompt {i}."}]
+            rendered = tok.render(msgs, [], thinking=False)
+            toks = tok.tokenize(rendered)
+            rows.append(
+                {
+                    "id": f"train-{i}",
+                    "group": f"grp-{i}",
+                    "source": "wildchat",
+                    "source_key": f"sk-{i}",
+                    "source_sha256": approved_sha,
+                    "source_license": lic,
+                    "repository": repo,
+                    "license": lic,
+                    "revision": rev,
+                    "category": "general",
+                    "subtype": "conversation",
+                    "convention": "native",
+                    "role": "train",
+                    "ancestry": "verified",
+                    "split": f"sp-{i}",
+                    "aliases": [f"al-{i}"],
+                    "messages": msgs,
+                    "tools": [],
+                    "thinking": False,
+                    "sampling": None,
+                    "output_cap": 20,
+                    "input_tokens": len(toks),
+                    "token_sha256": canonical_identity({"tokens": list(toks)}),
+                    "template_sha256": tok.template_sha256,
+                }
+            )
+    greedy_bank = bank_dir / "greedy.jsonl"
+    greedy_bank.write_text(
+        "".join(canonical_json(row).decode("utf-8") for row in rows), encoding="utf-8"
+    )
+    sampled_bank = bank_dir / "sampled.jsonl"
+    sampled_bank.write_text(
+        "".join(
+            canonical_json(
+                row | {"sampling": {"temperature": 0.7, "top_p": 0.9, "seed": 9201}}
+                if i == 1
+                else row
+            ).decode("utf-8")
+            for i, row in enumerate(rows)
+        ),
+        encoding="utf-8",
+    )
+
+    base_spec: Record = {
+        "schema": "bank-writing-v1",
+        "binary": file_ref(fake_llama_server, base=tmp_path),
+        "tokenizer": file_ref(fake_tokenizer, base=tmp_path),
+        "target": file_ref(target, base=tmp_path),
+        "bank": file_ref(greedy_bank, base=tmp_path),
+        "eog_ids": [99],
+        "role": "train",
+        "first": 0,
+        "count": 2,
+        "seed": 8101,
+        "concurrency": 1,
+        "slot_context": 1024,
+        "shard_records": 2,
+        "context_checkpoints": False,
+    }
+    no_drafter_depth = write_json(tmp_path / "no-drafter.json", base_spec | {"depth": 3})
+    with pytest.raises(ValueError, match="require a drafter"):
+        write_bank(no_drafter_depth, tmp_path / "bad-no-drafter")
+
+    spec_fields: Record = {
+        "drafter": file_ref(drafter, base=tmp_path),
+        "shortlist": file_ref(shortlist, base=tmp_path),
+        "depth": 3,
+        "speculation": "draft-dflash",
+    }
+    inexact = write_json(
+        tmp_path / "inexact.json", base_spec | spec_fields | {"decode_consistent": False}
+    )
+    with pytest.raises(ValueError, match="decode_consistent"):
+        write_bank(inexact, tmp_path / "bad-inexact")
+
+    sampled_spec = write_json(
+        tmp_path / "sampled.json",
+        base_spec | spec_fields | {"bank": file_ref(sampled_bank, base=tmp_path)},
+    )
+    with pytest.raises(ValueError, match="greedy rows only"):
+        write_bank(sampled_spec, tmp_path / "bad-sampled")
+
+    for mode, reason in (("no-proposals", "no native draft"), ("extra-mode", "speculative mode")):
+        faulty = tmp_path / f"{mode}.gguf"
+        faulty.write_bytes(b"fake-drafter")
+        fault_spec = write_json(
+            tmp_path / f"{mode}.json", base_spec | {"drafter": file_ref(faulty, base=tmp_path)}
+        )
+        with pytest.raises(ValueError, match=reason):
+            write_bank(fault_spec, tmp_path / mode)
+
+    unwanted = tmp_path / "unwanted-draft.gguf"
+    unwanted.write_bytes(target.read_bytes())
+    bad_control = write_json(
+        tmp_path / "bad-control.json", base_spec | {"target": file_ref(unwanted, base=tmp_path)}
+    )
+    with pytest.raises(ValueError, match="native draft counters"):
+        write_bank(bad_control, tmp_path / "bad-control")
+    monkeypatch.setenv("BITDRAFT_PREFILL", "1")
+    monkeypatch.setenv("BITDRAFT_VECTOR", "1")
+    control_spec = write_json(tmp_path / "control.json", base_spec | {"concurrency": 2})
+    control = tmp_path / "control"
+    assert "draft_proposed" not in write_bank(control_spec, control)
+    args = sequence(read_json(control / "server" / "command.json")["argv"])
+    assert "--no-kv-unified" in args and "--cont-batching" in args and "-md" not in args
+    assert args[args.index("--spec-type") + 1] == "none"
+    spec_path = write_json(tmp_path / "draft-spec.json", base_spec | spec_fields)
+    out = tmp_path / "draft-written"
+    written = write_bank(spec_path, out)
+    assert written["status"] == "complete"
+    assert integer(written["draft_proposed"]) == 6 and integer(written["draft_accepted"]) == 4
+    assert write_bank(spec_path, out) == written
+
+    (out / "result.json").unlink()
+    with monkeypatch.context() as scoped:
+        scoped.setenv("BITDRAFT_VECTOR", "0")
+        with pytest.raises(ValueError, match="runtime environment"):
+            write_bank(spec_path, out)
+    resumed = write_bank(spec_path, out)
+    assert resumed["this_session"] == []
+    assert resumed["draft_proposed"] == 6 and resumed["draft_accepted"] == 4
+    cmd = read_json(out / "server" / "command.json")
+    argv = [str(v) for v in sequence(cmd["argv"])]
+    assert "-md" in argv and "--spec-draft-shortlist" in argv and "--spec-draft-n-max" in argv
+    assert record(cmd["env"])["BITDRAFT_PREFILL"] == "1"
+    assert record(cmd["env"])["BITDRAFT_VECTOR"] == "1"
+
+    shard = read_json(out / "shards" / "streams-00000.json")
+    origin = record(record(record(sequence(shard["records"])[0])["stream"])["origin"])
+    assert origin["drafter_sha256"] == sha256_file(drafter)
+    assert origin["shortlist_sha256"] == sha256_file(shortlist)
+    assert origin["speculation"] == "draft-dflash" and integer(origin["depth"]) == 3
+
+    row_ids = [str(v) for v in sequence(written["row_ids"])]
+    replay_spec = write_json(
+        tmp_path / "draft-replay-spec.json",
+        {
+            "schema": "token-replay-v1",
+            "binary": file_ref(fake_capture, base=tmp_path),
+            "target": file_ref(target, base=tmp_path),
+            "streams": [file_ref(out / "shards" / "streams-00000.json", base=tmp_path)],
+            "ids": row_ids,
+            "feature_dtype": "float16",
+            "context": 1024,
+            "chunk": 32,
+            "capture_limit_bytes": 64 * 1024 * 1024,
+        },
+    )
+    replayed = replay_tokens(replay_spec, tmp_path / "draft-replay")
+    agreement = record(replayed["writer_agreement"])
+    assert integer(agreement["greedy_records"]) == 2
+    assert integer(agreement["greedy_transitions"]) == 36
+    assert integer(agreement["greedy_differing_tokens"]) == 0
+    assert number(agreement["greedy_disagreement_rate"]) == 0.0
+    assert integer(agreement["greedy_eos_stops"]) == 2
+    assert integer(agreement["greedy_eos_agreements"]) == 2
+    assert integer(agreement["sampled_records"]) == 0
+    assert integer(agreement["windows_full15"]) == 10
+    assert integer(agreement["windows_min3"]) == 34

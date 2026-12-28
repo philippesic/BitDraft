@@ -6,6 +6,7 @@ from pathlib import Path
 
 import bitdraft.data.isolation as isolation
 from bitdraft.clock import now
+from bitdraft.config import fixed_slot_environment
 from bitdraft.data.protection import (
     bind_bank_role,
     canonical_identity,
@@ -43,11 +44,14 @@ from bitdraft.io import (
 )
 from bitdraft.runtime.server import (
     DEFAULT_SPECULATION,
+    SPECULATION_TYPES,
     completion_payload,
     launch_server,
+    native_counts,
     port_number,
     request,
     server_argv,
+    verify_generation,
 )
 
 FIELDS = {
@@ -72,6 +76,10 @@ OPTIONAL = {
     "order_seed",
     "batch",
     "context_checkpoints",
+    "drafter",
+    "depth",
+    "shortlist",
+    "speculation",
 }
 BANDS = (2048, 8192)
 PROVENANCE = (
@@ -291,31 +299,13 @@ def prepared(row: Record, tokenizer: Tokenizer, default_seed: int) -> Item:
     )
 
 
-def _verify_generation(response: Record, body: Record) -> None:
-    settings = record(response["generation_settings"])
-    for key in ("seed", "top_k", "n_predict"):
-        if integer(settings[key]) != integer(body[key]):
-            raise ValueError("native generation setting differs from request: " + key)
-    for key in ("temperature", "top_p", "min_p"):
-        if abs(number(settings[key]) - number(body[key])) > 1e-6:
-            raise ValueError("native sampling setting differs from request: " + key)
-    if settings.get("ignore_eos") is not False or settings.get("grammar") != "":
-        raise ValueError("native stopping/grammar settings differ from request policy")
-    if any(
-        number(settings[key]) != expected
-        for key, expected in (
-            ("repeat_penalty", 1.0),
-            ("frequency_penalty", 0.0),
-            ("presence_penalty", 0.0),
-            ("dynatemp_range", 0.0),
-        )
-    ):
-        raise ValueError("unrequested native penalty or dynamic temperature")
-    if DEFAULT_SPECULATION in string(settings["speculative.types"]):
-        raise ValueError("unexpected speculative mode during bank writing")
-
-
-def stream_row(item: Item, response: Record, eog: frozenset[int], target: str) -> Record:
+def stream_row(
+    item: Item,
+    response: Record,
+    eog: frozenset[int],
+    target: str,
+    draft_origin: Record | None = None,
+) -> Record:
     bind_bank_role(item.row, {})
     validate_training_row(item.row)
     answer, stopped = answer_tokens(response, eog, item.cap)
@@ -330,6 +320,17 @@ def stream_row(item: Item, response: Record, eog: frozenset[int], target: str) -
     }
     if "screen" in row:
         source["screen_sha256"] = canonical_identity(row["screen"])
+    origin: Record = {
+        "route": "bank-writing-v1",
+        "stop_type": "eos" if stopped else "limit",
+        "truncated": False,
+        "output_cap": item.cap,
+        "temperature": item.temperature,
+        "top_p": item.top_p,
+        "seed": item.seed,
+    }
+    if draft_origin is not None:
+        origin.update(draft_origin)
     return {
         **({"screen": row["screen"]} if "screen" in row else {}),
         "id": row["id"],
@@ -349,15 +350,7 @@ def stream_row(item: Item, response: Record, eog: frozenset[int], target: str) -
             len(item.prompt),
             target,
             source,
-            {
-                "route": "bank-writing-v1",
-                "stop_type": "eos" if stopped else "limit",
-                "truncated": False,
-                "output_cap": item.cap,
-                "temperature": item.temperature,
-                "top_p": item.top_p,
-                "seed": item.seed,
-            },
+            origin,
         ),
     }
 
@@ -382,6 +375,31 @@ def write_bank(specification: Path, output: Path) -> Record:
     target = resolve_ref(raw["target"], root, verify=True)
     bank = resolve_ref(raw["bank"], root, verify=True)
     target_sha = sha256_file(target)
+    drafter_path: Path | None = None
+    shortlist_path: Path | None = None
+    speculation: str | None = None
+    depth = 3
+    draft_origin: Record | None = None
+    if raw.get("drafter") is not None:
+        if not decode_consistent:
+            raise ValueError("speculative bank writing requires decode_consistent=true")
+        drafter_path = resolve_ref(raw["drafter"], root, verify=True)
+        speculation = string(raw["speculation"]) if "speculation" in raw else DEFAULT_SPECULATION
+        if speculation not in SPECULATION_TYPES:
+            raise ValueError("unsupported speculative mode: " + speculation)
+        depth = integer(raw["depth"]) if "depth" in raw else 3
+        if not 1 <= depth <= 15:
+            raise ValueError("speculative bank writing depth must be between 1 and 15")
+        draft_origin = {
+            "drafter_sha256": sha256_file(drafter_path),
+            "speculation": speculation,
+            "depth": depth,
+        }
+        if raw.get("shortlist") is not None:
+            shortlist_path = resolve_ref(raw["shortlist"], root, verify=True)
+            draft_origin["shortlist_sha256"] = sha256_file(shortlist_path)
+    elif any(raw.get(key) is not None for key in ("depth", "shortlist", "speculation")):
+        raise ValueError("speculative writer options require a drafter")
     role, seed = string(raw["role"]), integer(raw["seed"])
     first, count = integer(raw["first"]), integer(raw["count"])
     concurrency, slot_context = integer(raw["concurrency"]), integer(raw["slot_context"])
@@ -408,6 +426,8 @@ def write_bank(specification: Path, output: Path) -> Record:
     rows = rows[first : first + count]
     if len(rows) != count:
         raise ValueError("bank slice extends past the TRAIN rows")
+    if drafter_path is not None and any(row.get("sampling") is not None for row in rows):
+        raise ValueError("speculative bank writing supports greedy rows only")
     if output.exists() and read_json(output / "specification.json") != raw:
         raise ValueError("bank writing output belongs to a different specification")
     output.mkdir(parents=True, exist_ok=True)
@@ -425,6 +445,8 @@ def write_bank(specification: Path, output: Path) -> Record:
     else:
         atomic_write_bytes(protection, protection_bytes)
     protection_ref = file_ref(protection, shards_dir)
+    total_proposed = total_accepted = 0
+    slot_env = fixed_slot_environment()
     bindings: dict[Path, str] = {}
     pending: list[tuple[int, Path, list[Record]]] = []
     for index, start in enumerate(range(0, count, shard_records)):
@@ -434,6 +456,11 @@ def write_bank(specification: Path, output: Path) -> Record:
         if path.exists():
             verified_shard(path, bindings[path])
             previous = read_json(path)
+            if previous.get("slot_env", {}) != slot_env:
+                raise ValueError("writer runtime environment differs from saved shard")
+            if drafter_path is not None:
+                total_proposed += integer(previous["draft_proposed"])
+                total_accepted += integer(previous["draft_accepted"])
             saved_rows = [record(v) for v in sequence(previous["records"])]
             if "screen" in batch[0] and (
                 previous.get("protection") != protection_ref
@@ -462,6 +489,14 @@ def write_bank(specification: Path, output: Path) -> Record:
             or result["row_ids"] != [row["id"] for row in rows]
             or result["rows_sha256"] != canonical_identity(result["row_ids"])
             or result["status"] != "complete"
+            or (
+                drafter_path is not None
+                and (
+                    result.get("draft_proposed") != total_proposed
+                    or result.get("draft_accepted") != total_accepted
+                    or total_proposed == 0
+                )
+            )
         ):
             raise ValueError("writer result differs from its recorded shards")
         return result | {"shards": saved}
@@ -473,13 +508,21 @@ def write_bank(specification: Path, output: Path) -> Record:
         target,
         port,
         server_context,
-        drafter=None,
+        drafter=drafter_path,
+        depth=depth,
+        speculation=speculation or DEFAULT_SPECULATION,
+        shortlist=shortlist_path,
         slots=concurrency,
         batch=batch_size,
         unified_cache=unified_cache,
         context_checkpoints=context_checkpoints,
     )
-    write_json(output / "server" / "command.json", {"argv": argv, "consistent": decode_consistent})
+    if concurrency > 1 and not unified_cache:
+        argv.extend(["--cont-batching", "--no-kv-unified"])
+    command_record: Record = {"argv": argv, "consistent": decode_consistent}
+    if slot_env:
+        command_record["env"] = slot_env
+    write_json(output / "server" / "command.json", command_record)
     measured: list[Record] = []
     with (
         Tokenizer(helper, target, output / "tokenizer.log") as tokenizer,
@@ -499,7 +542,7 @@ def write_bank(specification: Path, output: Path) -> Record:
                 raise ValueError("prompt and output cap exceed writer context")
             return item
 
-        def run(item: Item) -> Record:
+        def run(item: Item) -> tuple[Record, int, int]:
             body = completion_payload(
                 list(item.prompt),
                 item.cap,
@@ -510,19 +553,40 @@ def write_bank(specification: Path, output: Path) -> Record:
                 min_p=0.0,
             )
             response = request(active_port, "completion", body, timeout=900.0)
-            _verify_generation(response, body)
-            return stream_row(item, response, eog, target_sha)
+            verify_generation(
+                response, body, speculation is not None, speculation or DEFAULT_SPECULATION
+            )
+            counts = native_counts(response, speculation is not None)
+            if (
+                speculation is not None
+                and len(sequence(response["tokens"])) > 1
+                and "draft_n" not in record(response["timings"])
+            ):
+                raise ValueError("missing native draft counters during bank writing")
+            return (
+                stream_row(item, response, eog, target_sha, draft_origin),
+                integer(counts["proposed"]),
+                integer(counts["accepted"]),
+            )
 
         with ThreadPoolExecutor(concurrency) as pool:
 
-            def submit(batch: list[Record]) -> list[Future[Record]]:
+            def submit(batch: list[Record]) -> list[Future[tuple[Record, int, int]]]:
                 return [pool.submit(run, prepare(row)) for row in batch]
 
             ahead = max(2, (2 * concurrency + shard_records - 1) // shard_records)
             batches = (submit(batch) for _, _, batch in pending)
-            queue: deque[list[Future[Record]]] = deque(islice(batches, ahead))
+            queue: deque[list[Future[tuple[Record, int, int]]]] = deque(islice(batches, ahead))
             for index, path, batch in pending:
-                records = [future.result() for future in queue.popleft()]
+                outcomes = [future.result() for future in queue.popleft()]
+                records = [entry[0] for entry in outcomes]
+                proposed = sum(entry[1] for entry in outcomes)
+                accepted = sum(entry[2] for entry in outcomes)
+                draft_counts: Record = {}
+                if drafter_path is not None:
+                    draft_counts = {"draft_proposed": proposed, "draft_accepted": accepted}
+                    total_proposed += proposed
+                    total_accepted += accepted
                 wall = now() - began
                 generated = sum(
                     len(sequence(record(row["stream"])["tokens"])) - integer(item["input_tokens"])
@@ -541,19 +605,21 @@ def write_bank(specification: Path, output: Path) -> Record:
                             "skipped": [],
                             "session_elapsed_seconds": wall,
                             "generated_tokens": generated,
+                            **({"slot_env": slot_env} if slot_env else {}),
+                            **draft_counts,
                         }
                     ),
                     bindings[path],
                 )
-                measured.append(
-                    {
-                        "shard": index,
-                        "records": len(records),
-                        "skipped": 0,
-                        "generated_tokens": generated,
-                        "session_elapsed_seconds": wall,
-                    }
-                )
+                shard_summary: Record = {
+                    "shard": index,
+                    "records": len(records),
+                    "skipped": 0,
+                    "generated_tokens": generated,
+                    "session_elapsed_seconds": wall,
+                }
+                shard_summary.update(draft_counts)
+                measured.append(shard_summary)
                 next_batch = next(batches, None)
                 if next_batch is not None:
                     queue.append(next_batch)
@@ -570,5 +636,10 @@ def write_bank(specification: Path, output: Path) -> Record:
         "rows_sha256": canonical_identity([string(row["id"]) for row in rows]),
         "row_ids": [string(row["id"]) for row in rows],
     }
+    if drafter_path is not None:
+        if not total_proposed:
+            raise ValueError("no native draft proposals recorded during speculative bank writing")
+        result["draft_proposed"] = total_proposed
+        result["draft_accepted"] = total_accepted
     write_json(output / "result.json", result | {"shards": [rebase_ref(v, output) for v in files]})
     return result

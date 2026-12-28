@@ -104,6 +104,23 @@ GGUF. Historical unprofiled Q4 workflows retain their existing checks.
 3. **Replay teacher features**: `python -m bitdraft replay-tokens SPEC OUT` (or `capture` for DEV 8-tap captures) via `native/capture.cpp`. Verify parity with `python -m bitdraft replay-agreement REF REPLAY`.
 4. **Pre-fuse frozen FC**: `python -m bitdraft fuse CORPUS BASELINE OUT` streams 8-tap FP16 features through Baseline's `fc.weight` into `fused.f16` (8× smaller).
 
+### Writer qualification
+
+Keep the single-slot target as the reference. Multi-slot runs with
+`unified_cache=false` explicitly request continuous batching and separate
+KV caches. Record the runtime build and use the same `BITDRAFT_*` settings
+on resume. For experimental greedy-only slices, supply a pinned `drafter`
+file reference and optionally `shortlist`, `depth` (default 3) and
+`speculation` (default `draft-dflash`). Decode consistency is required.
+Proposal and acceptance totals include resumed shards. Session speed
+covers only the current invocation.
+
+For writer streams, `replay-tokens` reports `writer_agreement` in its result.
+Check greedy tokens and stops against the reference and replay. Sampled
+differences from greedy labels are expected. Check seeded repeats separately.
+Counts of windows with 15 and at least 3 labels measure training yield.
+No writer speedup is qualified by the reporting code alone.
+
 ## Moving a staged run
 
 Keep the original specifications, pinned inputs and outputs under one root.

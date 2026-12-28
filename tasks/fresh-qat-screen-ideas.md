@@ -83,6 +83,19 @@ of the chosen recipe.
 
 ## State
 
+2026-12-28. Neon reviewed writer and SoloSpec speedups. The opt-in greedy
+writer and replay report have CPU coverage. On the saved December replay,
+the report reproduced 0/72,216 greedy token differences and 91/91 stops.
+The [726 tokens/s result](../results/local-qualification/nvfp4-baselines.md#concurrency)
+is B8 short-request DEV only. After clearance, compare exact B1 target,
+separate-KV B8 target on rows that fit, and B1 W1_M on greedy rows.
+Include long outputs, compare usable windows per second, and retest seeded
+sampling independently. Keep B1 target as default. For serving, prioritize
+[GPU top-1 readback](../results/runtime-screen/result.md) with parity checks.
+The [SoloSpec runner](https://huggingface.co/oneiron-dev/Qwen3.5-4B-SoloSpec-LoRA)
+uses W4A16 on a 4090 with 64-token answers. The gap does not establish
+a recoverable speedup on NVFP4.
+
 2026-12-27. Generation budget correction. The November production run
 used 32 concurrent sequences, shared KV and decode consistency off.
 The rental speed test reached 839 tokens/s on the 5090. See the runbook

@@ -35,6 +35,7 @@ from bitdraft.io import (
     canonical_json,
     file_ref,
     integer,
+    number,
     parse_json,
     read_json,
     rebase_ref,
@@ -45,7 +46,7 @@ from bitdraft.io import (
     string,
     write_json,
 )
-from bitdraft.supervision import prompt_identity, record_names
+from bitdraft.supervision import capture_supervision, prompt_identity, record_names
 from bitdraft.train.dataset import load_capture
 
 CAPTURE_FIELDS = {
@@ -693,6 +694,64 @@ def capture(specification: Path, output: Path) -> Record:
         raise
 
 
+def _writer_agreement(records: list[Record], root: Path) -> Record | None:
+    greedy_records = greedy_transitions = greedy_differing = 0
+    greedy_eos_stops = greedy_eos_agreements = 0
+    sampled_records = sampled_transitions = sampled_differing = 0
+    sampled_eos_stops = sampled_eos_agreements = 0
+    windows_full15 = windows_min3 = 0
+    unclassified_records = 0
+    for row in records:
+        meta = read_json(resolve_ref(row["metadata"], root, verify=False))
+        replay = record(meta.get("token_replay", {}))
+        if "writer" not in replay:
+            continue
+        writer = record(replay["writer"])
+        transitions = len(sequence(meta["input_tokens"])) - integer(meta["prompt_tokens"])
+        differing = integer(replay["differing_tokens"])
+        eos = replay.get("eos_agreement")
+        name = string(row["id"])
+        windows = capture_supervision(name, meta, min_labels=3)
+        windows_full15 += sum(len(window.labels) == 15 for window in windows)
+        windows_min3 += len(windows)
+        if "temperature" not in writer:
+            unclassified_records += 1
+        elif number(writer["temperature"]) == 0.0:
+            greedy_records += 1
+            greedy_transitions += transitions
+            greedy_differing += differing
+            if eos is not None:
+                greedy_eos_stops += 1
+                greedy_eos_agreements += int(eos is True)
+        else:
+            sampled_records += 1
+            sampled_transitions += transitions
+            sampled_differing += differing
+            if eos is not None:
+                sampled_eos_stops += 1
+                sampled_eos_agreements += int(eos is True)
+    if not (greedy_records or sampled_records or unclassified_records):
+        return None
+    return {
+        "unclassified_records": unclassified_records,
+        "greedy_records": greedy_records,
+        "greedy_transitions": greedy_transitions,
+        "greedy_differing_tokens": greedy_differing,
+        "greedy_disagreement_rate": greedy_differing / greedy_transitions
+        if greedy_transitions
+        else None,
+        "greedy_eos_stops": greedy_eos_stops,
+        "greedy_eos_agreements": greedy_eos_agreements,
+        "sampled_records": sampled_records,
+        "sampled_transitions": sampled_transitions,
+        "sampled_differing_tokens": sampled_differing,
+        "sampled_eos_stops": sampled_eos_stops,
+        "sampled_eos_agreements": sampled_eos_agreements,
+        "windows_full15": windows_full15,
+        "windows_min3": windows_min3,
+    }
+
+
 def replay_tokens(specification: Path, output: Path) -> Record:
     raw = read_json(specification)
     if (
@@ -835,6 +894,7 @@ def replay_tokens(specification: Path, output: Path) -> Record:
             "expected_train": len(progress.records),
             "records": progress.records,
         }
+        agreement = _writer_agreement(progress.records, output)
         atomic_write_bytes(output / "corpus.json", canonical_json(manifest))
         result: Record = {
             "status": "complete",
@@ -846,6 +906,8 @@ def replay_tokens(specification: Path, output: Path) -> Record:
             "retokenised": False,
             "corpus": file_ref(output / "corpus.json"),
         }
+        if agreement is not None:
+            result["writer_agreement"] = agreement
         write_json(
             output / "result.json", result | {"corpus": rebase_ref(result["corpus"], output)}
         )

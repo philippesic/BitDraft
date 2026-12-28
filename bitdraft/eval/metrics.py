@@ -5,7 +5,8 @@ from typing import cast
 
 from bitdraft.eval.stats import paired, validate_measurement
 from bitdraft.io import Record, integer, number, record, sequence, sha256_bytes, string
-from bitdraft.runtime.server import DEFAULT_SPECULATION
+from bitdraft.runtime.server import native_counts as native_counts
+from bitdraft.runtime.server import verify_generation as verify_generation
 
 
 def compact_json(value: object) -> bytes:
@@ -70,50 +71,6 @@ def valid_sample(response: Record, cap: int) -> bool:
         and response.get("stop_type") in {"eos", "limit"}
         and (response["stop_type"] != "limit" or len(tokens) == cap)
     )
-
-
-def verify_generation(
-    response: Record, payload: Record, speculative: bool, speculation: str = DEFAULT_SPECULATION
-) -> None:
-    settings = record(response["generation_settings"])
-    for key in ("seed", "top_k", "n_predict"):
-        if integer(settings[key]) != integer(payload[key]):
-            raise ValueError("native generation setting differs from request: " + key)
-    for key in ("temperature", "top_p", "min_p"):
-        if abs(number(settings[key]) - number(payload[key])) > 1e-6:
-            raise ValueError("native sampling setting differs from request: " + key)
-    if settings.get("ignore_eos") is not False or settings.get("grammar") != "":
-        raise ValueError(
-            "native stopping/grammar settings differ from the qualified request policy"
-        )
-    if any(
-        number(settings[key]) != expected
-        for key, expected in (
-            ("repeat_penalty", 1.0),
-            ("frequency_penalty", 0.0),
-            ("presence_penalty", 0.0),
-            ("dynatemp_range", 0.0),
-        )
-    ):
-        raise ValueError("unrequested native penalty or dynamic temperature")
-    modes = {mode.strip() for mode in string(settings["speculative.types"]).split(",")} - {"none"}
-    if modes != ({speculation} if speculative else set()):
-        raise ValueError("actual native speculative mode differs from the selected arm")
-
-
-def native_counts(response: Record, speculative: bool) -> Record:
-    timings = record(response["timings"])
-    if ("draft_n" in timings) != ("draft_n_accepted" in timings):
-        raise ValueError("incomplete native draft counters")
-    proposed = integer(timings.get("draft_n", 0))
-    accepted = integer(timings.get("draft_n_accepted", 0))
-    if not 0 <= accepted <= proposed or (not speculative and proposed):
-        raise ValueError("native draft counters inconsistent")
-    return {
-        "proposed": proposed,
-        "accepted": accepted,
-        "acceptance": accepted / proposed if proposed else None,
-    }
 
 
 def verify_completion(

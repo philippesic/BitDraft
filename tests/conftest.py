@@ -166,6 +166,10 @@ def fake_llama_server(tmp_path: Path) -> Path:
                         content = "another sample"
                     draft_n = 3 if drafter is not None else 0
                     draft_acc = 2 if drafter is not None else 0
+                    if mode == "no-proposals":
+                        draft_n = draft_acc = 0
+                    if drafter is None and Path(argv[argv.index("-m") + 1]).stem == "unwanted-draft":
+                        draft_n = 1
                     if drafter is not None:
                         state["gen_tokens"] += draft_n
                         state["acc_tokens"] += draft_acc
@@ -199,7 +203,7 @@ def fake_llama_server(tmp_path: Path) -> Path:
                                 "frequency_penalty": 0.0,
                                 "presence_penalty": 0.0,
                                 "dynatemp_range": 0.0,
-                                "speculative.types": spec_type if drafter is not None else "none",
+                                "speculative.types": spec_type + ",draft-mtp" if mode == "extra-mode" else spec_type,
                             },
                             "timings": {
                                 "draft_n": draft_n,
