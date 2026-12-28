@@ -83,6 +83,17 @@ of the chosen recipe.
 
 ## State
 
+2026-12-28. Philip selected NVFP4 target alone, stock DFlash and BitDraft
+as the core release comparisons. Keep the feature shortlist open, finish
+outstanding screens and carry clear wins forward. This is a priority,
+not a new compute allocation. A trained higher-precision drafter and
+a separately trained extreme-quantization competitor are under consideration.
+The [1.0 IQ1_S comparison](../results/release-retrain/result.md) used
+post-training quantization only. The December 192-prompt plain control
+processed 80,241 windows in 162.29 and 162.70 seconds on the 5080
+(`artifacts/broad-1227/fourbit/min3-{8101,8102}/result.json`). Reprice
+on representative lengths before committing to full control fits.
+
 2026-12-28. Neon reviewed writer and SoloSpec speedups. The opt-in greedy
 writer and replay report have CPU coverage. On the saved December replay,
 the report reproduced 0/72,216 greedy token differences and 91/91 stops.
@@ -144,12 +155,12 @@ SWE source covers 6,306 distinct issues. The writer accepts only the first
 WildChat user turn. Check supply, privacy and redistribution before fixing
 production quotas. Keep the frozen benchmark membership intact.
 
-2026-12-27. Philip provisionally accepted the staged feature-screening
-proposal for later review. Treat 192–256, 1K, 5K and 15K–25K families
-as planning sizes only. Price the trained 4-bit and alternative one-bit
-controls before deciding. The dataset budget excludes architecture
-trials and production runs. Include the separate 1.3 benchmark exclusions
-in future curation.
+2026-12-27. Philip provisionally accepted staged feature screening.
+Use direct measurements for runtime changes, matched short fits for
+recipe changes and learning curves at multiple scales for architectures.
+Treat 192–256, 1K, 5K and 15K–25K families as planning sizes only.
+The dataset budget excludes architecture trials and production runs.
+Include the separate 1.3 benchmark exclusions in future curation.
 
 2026-12-28. The [428-case candidate](../results/local-qualification/suite13-candidate.md)
 pins 86 additions. V2 runner and report replayed synthetic receipts.
