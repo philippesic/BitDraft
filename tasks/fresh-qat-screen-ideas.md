@@ -109,10 +109,17 @@ failed exact greedy parity at width 8, depth 5 on all eight DEV prompts.
 930 matched at the 32-token boundary. Keep larger verification blocks
 out of ranking. 931 passed the short DFlash 2 pilot. Follow up with
 depth by concurrency, synthetic writer/replay and longer DFlash 2 tests
-(932–934). No TRAIN or protected suite usage. Neon assignments cover
+(932–934). Top-1 readback, native control exports and a 16-position FFN
+kernel are queued for parity checks (935–937). No TRAIN or protected
+suite usage for inference. Neon assignments cover
 isolation, rights/privacy, five-way comparisons, trained control
 feasibility, GPU top-1, historical screening and a separate review-only
 optimization investigation. Keep the latter out of main.
+
+2026-12-28. The [independent review](../results/local-qualification/overnight-rights.md)
+flagged six overlap risks plus twelve borderline views. Preserve the original
+bank. Prepare an isolated alternative, verify both exclusion ledgers, harden
+alias checks and rerun the audit before clearance. No automatic waivers.
 
 2026-12-28. The [release runner](../bitdraft/eval/suite13_run.py) accepts
 the opt-in five-model manifest for v2 batch, public and report. Synthetic CLI
