@@ -109,6 +109,13 @@ of the chosen recipe.
 
 ## State
 
+2026-12-28 02:50 PST. Philip confirmed a host crash and manual reboot.
+[Incident checks](../results/local-qualification/host-diagnosis.md#december-28-interruption)
+found no conclusive cause. GPU queue stopped. Jobs 953 and 954 saved
+49 of 80 cells together. Keep the incomplete timing study out of
+selection. No GPU training or v2 architecture pilot. Both Neon
+investigations restricted to light private CPU work during diagnosis.
+
 2026-12-28 overnight in progress. Parent owns local jobwatch GPU queue,
 preflight and receipts in `artifacts/overnight-1228/lead/`. Test 929
 failed exact greedy parity at width 8, depth 5 on all eight DEV prompts.
@@ -125,16 +132,17 @@ at B4 depth three. Job 942 confirmed wide execution only at the larger tested de
 (nine and fifteen). Defer that kernel at current depths. The
 [synthetic writer](../results/local-qualification/overnight-writer.md)
 passed mixed B8 and greedy W1_M generation with exact greedy replay.
-Two private replacement proposals reproduce the independent audit.
-Keep both quarantined and check the four network metadata matches.
+The extended review found six network metadata matches across both
+suites. The 12- and 24-substitution proposals reproduce the independent
+audits. Keep all candidates quarantined.
 No TRAIN or protected suite inference. Keep both independent
 optimization investigations private for Philip.
 
 2026-12-28. The [independent review](../results/local-qualification/overnight-rights.md)
 flagged six overlap risks plus twelve borderline views. Preserve the original
 bank. The heldout24 checks now share identity fields with the isolation
-audit, including nested families and message IDs. Prepare an isolated
-alternative, verify both exclusion ledgers and repeat audit before clearance.
+audit, including nested families and message IDs. The alternatives cover both
+exclusion ledgers. Three historical hard findings remain.
 No automatic waivers.
 
 2026-12-28. The [release runner](../bitdraft/eval/suite13_run.py) accepts

@@ -83,6 +83,23 @@ establish the same user or text leakage. Check alternatives privately.
 These are proposed screening inputs. Neither copy is cleared for use,
 redistribution or production.
 
+## Extended network metadata check
+
+Four matches involved the new follow-ups and two more involved the
+original suite DEV. These identifiers were common in the
+source shards. They do not establish a common author or a text leak.
+Historical DEV also shares network metadata with 34 controls and two
+calibration examples outside the scope of this suite-specific check.
+
+A separate private proposal replaces all six serious text overlaps
+and the six suite metadata matches. All 12 replacements have zero v2
+findings. The 1,000-family input budget rises by one token. Replacing
+all 12 borderline cases too costs 681 tokens versus the original.
+The three remaining replacement hits involve shared formatting or task
+instructions. The parent reproduced both quarantined reports
+(`99cbe0bb`, `819bd29f`) across 1,114 views. No benchmark was changed.
+Both retain three historical hard findings.
+
 ## Artifact disposition
 
 Private inputs and aggregate checks remain under
@@ -95,3 +112,7 @@ this record. Review and preserve the old bank before any replacement.
 Retain `artifacts/overnight-1228/reserve/run1/` and its build scripts,
 plus the parent’s `lead/rescheck.py`, `lead/reserve-alt6/` and
 `lead/reserve-alt18/` in the same overnight directory. No activation.
+
+The extended checks use `reserve-extra/run1/`, `lead/resxcheck.py`,
+`lead/reserve-alt12/` and `lead/reserve-alt24/` in the overnight
+directory. The 24-replacement audit completed after reboot.

@@ -7,6 +7,38 @@ This is a concrete stability risk. The failed component remains unknown.
 Keep [both compromised orders excluded](../binary-screen/result.md#input-integrity-incident)
 and use the verified replacements only for screening.
 
+## December 28 interruption
+
+Philip reported a PC crash followed by a manual reboot. The last
+persisted response was at 02:36:51 PST. The next boot began at 02:46:49.
+The interruption time and the faulting component are unknown. The reset
+reason (ACPI power state transition) does not explain the earlier crash.
+
+- Job 953 was serving NVFP4 with the released W1_M drafter, eight slots,
+  depth three. The experimental GPU top-1 switch was **off**. The CPU
+  isolation audit was also in progress. No training was running.
+- At 02:30, the last system activity sample showed 23.0 GiB available
+  and no blocked tasks. No contemporaneous out-of-memory kill, GPU Xid,
+  machine check, PCIe or NVMe fault survived. The previous journal ends
+  at 02:33:42. Kdump was loaded but no dump or pstore record survived.
+  There is no reliable temperature or power sample at the freeze.
+- Apport identified the 02:06:47 segfault as a Python test server in
+  the five-arm pytest fixture. The actual benchmark started at 02:20.
+  Investigate the fixture separately. The SSD recorded one additional
+  unsafe shutdown and one power cycle, with zero media or error-log entries.
+- After reboot the original source, runtime and model pins verified.
+  All 2,816 requests in 44 complete cells matched their reference, as
+  did 320 more in five completed recovery cells. The last 48 responses
+  in the unfinished cell matched the retry, including speculative counts.
+  Exclude unfinished cells. Do not treat a split run as a completed
+  controlled timing study. Job 954 was stopped during the investigation.
+  No v2 architecture pilot ran.
+
+The same two single-rank modules still report 6400 MT/s. Prior transient
+corruption makes stock memory testing the first diagnostic. The six
+older GPU disconnects warrant a separate GPU and PCIe check. Neither
+history identifies the cause of this incident. Keep long fits on hold.
+
 ## What the damaged bytes did
 
 Direct reads of the archived affected blocks reproduced all 597 recorded
@@ -137,3 +169,9 @@ resolution with the [prior evidence](result.md#artifact-disposition).
 It contains model excerpts, frame numbers, incident analysis, output and
 source checks, host receipts, guard, controls, verified USB image and
 instructions. No earlier evidence retired.
+
+December 28 evidence is private under `artifacts/overnight-1228/lead/`.
+Keep `incident-0236/SHA256SUMS`, filtered logs, `crash-check.py`,
+`crash-check.log`, original `fixed-run/`, `fixed-resume/` and both
+interrupted directories. The latter tree links the 44 complete original
+cells. Run the checksum check from the lead directory.
