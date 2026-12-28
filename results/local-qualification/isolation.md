@@ -39,7 +39,7 @@ five likely rewrites outside the retrieved pairs. Two affected proposed
 confirmation tasks. The other three involved frozen DEV. No substantive
 overlap with the public release suite was identified in this review.
 
-Replace those five training families and four precautionary cases. The
+The rebuild replaced five training families and four precautionary cases. The
 latter include a companion volume, a history containing an answer, and two
 similar problem templates. Keep separate works with distinct tasks and
 passages. The nine families span 14 views including sampling and thinking
@@ -47,6 +47,22 @@ variants. The parent reproduced all nine retrieval misses and tested
 rejection by family and by normalized content. Preserve the evaluations.
 Require fresh review of the rebuilt inventory and later of the generated
 answers. Never transfer the original decisions by finding number.
+
+### December 28 second inventory
+
+**Quarantined pending fresh review.** Two builds of the revised base bank
+matched on 25 files. The final seven banks changed eight control entries,
+four sampling or thinking variants and both turns of one human exchange.
+The two 484-family draws retain their quotas and share no WildChat address
+groups. Calibration stayed fixed. All 16 rebuild checks passed.
+
+The five extra workloads project 217 existing DEV tasks for screening
+and confirmation. They add no unique prompts. Of 2,316 imported DEV
+views, 1,437 link to frozen rows. Remapping the new ordinals reproduced
+the original findings for all unchanged inputs. The expanded scan has
+442,536 candidate pairs in 13,664 groups. The only hard matches are the
+same three historical suite DEV links. The nine original misses show
+why those counts alone cannot establish separation.
 
 ### December 27 inventory
 
@@ -159,3 +175,9 @@ The report SHA-256 is
 `0220e57405719717579ec56408e1456f946d4f4bb85076a32e46b3607e1c0b37`.
 Preserve the blocked review in `artifacts/foundation-1228/semantic-current/`
 and its regression checks in `artifacts/foundation-1228/lead/semantic_revision.py`.
+
+Keep the second inventory under `artifacts/foundation-1228/lead/integrated-v2/`.
+Its spec SHA-256 is
+`b49239866ddcec19cba7a622a44b0d037f3943d9afc04732a7cc25a9a65aa1e1`.
+The report SHA-256 is
+`bd027ade17f852d6b63fb3e281d5a7e50b3c7bdee0f2304cdd94c1969c1076fc`.

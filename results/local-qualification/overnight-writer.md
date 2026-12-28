@@ -56,9 +56,22 @@ Replay agreed on 1,088 greedy transitions and 9/9 greedy natural stops.
 The sampled answers differed from argmax at 93/763 positions. All 64
 resumed tap files matched the clean replay. CPU fusion yielded 1,664
 min3 windows and 1,140 full15 windows. The 39 rejection checks passed.
-The later retry-log and strict replay changes have CPU seam coverage.
-Long contexts, direct capture parity, CUDA fusion, real distributions
-and the updated writer on GPU still require qualification.
+
+### Long synthetic inputs and capture parity
+
+After the December 28 reboot, the updated writer reproduced all eight
+long streams at B4, B8 and after B1 interruption and resume. Prompt lengths
+ranged from 6,184 to 17,334 tokens at 18,432 tokens per slot. All eight
+B8 slots ran. B4 delivered 138.5 answer tokens/s, B8 133.5 and B1 111.7.
+One batch is too small to choose a long-context policy. Keep B4 available
+and check the real mix before committing to a width.
+
+Strict replay matched 1,989 greedy transitions and all six greedy EOS
+stops. Direct capture and replay on four separate synthetic cases agreed
+on 657 labels and all 32 FP16 feature arrays. CUDA and CPU fusion on the
+short set differed at 59,658 of 14,638,080 values (0.408%, maximum absolute
+difference 0.0625). Keep the CUDA-fused files for exact reproduction.
+The real calibration pilot still needs prompt clearance.
 
 ## Artifact disposition
 
@@ -66,6 +79,9 @@ Keep the short pilot in `artifacts/foundation-1228/writer/` with its
 synthetic-only isolation fixture. Parent verification of generated
 streams, kernel logs, replay bytes and restored training exports lives
 in `artifacts/foundation-1228/lead/writer_ops_audit.py` and its log.
+Keep the long runs in the same writer directory under `pilot2a` and
+`pilot2b`. The parent rechecked streams, capture equality and rounding
+in `artifacts/foundation-1228/lead/long_check.py` and `long-check.log`.
 
 Retain private scripts `proxy.py` and `proxyaudit.py` and runs
 `proxy-small/` and `proxy-long/` under `artifacts/overnight-1228/lead/`.

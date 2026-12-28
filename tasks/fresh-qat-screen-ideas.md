@@ -123,21 +123,22 @@ of the chosen recipe.
 
 ## State
 
-2026-12-28 15:18 Pacific. The first bank replaced 58 fit prompts, two
+2026-12-28 15:44 Pacific. The first bank replaced 58 fit prompts, two
 calibration prompts and 35 general DEV prompts. Four of the 60 agentic
 prompts matched quarantined suite DEV exactly. Preserve the original,
 use the 56 disjoint rows for screening and keep all 60 excluded from
 training. [Semantic review](../results/local-qualification/isolation.md#december-28-combined-inventory)
-blocked that inventory. Replace eight control families and one human
-conversation tree, including all variants. Rebuild both draws with the
-five shared WildChat address groups kept together. Refresh writer plans
-and review the full inventory before generation. The old 293-shard plan
-is superseded. The synthetic writer passed eight-way generation and
-restart. Direct export checks passed a tiny two-update CPU fit. No real
-writes, scores, activation or recipe decision.
+blocked that inventory. The rebuild replaced eight control families and
+one human conversation tree, including all variants. Both draws keep the
+five shared WildChat address groups together. Rechecked 2,321 inputs,
+293 shards and eight pre-clearance refusals. Fresh reviews cover current
+prompts and historical exposure separately. Direct export checks passed
+a tiny two-update CPU fit. No real writes, scores, activation or recipe
+decision.
 
-Private handoff in `artifacts/foundation-1228/lead/preflight.md`. Add
-the five staged DEV subsets in the rebuilt inventory.
+Private handoff in `artifacts/foundation-1228/lead/preflight.md`. The
+five DEV subsets are included. All 15 panel configurations loaded.
+All five confirmation panels refused access without the explicit flag.
 Keep shared agent templates together, with 23 screening and 33 independent
 confirmation cases. Use 13 thinking cases per round. Report replacement
 diagnostics separately to avoid double counting. Preserve original files
@@ -168,10 +169,10 @@ builds across comparisons. Full-size GPU checks remain open. See
 `artifacts/foundation-1228/trainer/REPORT.md` and `bd28ft_pilot3.log`.
 
 2026-12-28. [Writer pilot](../results/local-qualification/overnight-writer.md#short-writer-and-recovery-pilot)
-passed on short synthetic inputs before the second interruption. Retest
-the new retry and strict replay checks on GPU after clearance. Run long
-contexts and direct capture parity before real generation. Keep the
-original proposal inactive. [Local recovery](../docs/architecture.md#operational-readiness)
+passed on short synthetic inputs before the second interruption. The
+updated writer passed long synthetic, retry, strict replay and direct
+capture checks. Compare real B1 and B8 calibration after clearance.
+Keep the original proposal inactive. [Local recovery](../docs/architecture.md#operational-readiness)
 reproduced the uninterrupted 36-update export after changing work roots.
 CPU validation only. Cloud durability and cross-GPU replay remain open.
 
