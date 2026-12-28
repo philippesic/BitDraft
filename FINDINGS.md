@@ -13,6 +13,7 @@ on two suite DEV cases. Keep the roster fixed and out of selection. The
 
 | ID | Status | Headline takeaway | Detail |
 | --- | --- | --- | --- |
+| F063 | active-caveat | The short DEV cap agreed with the longer cap in 29 of 34 directions. Recheck small gains and slow learners | [Screening backtest](results/local-qualification/overnight-screen-history.md) |
 | F062 | quarantined | NVFP4 compact study missed precision targets on follow-ups, long inputs and agentic replay. No selection or release claims | [1.3 suite](results/local-qualification/suite13.md) |
 | F061 | active | Preserving GPU sampler outputs restored stock DFlash acceptance to 55.96% through B8 on the 64 common NVFP4 cases | [Stock sampling](results/local-qualification/stock-sampling.md) |
 | F060 | active-caveat | On NVFP4 DEV, W1_M gained 7.0% vs stock at B1. Short waves favored target-only at B4/B8. Stock draft counts drifted above B1 | [NVFP4 baselines](results/local-qualification/nvfp4-baselines.md) |
