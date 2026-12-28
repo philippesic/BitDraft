@@ -16,6 +16,7 @@ import torch
 from torch import Tensor
 
 from bitdraft.config import MAXIMUM_SLOTS, Grouping, Shape
+from bitdraft.data.protection import has_heldout_identity, has_heldout_record_identity
 from bitdraft.data.screen import ScreenGuard
 from bitdraft.io import (
     Record,
@@ -100,7 +101,12 @@ def _check_record(row: Record, blocked: set[str]) -> None:
         raise ValueError("unverified training record provenance")
     record_id = string(row["id"]).strip()
     string(row["group"])
-    if not blocked.isdisjoint(record_names(row)):
+    names = record_names(row)
+    if (
+        not blocked.isdisjoint(names)
+        or has_heldout_identity(names)
+        or has_heldout_record_identity(row)
+    ):
         raise ValueError("protected identity in training record: " + record_id)
 
 

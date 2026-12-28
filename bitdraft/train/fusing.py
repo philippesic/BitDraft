@@ -7,6 +7,7 @@ from typing import cast
 import torch
 from torch import Tensor
 
+from bitdraft.data.protection import has_heldout_record_identity
 from bitdraft.io import (
     Record,
     atomic_write_bytes,
@@ -157,6 +158,12 @@ def _fuse_record(
     return converted, measurement
 
 
+def _check_corpus_identities(corpus: Record) -> None:
+    for item in sequence(corpus["records"]):
+        if has_heldout_record_identity(record(item)):
+            raise ValueError("protected identity refused in corpus fusion")
+
+
 def _fuse_single(
     source_path: Path,
     dest_dir: Path,
@@ -176,6 +183,8 @@ def _fuse_single(
     rows: list[Record] = []
     for item in sequence(corpus["records"]):
         row = record(item)
+        if has_heldout_record_identity(row):
+            raise ValueError("protected identity refused in corpus fusion")
         if row.get("role") != "train":
             if "metadata" in row:
                 meta = resolve_ref(row["metadata"], source_path.parent, verify=True)
@@ -244,6 +253,15 @@ def fuse_corpus(
     schema = raw.get("schema")
     if schema not in (1, "corpus-mixture-v1"):
         raise ValueError("fuse_corpus reads corpus-v1 or corpus-mixture-v1 inputs")
+    if schema == "corpus-mixture-v1":
+        for item in sequence(raw["components"]):
+            comp = record(item)
+            if comp.get("kind") != "corpus-v1":
+                raise ValueError("corpus-mixture-v1 requires corpus-v1 components")
+            comp_path = resolve_ref(comp["source"], source_path.parent, verify=True)
+            _check_corpus_identities(read_json(comp_path))
+    else:
+        _check_corpus_identities(raw)
     operand, fusion_sha256 = load_fc(baseline_path, cfg)
     operand = operand.to(device).float()
     fusion_desc: Record = {

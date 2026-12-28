@@ -1,6 +1,7 @@
 import re
+import unicodedata
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 
 from bitdraft.io import (
@@ -17,6 +18,34 @@ SHINGLE = 13
 SHARED_SHINGLES = 12
 CONTAINMENT = 0.35
 EXACT_TOKENS = 25
+HELDOUT_MARKER = "heldout24"
+FAMILY = (
+    "id",
+    "group",
+    "split",
+    "source_key",
+    "message_tree_id",
+    "tree_id",
+    "message_id",
+    "parent_id",
+    "root_id",
+    "conversation_root",
+    "conversation_tree_id",
+    "branch_id",
+    "document_key",
+    "issue_key",
+    "split_family",
+    "conversation_id",
+    "document_id",
+    "doc_id",
+    "paper_id",
+    "issue_id",
+    "instance_id",
+    "repo",
+    "repository_id",
+    "trajectory_sha256",
+    "token_sha256",
+)
 CODE_TOKEN = re.compile(r"\w+|[^\w\s]")
 CONTACT = re.compile(
     r"[\w.+-]{1,64}@[\w.-]{1,255}\.[a-zA-Z]{2,}|-----BEGIN (?:RSA |OPENSSH |EC )?PRIVATE KEY"
@@ -94,13 +123,65 @@ def source_names(row: Record, rendered: str | None = None) -> set[str]:
     return names
 
 
+def is_heldout_identity(name: str) -> bool:
+    return HELDOUT_MARKER in unicodedata.normalize("NFKC", name).casefold()
+
+
+def has_heldout_identity(names: Iterable[str]) -> bool:
+    return any(is_heldout_identity(name) for name in names)
+
+
+def family_identifiers(row: Record) -> Iterable[str]:
+    for fields in (row, row.get("ancestry"), row.get("source_row")):
+        if not isinstance(fields, dict):
+            continue
+        data = record(fields)
+        for field in FAMILY:
+            if data.get(field) is not None:
+                yield string(data[field])
+        for field in (
+            "aliases",
+            "branch",
+            "message_ids",
+            "ancestors",
+            "parents",
+            "repository_aliases",
+            "document_ids",
+        ):
+            for item in sequence(data.get(field, [])):
+                yield string(item)
+        if "repository" in data and "source_sha256" not in data:
+            yield string(data["repository"])
+    for v in sequence(row.get("messages", [])):
+        message = record(v)
+        for k in ("message_id", "parent_id", "message_tree_id", "conversation_id", "tree_id", "id"):
+            if message.get(k) is not None:
+                yield string(message[k])
+
+
+def has_heldout_record_identity(row: Record) -> bool:
+    if has_heldout_identity(family_identifiers(row)):
+        return True
+    for fields in (row, row.get("ancestry"), row.get("source_row")):
+        if isinstance(fields, dict):
+            data = record(fields)
+            for field in ("source", "role_origin", "prior_use", "repository"):
+                if data.get(field) is not None and is_heldout_identity(string(data[field])):
+                    return True
+    return False
+
+
 def bind_bank_role(row: Record, roles: dict[str, str]) -> None:
     role = string(row["role"])
     if row.get("source") in {"toolace", "hermes", "glaive"}:
         check_tool_families(row)
     names = source_names(row)
     names.add(string(row["token_sha256"]).strip())
-    if "heldout24" in names or role not in {"train", "dev"}:
+    if (
+        has_heldout_identity(names)
+        or has_heldout_record_identity(row)
+        or role not in {"train", "dev"}
+    ):
         raise ValueError("protected identity or unsupported bank role")
     if any(roles.setdefault(name, role) != role for name in names):
         raise ValueError("bank identity crosses TRAIN and DEV")

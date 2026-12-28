@@ -98,6 +98,18 @@ class TestExportAndShortlist(unittest.TestCase):
             export_w1m(
                 load_w1m(inputs.source, inputs.baseline, inputs.vocabulary, geometry=geom), exp
             )
+            mixed_heldout = write_json(
+                Path(tmp) / "h-mixed.json",
+                dict(raw)
+                | {
+                    "records": [
+                        dict(record(sequence(raw["records"])[0]))
+                        | {"aliases": ["prefix-HeldOut24-alias"]}
+                    ]
+                },
+            )
+            with self.assertRaises(ValueError):
+                build_shortlist(exp, mixed_heldout, Path(tmp) / "shortlist-blocked", size=10)
             sl_dir = Path(tmp) / "shortlist"
             build_shortlist(exp, inputs.corpus, sl_dir, size=10, rows_only=True, derived=True)
             expected = sorted(tok for tok, _ in freqs[:10])

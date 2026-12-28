@@ -9,6 +9,8 @@ from bitdraft.data.protection import (
     ProtectedCode,
     bind_bank_role,
     canonical_identity,
+    has_heldout_identity,
+    has_heldout_record_identity,
     sensitive_text,
     source_names,
 )
@@ -189,7 +191,7 @@ def finalize(
     digest = canonical_identity({"tokens": list(tokens)})
     names.update(source_names(row | {"messages": messages}, rendered))
     names.add(digest)
-    if names & protected:
+    if names & protected or has_heldout_identity(names) or has_heldout_record_identity(row):
         rejected["protected"] += 1
         return None
     if digest in seen:
@@ -292,7 +294,7 @@ def select_retrain(specification: Path, output: Path) -> Record:
     for source, source_digest, row in candidates(raw, root):
         offered[string(source["kind"])] += 1
         names = source_names(row) | text_fingerprints(row)
-        if names & protected:
+        if names & protected or has_heldout_identity(names) or has_heldout_record_identity(row):
             rejected["protected"] += 1
             continue
         group = string(row["group"])

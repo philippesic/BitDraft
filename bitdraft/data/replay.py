@@ -13,6 +13,8 @@ from bitdraft.clock import now
 from bitdraft.config import native_environment
 from bitdraft.data.protection import (
     canonical_identity,
+    has_heldout_identity,
+    has_heldout_record_identity,
     is_family_alias,
     protected_names,
     source_names,
@@ -371,7 +373,13 @@ def locate_streams(
     identities: dict[str, tuple[str, bool]] = {}
     for name, (row, path, target, is_bank) in rows.items():
         names = record_names(row)
-        if row["role"] != "train" or row["ancestry"] != "verified" or names & protected:
+        if (
+            row["role"] != "train"
+            or row["ancestry"] != "verified"
+            or names & protected
+            or has_heldout_identity(names)
+            or has_heldout_record_identity(row)
+        ):
             raise ValueError("token replay admits unprotected verified TRAIN records only")
         item = _banked_stream(row, path) if is_bank else _corpus_stream(row, path.parent, target)
         if item.target != target:
@@ -398,8 +406,16 @@ def locate_streams(
                 for field in ("id", "role", "group", "source")
             ):
                 raise ValueError("replay source disagrees with selected TRAIN record")
-            if record_names(row | source) & protected or (
-                "source_key" in source and source_names(row | source) & protected
+            if (
+                record_names(row | source) & protected
+                or has_heldout_record_identity(source)
+                or (
+                    "source_key" in source
+                    and (
+                        source_names(row | source) & protected
+                        or has_heldout_identity(source_names(row | source))
+                    )
+                )
             ):
                 raise ValueError("protected source identity in replay")
         source_name = string(row["source"])
@@ -529,6 +545,8 @@ def capture(specification: Path, output: Path) -> Record:
         if (
             row["role"] != selected_role
             or aliases & heldout
+            or has_heldout_identity(aliases)
+            or has_heldout_record_identity(row)
             or (selected_role == "train" and aliases & protected)
         ):
             raise ValueError("capture selection includes protected or non-training source")
@@ -585,8 +603,12 @@ def capture(specification: Path, output: Path) -> Record:
                     [record(v) for v in sequence(row["tools"])],
                     thinking=row.get("thinking", False) is True,
                 )
-                if source_names(row, rendered) & heldout or (
-                    selected_role == "train" and source_names(row, rendered) & protected
+                rendered_names = source_names(row, rendered)
+                if (
+                    rendered_names & heldout
+                    or has_heldout_identity(rendered_names)
+                    or has_heldout_record_identity(row)
+                    or (selected_role == "train" and rendered_names & protected)
                 ):
                     raise ValueError("rendered source matches a protected identity")
                 tokens = tokenizer.tokenize(rendered)

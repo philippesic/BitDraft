@@ -8,6 +8,7 @@ import torch
 import bitdraft.data.isolation as isolation
 from bitdraft.clock import now
 from bitdraft.config import MAXIMUM_SLOTS
+from bitdraft.data.protection import has_heldout_record_identity
 from bitdraft.io import Record, file_ref, integer, read_json, record, resolve_ref, sequence, string
 from bitdraft.model.w1m import W1M
 from bitdraft.supervision import prompt_identity
@@ -51,6 +52,8 @@ def _load_dev_spec(
             row = record(item)
             if row.get("role") != "dev":
                 raise ValueError("diagnostics require a DEV-only corpus")
+            if has_heldout_record_identity(row):
+                raise ValueError("protected identity refused in DEV diagnostics")
             name = string(row["id"])
             topic = row.get("topic")
             category = topic.strip() if isinstance(topic, str) and topic.strip() else "unclassified"
@@ -71,6 +74,8 @@ def _load_dev_spec(
             row = record(item)
             if row.get("role") != "dev":
                 continue
+            if has_heldout_record_identity(row):
+                raise ValueError("protected identity refused in DEV diagnostics")
             name = string(row["id"])
             topic = row.get("topic")
             category = topic.strip() if isinstance(topic, str) and topic.strip() else "unclassified"

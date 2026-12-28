@@ -124,8 +124,10 @@ optimization investigation. Keep the latter out of main.
 
 2026-12-28. The [independent review](../results/local-qualification/overnight-rights.md)
 flagged six overlap risks plus twelve borderline views. Preserve the original
-bank. Prepare an isolated alternative, verify both exclusion ledgers, harden
-alias checks and rerun the audit before clearance. No automatic waivers.
+bank. The heldout24 checks now share identity fields with the isolation
+audit, including nested families and message IDs. Prepare an isolated
+alternative, verify both exclusion ledgers and repeat audit before clearance.
+No automatic waivers.
 
 2026-12-28. The [release runner](../bitdraft/eval/suite13_run.py) accepts
 the opt-in five-model manifest for v2 batch, public and report. Synthetic CLI

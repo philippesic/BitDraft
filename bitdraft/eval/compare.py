@@ -7,6 +7,7 @@ from pathlib import Path
 import bitdraft.data.isolation as isolation
 from bitdraft.clock import now
 from bitdraft.config import project_root
+from bitdraft.data.protection import has_heldout_identity, has_heldout_record_identity
 from bitdraft.eval.metrics import (
     by_scenario,
     compact_json,
@@ -315,7 +316,11 @@ class Comparison:
                 string(ancestry.get("source_key", identity)),
                 *(string(v) for v in sequence(ancestry.get("aliases", []))),
             }
-            if names & protected:
+            if (
+                names & protected
+                or has_heldout_identity(names)
+                or has_heldout_record_identity(task)
+            ):
                 raise ValueError("protected heldout identity in evaluation workload")
             string(task["category"])
             if "thinking" in task and type(task["thinking"]) is not bool:

@@ -13,7 +13,7 @@ Invoke CLI commands via `.venv/bin/python -m bitdraft <command>` (or after `sour
 
 ## Contamination guards and quotas
 
-Every prompt has one role: `train`, `dev`, `confirmation`, or `heldout`. `heldout24` and its aliases never enter training, calibration, shortlist ranking, or selection. [protection.py](../bitdraft/data/protection.py) enforces split separation across prompt IDs, repository aliases, tool-bundle schemas/functions, 13-token code shingles, and credential/contact patterns (with the system-only `openhands@all-hands.dev` exception).
+Every prompt has one role: `train`, `dev`, `confirmation`, or `heldout`. `heldout24` and its aliases never enter training, calibration, shortlist ranking, or selection. [protection.py](../bitdraft/data/protection.py) enforces split separation across prompt IDs, repository aliases, tool-bundle schemas/functions, 13-token code shingles, and credential/contact patterns (with the system-only `openhands@all-hands.dev` exception). Identity-field guards reject exact, mixed-case, NFKC, and embedded `heldout24` aliases consistently across selection, writing, capture, replay, fusion, dataset loading, DEV diagnostics, shortlist building, and comparisons without filtering free prompt text.
 
 Retrain bank selection (`python -m bitdraft select-retrain SPEC OUT`) draws only from the 15 audited permissive sources in [retrain-sources-v1.json](../bitdraft/data/retrain-sources-v1.json) and rejects missing quotas, duplicate keys, or cross-role collisions. Unique supervised positions are keyed by `(record_id, logit_position)`.
 

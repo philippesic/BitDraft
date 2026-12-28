@@ -1,7 +1,11 @@
 from pathlib import Path
 
 import bitdraft.data.isolation as isolation
-from bitdraft.data.protection import canonical_identity
+from bitdraft.data.protection import (
+    canonical_identity,
+    has_heldout_identity,
+    has_heldout_record_identity,
+)
 from bitdraft.io import Record, record, string
 from bitdraft.supervision import record_names
 
@@ -58,6 +62,8 @@ class ScreenGuard:
         metadata_root: Path | None = None,
         stream_tokens: tuple[int, ...] | None = None,
     ) -> None:
+        if has_heldout_record_identity(row):
+            raise ValueError("repeated or protected screening family")
         if target == isolation.TARGET:
             if "screen" not in row:
                 raise ValueError("1.3 requires screened TRAIN inputs")
@@ -100,6 +106,6 @@ class ScreenGuard:
         ):
             raise ValueError("screen purpose, identity, target or exclusions differ")
         names = record_names(row) | {prompt}
-        if names & self.used or names & self.protected:
+        if names & self.used or names & self.protected or has_heldout_identity(names):
             raise ValueError("repeated or protected screening family")
         self.used.update(names)

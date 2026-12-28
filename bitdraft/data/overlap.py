@@ -4,37 +4,15 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable
 from functools import lru_cache
 
-from bitdraft.data.protection import canonical_identity, code_tokens, tool_families
+from bitdraft.data.protection import (
+    canonical_identity,
+    code_tokens,
+    family_identifiers,
+    tool_families,
+)
 from bitdraft.io import Record, canonical_json, record, sequence, sha256_bytes, string
 
 OPENHANDS = "306a37cab04b93bcc62841c2e2b80443924644572059bb949764d5af55a70ef4"
-FAMILY = (
-    "id",
-    "group",
-    "split",
-    "source_key",
-    "message_tree_id",
-    "tree_id",
-    "message_id",
-    "parent_id",
-    "root_id",
-    "conversation_root",
-    "conversation_tree_id",
-    "branch_id",
-    "document_key",
-    "issue_key",
-    "split_family",
-    "conversation_id",
-    "document_id",
-    "doc_id",
-    "paper_id",
-    "issue_id",
-    "instance_id",
-    "repo",
-    "repository_id",
-    "trajectory_sha256",
-    "token_sha256",
-)
 STOP = frozenset(
     "about after before could create explain following given have into make please should that their there these this what when where which will with would write your".split()
 )
@@ -63,31 +41,8 @@ def aliases(value: str) -> set[str]:
 
 def identities(row: Record) -> set[str]:
     names: set[str] = set()
-    for fields in (row, row.get("ancestry"), row.get("source_row")):
-        if not isinstance(fields, dict):
-            continue
-        data = record(fields)
-        for field in FAMILY:
-            if data.get(field) is not None:
-                names.update(aliases(string(data[field])))
-        for field in (
-            "aliases",
-            "branch",
-            "message_ids",
-            "ancestors",
-            "parents",
-            "repository_aliases",
-            "document_ids",
-        ):
-            for item in sequence(data.get(field, [])):
-                names.update(aliases(string(item)))
-        if "repository" in data and "source_sha256" not in data:
-            names.update(aliases(string(data["repository"])))
-    for v in sequence(row.get("messages", [])):
-        message = record(v)
-        for k in ("message_id", "parent_id", "message_tree_id", "conversation_id", "tree_id", "id"):
-            if message.get(k) is not None:
-                names.update(aliases(string(message[k])))
+    for value in family_identifiers(row):
+        names.update(aliases(value))
     tools = [record(v) for v in sequence(row.get("tools", []))]
     if tools and canonical_identity(tools) != OPENHANDS:
         names.update(tool_families(tools))

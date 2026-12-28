@@ -598,6 +598,19 @@ class TestTrainerAndPrefetch(unittest.TestCase):
             dev_res = evaluate_dev(model, inputs.dev_corpus, slots=4, device="cpu")
             self.assertTrue(torch.equal(rng_before, torch.get_rng_state()))
             self.assertGreater(int(str(dev_res["windows"])), 0)
+            dev_raw = read_json(inputs.dev_corpus)
+            tainted_dev = write_json(
+                Path(tmp) / "tainted-dev.json",
+                dict(dev_raw)
+                | {
+                    "records": [
+                        dict(record(sequence(dev_raw["records"])[0]))
+                        | {"aliases": ["prefix-HeldOut24-alias"]}
+                    ]
+                },
+            )
+            with self.assertRaisesRegex(ValueError, "protected"):
+                evaluate_dev(model, tainted_dev, slots=4, device="cpu")
 
             ref_manifest = read_json(inputs.corpus)
             ref_row = record(sequence(ref_manifest["records"])[0])

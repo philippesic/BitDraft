@@ -10,6 +10,8 @@ from bitdraft.config import fixed_slot_environment
 from bitdraft.data.protection import (
     bind_bank_role,
     canonical_identity,
+    has_heldout_identity,
+    has_heldout_record_identity,
     is_family_alias,
     protected_names,
     source_names,
@@ -187,7 +189,11 @@ def _admit_train_rows(rows: list[Record], protected: set[str]) -> None:
         group = string(row["group"]).strip()
         source = string(row["source"])
         aliases = stream_aliases(row)
-        if any(item in protected for item in (name, group, *aliases)):
+        if (
+            any(item in protected for item in (name, group, *aliases))
+            or has_heldout_identity((name, group, source, *aliases))
+            or has_heldout_record_identity(row)
+        ):
             raise ValueError("protected identity in TRAIN bank rows")
         if name in identities:
             raise ValueError("duplicate training identity: " + name)

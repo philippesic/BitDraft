@@ -3,6 +3,7 @@ from typing import cast
 
 import numpy as np
 
+from bitdraft.data.protection import has_heldout_identity, has_heldout_record_identity
 from bitdraft.data.screen import ScreenGuard
 from bitdraft.io import (
     Record,
@@ -82,7 +83,7 @@ def label_frequencies(corpus_path: Path) -> list[tuple[int, int]]:
                 raise ValueError("label frequencies require TRAIN records only")
             name = string(row["id"]).strip()
             names = record_names(row)
-            if any(name in protected or "heldout24" in name.lower() for name in names):
+            if names & protected or has_heldout_identity(names) or has_heldout_record_identity(row):
                 raise ValueError("protected or heldout24 record refused in label frequencies")
             meta_path = resolve_ref(row["metadata"], root, verify=True)
             metadata = read_json(meta_path)
