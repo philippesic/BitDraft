@@ -13,6 +13,7 @@ on two suite DEV cases. Keep the roster fixed and out of selection. The
 
 | ID | Status | Headline takeaway | Detail |
 | --- | --- | --- | --- |
+| F066 | active-caveat | On short NVFP4 DEV, test depth two at B2 and target-only above it. B8 depth five broke greedy parity | [Depth by concurrency](results/local-qualification/overnight-depth.md) |
 | F065 | quarantined | Six proposed fit families overlap historical DEV or protected material. Twelve others need review. Both new suite ledgers must be included | [Source and overlap review](results/local-qualification/overnight-rights.md) |
 | F064 | quarantined | All 24 reused public long inputs match frozen records and rendered token hashes. Three historical DEV identity findings remain | [Evaluation reuse](results/local-qualification/overnight-isolation.md) |
 | F063 | active-caveat | The short DEV cap agreed with the longer cap in 29 of 34 directions. Recheck small gains and slow learners | [Screening backtest](results/local-qualification/overnight-screen-history.md) |

@@ -15,6 +15,12 @@ One separate xhigh Neon optimization investigation is for Philip's
 morning review only. Do not integrate its changes. No production,
 cloud, publication, destructive cleanup or host configuration change.
 
+2026-12-28 01:35 Pacific. Philip assigned architectural speed tests to
+a second dedicated Neon while the first continues its general optimization
+search. Keep both private pending his review. Test overlap, recurrent
+refinement and twin alternatives without training. Measure verification
+slowdown and fallback costs separately from any projected quality gain.
+
 2026-12-28. Philip approved recognizing existing protected gate tasks as
 evaluation inputs while retaining all training exclusions. Require an
 exact link to the frozen record and independent review. Permit incidental
@@ -107,9 +113,9 @@ of the chosen recipe.
 preflight and receipts in `artifacts/overnight-1228/lead/`. Test 929
 failed exact greedy parity at width 8, depth 5 on all eight DEV prompts.
 930 matched at the 32-token boundary. Keep larger verification blocks
-out of ranking. 931 passed the short DFlash 2 pilot. Follow up with
-depth by concurrency, synthetic writer/replay and longer DFlash 2 tests
-(932–934). Top-1 readback, native control exports and a 16-position FFN
+out of ranking. 931 passed the short DFlash 2 pilot. [Depth screen](../results/local-qualification/overnight-depth.md)
+932 passed 8,576 greedy checks. Follow up B2 depth two and B4/B8 target-only
+routing. Writer proxy and longer DFlash 2 runs are 933–934. Top-1 readback, native control exports and a 16-position FFN
 kernel are queued for parity checks (935–937). No TRAIN or protected
 suite usage for inference. Neon assignments cover
 isolation, rights/privacy, five-way comparisons, trained control
