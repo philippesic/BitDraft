@@ -13,6 +13,7 @@ on two suite DEV cases. Keep the roster fixed and out of selection. The
 
 | ID | Status | Headline takeaway | Detail |
 | --- | --- | --- | --- |
+| F064 | quarantined | All 24 reused public long inputs match frozen records and rendered token hashes. Three historical DEV identity findings remain | [Evaluation reuse](results/local-qualification/overnight-isolation.md) |
 | F063 | active-caveat | The short DEV cap agreed with the longer cap in 29 of 34 directions. Recheck small gains and slow learners | [Screening backtest](results/local-qualification/overnight-screen-history.md) |
 | F062 | quarantined | NVFP4 compact study missed precision targets on follow-ups, long inputs and agentic replay. No selection or release claims | [1.3 suite](results/local-qualification/suite13.md) |
 | F061 | active | Preserving GPU sampler outputs restored stock DFlash acceptance to 55.96% through B8 on the 64 common NVFP4 cases | [Stock sampling](results/local-qualification/stock-sampling.md) |

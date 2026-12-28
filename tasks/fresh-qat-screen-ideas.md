@@ -27,8 +27,7 @@ Philip wants five release arms. Include the NVFP4 target, stock DFlash,
 BitDraft, a trained higher-precision control and a separately trained
 one-bit competitor. Exact control formats are open. Keep the feature
 shortlist open. Screening is provisional pending the external methods
-review. The next overnight launch, cloud use and production fits await
-separate instructions.
+review. Cloud use and production fits await separate instructions.
 
 2026-12-27. Philip approved expanding the 342-case benchmark to 428
 by increasing follow-ups to 48, long inputs to 48 and agentic tasks
@@ -195,9 +194,11 @@ Include the separate 1.3 benchmark exclusions in future curation.
 pins 86 additions. V2 runner and report replayed synthetic receipts.
 V1 replay matched byte for byte. All 24 long additions match protected
 gate tasks exactly, with no matching identity in retained writer data.
-Isolation blocks all 32 target histories pending implementation and
-independent review of the approved frozen-task linkage.
-Review lexical hits on 3 long and 30 agentic cases and measure independently.
+The [v2 audit](../results/local-qualification/overnight-isolation.md)
+pins exactly those 24 public imports. Independent CPU rendering checked
+every token digest and source group. Quarantine remains for 3 historical
+suite DEV identity findings, lexical review including 3 long and 30
+agentic cases, and all 32 follow-up histories pending clearance.
 No generation, activation or release approved for this expansion.
 
 2026-12-27. [Stock GPU sampling](../results/local-qualification/stock-sampling.md)

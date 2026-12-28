@@ -68,6 +68,10 @@ extra. This check is offline and needs no model inference.
    DEV-only banks in `dev`, benchmark task manifests in `workloads` and
    writer shards in `streams`. Keep unused lists empty. Start with prompts.
    Include all previously activated inputs, even after retiring a workload.
+   For the [24 reused public tasks](../results/local-qualification/overnight-isolation.md),
+   use `isolation-1.3-v2` with an additional `gate_links` pin. The review
+   must bind `gate_links_sha256` and set `gate_links_review` to `clear`
+   after verifying the frozen source, group and rendered tokens.
 4. Run `python -m bitdraft audit-isolation SPEC OUT` in a new directory.
    Exit 2 with a report means quarantine pending review. Invalid inputs fail.
    The report contains counts and one-based ordinals per role in file order.

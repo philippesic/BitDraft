@@ -5,7 +5,15 @@ from pathlib import Path
 
 import gguf
 
-from bitdraft.data.isolation import SNAPSHOT, TEXTS
+from bitdraft.data.isolation import (
+    GATE_ARCHIVE,
+    GATE_LINKS_SCHEMA,
+    SNAPSHOT,
+    TEXTS,
+    gate_link_entry,
+    identity_keys,
+)
+from bitdraft.data.overlap import aliases
 from bitdraft.data.protection import canonical_identity, protected_names
 from bitdraft.data.sources import swe_rebench
 from bitdraft.data.tokenizer import json_rows, parquet_rows
@@ -154,3 +162,62 @@ def snapshot(root: Path, output: Path) -> Row:
         )
     require(sha256_file(output) == SNAPSHOT, "reconstructed isolation snapshot changed")
     return dict(counts=dict(counts), sha256=SNAPSHOT)
+
+
+def gate_links(root: Path, workloads: list[Path], output: Path) -> Row:
+    root = root.resolve()
+    require(bool(workloads), "expected at least one workload manifest")
+    require(ARCHIVE["long-input"] == GATE_ARCHIVE["long-input"], "frozen gate pin mismatch")
+    long_path = root / "update-gate/frozen/workloads/long-input.json"
+    require(
+        sha256_file(long_path) == GATE_ARCHIVE["long-input"], "archived gate long-input changed"
+    )
+    tasks = roster(root / "suite13")
+    suite_contents = {string(t["content"]) for t in tasks}
+    suite = {
+        key for name in protected_names(root / "suite13/exclusions.json") for key in aliases(name)
+    }
+    by_group: dict[str, Row] = {}
+    for value in sequence(read_json(long_path)["tasks"]):
+        gate_row = record(value)
+        group = string(gate_row["group"])
+        require(group not in by_group, "duplicate frozen gate group")
+        by_group[group] = gate_row
+    links: list[Row] = []
+    seen_workloads: set[str] = set()
+    for path in workloads:
+        workload_sha = sha256_file(path)
+        require(workload_sha not in seen_workloads, "duplicate workload manifest")
+        seen_workloads.add(workload_sha)
+        panel = read_json(path)
+        require(panel.get("schema") == 1 and bool(sequence(panel["tasks"])), "invalid workload")
+        for value in sequence(panel["tasks"]):
+            row = record(value)
+            row_id = string(row["id"])
+            if row.get("scenario") != "long" and row_id not in by_group:
+                continue
+            matched = by_group.get(row_id)
+            require(matched is not None, f"unmatched long import: {row_id}")
+            assert matched is not None
+            link = gate_link_entry(workload_sha, row, matched, "long-input")
+            keys = identity_keys(row) | identity_keys(matched)
+            require(
+                not (keys & suite)
+                and not any("heldout24" in k for k in keys)
+                and string(link["content_sha256"]) not in suite_contents,
+                f"frozen gate link overlaps existing suite or heldout: {row_id}",
+            )
+            links.append(link)
+    require(bool(links), "no frozen gate links found")
+    links.sort(key=lambda item: (string(item["workload_sha256"]), string(item["import_id"])))
+    payload: Row = dict(schema=GATE_LINKS_SCHEMA, snapshot=SNAPSHOT, links=links)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with output.open("xb") as sink:
+        output.chmod(0o600)
+        sink.write(canonical_json(payload))
+    return dict(
+        schema=GATE_LINKS_SCHEMA,
+        snapshot=SNAPSHOT,
+        count=len(links),
+        sha256=sha256_file(output),
+    )

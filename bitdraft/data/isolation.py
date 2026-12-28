@@ -27,6 +27,51 @@ from bitdraft.io import (
 TARGET = "5447bdb8596601fa20f41e849da0a15fca7da389d3ffdab6d0aeb64634064fa5"
 SNAPSHOT = "ac0075b9a8d571b9de30cc7a146960de20459e7264a044b92c3a83e02705452f"
 POLICY = "isolation-1.3-v1"
+POLICY_V2 = "isolation-1.3-v2"
+POLICIES = frozenset({POLICY, POLICY_V2})
+GATE_LINKS_SCHEMA = "isolation-gate-links-v1"
+GATE_ARCHIVE = {
+    "long-input": "6395641e4d903e0ce153fd4bf6cbc619ccaa22e270dfb7bb0558d44bd0887bac",
+}
+PUBLIC_LONG_RECORDS = "8279a2317dc5ac35eca14d760a145bfd89f957fe23f1136764b42b7b2208c972"
+LINKED_IMPORT_KEYS = frozenset(
+    {
+        "ancestry",
+        "category",
+        "group",
+        "id",
+        "messages",
+        "output_cap",
+        "role",
+        "scenario",
+        "thinking",
+        "tools",
+    }
+)
+GATE_LINK_KEYS = frozenset(
+    {
+        "workload_sha256",
+        "import_id",
+        "import_group",
+        "import_role",
+        "import_scenario",
+        "import_token_sha256",
+        "import_record_sha256",
+        "gate_workload",
+        "gate_workload_sha256",
+        "gate_id",
+        "gate_group",
+        "gate_role",
+        "gate_scenario",
+        "gate_source",
+        "gate_source_key",
+        "gate_role_origin",
+        "gate_prior_use",
+        "gate_record_sha256",
+        "content_sha256",
+    }
+)
+_HEX64 = re.compile(r"[0-9a-f]{64}")
 CURRENT = project_root() / "artifacts/isolation13/current.json"
 TEXTS = {
     "update-gate/frozen/gate-texts.jsonl": "41452242dc15f4bd007206da910fa620945e4b74c1e87c4f4904a0675f5b7083",
@@ -37,6 +82,13 @@ TEXTS = {
 GROUPS = ("banks", "dev", "workloads", "streams")
 
 
+def _hex64(value: object, message: str) -> str:
+    text = string(value)
+    if not _HEX64.fullmatch(text):
+        raise ValueError(message)
+    return text
+
+
 @lru_cache(maxsize=65536)
 def _digest(path: Path, inode: int, modified: int, changed: int, size: int) -> str:
     return sha256_file(path)
@@ -44,8 +96,7 @@ def _digest(path: Path, inode: int, modified: int, changed: int, size: int) -> s
 
 def pinned(value: object, root: Path) -> Path:
     pin = record(value)
-    if not re.fullmatch("[0-9a-f]{64}", string(pin.get("sha256"))):
-        raise ValueError("missing isolation pin")
+    _hex64(pin.get("sha256"), "missing isolation pin")
     path = resolve_ref(pin, root)
     stat = path.stat()
     if (
@@ -59,7 +110,14 @@ def pinned(value: object, root: Path) -> Path:
 
 def inputs(spec: Path) -> dict[str, list[Path]]:
     raw = read_json(spec)
-    if set(raw) != {"schema", "snapshot", *GROUPS} or raw["schema"] != POLICY:
+    schema = raw.get("schema")
+    if schema == POLICY:
+        expected = {"schema", "snapshot", *GROUPS}
+    elif schema == POLICY_V2:
+        expected = {"schema", "snapshot", "gate_links", *GROUPS}
+    else:
+        raise ValueError("invalid isolation specification")
+    if set(raw) != expected:
         raise ValueError("invalid isolation specification")
     path = pinned(raw["snapshot"], spec.parent)
     if record(raw["snapshot"])["sha256"] != SNAPSHOT:
@@ -67,7 +125,10 @@ def inputs(spec: Path) -> dict[str, list[Path]]:
     files = {name: [pinned(v, spec.parent) for v in sequence(raw[name])] for name in GROUPS}
     if not files["banks"]:
         raise ValueError("empty training inventory")
-    return files | {"snapshot": [path]}
+    result = files | {"snapshot": [path]}
+    if schema == POLICY_V2:
+        result["gate_links"] = [pinned(raw["gate_links"], spec.parent)]
+    return result
 
 
 class Decoder:
@@ -104,8 +165,9 @@ def stream_view(row: Record, decoder: Decoder) -> Record:
     }
 
 
-def bench_rows(files: dict[str, list[Path]]) -> Iterator[tuple[str, Record]]:
+def _bench_entries(files: dict[str, list[Path]]) -> Iterator[tuple[str | None, str, Record]]:
     for path in files["workloads"]:
+        workload_sha = sha256_file(path)
         panel = read_json(path)
         if panel.get("schema") != 1 or not sequence(panel["tasks"]):
             raise ValueError("empty or invalid workload")
@@ -119,25 +181,34 @@ def bench_rows(files: dict[str, list[Path]]) -> Iterator[tuple[str, Record]]:
             if not sequence(row["messages"]):
                 raise ValueError("empty benchmark")
             ancestry = record(row["ancestry"])
-            if not re.fullmatch("[a-f0-9]{64}", string(ancestry.get("token_sha256"))):
-                raise ValueError("benchmark token pin required")
+            _hex64(ancestry.get("token_sha256"), "benchmark token pin required")
             string(ancestry["source_key"])
             string(ancestry["source"])
-            yield "import-" + role, row
+            yield workload_sha, "import-" + role, row
     for path in files["dev"]:
         if not path.stat().st_size:
             raise ValueError("empty DEV bank")
         for row in json_rows(path):
             if row["role"] != "dev":
                 raise ValueError("expected DEV only")
-            yield "import-dev", row
+            yield None, "import-dev", row
 
 
-def identity_hits(row: Record, excluded: set[str], suite: set[str]) -> dict[str, set[str]]:
+def bench_rows(files: dict[str, list[Path]]) -> Iterator[tuple[str, Record]]:
+    for _, kind, row in _bench_entries(files):
+        yield kind, row
+
+
+def identity_keys(row: Record) -> set[str]:
     keys = identities(row)
     for text in passages(row):
         for variant in (text, " ".join(text.split())):
             keys.update([sha256_bytes(variant.encode()), canonical_identity({"text": variant})])
+    return keys
+
+
+def identity_hits(row: Record, excluded: set[str], suite: set[str]) -> dict[str, set[str]]:
+    keys = identity_keys(row)
     result = {}
     if keys & excluded or any("heldout24" in k for k in keys):
         result["protected-ids"] = {"identity"}
@@ -146,9 +217,213 @@ def identity_hits(row: Record, excluded: set[str], suite: set[str]) -> dict[str,
     return result
 
 
+def _expected_long_category(gate_row: Record) -> str:
+    group = string(gate_row.get("group"))
+    match = re.fullmatch(r"speed-throughput:throughput_(8k|16k):[0-9a-f]+", group)
+    if match is None:
+        raise ValueError("invalid frozen long gate identity")
+    return f"{match[1]}-{string(gate_row.get('category'))}"
+
+
+def verify_gate_link(link: Record, workload_sha256: str, row: Record, gate_row: Record) -> None:
+    if set(link) != GATE_LINK_KEYS:
+        raise ValueError("invalid frozen gate link fields")
+    gate_workload = string(link["gate_workload"])
+    if (
+        gate_workload not in GATE_ARCHIVE
+        or string(link["gate_workload_sha256"]) != GATE_ARCHIVE[gate_workload]
+    ):
+        raise ValueError("unregistered frozen gate workload")
+    if string(link["workload_sha256"]) != workload_sha256:
+        raise ValueError("gate link workload mismatch")
+    gate_id = string(gate_row.get("id"))
+    gate_group = string(gate_row.get("group"))
+    gate_role = string(gate_row.get("role"))
+    gate_scenario = string(gate_row.get("scenario"))
+    gate_ancestry = record(gate_row.get("ancestry"))
+    gate_source = string(gate_ancestry.get("source"))
+    gate_source_key = string(gate_ancestry.get("source_key"))
+    gate_role_origin = string(gate_ancestry.get("role_origin"))
+    gate_prior_use = string(gate_ancestry.get("prior_use"))
+    gate_tools = sequence(gate_row.get("tools", []))
+    if (
+        not gate_id.startswith("gate-")
+        or gate_role != "confirmation"
+        or gate_scenario != "long-input"
+        or gate_source != "speed-bench-throughput"
+        or gate_role_origin != "release-gate-v1"
+        or gate_prior_use != "public-benchmark"
+        or gate_group != gate_source_key
+        or gate_tools
+        or gate_row.get("thinking") is not False
+        or gate_row.get("output_cap") != 512
+    ):
+        raise ValueError("frozen gate record is not an eligible long-input confirmation task")
+    expected_category = _expected_long_category(gate_row)
+    if not set(row) <= LINKED_IMPORT_KEYS:
+        raise ValueError("unexpected field on gate-linked import")
+    import_role = string(row.get("role"))
+    if import_role != "public":
+        raise ValueError("frozen gate link requires public evaluation-only role")
+    import_scenario = string(row.get("scenario"))
+    if import_scenario != "long":
+        raise ValueError("frozen gate link requires long scenario")
+    if row.get("category") != expected_category:
+        raise ValueError("gate-linked import category mismatch")
+    row_ancestry = record(row.get("ancestry"))
+    token_sha = _hex64(row_ancestry.get("token_sha256"), "missing import token pin")
+    if (
+        set(row_ancestry) != set(gate_ancestry) | {"token_sha256"}
+        or {k: v for k, v in row_ancestry.items() if k != "token_sha256"} != gate_ancestry
+    ):
+        raise ValueError("gate-linked import ancestry mismatch")
+    if string(row.get("id")) != gate_group:
+        raise ValueError("gate-linked import identity mismatch")
+    if row["messages"] != gate_row["messages"]:
+        raise ValueError("gate-linked import messages mismatch")
+    if sequence(row.get("tools", [])) != gate_tools:
+        raise ValueError("gate-linked import tools mismatch")
+    if row.get("thinking") != gate_row.get("thinking") or row.get("output_cap") != gate_row.get(
+        "output_cap"
+    ):
+        raise ValueError("gate-linked import policy mismatch")
+    content_sha = canonical_identity([gate_row["messages"], gate_tools])
+    expected: Record = dict(
+        workload_sha256=workload_sha256,
+        import_id=string(row["id"]),
+        import_group=string(row["group"]),
+        import_role=import_role,
+        import_scenario=import_scenario,
+        import_token_sha256=token_sha,
+        import_record_sha256=canonical_identity(row),
+        gate_workload=gate_workload,
+        gate_workload_sha256=GATE_ARCHIVE[gate_workload],
+        gate_id=gate_id,
+        gate_group=gate_group,
+        gate_role=gate_role,
+        gate_scenario=gate_scenario,
+        gate_source=gate_source,
+        gate_source_key=gate_source_key,
+        gate_role_origin=gate_role_origin,
+        gate_prior_use=gate_prior_use,
+        gate_record_sha256=canonical_identity(gate_row),
+        content_sha256=content_sha,
+    )
+    if link != expected:
+        raise ValueError("frozen gate link proof mismatch")
+
+
+def gate_link_entry(
+    workload_sha256: str,
+    row: Record,
+    gate_row: Record,
+    gate_workload: str = "long-input",
+) -> Record:
+    if gate_workload not in GATE_ARCHIVE:
+        raise ValueError("unregistered frozen gate workload")
+    gate_ancestry = record(gate_row.get("ancestry"))
+    row_ancestry = record(row.get("ancestry"))
+    gate_tools = sequence(gate_row.get("tools", []))
+    link: Record = dict(
+        workload_sha256=_hex64(workload_sha256, "invalid workload pin"),
+        import_id=string(row.get("id")),
+        import_group=string(row.get("group")),
+        import_role=string(row.get("role")),
+        import_scenario=string(row.get("scenario")),
+        import_token_sha256=_hex64(row_ancestry.get("token_sha256"), "missing import token pin"),
+        import_record_sha256=canonical_identity(row),
+        gate_workload=gate_workload,
+        gate_workload_sha256=GATE_ARCHIVE[gate_workload],
+        gate_id=string(gate_row.get("id")),
+        gate_group=string(gate_row.get("group")),
+        gate_role=string(gate_row.get("role")),
+        gate_scenario=string(gate_row.get("scenario")),
+        gate_source=string(gate_ancestry.get("source")),
+        gate_source_key=string(gate_ancestry.get("source_key")),
+        gate_role_origin=string(gate_ancestry.get("role_origin")),
+        gate_prior_use=string(gate_ancestry.get("prior_use")),
+        gate_record_sha256=canonical_identity(gate_row),
+        content_sha256=canonical_identity([gate_row["messages"], gate_tools]),
+    )
+    verify_gate_link(link, workload_sha256, row, gate_row)
+    return link
+
+
+def load_gate_links(
+    path: Path,
+    workload_hashes: set[str],
+    known_gate: dict[str, tuple[int, Record]],
+) -> tuple[dict[tuple[str, str], tuple[Record, int, Record]], dict[tuple[str, str], Record]]:
+    raw = read_json(path)
+    if (
+        set(raw) != {"schema", "snapshot", "links"}
+        or raw["schema"] != GATE_LINKS_SCHEMA
+        or raw["snapshot"] != SNAPSHOT
+    ):
+        raise ValueError("invalid frozen gate links manifest")
+    items = sequence(raw["links"])
+    if not items:
+        raise ValueError("empty frozen gate links manifest")
+    by_id: dict[tuple[str, str], tuple[Record, int, Record]] = {}
+    by_record: dict[tuple[str, str], Record] = {}
+    seen_gate_records: set[tuple[str, str]] = set()
+    seen_gate_ids: set[tuple[str, str]] = set()
+    for item in items:
+        link = record(item)
+        if set(link) != GATE_LINK_KEYS:
+            raise ValueError("invalid frozen gate link fields")
+        wl_sha = _hex64(link["workload_sha256"], "invalid workload pin")
+        if wl_sha not in workload_hashes:
+            raise ValueError("gate link references unregistered workload")
+        _hex64(link["import_token_sha256"], "invalid import token pin")
+        rec_sha = _hex64(link["import_record_sha256"], "invalid import record pin")
+        _hex64(link["gate_workload_sha256"], "invalid gate workload pin")
+        gate_sha = _hex64(link["gate_record_sha256"], "invalid gate record pin")
+        _hex64(link["content_sha256"], "invalid content pin")
+        if gate_sha not in known_gate:
+            raise ValueError("unknown frozen gate record")
+        gate_ordinal, gate_row = known_gate[gate_sha]
+        id_key = (wl_sha, string(link["import_id"]))
+        rec_key = (wl_sha, rec_sha)
+        gate_rec_key = (wl_sha, gate_sha)
+        gate_id_key = (wl_sha, string(link["gate_id"]))
+        if (
+            id_key in by_id
+            or rec_key in by_record
+            or gate_rec_key in seen_gate_records
+            or gate_id_key in seen_gate_ids
+        ):
+            raise ValueError("duplicate frozen gate link")
+        by_id[id_key] = (link, gate_ordinal, gate_row)
+        by_record[rec_key] = link
+        seen_gate_records.add(gate_rec_key)
+        seen_gate_ids.add(gate_id_key)
+    return by_id, by_record
+
+
+def linked_identity_hits(
+    row: Record,
+    gate_row: Record,
+    excluded: set[str],
+    suite: set[str],
+    suite_contents: set[str],
+) -> dict[str, set[str]]:
+    row_keys = identity_keys(row)
+    gate_keys = identity_keys(gate_row)
+    result: dict[str, set[str]] = {}
+    if ((row_keys & excluded) - gate_keys) or any("heldout24" in k for k in row_keys | gate_keys):
+        result["protected-ids"] = {"identity"}
+    content_sha = canonical_identity([gate_row["messages"], sequence(gate_row.get("tools", []))])
+    if ((row_keys | gate_keys) & suite) or content_sha in suite_contents:
+        result["suite-ids"] = {"identity"}
+    return result
+
+
 def audit(spec: Path, output: Path, review: Path | None = None, activate: bool = False) -> Record:
     files = inputs(spec)
-    binding = canonical_identity([POLICY, read_json(spec)])
+    raw_spec = read_json(spec)
+    schema = string(raw_spec["schema"])
+    binding = canonical_identity([schema, raw_spec])
     snapshot = files["snapshot"][0]
     source = json_rows(snapshot)
     policy = record(next(source)["row"])
@@ -165,6 +440,8 @@ def audit(spec: Path, output: Path, review: Path | None = None, activate: bool =
         return f"{role}/{counts[role]}"
 
     known_dev: set[str] = set()
+    known_gate: dict[str, tuple[int, Record]] = {}
+    suite_contents: set[str] = set()
     dev_admissions: set[str] = set()
     for entry in source:
         role = string(entry["role"])
@@ -174,13 +451,86 @@ def audit(spec: Path, output: Path, review: Path | None = None, activate: bool =
             continue
         if role == "dev":
             known_dev.add(canonical_identity(row))
+        if role == "gate":
+            gate_sha = canonical_identity(row)
+            if gate_sha in known_gate:
+                raise ValueError("duplicate frozen gate record")
+            known_gate[gate_sha] = (counts[role], row)
         index.add(tag, row)
         if role.startswith("suite-") and role != "suite-text":
             reverse.add(tag, row)
+            if "messages" in row:
+                suite_contents.add(
+                    canonical_identity([row["messages"], sequence(row.get("tools", []))])
+                )
+    gate_links_by_id: dict[tuple[str, str], tuple[Record, int, Record]] = {}
+    gate_links_by_record: dict[tuple[str, str], Record] = {}
+    links_path: Path | None = None
+    links_sha256: str | None = None
+    if schema == POLICY_V2:
+        links_path = files["gate_links"][0]
+        links_sha256 = string(record(raw_spec["gate_links"])["sha256"])
+        workload_hashes = {string(record(v)["sha256"]) for v in sequence(raw_spec["workloads"])}
+        gate_links_by_id, gate_links_by_record = load_gate_links(
+            links_path, workload_hashes, known_gate
+        )
     findings: list[Record] = []
-    for kind, row in bench_rows(files):
+    verified_links: list[Record] = []
+    used_links: set[tuple[str, str]] = set()
+    for workload_sha, kind, row in _bench_entries(files):
         tag = label(kind)
-        if canonical_identity(row) not in known_dev and identity_hits(row, excluded, suite):
+        row_sha = canonical_identity(row)
+        linked = False
+        if schema == POLICY_V2 and workload_sha is not None:
+            id_key = (workload_sha, string(row["id"]))
+            rec_key = (workload_sha, row_sha)
+            entry_by_id = gate_links_by_id.get(id_key)
+            entry_by_rec = gate_links_by_record.get(rec_key)
+            if entry_by_id is not None or entry_by_rec is not None:
+                if entry_by_id is None:
+                    raise ValueError("frozen gate link identity mismatch")
+                link, gate_ordinal, gate_row = entry_by_id
+                if id_key in used_links:
+                    raise ValueError("duplicate gate-linked import row")
+                verify_gate_link(link, workload_sha, row, gate_row)
+                used_links.add(id_key)
+                linked = True
+                residual = linked_identity_hits(row, gate_row, excluded, suite, suite_contents)
+                if residual:
+                    findings.append(
+                        dict(
+                            train="reserved/0",
+                            benchmark=kind,
+                            rows=[counts[kind]],
+                            reasons=["identity"],
+                        )
+                    )
+                verified_links.append(
+                    dict(
+                        benchmark=kind,
+                        row=counts[kind],
+                        gate_row=gate_ordinal,
+                        workload_sha256=workload_sha,
+                        import_id=string(link["import_id"]),
+                        import_role=string(link["import_role"]),
+                        import_scenario=string(link["import_scenario"]),
+                        import_record_sha256=string(link["import_record_sha256"]),
+                        import_token_sha256=string(link["import_token_sha256"]),
+                        gate_workload=string(link["gate_workload"]),
+                        gate_workload_sha256=string(link["gate_workload_sha256"]),
+                        gate_id=string(link["gate_id"]),
+                        gate_role=string(link["gate_role"]),
+                        gate_scenario=string(link["gate_scenario"]),
+                        gate_source=string(link["gate_source"]),
+                        gate_role_origin=string(link["gate_role_origin"]),
+                        gate_prior_use=string(link["gate_prior_use"]),
+                        gate_record_sha256=string(link["gate_record_sha256"]),
+                        content_sha256=string(link["content_sha256"]),
+                        link_sha256=canonical_identity(link),
+                        residual_identity_hit=bool(residual),
+                    )
+                )
+        if not linked and row_sha not in known_dev and identity_hits(row, excluded, suite):
             findings.append(
                 dict(train="reserved/0", benchmark=kind, rows=[counts[kind]], reasons=["identity"])
             )
@@ -189,6 +539,15 @@ def audit(spec: Path, output: Path, review: Path | None = None, activate: bool =
         index.add(tag, row)
         reverse.add(tag, row)
         imports.add(tag, row)
+    if schema == POLICY_V2 and len(used_links) != len(gate_links_by_id):
+        raise ValueError("unused frozen gate link")
+
+    linked_panels: dict[str, list[str]] = defaultdict(list)
+    for item in verified_links:
+        linked_panels[string(item["workload_sha256"])].append(string(item["import_record_sha256"]))
+    for hashes in linked_panels.values():
+        if canonical_identity(sorted(hashes)) != PUBLIC_LONG_RECORDS:
+            raise ValueError("unrecognized public long-input panel")
 
     def note(tag: str, hits: dict[str, set[str]]) -> None:
         groups: dict[tuple[str, tuple[str, ...]], list[int]] = defaultdict(list)
@@ -203,6 +562,8 @@ def audit(spec: Path, output: Path, review: Path | None = None, activate: bool =
     screens: dict[str, str] = {}
     admissions: set[str] = set()
     dependencies: set[Path] = set()
+    if links_path is not None:
+        dependencies.add(links_path)
     for bank in files["banks"]:
         if not bank.stat().st_size:
             raise ValueError("empty TRAIN bank")
@@ -262,7 +623,7 @@ def audit(spec: Path, output: Path, review: Path | None = None, activate: bool =
             view = stream_view(row, decoder) if role == "prior-stream" else row
             note(tag, reverse.matches(view))
     inputs(spec)
-    if binding != canonical_identity([POLICY, read_json(spec)]):
+    if binding != canonical_identity([schema, read_json(spec)]):
         raise ValueError("isolation inputs changed")
 
     def affected(key: str) -> dict[str, int]:
@@ -276,7 +637,7 @@ def audit(spec: Path, output: Path, review: Path | None = None, activate: bool =
         return {k: len(v) for k, v in matches.items()}
 
     report: Record = dict(
-        schema=POLICY,
+        schema=schema,
         binding=binding,
         coverage=dict(counts),
         findings=findings,
@@ -291,6 +652,10 @@ def audit(spec: Path, output: Path, review: Path | None = None, activate: bool =
         pairs=sum(len(sequence(f["rows"])) for f in findings),
         hard_groups=[n for n, f in enumerate(findings, 1) if "identity" in sequence(f["reasons"])],
     )
+    if schema == POLICY_V2:
+        report["gate_links_sha256"] = links_sha256
+        report["linked_gate_tasks"] = len(verified_links)
+        report["gate_links"] = verified_links
     output.mkdir(parents=True, exist_ok=False)
     report_path = write_json(output / "report.json", report)
     digest = sha256_file(report_path)
@@ -308,6 +673,11 @@ def audit(spec: Path, output: Path, review: Path | None = None, activate: bool =
         cleared = record(decisions["false_positives"])
         if decisions["report_sha256"] != digest or decisions["semantic_review"] != "clear":
             raise ValueError("stale or incomplete semantic review")
+        if schema == POLICY_V2 and (
+            decisions.get("gate_links_sha256") != links_sha256
+            or decisions.get("gate_links_review") != "clear"
+        ):
+            raise ValueError("stale or incomplete gate links review")
         for i, item in enumerate(findings, 1):
             if str(i) in cleared:
                 string(cleared.pop(str(i)))
@@ -325,31 +695,40 @@ def audit(spec: Path, output: Path, review: Path | None = None, activate: bool =
         if review is None:
             raise ValueError("independent semantic review required")
         inventory = inventory_hashes(read_json(spec))
-        receipt = write_json(
-            output / "receipt.json",
-            dict(
-                schema=POLICY,
-                spec=file_ref(spec, output),
-                report=file_ref(report_path, output),
-                review=file_ref(review, output),
-                quarantined=sorted(quarantined),
-                admissions=sorted(admissions),
-                dev=sorted(dev_admissions),
-                dependencies=[file_ref(path, output) for path in sorted(dependencies)],
-            ),
+        link_digests = sorted(string(item["link_sha256"]) for item in verified_links)
+        receipt_body: Record = dict(
+            schema=schema,
+            spec=file_ref(spec, output),
+            report=file_ref(report_path, output),
+            review=file_ref(review, output),
+            quarantined=sorted(quarantined),
+            admissions=sorted(admissions),
+            dev=sorted(dev_admissions),
+            dependencies=[file_ref(path, output) for path in sorted(dependencies)],
         )
+        if schema == POLICY_V2 and links_path is not None:
+            receipt_body["gate_links"] = file_ref(links_path, output)
+            receipt_body["gate_links_digests"] = link_digests
+        receipt = write_json(output / "receipt.json", receipt_body)
         CURRENT.parent.mkdir(exist_ok=True, parents=True)
         with CURRENT.with_suffix(".lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             if CURRENT.exists():
-                previous_inventory = record(read_json(CURRENT)["inventory"])
+                previous_current = read_json(CURRENT)
+                previous_inventory = record(previous_current["inventory"])
                 for name in GROUPS:
                     if not set(sequence(previous_inventory[name])) <= set(inventory[name]):
                         raise ValueError("cannot drop an active isolation input")
-            write_json(
-                CURRENT, dict(receipt=file_ref(receipt, CURRENT.parent), inventory=inventory)
+                previous_links = set(sequence(previous_current.get("gate_links", [])))
+                if not previous_links <= set(link_digests):
+                    raise ValueError("cannot drop an active gate link")
+            current_body: Record = dict(
+                receipt=file_ref(receipt, CURRENT.parent), inventory=inventory
             )
-    return dict(
+            if schema == POLICY_V2:
+                current_body["gate_links"] = link_digests
+            write_json(CURRENT, current_body)
+    summary: Record = dict(
         coverage=dict(counts),
         pairs=report["pairs"],
         groups=len(findings),
@@ -358,6 +737,10 @@ def audit(spec: Path, output: Path, review: Path | None = None, activate: bool =
         report=digest,
         status="active" if activate else "reviewed" if review else "quarantined",
     )
+    if schema == POLICY_V2:
+        summary["linked_gate_tasks"] = len(verified_links)
+        summary["gate_links"] = links_sha256
+    return summary
 
 
 def inventory_hashes(raw: Record) -> dict[str, list[str]]:
@@ -377,18 +760,32 @@ class ReviewReceipt:
         spec = pinned(receipt["spec"], root)
         inputs(spec)
         raw = read_json(spec)
+        schema = string(raw["schema"])
         self.inventory = inventory_hashes(raw)
         for dependency in sequence(receipt["dependencies"]):
             pinned(dependency, root)
         review = read_json(pinned(receipt["review"], root))
         report = read_json(pinned(receipt["report"], root))
         if (
-            receipt["schema"] != POLICY
+            schema not in POLICIES
+            or receipt["schema"] != schema
             or current["inventory"] != self.inventory
-            or report["binding"] != canonical_identity([POLICY, raw])
+            or report["binding"] != canonical_identity([schema, raw])
             or review["report_sha256"] != record(receipt["report"])["sha256"]
         ):
             raise ValueError("stale isolation receipt")
+        if schema == POLICY_V2:
+            links_ref = record(receipt["gate_links"])
+            pinned(links_ref, root)
+            links_sha = string(record(raw["gate_links"])["sha256"])
+            if (
+                links_ref["sha256"] != links_sha
+                or review.get("gate_links_sha256") != links_sha
+                or review.get("gate_links_review") != "clear"
+                or report.get("gate_links_sha256") != links_sha
+                or current.get("gate_links") != receipt.get("gate_links_digests")
+            ):
+                raise ValueError("stale isolation receipt")
         self.digest = string(record(current["receipt"])["sha256"])
         self.admissions = set(sequence(receipt["admissions"]))
         self.dev = set(sequence(receipt["dev"]))
