@@ -12,6 +12,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
+import bitdraft.data.isolation as isolation
 from bitdraft.cli import main as cli_main
 from bitdraft.data.bank import select_retrain
 from bitdraft.data.protection import canonical_identity, protected_names
@@ -19,7 +20,7 @@ from bitdraft.data.replay import capture, replay_tokens
 from bitdraft.data.sources import ADAPTERS, TRAINING_FILES
 from bitdraft.data.tokenizer import Tokenizer, json_rows
 from bitdraft.data.writer import load_bank, screen_row, write_bank
-from bitdraft.eval.compare import FilePin, run_comparison
+from bitdraft.eval.compare import Comparison, FilePin, run_comparison
 from bitdraft.eval.live import Sandbox, execute_task
 from bitdraft.io import (
     Record,
@@ -37,6 +38,7 @@ from bitdraft.io import (
 from bitdraft.model.shortlist import label_frequencies
 from bitdraft.runtime.server import launch_server, port_number, ready, server_argv
 from bitdraft.train.dataset import TrainingCorpus
+from bitdraft.wsp.quantize import load_wsp_capture
 
 
 def test_local_runtime_relative_output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -385,6 +387,114 @@ def test_live_execute_task_edits_sandbox_end_to_end(
     assert "return a + b" in sandbox.state()["pkg/app.py"]
 
 
+def _approve(spec: Path, out: Path) -> None:
+    report = isolation.audit(spec, out)
+    assert report["pairs"] == 0
+    decision = write_json(
+        out / "review.json",
+        dict(
+            reviewer="test",
+            semantic_review="clear",
+            report_sha256=report["report"],
+            false_positives={},
+        ),
+    )
+    isolation.audit(spec, out / "approved", decision, True)
+
+
+def _isolation_seam(
+    root: Path, write_spec: Path, replay_spec: Path, corpus: Path, patch: pytest.MonkeyPatch
+) -> None:
+    target = sha256_file(root / "target.gguf")
+    patch.setattr(isolation, "TARGET", target)
+    patch.setattr(isolation, "CURRENT", root / "current.json")
+    vocab = ["x"] * 50100
+    vocab[200:218] = ["Ġanswer" + str(i) for i in range(18)]
+    snapshot = root / "snapshot.jsonl"
+    snapshot.write_bytes(
+        canonical_json(
+            dict(role="policy", row=dict(excluded=["heldout24"], suite=["reserved"], vocab=vocab))
+        )
+    )
+    patch.setattr(isolation, "SNAPSHOT", sha256_file(snapshot))
+    with pytest.raises(ValueError, match="missing active"):
+        write_bank(write_spec, root / "written-out")
+    spec = write_json(
+        root / "audit.json",
+        dict(
+            schema=isolation.POLICY,
+            snapshot=file_ref(snapshot),
+            banks=[read_json(write_spec)["bank"]],
+            streams=[],
+            workloads=[],
+            dev=[],
+        ),
+    )
+    _approve(spec, root / "pre")
+    assert write_bank(write_spec, root / "written-out")["status"] == "complete"
+    with pytest.raises(ValueError, match="unaudited"):
+        replay_tokens(replay_spec, root / "blocked")
+    with pytest.raises(ValueError, match="unaudited"):
+        label_frequencies(corpus)
+    with pytest.raises(ValueError, match="unaudited"):
+        TrainingCorpus(corpus, verify=True)
+    first = record(sequence(read_json(corpus)["records"])[0])
+    meta = resolve_ref(first["metadata"], corpus.parent, True)
+    with pytest.raises(ValueError, match="unaudited"):
+        load_wsp_capture(meta)
+    post = write_json(
+        root / "post.json", read_json(spec) | dict(streams=read_json(replay_spec)["streams"])
+    )
+    _approve(post, root / "post")
+    assert replay_tokens(replay_spec, root / "verified")["records"] == 2
+    assert label_frequencies(corpus)
+    with TrainingCorpus(corpus, verify=True, min_labels=3) as dataset:
+        assert len(dataset.rows) == 2
+    assert load_wsp_capture(meta).anchors
+    with pytest.raises(ValueError, match="screen purpose"):
+        TrainingCorpus(corpus, verify=True, calibration_only=True)
+    receipt = root / "written-out/shards/streams-00000.receipt"
+    saved = receipt.read_bytes()
+    receipt.write_bytes(saved + b" ")
+    with pytest.raises(ValueError, match="pin mismatch"):
+        label_frequencies(corpus)
+    receipt.write_bytes(saved)
+    original = read_json(meta)
+    altered = original | dict(greedy_ids=[0] * len(sequence(original["greedy_ids"])))
+    write_json(meta, altered)
+    with pytest.raises(ValueError, match="supervision"):
+        load_wsp_capture(meta)
+    write_json(meta, original, indent=None)
+    question = " ".join("answer" + str(i) for i in range(18))
+    row = dict(
+        role="confirmation",
+        group="new",
+        id="case",
+        ancestry=dict(source_key="independent", source="import", token_sha256="1" * 64),
+        messages=[dict(role="user", content=question)],
+    )
+    panel = write_json(root / "future.json", dict(schema=1, tasks=[row]))
+    changed = write_json(root / "changed.json", read_json(post) | dict(workloads=[file_ref(panel)]))
+    result = isolation.audit(changed, root / "future")
+    assert result["pairs"] == 2
+    report = read_json(root / "future/report.json")
+    assert report["flagged_training"] == {"generated": 2}
+    with pytest.raises(ValueError, match="cannot drop"):
+        _approve(spec, root / "rollback")
+
+
+def test_import_before_comparison(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_llama_server: Path
+) -> None:
+    spec = _comparison_spec(tmp_path, fake_llama_server, "candidate.gguf")
+    comparison = Comparison.load(spec)
+    comparison.verify()
+    monkeypatch.setattr(isolation, "TARGET", comparison.target.sha256)
+    monkeypatch.setattr(isolation, "CURRENT", tmp_path / "absent")
+    with pytest.raises(ValueError, match="missing active"):
+        comparison.verify()
+
+
 @pytest.mark.parametrize("screened", [False, True])
 def test_select_retrain_write_bank_and_replay_pipeline(
     screened: bool,
@@ -452,6 +562,22 @@ def test_select_retrain_write_bank_and_replay_pipeline(
         },
     )
     bank_out = tmp_path / "bank-out"
+    with monkeypatch.context() as scoped:
+        scoped.setattr(isolation, "TARGET", sha256_file(target))
+        with pytest.raises(ValueError, match="selection exclusions"):
+            select_retrain(select_spec, tmp_path / "missing-gate")
+        scoped.setattr(
+            isolation,
+            "SELECTION",
+            {"exclusions": {sha256_file(exclusions_path)}, "gate": {sha256_file(gate_path)}},
+        )
+        proposed = tmp_path / "proposed"
+        select_retrain(select_spec, proposed)
+        candidates, _ = load_bank(proposed / "train.jsonl", "train", 8101)
+        assert len(candidates) == 2 and all(
+            record(r["screen"])["purpose"] == "fit" for r in candidates
+        )
+        assert len(load_bank(proposed / "dev.jsonl", "dev", 8101)[0]) == 1
     selected = select_retrain(select_spec, bank_out)
     assert selected["train"] == 2 and selected["dev"] == 1
     rejected = record(selected["rejected"])
@@ -566,6 +692,8 @@ def test_select_retrain_write_bank_and_replay_pipeline(
                 resolve_ref(record(data["token_replay"])["source_metadata"], meta.parent, True)
     if screened:
         path = replay_out / "corpus.json"
+        with monkeypatch.context() as patch:
+            _isolation_seam(moved, moved / write_spec.name, replay_spec, path, patch)
         assert label_frequencies(path)
         with TrainingCorpus(path, verify=True, min_labels=3) as corpus:
             assert corpus.screened and len(corpus.rows) == 2

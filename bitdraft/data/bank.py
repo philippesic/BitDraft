@@ -3,6 +3,7 @@ from collections.abc import Iterator
 from itertools import islice
 from pathlib import Path
 
+import bitdraft.data.isolation as isolation
 from bitdraft.data.conventions import CONVENTIONS, apply
 from bitdraft.data.protection import (
     ProtectedCode,
@@ -18,6 +19,7 @@ from bitdraft.data.sources import (
     verify_companion,
 )
 from bitdraft.data.tokenizer import TemplateRefused, Tokenizer, json_rows
+from bitdraft.data.writer import screen_row
 from bitdraft.io import (
     Record,
     atomic_write_bytes,
@@ -266,6 +268,9 @@ def select_retrain(specification: Path, output: Path) -> Record:
         path = resolve_ref(value, root, verify=True)
         protected.update(string(v).strip() for v in sequence(read_json(path)["identities"]))
     gate_paths = [resolve_ref(value, root, verify=True) for value in sequence(raw["gate"])]
+    teacher = sha256_file(target)
+    if teacher == isolation.TARGET:
+        isolation.selection_inputs(raw, root)
     gate, gate_exact = gate_index(gate_paths)
     if not gate_exact or len(protected) == 1:
         raise ValueError("retrain requires nonempty gate and exclusion identities")
@@ -390,6 +395,18 @@ def select_retrain(specification: Path, output: Path) -> Record:
     bank = output / "bank.jsonl"
     bank_payload = b"".join(canonical_json(row | {"protection": binding}) for row in selected)
     atomic_write_bytes(bank, bank_payload)
+    if teacher == isolation.TARGET:
+        protection_id = canonical_identity(sorted(protected))
+        for role in ("train", "dev"):
+            rows = (row | {"protection": binding} for row in selected if row["role"] == role)
+            payload = b"".join(
+                canonical_json(
+                    screen_row(row, teacher, protection_id, "fit") if role == "train" else row
+                )
+                for row in rows
+            )
+            if payload:
+                atomic_write_bytes(output / (role + ".jsonl"), payload)
     summary: Record = {
         "schema": "retrain-bank-result-v1",
         "records": len(selected),

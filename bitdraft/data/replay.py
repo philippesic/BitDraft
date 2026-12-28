@@ -8,6 +8,7 @@ from io import BytesIO
 from pathlib import Path
 from typing import IO, cast
 
+import bitdraft.data.isolation as isolation
 from bitdraft.clock import now
 from bitdraft.config import native_environment
 from bitdraft.data.protection import (
@@ -376,7 +377,14 @@ def locate_streams(
             raise ValueError("replay target disagrees with its manifest")
         prompt = canonical_identity({"tokens": list(item.tokens[: item.prompt_tokens])})
         evidence = (item.source or {}) if is_bank else read_json(item.metadata)
-        guard.check(row, prompt, target, evidence)
+        guard.check(
+            row,
+            prompt,
+            target,
+            evidence,
+            stream_tokens=item.tokens if is_bank else None,
+            metadata_root=None if is_bank else item.metadata.parent,
+        )
         if prompt in protected:
             raise ValueError("protected tokenized TRAIN prompt")
         if prompt in prompts or name.strip() in identities:
@@ -480,6 +488,10 @@ def capture(specification: Path, output: Path) -> Record:
     selected_role = string(raw.get("role", "train"))
     if selected_role not in {"train", "dev"}:
         raise ValueError("capture role must explicitly remain train or dev")
+    if target_sha == isolation.TARGET:
+        if selected_role == "train":
+            raise ValueError("1.3 TRAIN requires screened writer replay")
+        isolation.Clearance().require("dev", sha256_file(bank_path))
     heldout: set[str] = {"heldout24"}
     if "heldout_exclusions" in raw:
         excluded = resolve_ref(raw["heldout_exclusions"], root, verify=True)

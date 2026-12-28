@@ -7,11 +7,13 @@ from typing import cast
 
 from bitdraft.config import TrainConfig
 from bitdraft.data.bank import select_retrain
+from bitdraft.data.isolation import audit
 from bitdraft.data.replay import capture, replay_tokens
 from bitdraft.data.writer import write_bank
 from bitdraft.eval.calibrate import calibrate_depth
 from bitdraft.eval.compare import run_comparison
 from bitdraft.eval.gate import gate_verdict, prepare_gate
+from bitdraft.eval.isolation13 import snapshot
 from bitdraft.eval.live import run_live
 from bitdraft.eval.suite13_report import report
 from bitdraft.eval.suite13_run import STAGES, prepare_suite, stage_rows
@@ -164,6 +166,14 @@ def build_parser() -> argparse.ArgumentParser:
         cmd_p.add_argument("spec", type=Path)
         cmd_p.add_argument("output", type=Path)
 
+    freeze = sub.add_parser("freeze-isolation")
+    freeze.add_argument("artifacts", type=Path)
+    freeze.add_argument("output", type=Path)
+    scan = sub.add_parser("audit-isolation")
+    scan.add_argument("spec", type=Path)
+    scan.add_argument("output", type=Path)
+    scan.add_argument("--review", type=Path)
+    scan.add_argument("--activate", action="store_true")
     suite = sub.add_parser("suite13")
     suite.add_argument("action", choices=("prepare", "report", *STAGES))
     suite.add_argument("artifacts", type=Path)
@@ -177,6 +187,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     ns = build_parser().parse_args(list(sys.argv[1:] if argv is None else argv))
     args = cast(dict[str, object], vars(ns))
     cmd = _str(args, "command")
+    if cmd == "freeze-isolation":
+        return _emit(snapshot(_path(args, "artifacts"), _path(args, "output")))
+    if cmd == "audit-isolation":
+        result = audit(
+            _path(args, "spec"),
+            _path(args, "output"),
+            _opt_path(args, "review"),
+            _bool(args, "activate"),
+        )
+        _emit(result)
+        return 2 if result["status"] == "quarantined" else 0
     if cmd == "suite13":
         root = _path(args, "artifacts").resolve()
         out = _path(args, "prepared").resolve()

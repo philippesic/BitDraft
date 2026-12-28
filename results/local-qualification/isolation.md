@@ -1,0 +1,113 @@
+# Bidirectional isolation for BitDraft 1.3
+
+2026-12-27. **Quarantine pending offline review.** Two of the 52 fixed suite
+DEV inputs have hard historical links. One WildChat prompt has the same
+token hash as a Nemotron chat TRAIN generation. One SWE repository recurs
+in two TRAIN records. Both SWE record IDs also occur in the 987-entry
+WSP ranking input. The exact token match does not. None of these three IDs
+occurs in the 62 raw or 92 fused calibration probe lists. Writer receipts
+alone do not establish optimizer exposure. Do not
+use that DEV panel for selection. No hard identity link surfaced for the
+fixed public, reference or concurrent panels. Keep them intact.
+
+The [reviewed bank](dataset-review.md) has 288 flagged views, including all
+158 SWE views. Common agent instructions, tool conventions and repeated
+passages can link unrelated tasks. Inspect the flagged inputs privately
+before claiming a leak or clearance. Do not prune scored panels. No outcomes
+were read, no fresh answers generated and no inventory activated.
+
+| Side | Input records | Flagged records |
+| --- | ---: | ---: |
+| Fit including paired swaps | 1,082 | 278 |
+| Calibration | 32 | 10 |
+| Earlier bank proposals | 1,040 | 122 |
+| Earlier writer streams | 5,120 | 331 |
+| DEV banks | 1,141 | 329 |
+| Archived gate workloads | 1,922 | 118 |
+| Earlier protected texts | 8,739 | 26 |
+| Suite DEV | 52 | 14 |
+| Suite public | 342 | 34 |
+| Suite reference | 632 | 67 |
+| Suite concurrent | 32 | 0 |
+
+### Coverage and interpretation
+
+The two directions use a single symmetric comparison for every current
+bank against the benchmark index. The reverse pass additionally checks
+retained TRAIN records against the suite and new imports. Every new import
+also faces the 1,114 reviewed proposals even when they are outside the
+active bank. The table counts records touched in each role. Views, repeated
+writer runs and overlaps among benchmark inventories are not independent.
+The 91,561 candidate pairs group into 5,575 findings. Three have hard
+identity links, all on historical streams versus suite DEV. Some 58,000
+pairs involve current proposals. The 30 public agentic cases all triggered
+on current inputs. Of the other four flagged public cases, all were
+historical links only. No 1.3 answer has yet been audited on real data.
+
+- The snapshot checks the pinned suite roster, 7,118 suite identities,
+  964 text rows and all 1,058 source views, including rendered history
+  inputs, tools and agent contexts. It includes the 105,092 split
+  exclusions and both archived general halves at their **local** hashes.
+  Those hashes differ from the v1 verdict pins. Do not substitute them in
+  the gate. The gate definition and published membership are unchanged.
+- The retained streams span 3,613 unique IDs across 25 November shards
+  and 207 December shards. The pinned 987-entry WSP ranking and raw and
+  fused probe lists must resolve to retained identities. All three GGUF
+  files have identical byte BPE vocabularies. Decode TRAIN prompts and
+  generated suffixes separately and together. Invalid UTF-8 at token cuts
+  can introduce replacement characters.
+- Index normalized identifiers and aliases, conversation ancestry, source,
+  split, issue, repository, document and tool families. The exact shared
+  OpenHands harness bundle is infrastructure. Its schema alone does not
+  identify a task. Agent messages, tool calls and outputs are still checked.
+  Match entire messages and token hashes. Normalize individual turns and
+  contexts with NFKC, case folding and whitespace collapse. Ignore very
+  short standalone fragments unless other identity evidence matches.
+- Use the [split audit](split-audit.md) 5- and 13-token containment thresholds
+  plus exact embedded 24-token passages with at least 12 distinct shared
+  13-grams. A separate paraphrase screen on passages up to 160 tokens needs
+  four shared content words, 75% coverage of the smaller set and at most
+  a threefold size ratio. This is lexical retrieval. Translation, rewritten
+  solutions, short boilerplate, unknown forks, incomplete IDs and missing
+  historical archives remain risks. Require explicit offline semantic review.
+- The inverted index holds benchmark passages. TRAIN streams through it
+  one row or writer shard at a time. Storage also grows with admissions and
+  reported matches. High repetition can be expensive. No production-scale
+  200K run or GPU/native replay was attempted.
+
+### Reproduce on CPU
+
+Use the locked numerical environment. Keep the private snapshot in a fresh
+directory. The saved plan uses absolute bank paths and a relative snapshot.
+
+```sh
+export CUDA_VISIBLE_DEVICES= OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+A=/home/philip/BitDraft/artifacts
+D=$(mktemp -d)
+.venv/bin/python -m bitdraft freeze-isolation "$A" "$D/ref2.jsonl"
+.venv/bin/python - "$A" "$D" <<'PY'
+from pathlib import Path
+import sys
+from bitdraft.io import file_ref, write_json
+a, d = map(Path, sys.argv[1:])
+b = a / "dataset-review-1227/review"
+write_json(d/"qualification.json", dict(schema="isolation-1.3-v1",
+    snapshot=file_ref(d/"ref2.jsonl", d),
+    banks=[file_ref(b/k/"train.jsonl") for k in ("control","calibration","swaps")],
+    dev=[], workloads=[], streams=[]))
+PY
+.venv/bin/python -m bitdraft audit-isolation "$D/qualification.json" "$D/out"
+```
+
+Expect exit 2 pending [review and admission](../../docs/training.md#bitdraft-13-isolation).
+Never use a fresh digest to bless a changed source.
+
+## Artifact disposition
+
+Keep the isolated private plan, snapshot and report through the next dataset
+decision. Snapshot SHA-256 is
+`ac0075b9a8d571b9de30cc7a146960de20459e7264a044b92c3a83e02705452f`.
+Report SHA-256 is
+`36ecb2c9d69afb24f6d7f11164345823be48f8f1637c1251aa1d9dfdcb5c5c0f`.
+A separate CPU rebuild reproduced both files byte for byte. The source
+archives, release run and frozen rosters were read-only.

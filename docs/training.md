@@ -43,6 +43,60 @@ fit record restricts both training and ranking to the ordered admissible
 subset. Freeze four slots, the three-label ranking policy and logical
 group count for the matched comparison.
 
+## BitDraft 1.3 isolation
+
+**The December bank is a proposal pending [review](../results/local-qualification/isolation.md).**
+Do not proceed from the older staging instructions to generation or fitting
+without clearance. Keep private inputs and the active inventory together in
+one checkout. All paths below use the project Python with the locked numerical
+extra. This check is offline and needs no model inference.
+
+1. Build the reference once with `python -m bitdraft freeze-isolation ARTIFACTS SNAPSHOT.jsonl`.
+   This needs the pinned private December artifact layout with the prepared
+   suite under `suite13/`, the three GGUF vocabularies and retained inputs.
+   The snapshot has a fixed digest. Keep it private. A new reference requires
+   a reviewed pin change. Retain existing rosters intact.
+2. For NVFP4 `select-retrain`, include both `split-audit-1227/train-exclusions.json`
+   and `suite13/exclusions.json` alongside existing exclusions and all four
+   prior [text inputs](../bitdraft/data/isolation.py) plus `suite13/texts.jsonl`.
+   This produces proposed `train.jsonl` with fit screens and a separate
+   `dev.jsonl` when applicable. Reserve calibration before admission with
+   separate mutual protections and `screen_row(..., "calibration")`.
+3. Build a JSON spec with `schema` equal to `isolation-1.3-v1`, one `snapshot`
+   pin and four lists of pins. Use `file_ref(path, spec.parent)` for each.
+   Include every screened fit, ranking and calibration bank in `banks`,
+   DEV-only banks in `dev`, benchmark task manifests in `workloads` and
+   writer shards in `streams`. Keep unused lists empty. Start with prompts.
+   Include all previously activated inputs, even after retiring a workload.
+4. Run `python -m bitdraft audit-isolation SPEC OUT` in a new directory.
+   Exit 2 with a report means quarantine pending review. Invalid inputs fail.
+   The report contains counts and one-based ordinals per role in file order.
+   Zero denotes a protected set. Within each finding, look up the TRAIN view
+   and the listed benchmark rows privately. Never inspect protected outcomes.
+5. An independent offline reviewer checks the full inventory for shared
+   tasks, translations, rewritten answers and paraphrases, including cases
+   missed by retrieval. Record a nonempty `reviewer`, `report_sha256`,
+   `semantic_review` equal to `clear` only if justified, and `false_positives`
+   mapping one-based finding numbers (strings) to reasons covering every
+   listed pair. Use an empty object if none. Identity matches cannot be waived.
+   An unresolved historical match to an existing suite part blocks that
+   entire part. Other unresolved matches block activation. Revise proposed
+   inputs before scoring. Never trim a benchmark after scoring.
+6. Rerun into a fresh directory with `--review REVIEW.json --activate`.
+   This publishes a pinned receipt under `artifacts/isolation13/current.json`.
+   Later activation checks for lost inputs under an exclusive lock.
+   With separate authorization, write approved prompts, add the authenticated
+   shards and repeat the audit and review **before replay**. Repeat for every
+   new benchmark. Keep writer specs, receipts and original capture files.
+
+The active inventory is a local trust anchor. Preserve its digest with run
+provenance. Never reset it to admit a subset or use independent checkout
+inventories for the same qualification. Explicitly inventory any external
+model ancestry. Checks cover the declared files and maintained paths. They
+cannot recover missing records, infer undocumented aliases, detect arbitrary
+relabeling as an older target or establish the training history of an imported
+GGUF. Historical unprofiled Q4 workflows retain their existing checks.
+
 ## Data pipeline
 
 1. **Curate bank**: `python -m bitdraft select-retrain SPEC OUT` → `bank.jsonl` + `protection.json`.

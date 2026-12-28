@@ -6,6 +6,11 @@ and the local backup outside this repository.
 
 ## Summary index
 
+2026-12-27. The [1.3 isolation audit](results/local-qualification/isolation.md)
+found a historical TRAIN token match and a repository shared with WSP ranking
+on two suite DEV cases. Keep the roster fixed and out of selection. The
+1,114 proposed fit and calibration views remain under review.
+
 | ID | Status | Headline takeaway | Detail |
 | --- | --- | --- | --- |
 | F061 | active | Preserving GPU sampler outputs restored stock DFlash acceptance to 55.96% through B8 on the 64 common NVFP4 cases | [Stock sampling](results/local-qualification/stock-sampling.md) |

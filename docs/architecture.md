@@ -46,6 +46,7 @@ Enforced mechanically by [tools/check.py](../tools/check.py):
 | fusing | active | bitdraft/train/fusing.py | fuse_corpus | Streaming GPU 8-tap to fused F16 |
 | diagnostics | active | bitdraft/train/diagnostics.py | evaluate_dev | Fixed DEV eval and replay agreement |
 | data | active | bitdraft/data/bank.py | select_retrain | Retrain prompt bank curation |
+| isolation | active | bitdraft/data/isolation.py | audit | Bidirectional NVFP4 admission and review |
 | writer | active | bitdraft/data/writer.py | write_bank | Target answer generation |
 | replay | active | bitdraft/data/replay.py | replay_tokens | Teacher feature capture and replay |
 | runtime | active | bitdraft/runtime/server.py | launch_server | Native `llama-server` lifecycle |

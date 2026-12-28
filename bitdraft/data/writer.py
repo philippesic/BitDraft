@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path
 
+import bitdraft.data.isolation as isolation
 from bitdraft.clock import now
 from bitdraft.data.protection import (
     bind_bank_role,
@@ -402,6 +403,8 @@ def write_bank(specification: Path, output: Path) -> Record:
     check_train_protection(protected)
     if rows and "screen" in rows[0] and record(rows[0]["screen"])["target_sha256"] != target_sha:
         raise ValueError("screen teacher differs from writer")
+    if target_sha == isolation.TARGET:
+        isolation.Clearance().require("banks", sha256_file(bank))
     rows = rows[first : first + count]
     if len(rows) != count:
         raise ValueError("bank slice extends past the TRAIN rows")

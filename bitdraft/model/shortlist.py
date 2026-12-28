@@ -84,7 +84,8 @@ def label_frequencies(corpus_path: Path) -> list[tuple[int, int]]:
             names = record_names(row)
             if any(name in protected or "heldout24" in name.lower() for name in names):
                 raise ValueError("protected or heldout24 record refused in label frequencies")
-            metadata = read_json(resolve_ref(row["metadata"], root, verify=True))
+            meta_path = resolve_ref(row["metadata"], root, verify=True)
+            metadata = read_json(meta_path)
             prompt = prompt_identity(metadata)
             if row.get("ancestry") != "verified":
                 raise ValueError("unverified shortlist provenance")
@@ -92,7 +93,13 @@ def label_frequencies(corpus_path: Path) -> list[tuple[int, int]]:
                 "target_sha256"
             ):
                 raise ValueError("shortlist record target mismatch")
-            guard.check(row, prompt, string(corpus["target_sha256"]), metadata)
+            guard.check(
+                row,
+                prompt,
+                string(corpus["target_sha256"]),
+                metadata,
+                metadata_root=meta_path.parent,
+            )
             if prompt in protected:
                 raise ValueError("protected tokenized prompt in label frequencies")
             if prompt in prompts or name in ids:

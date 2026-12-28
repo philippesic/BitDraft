@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
+import bitdraft.data.isolation as isolation
 from bitdraft.clock import now
 from bitdraft.config import project_root
 from bitdraft.eval.metrics import (
@@ -612,6 +613,9 @@ class Comparison:
                     raise ValueError(
                         "sampled verifier libraries differ from the comparison runtime"
                     )
+
+        if self.target.sha256 == isolation.TARGET:
+            isolation.Clearance().require("workloads", self.workload.sha256)
 
 
 def code_digest(root: Path | None = None) -> str:

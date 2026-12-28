@@ -13,6 +13,7 @@ import torch
 from torch import Tensor
 from torch.nn import functional as F
 
+import bitdraft.data.isolation as isolation
 from bitdraft.clock import now
 from bitdraft.io import Record, integer, number, read_json, record, sequence, string
 from bitdraft.wsp.formats import (
@@ -805,6 +806,8 @@ def load_wsp_capture(path: Path, hidden: int = 2560) -> WspCapture:
     else:
         meta_path, base_dir = path, path.parent
     metadata = read_json(meta_path)
+    if metadata.get("target_sha256") == isolation.TARGET or "screen_sha256" in metadata:
+        isolation.Clearance().capture(metadata, meta_path.parent)
     tokens = tuple(integer(v) for v in sequence(metadata["input_tokens"]))
     n = len(tokens)
     dtype_name = string(metadata.get("feature_dtype", "float32"))

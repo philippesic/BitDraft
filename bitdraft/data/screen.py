@@ -1,3 +1,6 @@
+from pathlib import Path
+
+import bitdraft.data.isolation as isolation
 from bitdraft.data.protection import canonical_identity
 from bitdraft.io import Record, record, string
 from bitdraft.supervision import record_names
@@ -43,8 +46,29 @@ class ScreenGuard:
         self.protection: str | None = None
         self.screened: bool | None = None
         self.used: set[str] = set()
+        self.clearance: isolation.Clearance | None = None
 
-    def check(self, row: Record, prompt: str, target: str, evidence: Record) -> None:
+    def check(
+        self,
+        row: Record,
+        prompt: str,
+        target: str,
+        evidence: Record,
+        *,
+        metadata_root: Path | None = None,
+        stream_tokens: tuple[int, ...] | None = None,
+    ) -> None:
+        if target == isolation.TARGET:
+            if "screen" not in row:
+                raise ValueError("1.3 requires screened TRAIN inputs")
+            if self.clearance is None:
+                self.clearance = isolation.Clearance()
+            if metadata_root is not None:
+                self.clearance.capture(evidence, metadata_root)
+            elif stream_tokens is not None:
+                self.clearance.stream(evidence["screen_sha256"], stream_tokens)
+            else:
+                raise ValueError("missing isolation evidence")
         screened = "screen" in row
         if self.screened is None:
             self.screened = screened

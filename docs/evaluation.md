@@ -169,6 +169,25 @@ audit before measuring. For future banks include the generated
 gate texts. Keep the inherited calibration, ranking, heldout and DEV guards.
 Missing archives and unrecognized forks limit what these checks can prove.
 
+### Isolation before new measurements
+
+Follow [1.3 isolation](training.md#bitdraft-13-isolation) first. New suite
+measurements bind the active receipt at start and finish. Repeat inherits
+public quarantine. Earlier validation reports without this receipt remain
+historical only. Release reports require a receipt. A blocked part must
+remain visible as missing coverage. Do not replace individual cases.
+
+Register future schema-1 task files under `workloads` before an NVFP4
+comparison, including DEV, confirmation and concurrent panels. Give each
+task an explicit role, ID, group, messages and ancestry with `source`,
+`source_key` and native `token_sha256`. Preserve split, aliases, tree and
+branch IDs, issue and repository, document and tool identities wherever
+applicable. Use `dev` for DEV-only capture banks. The runner checks actual
+workload bytes and native tokenization. Register all fitting banks and their
+authenticated answers, including historical use of the model being tested.
+The fixed suite is already in the snapshot. See the [current coverage and
+quarantine](../results/local-qualification/isolation.md).
+
 ### Running
 
 Use jobwatch on the 5080, with a new prepared directory and a new run

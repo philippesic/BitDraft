@@ -5,10 +5,12 @@ from typing import cast
 
 import torch
 
+import bitdraft.data.isolation as isolation
 from bitdraft.clock import now
 from bitdraft.config import MAXIMUM_SLOTS
 from bitdraft.io import Record, file_ref, integer, read_json, record, resolve_ref, sequence, string
 from bitdraft.model.w1m import W1M
+from bitdraft.supervision import prompt_identity
 from bitdraft.train.dataset import (
     TAP_SEMANTICS,
     TAPS,
@@ -20,6 +22,20 @@ ROW_FIELDS = ("id", "source", "group", "topic", "aliases", "role", "ancestry")
 DEFAULT_BANDS = (512, 2048, 8192)
 
 
+def _check_dev(corpus: Record, root: Path) -> None:
+    if corpus.get("target_sha256") == isolation.TARGET:
+        clearance = isolation.Clearance()
+        for item in sequence(corpus["records"]):
+            row = record(item)
+            if row["role"] == "dev":
+                meta = read_json(isolation.pinned(row["metadata"], root))
+                if (
+                    meta.get("target_sha256") != isolation.TARGET
+                    or isolation.dev_key(row, prompt_identity(meta)) not in clearance.dev
+                ):
+                    raise ValueError("unknown DEV isolation input")
+
+
 def _load_dev_spec(
     spec_path: Path,
 ) -> tuple[dict[str, tuple[Record, Path, str]], list[tuple[str, int]] | None, dict[str, Path]]:
@@ -29,6 +45,7 @@ def _load_dev_spec(
     if schema in ("training-diagnostics-v1", "training-diagnostics-group-v1"):
         corpus_path = resolve_ref(raw["corpus"], root, verify=False)
         corpus = read_json(corpus_path)
+        _check_dev(corpus, corpus_path.parent)
         entries: dict[str, tuple[Record, Path, str]] = {}
         for item in sequence(corpus["records"]):
             row = record(item)
@@ -48,6 +65,7 @@ def _load_dev_spec(
         }
         return entries, windows, groups
     if schema in (1, "fused-corpus-v1"):
+        _check_dev(raw, root)
         entries = {}
         for item in sequence(raw["records"]):
             row = record(item)

@@ -1,6 +1,7 @@
 from collections import Counter
 from pathlib import Path
 
+import bitdraft.data.isolation as isolation
 from bitdraft.data.tokenizer import Tokenizer
 from bitdraft.eval.metrics import json_sha256
 from bitdraft.eval.suite13 import (
@@ -169,6 +170,8 @@ def stage_rows(
     receipt = dict(
         stage=stage, models=hashes, roster=ROSTER_HASH, sampler=sampler, inputs=INPUT_HASH
     )
+    if measure or spec or "isolation" in read_json(dest / "run.json"):
+        receipt["isolation"] = isolation.Clearance().suite(stage)
     if measure and not dest.exists():
         dest.mkdir(parents=True)
         write_json(dest / "run.json", receipt)
@@ -204,6 +207,11 @@ def stage_rows(
         and qualification(root, out / "sampler") == sampler,
         "hardware or pins changed",
     )
+    if "isolation" in receipt:
+        require(
+            isolation.Clearance().suite(stage) == receipt["isolation"],
+            "isolation inventory changed",
+        )
     bound = receipt | dict(
         gpu=gpus.pop(),
         rows=json_sha256(result),

@@ -519,7 +519,9 @@ class TrainingCorpus:
             if metadata.get("target_sha256", self.target_sha256) != self.target_sha256:
                 raise ValueError("record and corpus target_sha256 differ: " + record_id)
             prompt_hash = prompt_identity(metadata)
-            guard.check(row, prompt_hash, self.target_sha256, metadata)
+            guard.check(
+                row, prompt_hash, self.target_sha256, metadata, metadata_root=meta_path.parent
+            )
             if prompt_hash in protected:
                 raise ValueError("protected tokenized prompt in training corpus: " + record_id)
             if prompt_hash in prompt_hashes:
