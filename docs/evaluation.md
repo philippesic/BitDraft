@@ -113,9 +113,11 @@ split, including the target's stop reason.
 
 ## Compact BitDraft 1.3 NVFP4 suite
 
-The [December 27 diagnostic](../results/local-qualification/suite13.md)
-is quarantined. Four of seven workloads met the planned precision limits.
-Keep the original roster fixed and out of selection and release claims.
+The [342-case diagnostic](../results/local-qualification/suite13.md) remains quarantined.
+The separate [428-case candidate](../results/local-qualification/suite13-candidate.md)
+adds 32 follow-ups, 24 long and 30 agentic cases. Prepare it on CPU with
+`suite13 candidate ARTIFACTS NEW_DIR`. It needs 32 target answers, isolation
+review and independent measurements. All counts and runs below refer to the original suite.
 
 Philip approved a separate evaluation protocol on December 27, 2026. Gate v1
 above and its historical results retain their original meaning. The

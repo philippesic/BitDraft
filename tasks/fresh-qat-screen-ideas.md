@@ -138,9 +138,12 @@ controls before deciding. The dataset budget excludes architecture
 trials and production runs. Include the separate 1.3 benchmark exclusions
 in future curation.
 
-2026-12-27. Astra is implementing and validating the public suite.
-Keep the current NVFP4 measurements diagnostic pending isolation review.
-Set the release priorities and narrow the feature shortlist next.
+2026-12-28. The [428-case candidate](../results/local-qualification/suite13-candidate.md)
+pins 86 additions. Two CPU preparations agreed. The historical report
+replayed exactly. All 24 added long inputs hit protected gate identities
+and all 30 agentic additions need lexical review. Resolve isolation before
+generating the missing 32 target histories or measuring independently.
+No generation, activation or release approved for this expansion.
 
 2026-12-27. [Stock GPU sampling](../results/local-qualification/stock-sampling.md)
 fixed in the isolated candidate. Reserving sampler outputs across slot

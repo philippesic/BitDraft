@@ -183,3 +183,138 @@ def test_historical_runs_cannot_become_release_reports() -> None:
         evidence_scope({"public": {}}, True)
     with pytest.raises(ValueError, match="inconsistent isolation"):
         evidence_scope({"public": receipt, "batch": {}}, False)
+
+
+def test_candidate_extends_all_frozen_panels_without_reassignment() -> None:
+    from bitdraft.data.isolation import SNAPSHOT
+    from bitdraft.eval.suite13 import INPUT_HASH
+    from bitdraft.eval.suite13_candidate import CANDIDATE, CANDIDATE_HASH, PUBLIC, check_additions
+    from bitdraft.eval.suite13_data import CAPS
+
+    assert sha256_file(CANDIDATE) == CANDIDATE_HASH
+    data = read_json(CANDIDATE)
+    assert data["schema"] == "bitdraft-1.3-nvfp4-candidate-v2"
+    assert data["base"] == ROSTER_HASH and data["inputs"] == INPUT_HASH
+    assert data["isolation"] == SNAPSHOT
+    assert data["counts"] == SIZES | {"public": PUBLIC}
+    assert PUBLIC == SIZES["public"] | dict(multi=48, long=48, agentic=60)
+    assert sum(PUBLIC.values()) == 428
+    assert [sum(SIZES[k].values()) for k in ("batch", "reference", "dev")] == [32, 632, 52]
+    old = [sequence(v) for v in sequence(read_json(ROSTER)["rows"])]
+    rows = [sequence(v) for v in sequence(data["rows"])]
+    assert Counter((r[0], r[4]) for r in rows) == {
+        ("multi", "pending-history"): 32,
+        ("agentic", "rendered"): 30,
+        ("long", "rendered"): 24,
+    }
+    assert len({r[3] for r in rows}) == 86
+    assert Counter(r[1] for r in rows if r[0] == "multi") == dict(
+        writing=8, code=6, extraction=6, science=6, reasoning=6
+    )
+    assert len({r[2] for r in rows} | {r[3] for r in old}) == 1144
+    base: list[Row] = [
+        dict(id=r[3], part=r[0], scenario=r[1], category=r[2], group=r[3], content=r[6], tokens=[i])
+        for i, r in enumerate(old)
+    ]
+    tasks: list[Row] = [
+        dict(
+            id=r[2],
+            part="public",
+            scenario="history" if r[0] == "multi" else r[0],
+            category=r[1],
+            group=r[3],
+            content=r[5],
+            tokens=[i],
+            input=1,
+            seed=8101,
+            cap=1024 if r[0] == "multi" else 512,
+        )
+        for i, r in enumerate(rows, len(base))
+    ]
+    check_additions(base, tasks, True)
+    with pytest.raises(ValueError, match="multi quotas"):
+        check_additions(base, tasks, False)
+    ready = [
+        r | dict(scenario="multi", cap=CAPS["multi"]) if r["scenario"] == "history" else r
+        for r in tasks
+    ]
+    check_additions(base, ready, False)
+    for part in SIZES:
+        reserved = next(r for r in base if r["part"] == part)
+        for k in ("id", "tokens", "group", "content"):
+            with pytest.raises(ValueError, match=f"duplicate {k}"):
+                check_additions(base, [tasks[0] | {k: reserved[k]}, *tasks[1:]], True)
+    with pytest.raises(ValueError, match="wrong .* quotas"):
+        check_additions(base, [tasks[0] | dict(category="wrong"), *tasks[1:]], True)
+    with pytest.raises(ValueError, match="unexpected cap"):
+        check_additions(base, [tasks[0] | dict(cap=1), *tasks[1:]], True)
+
+
+def test_candidate_cli_refuses_overwrite_measurement_and_history_substitution(
+    tmp_path: Path,
+) -> None:
+    path = str(tmp_path)
+    with pytest.raises(ValueError, match="fresh directory"):
+        main(["suite13", "candidate", path, path])
+    for flag in ("--run", "--release"):
+        with pytest.raises(ValueError, match="candidate uses only"):
+            main(["suite13", "candidate", path, path, flag, path])
+    with pytest.raises(ValueError, match="candidate-only"):
+        main(["suite13", "prepare", path, path, "--histories", path])
+    write_json(tmp_path / "suite13" / "tasks.json", dict(tasks=[]))
+    with pytest.raises(ValueError, match="incomplete public"):
+        main(["suite13", "candidate", path, str(tmp_path / "new")])
+    assert not (tmp_path / "new").exists()
+
+
+def test_pending_history_is_auditable_without_a_standin_answer(
+    tmp_path: Path, fake_tokenizer: Path
+) -> None:
+    from bitdraft.data.isolation import bench_rows
+    from bitdraft.data.overlap import passages
+    from bitdraft.data.protection import canonical_identity
+    from bitdraft.data.tokenizer import Tokenizer
+    from bitdraft.eval.suite13_candidate import with_history, workload
+    from bitdraft.eval.suite13_data import materialize, user
+
+    source: Row = dict(
+        id="one",
+        group="wildchat:x",
+        source="wildchat",
+        source_key="x",
+        category="code",
+        subject="code",
+        family="wildchat",
+        messages=[user("Implement a queue")],
+        followup="Now bound its size",
+        source_row_index=5,
+    )
+    with Tokenizer(fake_tokenizer, tmp_path / "model", tmp_path / "log") as tok:
+        history = materialize(source, tok, "history")
+        assert history["tokens"] == list(tok.tokenize("user:Implement a queue"))
+        assert history["cap"] == 1024
+        path = write_json(
+            tmp_path / "workloads.json", dict(schema=1, tasks=[workload(history, source)])
+        )
+        [(role, row)] = list(bench_rows(dict(workloads=[path], dev=[])))
+        assert role == "import-public" and source["followup"] in passages(row)
+        assert row["messages"] == source["messages"]
+        assert row["ancestry"] == dict(
+            source="wildchat",
+            source_key="x",
+            token_sha256=canonical_identity({"tokens": history["tokens"]}),
+        )
+        answer: Row = dict(id="one", answer="Sample", signature="digest", hit=True)
+        selected = source | dict(scenario="multi")
+        with pytest.raises(ValueError, match="wrong history"):
+            with_history(selected, answer | dict(id="other"))
+        final = with_history(selected, answer)
+        assert "followup" not in final and len(source["messages"]) == 1
+        assert final["messages"] == [
+            user("Implement a queue"),
+            dict(role="assistant", content="Sample"),
+            user(source["followup"]),
+        ]
+        complete = materialize(final, tok, "multi")
+        assert complete["tokens"] != history["tokens"] and complete["history"] == "digest"
+        assert complete["cap"] == 512

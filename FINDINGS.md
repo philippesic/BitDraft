@@ -39,8 +39,10 @@ on two suite DEV cases. Keep the roster fixed and out of selection. The
 On December 27 the [historical 342-case study](results/local-qualification/suite13.md)
 met its 10,000-draw limits on general, thinking, sampled and tools. The
 separate 632-case reference suggests 48 follow-ups, 48 long and 60 agentic
-for 428 total. These are conditional estimates only. Keep the original IDs
-and counts. [Isolation review](results/local-qualification/isolation.md)
+for 428 total. These are conditional estimates only. The [December 28
+candidate](results/local-qualification/suite13-candidate.md) preserves the
+original panels and pins 86 additions. It still needs 32 target histories
+and independent measurements. [Isolation review](results/local-qualification/isolation.md)
 blocks release use. The [DEV cap results](results/local-qualification/suite13-caps.md)
 are quarantined. All 512 [wave checks](results/local-qualification/suite13-audit.md#b1-and-concurrency)
 matched B1 target outputs and draft counts where applicable.

@@ -15,6 +15,7 @@ from bitdraft.eval.compare import run_comparison
 from bitdraft.eval.gate import gate_verdict, prepare_gate
 from bitdraft.eval.isolation13 import snapshot
 from bitdraft.eval.live import run_live
+from bitdraft.eval.suite13_candidate import prepare_candidate
 from bitdraft.eval.suite13_report import report
 from bitdraft.eval.suite13_run import STAGES, prepare_suite, stage_rows
 from bitdraft.eval.verifier import verify_greedy, verify_sampler
@@ -175,11 +176,12 @@ def build_parser() -> argparse.ArgumentParser:
     scan.add_argument("--review", type=Path)
     scan.add_argument("--activate", action="store_true")
     suite = sub.add_parser("suite13")
-    suite.add_argument("action", choices=("prepare", "report", *STAGES))
+    suite.add_argument("action", choices=("prepare", "candidate", "report", *STAGES))
     suite.add_argument("artifacts", type=Path)
     suite.add_argument("prepared", type=Path)
     suite.add_argument("--run", type=Path)
     suite.add_argument("--release", type=Path)
+    suite.add_argument("--histories", type=Path)
     return parser
 
 
@@ -204,9 +206,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         action = _str(args, "action")
         spec = _opt_path(args, "release")
         run = _opt_path(args, "run")
-        if action == "prepare":
+        histories = _opt_path(args, "histories")
+        if histories and action != "candidate":
+            raise ValueError("sealed history import is candidate-only")
+        if action in {"prepare", "candidate"}:
             if spec or run:
-                raise ValueError("prepare uses only the artifact and output directories")
+                raise ValueError(f"{action} uses only the artifact and output directories")
+            if action == "candidate":
+                return _emit(prepare_candidate(root, out, histories))
             return _emit(prepare_suite(root, out))
         if run is None:
             raise ValueError("measurement and report require --run")

@@ -92,6 +92,14 @@ def conversations(root: Path) -> list[Row]:
     return dialogues
 
 
+def history_answers(root: Path, folder: Path, tasks: list[Row]) -> list[Row]:
+    rows = validate_session(root, folder, "target", MODELS, tasks, 1)
+    for i, row in enumerate(rows, 1):
+        response = record(record(sequence(read_json(folder / f"{i}.json")["rows"])[0])["response"])
+        row["answer"] = string(response["content"])
+    return rows
+
+
 def histories(root: Path, out: Path, run: bool) -> list[Row]:
     verify_files(
         root,
@@ -112,13 +120,12 @@ def histories(root: Path, out: Path, run: bool) -> list[Row]:
     folder = out / "histories"
     if run:
         execute(root, folder, "target", MODELS, tasks, 1)
-    rows = validate_session(root, folder, "target", MODELS, tasks, 1)
-    for i, (r, row) in enumerate(zip(dialogs, rows, strict=True), 1):
-        response = record(record(sequence(read_json(folder / f"{i}.json")["rows"])[0])["response"])
+    rows = history_answers(root, folder, tasks)
+    for r, row in zip(dialogs, rows, strict=True):
         r.update(
             messages=[
                 user(r.pop("first")),
-                dict(role="assistant", content=string(response["content"])),
+                dict(role="assistant", content=row["answer"]),
                 user(r.pop("second")),
             ],
             history=row["signature"],
@@ -297,7 +304,7 @@ def materialize(r: Row, tok: Tokenizer, scenario: str) -> Row:
             messages[1]["content"].strip() in prompt and messages[2]["content"].strip() in prompt,
             "lost follow-up",
         )
-    cap = CAPS[scenario]
+    cap = 1024 if scenario == "history" else CAPS[scenario]
     text = messages[0]["content"] if scenario != "agentic" else prompt
     return dict(
         id=r["id"],
@@ -386,11 +393,14 @@ class Audit:
         self.tasks: list[Row] = []
         for r in self.banks:
             for text in comparison_texts(r):
-                normalized = " ".join(text.casefold().split())
-                key = order(normalized)
-                if key not in self.docs:
-                    self.docs.add(key)
-                    self.protected.add(normalized)
+                self.protect(text)
+
+    def protect(self, text: str) -> None:
+        normalized = " ".join(text.casefold().split())
+        key = order(normalized)
+        if key not in self.docs:
+            self.docs.add(key)
+            self.protected.add(normalized)
 
     def take(self, r: Row, scenario: str, part: str, seed: int = 8101) -> bool:
         reason = f"{scenario}/{r['category']}/"
@@ -400,6 +410,9 @@ class Audit:
             return False
 
         names = {r["id"], r["group"], canonical_identity(r["messages"])} | text_fingerprints(r)
+        if scenario == "history":
+            names.add(r["source_key"])
+            names.update(text_fingerprints(dict(messages=[user(r["followup"])])))
         if scenario == "tools":
             names.update(tool_families(r["tools"]))
         if names & self.denied:
@@ -415,7 +428,11 @@ class Audit:
             if scenario == "agentic"
             else [m["content"] for m in r["messages"] if m["role"] == "user"]
         )
+        if scenario == "history":
+            texts.append(r["followup"])
         normalized = [" ".join(x.casefold().split()) for x in texts]
+        if scenario == "history" and len(set(normalized)) != 2:
+            return reject("duplicate")
         if any(not s or order(s) in self.docs for s in normalized):
             return reject("duplicate")
         if any(self.protected.matches(s) for s in normalized):
@@ -436,7 +453,9 @@ class Audit:
         ):
             return reject("legacy_alias")
         names.add(token_id)
-        if scenario in {"general", "thinking", "multi", "batch", "sampled"}:
+        if scenario == "multi" and r["family"] == "wildchat":
+            names.add(r["source_key"])
+        elif scenario in {"general", "thinking", "multi", "batch", "sampled"}:
             names.add("speed:" + r["id"])
         if scenario == "agentic":
             names.update(
@@ -468,6 +487,35 @@ class Audit:
                 if taken == n:
                     return
         raise ValueError(f"short {part}/{scenario}/{category}: {taken}/{n} {self.counts}")
+
+
+def long_pool(root: Path) -> list[Row]:
+    long = []
+    info = {
+        r["question_id"]: r
+        for s in (8, 16)
+        for r in parquet_rows(
+            root / f"update-gate/inputs/throughput_{s}k/resolved.parquet",
+            ["question_id", "source", "src_id", "sub_category"],
+        )
+    }
+    for value in sequence(
+        read_json(root / "update-gate/frozen/workloads/long-input.json")["tasks"]
+    ):
+        t: Row = record(value)
+        key = t["group"]
+        source = info[key.split(":")[-1]]
+        long.append(
+            t
+            | dict(
+                id=key,
+                category=key.split(":")[1].split("_")[-1] + "-" + t["category"],
+                group=order([source["source"], source["src_id"]]),
+                subject=source["sub_category"],
+                family=string(source["source"]).split("/")[2],
+            )
+        )
+    return long
 
 
 def build(root: Path, out: Path, dialogs: list[Row], tok: Tokenizer) -> list[Row]:
@@ -511,29 +559,7 @@ def build(root: Path, out: Path, dialogs: list[Row], tok: Tokenizer) -> list[Row
             audit.fill(tools, "tools", n, part, kind)
     print("BFCL clear", audit.counts, flush=True)
     frozen = root / "update-gate/frozen/workloads"
-    long = []
-    info = {
-        r["question_id"]: r
-        for s in (8, 16)
-        for r in parquet_rows(
-            root / f"update-gate/inputs/throughput_{s}k/resolved.parquet",
-            ["question_id", "source", "src_id", "sub_category"],
-        )
-    }
-    for value in sequence(read_json(frozen / "long-input.json")["tasks"]):
-        t: Row = record(value)
-        key = t["group"]
-        source = info[key.split(":")[-1]]
-        long.append(
-            t
-            | dict(
-                id=key,
-                category=key.split(":")[1].split("_")[-1] + "-" + t["category"],
-                group=order([source["source"], source["src_id"]]),
-                subject=source["sub_category"],
-                family=string(source["source"]).split("/")[2],
-            )
-        )
+    long = long_pool(root)
     for cat in sorted({r["category"] for r in long}):
         audit.fill(long, "long", 4, "public", cat)
         audit.fill(long, "long", 8, "reference", cat)
@@ -580,13 +606,19 @@ REVIEW_PINS = {
 }
 
 
-def verify_review(root: Path, out: Path) -> Row:
-    shield = set(sequence(read_json(out / "exclusions.json")["identities"]))
-    counts = {}
+def review_banks(root: Path) -> dict[str, list[Row]]:
+    banks: dict[str, list[Row]] = {}
     for kind, digest in REVIEW_PINS.items():
         path = root / "dataset-review-1227/review" / kind / "train.jsonl"
         require(sha256_file(path) == digest, "review bank changed")
-        rows = list(json_rows(path))
+        banks[kind] = list(json_rows(path))
+    return banks
+
+
+def verify_review(root: Path, out: Path) -> Row:
+    shield = set(sequence(read_json(out / "exclusions.json")["identities"]))
+    counts = {}
+    for kind, rows in review_banks(root).items():
         for r in rows:
             keys = source_names(r) | text_fingerprints(r) | {string(r["token_sha256"])}
             require(not keys & shield, "screen bank overlaps evaluation")
