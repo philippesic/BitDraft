@@ -9,6 +9,12 @@ compact WSP candidate separately if neither dominates. Keep the FFN binary.
 
 ## Authorized
 
+2026-12-28 00:35 Pacific. Philip started local overnight screening
+through about 11:00. Neon handles most lanes with parent verification.
+One separate xhigh Neon optimization investigation is for Philip's
+morning review only. Do not integrate its changes. No production,
+cloud, publication, destructive cleanup or host configuration change.
+
 2026-12-28. Philip approved recognizing existing protected gate tasks as
 evaluation inputs while retaining all training exclusions. Require an
 exact link to the frozen record and independent review. Permit incidental
@@ -97,6 +103,17 @@ decision needs larger independent comparisons and a complete rehearsal
 of the chosen recipe.
 
 ## State
+
+2026-12-28 overnight in progress. Parent owns local jobwatch GPU queue,
+preflight and receipts in `artifacts/overnight-1228/lead/`. Test 929
+failed exact greedy parity at width 8, depth 5 on all eight DEV prompts.
+930 matched at the 32-token boundary. Keep larger verification blocks
+out of ranking. 931 passed the short DFlash 2 pilot. Follow up with
+depth by concurrency, synthetic writer/replay and longer DFlash 2 tests
+(932–934). No TRAIN or protected suite usage. Neon assignments cover
+isolation, rights/privacy, five-way comparisons, trained control
+feasibility, GPU top-1, historical screening and a separate review-only
+optimization investigation. Keep the latter out of main.
 
 2026-12-28. The [release runner](../bitdraft/eval/suite13_run.py) pins
 four models. Extend and test the comparisons and ordering for five.
