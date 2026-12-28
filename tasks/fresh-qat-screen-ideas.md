@@ -9,6 +9,14 @@ compact WSP candidate separately if neither dominates. Keep the FFN binary.
 
 ## Authorized
 
+2026-12-27. Philip approved implementing and validating the compact
+NVFP4 public benchmark locally. Use 342 requests per model (110 general,
+24 thinking, 66 distinct sampled, 16 multi-turn, 24 long, 30 agentic,
+72 native tool calls), plus a separate 32-prompt B1/B2/B4/B8 panel.
+Audit tasks and exposure, study caps on disjoint DEV and validate against
+a larger NVFP4 reference before freezing. Preserve the Q4_K_M v1 gate.
+This authorization excludes production QAT and publication.
+
 2026-12-27. Philip requested a local fix for stock DFlash concurrency,
 including swapped slots and the existing B2/B4/B8 checks against B1.
 
@@ -22,8 +30,8 @@ replaces all 26 quarantined TRAIN families, reserves 32 for calibration
 and splits the other 968 into two disjoint draws. The 56 human follow-ups
 and 58 issue-only controls are paired alternatives. Both builds matched
 byte for byte and all 140 shard bindings verified. No fresh generation
-or GPU trial ran. The production size, mixture, training budget and 1.3
-benchmark design remain open.
+or GPU trial ran. The production size, mixture, training budget and
+internal selection criteria remain open.
 
 2026-12-27. Philip authorized follow-up work on local foundation issues,
 including NVFP4 installation and verification, corruption diagnosis,
@@ -59,6 +67,10 @@ decision needs larger independent comparisons and a complete rehearsal
 of the chosen recipe.
 
 ## State
+
+2026-12-27. Astra is implementing and validating the public suite.
+Historical WSP resampling informed its size. NVFP4 validation remains
+pending. Review internal feature screening and finalist selection next.
 
 2026-12-27. [Stock GPU sampling](../results/local-qualification/stock-sampling.md)
 fixed in the isolated candidate. Reserving sampler outputs across slot
