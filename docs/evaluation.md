@@ -25,6 +25,9 @@ Compare proposed and accepted counts per request against the same drafter
 at B1 as well. On the [NVFP4 development panel](../results/local-qualification/nvfp4-baselines.md),
 stock DFlash matched target text even as its B8 acceptance fell from
 55.96% to 16.28% on identical inputs. Exclude affected timings.
+The [stock sampler fix and regression](../results/local-qualification/stock-sampling.md)
+preserve separate GPU result storage when a different slot becomes active.
+This additional patch is local to the concurrency candidate.
 
 ## Comparisons
 

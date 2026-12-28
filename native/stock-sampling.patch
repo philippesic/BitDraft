@@ -1,0 +1,21 @@
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+index f74922b..97758b3 100644
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -4311,6 +4311,16 @@ void llm_graph_context::build_sampling() const {
+             assert(sampler->iface->backend_apply);
+             sampler->iface->backend_apply(sampler, ctx0, gf, &data);
+
++            // Same-shaped ubatches can reuse the allocation plan with different active sequences.
++            // Reserve the same output lifetimes as set_outputs() does for the active chains.
++            if (!active) {
++                for (auto * tensor : { data.sampled, data.probs, data.logits, data.candidates }) {
++                    if (tensor) {
++                        ggml_set_output(tensor);
++                    }
++                }
++            }
++
+             if (data.sampled != nullptr) {
+                 if (active) {
+                     res->t_sampled[row] = data.sampled;
