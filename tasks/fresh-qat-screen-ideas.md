@@ -68,6 +68,13 @@ of the chosen recipe.
 
 ## State
 
+2026-12-27. Philip provisionally accepted the staged feature-screening
+proposal for later review. Treat 192–256, 1K, 5K and 15K–25K families
+as planning sizes only. Price the trained 4-bit and alternative one-bit
+controls before deciding. No new compute or production run authorized.
+The dataset review resumed. Both stored builds verified against 36adacfd
+again. Include the separate 1.3 benchmark exclusions in future curation.
+
 2026-12-27. Astra is implementing and validating the public suite.
 Historical WSP resampling informed its size. NVFP4 validation remains
 pending. Review internal feature screening and finalist selection next.
@@ -211,8 +218,7 @@ No production QAT or publication. See
 
 ## Next
 
-2026-12-27. When Philip returns to the training data audit, remind him
-to consider a publicly reproducible contamination audit in place of a
+2026-12-27. Review a publicly reproducible contamination audit in place of a
 post-training challenge. Check prompts and teacher responses for exact
 and near matches, shared source families and paraphrases. Cover calibration,
 WSP fitting, shortlist ranking and model selection as well as QAT.
