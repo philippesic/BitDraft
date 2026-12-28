@@ -109,15 +109,17 @@ of the chosen recipe.
 
 ## State
 
-2026-12-28 02:50 PST. Philip observed loss of remote access and rebooted manually.
+2026-12-28 03:23 PST. Both private Neon investigations have stopped.
+The optimizer finished its low-load CPU review early after Philip reported
+loss of remote access and a manual reboot. Its seven local commits through
+`398a40c6` remain separate for Philip’s review. No optimization or
+architecture changes adopted. The GPU queue remains paused.
 [Incident checks](../results/local-qualification/host-diagnosis.md#december-28-interruption)
-found no conclusive cause. GPU queue stopped. Jobs 953 and 954 saved
-49 of 80 cells together. Keep the incomplete timing study out of
-selection. No GPU training or v2 architecture pilot. The architecture agent
-paused after saving the private review. General optimization remains
-limited to light CPU work during diagnosis.
+found no conclusive cause. Jobs 953 and 954 saved 49 of 80 cells together.
+Keep the incomplete timing study out of selection. No GPU training,
+v2 architecture pilot, optimizer kernel benchmark or combined WSP rebuild.
 
-2026-12-28 overnight in progress. Parent owns local jobwatch GPU queue,
+2026-12-28 overnight screening paused. Parent owns local jobwatch GPU queue,
 preflight and receipts in `artifacts/overnight-1228/lead/`. Test 929
 failed exact greedy parity at width 8, depth 5 on all eight DEV prompts.
 930 matched at the 32-token boundary. Keep larger verification blocks
