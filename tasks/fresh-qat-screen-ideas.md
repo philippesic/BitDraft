@@ -123,6 +123,16 @@ of the chosen recipe.
 
 ## State
 
+2026-12-28. Parent reproduced two recovery failures on CPU. A new shard
+accepted a nonfinite Adam moment and an interrupted training command
+returned success with a partial export. Both restore modes now reject
+the damaged state. The interrupted CLI saved step 2, exited 75 and
+resumed to an identical step 4 loss and GGUF digest. See
+`artifacts/foundation-1228/lead/`. A full buffered, mapped and direct
+read of the NVFP4 target matched its external pin on all 2,491 blocks
+(`artifacts/host-diagnosis-1227/foundation_nv_1798489954/`). This does
+not clear memory stability or cross-GPU recovery.
+
 2026-12-28. Seven Neon assignments cover screening inputs, evaluation
 exclusions, paired data mixes, writer and replay, trainer validation,
 recipe comparisons and operational readiness. Private evidence goes

@@ -491,6 +491,11 @@ class Trainer:
                 sink.flush()
                 os.fsync(sink.fileno())
             os.replace(tmp, target)
+            directory = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
         except BaseException:
             tmp.unlink(missing_ok=True)
             raise
@@ -689,18 +694,22 @@ class Trainer:
 
     def train(self) -> Record:
         cfg = self.config
+        if self.updates > cfg.updates:
+            raise ValueError("checkpoint exceeds requested update budget")
         stopped = False
 
         def _handle_signal(_signum: int, _frame: object) -> None:
             nonlocal stopped
             stopped = True
 
+        def stop_requested() -> bool:
+            return stopped
+
         prev_term = signal.signal(signal.SIGTERM, _handle_signal)
         prev_int = signal.signal(signal.SIGINT, _handle_signal)
         last_dev = -1
         last_ckpt = self.updates
         losses: list[float] = []
-        outcome = "budget-reached"
         try:
             self._log(
                 {
@@ -721,11 +730,10 @@ class Trainer:
                 self._log(
                     {"event": "initial_export", "updates": self.updates, "export": init_export}
                 )
-            while self.updates < cfg.updates:
-                if stopped:
-                    outcome = "signal-stop"
-                    break
+            while self.updates < cfg.updates and not stop_requested():
                 loss = self.step()
+                if stop_requested():
+                    break
                 losses.append(loss)
                 if cfg.log_every > 0 and self.updates % cfg.log_every == 0:
                     telem = (
@@ -763,6 +771,23 @@ class Trainer:
                     ckpt = self.save_checkpoint()
                     self._log({"event": "checkpoint", "updates": self.updates, "path": str(ckpt)})
                     last_ckpt = self.updates
+            if self.updates < cfg.updates:
+                checkpoint = self.save_checkpoint()
+                interrupted: Record = {
+                    "event": "interrupted",
+                    "outcome": "signal-stop",
+                    "recipe": self.recipe,
+                    "updates": self.updates,
+                    "target_updates": cfg.updates,
+                    "cursor": self.cursor,
+                    "checkpoint": str(checkpoint),
+                }
+                self._log(interrupted)
+                write_json(
+                    cfg.output / "result.json",
+                    interrupted | {"checkpoint": str(checkpoint.relative_to(cfg.output))},
+                )
+                return interrupted
             if cfg.dev_corpus is not None and last_dev != self.updates:
                 dev_result = evaluate_dev(self.model, cfg.dev_corpus, device=cfg.device)
                 self._log({"event": "dev", "updates": self.updates, "result": dev_result})
@@ -770,7 +795,7 @@ class Trainer:
             final_export = self.export(cfg.output / "exports" / f"step-{self.updates:07d}.gguf")
             summary: Record = {
                 "event": "complete",
-                "outcome": outcome,
+                "outcome": "budget-reached",
                 "binary_update": cfg.binary_update,
                 "binary_counts": self.binary_counts,
                 "recipe": self.recipe,

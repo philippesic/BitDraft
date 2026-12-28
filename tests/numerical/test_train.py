@@ -1,6 +1,10 @@
 import copy
 import hashlib
+import signal
+import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -23,6 +27,7 @@ from bitdraft.io import (
     atomic_write_bytes,
     canonical_json,
     file_ref,
+    integer,
     read_json,
     record,
     resolve_ref,
@@ -513,6 +518,12 @@ class TestTrainerAndPrefetch(unittest.TestCase):
                 t_cont.restore(ckpt, mode="continue")
                 self.assertEqual((t_cont.updates, t_cont.cursor), (1, 0))
                 self.assertTrue(bool(t_cont.optimizer.state))
+                t_cont.step()
+                advanced = t_cont.save_checkpoint()
+                stale = Trainer(copy.deepcopy(m_ref), corpus, replace(cfg, updates=1))
+                stale.restore(advanced, mode="continue")
+                with self.assertRaisesRegex(ValueError, "exceeds requested update budget"):
+                    stale.train()
 
                 t_br = Trainer(
                     load_w1m(inputs.source, inputs.baseline, inputs.vocabulary, geometry=geom),
@@ -684,6 +695,50 @@ class TestTrainerAndPrefetch(unittest.TestCase):
                     inputs.corpus, make_replay("retok", 0.0, True), hidden=geom.hidden
                 )["identities_exact"]
             )
+
+
+def test_cli_interruption_preserves_resumable_progress(tmp_path: Path) -> None:
+    geom = tiny_geometry(layers=1)
+    inputs = make_tiny_inputs(tmp_path, geometry=geom, records=2)
+    spec: Record = {
+        "source": str(inputs.source),
+        "baseline": str(inputs.baseline),
+        "vocabulary": str(inputs.vocabulary),
+        "corpus": str(inputs.corpus),
+        "geometry": geom.to_dict(),
+        "slots": 4,
+        "device": "cpu",
+        "updates": 10000,
+        "log_every": 1,
+    }
+    cfg = write_json(tmp_path / "train.json", spec)
+    out = tmp_path / "interrupted"
+    logs = out / "metrics.jsonl"
+    with subprocess.Popen([sys.executable, "-m", "bitdraft", "train", cfg, out]) as process:
+        try:
+            deadline = time.monotonic() + 30
+            while process.poll() is None and time.monotonic() < deadline:
+                if logs.exists() and '"progress"' in logs.read_text():
+                    process.send_signal(signal.SIGTERM)
+                    break
+                time.sleep(0.01)
+            assert process.wait(timeout=10) == 75
+        finally:
+            if process.poll() is None:
+                process.kill()
+    stopped = read_json(out / "result.json")
+    assert stopped["event"] == "interrupted" and stopped["outcome"] == "signal-stop"
+    assert "export" not in stopped
+    updates = integer(stopped["updates"])
+    assert 0 < updates < integer(stopped["target_updates"]) == 10000
+    parent = resolve_ref(stopped["checkpoint"], out)
+    full = spec | {"updates": updates + 2}
+    resume = full | {"mode": "resume", "parent": file_ref(parent)}
+    recovered = run_training(TrainConfig.from_file(write_json(cfg, resume), tmp_path / "resumed"))
+    whole = run_training(TrainConfig.from_file(write_json(cfg, full), tmp_path / "whole"))
+    assert recovered["outcome"] == "budget-reached"
+    assert recovered["last_loss"] == whole["last_loss"]
+    assert record(recovered["export"])["sha256"] == record(whole["export"])["sha256"]
 
 
 def test_resume_after_moving_fused_mixture(tmp_path: Path) -> None:

@@ -237,7 +237,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _emit(dict(stage=action, requests=len(rows)))
     if cmd == "train":
         cfg = TrainConfig.from_file(_path(args, "config"), _opt_path(args, "output"))
-        return _emit(run_training(cfg))
+        result = run_training(cfg)
+        _emit(result)
+        return 0 if result["outcome"] == "budget-reached" else 75
     if cmd == "fuse":
         return _emit(
             fuse_corpus(

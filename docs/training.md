@@ -183,6 +183,12 @@ Preserve the ordered corpus manifest and the original recipe, including the
 schedule endpoint. Set `mode` to `resume`, `parent` to the saved checkpoint and
 `updates` to the desired cumulative total. Use `continue` for a new corpus.
 
+If SIGTERM or SIGINT stops training before its update budget, the CLI
+saves a checkpoint, records `interrupted` and `signal-stop` in
+`result.json`, skips final export and exits 75. Resume from the recorded
+checkpoint. Verify the requested update count and `budget-reached` before
+advancing a shard. An abrupt host loss can leave only an earlier backup.
+
 The training command checks supplied SHA-256 pins for the model inputs,
 top-level corpus, parent checkpoint, quantizer, DEV spec, component manifests,
 capture metadata and feature bytes as it reads them. A failed prefetch
