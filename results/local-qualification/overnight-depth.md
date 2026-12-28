@@ -55,6 +55,33 @@ the actual request, response and wave receipts. The 64 prompts and two
 orders are the sampling units relevant to generalization. Recheck on
 longer, sampled, agentic and continuous arrivals before choosing a router.
 
+## DFlash 2 at a longer cap
+
+Job 934 compared the [oneiron-dev DFlash 2 export](https://huggingface.co/oneiron-dev/Qwen3.5-4B-DFlash2-GGUF)
+at revision `5253639948c42e6aeae90ed58914635125b26ff4` to fresh controls
+on 48 general DEV prompts at B1, cap 512. Each configuration ran twice
+in opposite orders. The server selected DFlash with an eight-position
+block. The model declares a top-16 selector. We did not independently
+instrument that selector. The other drafters used depth three.
+
+| Drafter | Depth | Accepted / proposed | Full-request tok/s |
+| --- | ---: | ---: | ---: |
+| None | — | — | 229.0 |
+| Stock | 3 | 56.20% | 354.4 |
+| W1_M | 3 | 50.79% | 379.1 |
+| DFlash 2 | 2 | 64.17% | 326.3 |
+| DFlash 2 | 3 | 53.80% | 339.7 |
+| DFlash 2 | 4 | 45.58% | 340.5 |
+| DFlash 2 | 5 | 39.25% | 330.9 |
+| DFlash 2 | 7 | 30.69% | 288.8 |
+
+All 768 outputs matched the target. Counts repeated for each configuration.
+Even the fastest observed DFlash 2 depth trailed stock by 3.9% in both
+orders (paired 95% interval −6.3% to −1.8%) and W1_M by 10.2%.
+High proposal acceptance at depth two did not yield the fastest responses.
+Deprioritize this export for this workload. The comparison does not
+establish how a retrained architecture or another runtime would perform.
+
 ## Artifact disposition
 
 Philip owns the retained private receipts in
@@ -64,3 +91,7 @@ pilot, all raw timings, preflight, `depth.py`, `report.py`, the pinned
 independent confirmation and review. Parent checkout 369ae18d at launch.
 With the lead environment sourced, reproduce offline with
 `python "$D/report.py" broad`. No released defaults changed.
+
+Keep `lead/d2pilot/`, `lead/d2long/`, `lead/d2.py` and the private
+`lead/newD2.gguf` (SHA-256 prefix `e6a4d0ba`). Replay the longer
+comparison with `python "$D/report.py" d2long`.

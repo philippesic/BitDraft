@@ -115,12 +115,15 @@ failed exact greedy parity at width 8, depth 5 on all eight DEV prompts.
 930 matched at the 32-token boundary. Keep larger verification blocks
 out of ranking. 931 passed the short DFlash 2 pilot. [Depth screen](../results/local-qualification/overnight-depth.md)
 932 passed 8,576 greedy checks. Follow up B2 depth two and B4/B8 target-only
-routing. Writer proxy and longer DFlash 2 runs are 933–934. Top-1 readback, native control exports and a 16-position FFN
-kernel are queued for parity checks (935–937). No TRAIN or protected
-suite usage for inference. Neon assignments cover
-isolation, rights/privacy, five-way comparisons, trained control
-feasibility, GPU top-1, historical screening and a separate review-only
-optimization investigation. Keep the latter out of main.
+routing. DFlash 2 trailed stock on 48 longer general cases. The
+[control probes](../results/local-qualification/overnight-controls.md)
+matched the target on all 112 requests. Compare a direct IQ1_S pack
+with Q1_0 before choosing the one-bit training control. Keep the
+NVFP4 format decision open. Test greedy GPU selection on the fixed
+sampler after job 935. Job 937 never dispatched the wider kernel
+at B4 depth three. Check actual drafter rows at larger depths.
+No TRAIN or protected suite inference. Keep both independent
+optimization investigations private for Philip.
 
 2026-12-28. The [independent review](../results/local-qualification/overnight-rights.md)
 flagged six overlap risks plus twelve borderline views. Preserve the original
