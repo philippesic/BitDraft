@@ -559,3 +559,18 @@ def test_five_way_stats_target_cannot_speculate_and_concurrent_paired() -> None:
             [r | dict(proposed=1, accepted=0) if r["arm"] == "target" else r for r in batch_rows],
             arms,
         )
+
+    for report in (concurrent, concurrent_paired):
+        with pytest.raises(ValueError, match="first arm"):
+            report(batch_rows, arms[::-1])
+        for change, message in (
+            (dict(id="other"), "unpaired concurrent wave"),
+            (dict(n=99), "unpaired concurrent wave"),
+            (dict(wall=1.5), "inconsistent wave wall"),
+        ):
+            changed = [
+                r | change if r["arm"] == "stock" and r["width"] == 8 and r["id"] == "1" else r
+                for r in batch_rows
+            ]
+            with pytest.raises(ValueError, match=message):
+                report(changed, arms)

@@ -267,16 +267,51 @@ def cap_summary(rows: list[Row], run: Path, arms: list[str]) -> Row:
     return result
 
 
+def _wave_matrix(panel: list[Row], arms: list[str], width: int) -> Matrix:
+    require(bool(arms) and arms[0] == "target", "first arm must be target")
+    require({r["arm"] for r in panel} == set(arms), "unexpected concurrent arms")
+    waves = sorted({r["wave"] for r in panel})
+    require(len(waves) * width == 32, "missing concurrent wave")
+    matrix = []
+    seen: set[str] = set()
+    for wave in waves:
+        per_arm = []
+        reference: dict[str, int] = {}
+        for arm in arms:
+            part = subset(panel, arm=arm, wave=wave)
+            require(len(part) == width, "incomplete concurrent wave")
+            tokens = {r["id"]: r["n"] for r in part}
+            require(len(tokens) == width, "duplicate concurrent task")
+            if arm == "target":
+                require(not seen.intersection(tokens), "repeated concurrent task")
+                seen.update(tokens)
+                reference = tokens
+            else:
+                require(tokens == reference, "unpaired concurrent wave")
+            walls = {r["wall"] for r in part}
+            require(len(walls) == 1, "inconsistent wave wall time")
+            wall = walls.pop()
+            require(np.isfinite(wall) and wall > 0, "invalid wave wall time")
+            per_arm.append(
+                [
+                    sum(tokens.values()),
+                    wall,
+                    sum(r["accepted"] for r in part),
+                    sum(r["proposed"] for r in part),
+                ]
+            )
+        matrix.append(per_arm)
+    return np.asarray(matrix, dtype=np.float64)
+
+
 def concurrent(rows: list[Row], arms: list[str]) -> Row:
     result = {}
     for width in (1, 2, 4, 8):
         panel = subset(rows, width=width)
+        times = _wave_matrix(panel, arms, width)[:, :, 1]
         summary = {a: totals(subset(panel, arm=a)) for a in arms}
-        waves = sorted({r["wave"] for r in panel})
-        require(len(waves) * width == 32, "missing concurrent wave")
-        times = np.asarray([[subset(panel, arm=a, wave=w)[0]["wall"] for a in arms] for w in waves])
         weights = np.random.default_rng(SEED).multinomial(
-            len(waves), np.full(len(waves), 1 / len(waves)), DRAWS
+            len(times), np.full(len(times), 1 / len(times)), DRAWS
         )
         seconds = weights @ times
         for i, a in enumerate(arms):
@@ -304,40 +339,20 @@ def _wave_evaluate(w: Matrix, values: Matrix, arms: list[str]) -> dict[str, Matr
 
 
 def concurrent_paired(rows: list[Row], arms: list[str]) -> Row:
-    require(bool(arms) and arms[0] == "target", "first arm must be target")
     result: Row = {}
     for width in (1, 2, 4, 8):
-        panel = subset(rows, width=width)
-        waves = sorted({r["wave"] for r in panel})
-        require(len(waves) * width == 32, "missing concurrent wave")
-        matrix = []
-        for wave in waves:
-            per_arm = []
-            for arm in arms:
-                part = subset(panel, arm=arm, wave=wave)
-                require(len(part) == width, "incomplete concurrent wave")
-                walls = {r["wall"] for r in part}
-                require(len(walls) == 1, "inconsistent wave wall time")
-                per_arm.append(
-                    [
-                        sum(r["n"] for r in part),
-                        walls.pop(),
-                        sum(r["accepted"] for r in part),
-                        sum(r["proposed"] for r in part),
-                    ]
-                )
-            matrix.append(per_arm)
-        values = np.asarray(matrix, dtype=np.float64).reshape(len(waves), len(arms) * 4)
+        matrix = _wave_matrix(subset(rows, width=width), arms, width)
+        values = matrix.reshape(len(matrix), len(arms) * 4)
         weights = np.asarray(
             np.random.default_rng(SEED).multinomial(
-                len(waves), np.full(len(waves), 1 / len(waves)), DRAWS
+                len(matrix), np.full(len(matrix), 1 / len(matrix)), DRAWS
             ),
             dtype=np.float64,
         )
         point = {
             k: float(v[0])
             for k, v in _wave_evaluate(
-                np.ones((1, len(waves)), dtype=np.float64), values, arms
+                np.ones((1, len(matrix)), dtype=np.float64), values, arms
             ).items()
         }
         draws = _wave_evaluate(weights, values, arms)

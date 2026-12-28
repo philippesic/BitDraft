@@ -123,6 +123,27 @@ of the chosen recipe.
 
 ## State
 
+2026-12-28. [Writer pilot](../results/local-qualification/overnight-writer.md#short-writer-and-recovery-pilot)
+passed on short synthetic inputs before the second interruption. Retest
+the new retry and strict replay checks on GPU after clearance. Run long
+contexts and direct capture parity before real generation. Keep the
+original proposal inactive. [Local recovery](../docs/architecture.md#operational-readiness)
+reproduced the uninterrupted 36-update export after changing work roots.
+CPU validation only. Cloud durability and cross-GPU replay remain open.
+
+2026-12-28 13:23 Pacific. Second [interruption](../results/local-qualification/host-diagnosis.md#second-interruption).
+GPU queue paused. Exclude the incomplete cache comparison and interrupted
+CPU run. No packing treatment ran. Verified all 144 baseline responses
+and counts. With eight slots WSP still used at most four tokens per
+drafter microbatch. Validate the private packing patch after host clearance.
+
+The mix pilot passed 23 CPU checks but accepted invalid comparisons in
+seven additional probes. Keep ranking blocked pending native receipt
+verification, stronger paired human examples, consistent thinking caps
+and independent DEV coverage. The recipe agent's clean post-reboot CPU
+rehearsal passed. Parent reran four tests. Real NVFP4 fits remain open.
+Receipts in `artifacts/foundation-1228/lead/`.
+
 2026-12-28. Parent reproduced two recovery failures on CPU. A new shard
 accepted a nonfinite Adam moment and an interrupted training command
 returned success with a partial export. Both restore modes now reject
@@ -138,7 +159,7 @@ exclusions, paired data mixes, writer and replay, trainer validation,
 recipe comparisons and operational readiness. Private evidence goes
 under `artifacts/foundation-1228/`. Parent owns independent checks and
 admission. Keep the existing hold on sustained local fits pending memory
-qualification or an explicit change. Short synthetic checks can proceed.
+qualification or an explicit change. The later interruption paused all GPU work.
 
 2026-12-28. Three private Neon investigations started under
 `artifacts/batch-1228/`. The throughput agent owns scheduling and

@@ -119,11 +119,25 @@ file reference and optionally `shortlist`, `depth` (default 3) and
 Proposal and acceptance totals include resumed shards. Session speed
 covers only the current invocation.
 
+For exact concurrent NVFP4 runs use separate KV with
+`BITDRAFT_PREFILL=1 BITDRAFT_VECTOR=1` on the qualified runtime. Reserve
+at least `slot_context × concurrency` server tokens for separate KV.
+Preserve the first server logs and each retry in `server/attempt-N/`.
+The writer rebuilds a missing final result without restarting the server
+when all expected shards and receipts verify.
+
 For writer streams, `replay-tokens` reports `writer_agreement` in its result.
 Check greedy tokens and stops against the reference and replay. Sampled
 differences from greedy labels are expected. Check seeded repeats separately.
 Counts of windows with 15 and at least 3 labels measure training yield.
 No writer speedup is qualified by the reporting code alone.
+
+Set `"strict_greedy": true` on 1.3 replay specs for classified writer
+streams. This rejects greedy answer or natural-stop mismatches before
+recording the row, including on resume. Sampled differences are reported.
+Historical specs default to reporting alone. Fused corpora still need
+the raw capture metadata, stream shards, protection and receipts for
+authentication. Preserve the complete run through qualification.
 
 ## Moving a staged run
 

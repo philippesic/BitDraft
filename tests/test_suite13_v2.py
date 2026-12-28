@@ -242,8 +242,9 @@ def session(
             )
             if draft:
                 timing.update(draft_n=2, draft_n_accepted=1)
+                proposed = 2 * (i + len(block) - slot - 1)
                 log.append(
-                    f"#calls(b,g,a) = {i} {i} {i}, #gen drafts = {i}, #acc drafts = {i}, #gen tokens = {2 * i}, #acc tokens = {i}"
+                    f"#calls(b,g,a) = {i} {i} {i}, #gen drafts = {i}, #acc drafts = {i}, #gen tokens = {proposed}, #acc tokens = {i}"
                 )
             response = dict(
                 generation_settings=settings,
@@ -438,6 +439,7 @@ def _write_gguf(
     w1ax: int | None = None,
     wsp: int | None = None,
     shortlist_size: int | None = None,
+    extra_ffn: bool = False,
 ) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     writer = gguf.GGUFWriter(str(path), arch)
@@ -448,7 +450,7 @@ def _write_gguf(
         writer.add_uint32("dflash.wsp.version", wsp)
     if shortlist_size is not None:
         writer.add_uint32("dflash.vocab_shortlist.size", shortlist_size)
-    if arch == "dflash" and w1ax is None:
+    if arch == "dflash" and (w1ax is None or extra_ffn):
         kind = (
             gguf.GGMLQuantizationType.IQ1_S
             if name == "one_bit_competitor"
@@ -593,9 +595,13 @@ def _write_realistic_server(path: Path) -> Path:
                 )
 
         server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
+        server.daemon_threads = False
+        stopping = threading.Event()
 
         def _stop(*_args: object) -> None:
-            raise SystemExit(0)
+            if not stopping.is_set():
+                stopping.set()
+                threading.Thread(target=server.shutdown, daemon=True).start()
 
         signal.signal(signal.SIGTERM, _stop)
         try:
@@ -1131,6 +1137,27 @@ def test_five_model_release_v2_negatives(
             release_plan(root, bad, v2=True)
 
     # 3. Five-arm comparability, distinctness, target non-speculation & GGUF witness negatives
+    mixed = _write_gguf(
+        root / "mixed.gguf", "dflash", name="bitdraft", w1ax=2, wsp=1, extra_ffn=True
+    )
+    bad = write_variant(
+        "mixed",
+        lambda m: m["arms"]["bitdraft"].update(path="mixed.gguf", sha256=sha256_file(mixed)),
+    )
+    with pytest.raises(ValueError, match="unpacked"):
+        release_plan(root, bad, v2=True)
+    for invalid in (str(mixed), "../mixed.gguf"):
+        bad = write_variant(
+            "path", lambda m, value=invalid: m["arms"]["bitdraft"].update(path=value)
+        )
+        with pytest.raises(ValueError, match="invalid model path"):
+            release_plan(root, bad, v2=True)
+    bad = write_variant(
+        "shortlist-path",
+        lambda m: m["arms"]["higher_precision"]["shortlist"].update(path="../shortlist"),
+    )
+    with pytest.raises(ValueError, match="invalid shortlist path"):
+        release_plan(root, bad, v2=True)
     non_wsp_bd = _write_gguf(root / "neg/bd-w1m.gguf", "dflash", name="bitdraft", w1ax=2)
     wsp_hp = _write_gguf(root / "neg/hp-wsp.gguf", "dflash", name="hp", w1ax=2, wsp=1)
     for name, fn, match in (
@@ -1416,6 +1443,21 @@ def test_five_model_release_v2_negatives(
     b2_w1 = b2_dir / "1.json"
     b2_w1_orig = b2_w1.read_bytes()
     b2_log_orig = (b2_dir / "server.log").read_text(encoding="utf-8")
+    extra_wave = b2_dir / "999.json"
+    extra_wave.write_bytes(b2_w1_orig)
+    _reseal(b2_dir)
+    with pytest.raises(ValueError, match="unexpected wave"):
+        replay_batch()
+    extra_wave.unlink()
+    lines = b2_log_orig.splitlines()
+    early = [i for i, text in enumerate(lines) if "#acc tokens =" in text][1]
+    lines[early] = lines[early].split("#gen tokens =")[0] + "#gen tokens = 0, #acc tokens = 0"
+    (b2_dir / "server.log").write_text("\n".join(lines), encoding="utf-8")
+    _reseal(b2_dir)
+    with pytest.raises(ValueError, match="non-monotonic"):
+        replay_batch()
+    (b2_dir / "server.log").write_text(b2_log_orig, encoding="utf-8")
+    _reseal(b2_dir)
     b2_data: Row = read_json(b2_w1)
     b2_data["rows"][0]["response"]["timings"]["draft_n_accepted"] = 0
     write_json(b2_w1, b2_data, indent=None)

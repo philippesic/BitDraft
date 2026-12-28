@@ -106,13 +106,19 @@ def gguf_witness(path: Path, witness: str) -> Row:
             arch == "dflash" and w1ax is not None and w1ax >= 1 and wsp == 1,
             "WSP GGUF requires dflash.w1ax.version and dflash.wsp.version == 1",
         )
+    ffn_weights = {
+        t.name: t.tensor_type.name
+        for t in reader.tensors
+        if t.name.endswith((".ffn_gate.weight", ".ffn_up.weight", ".ffn_down.weight"))
+    }
+    if witness in ("w1m", "wsp"):
+        require(
+            not ffn_weights,
+            "W1_M/WSP GGUF cannot carry unpacked standard .ffn_*.weight tensors",
+        )
     return dict(
         architecture=arch,
-        ffn_weights={
-            t.name: t.tensor_type.name
-            for t in reader.tensors
-            if t.name.endswith((".ffn_gate.weight", ".ffn_up.weight", ".ffn_down.weight"))
-        },
+        ffn_weights=ffn_weights,
         w1ax_version=w1ax,
         wsp_version=wsp,
         shortlist_size=shortlist_size,
@@ -342,8 +348,13 @@ def validate_session(
         )
     result: list[Row] = []
     responses: list[Row] = []
+    wave_blocks = waves(tasks, width)
+    extra_waves = {
+        p.name for p in folder.iterdir() if p.is_file() and re.fullmatch(r"\d+\.json", p.name)
+    } - {f"{i}.json" for i in range(len(wave_blocks))}
+    require(not extra_waves, "unexpected wave receipt file in session")
     last = 0.0
-    for index, block in enumerate(waves(tasks, width)):
+    for index, block in enumerate(wave_blocks):
         rows = [record(v) for v in sequence(read_json(folder / f"{index}.json")["rows"])]
         starts = [number(r["start"]) for r in rows]
         ends = [number(r["end"]) for r in rows]
@@ -386,6 +397,15 @@ def validate_session(
             row["rounds"] = count
     else:
         counts = re.findall(r"#gen tokens =\s*(\d+), #acc tokens =\s*(\d+)", log)
+        if draft:
+            prev_gen = prev_acc = 0
+            for gen_s, acc_s in counts:
+                gen_v, acc_v = int(gen_s), int(acc_s)
+                require(
+                    gen_v >= prev_gen and acc_v >= prev_acc and acc_v <= gen_v,
+                    "non-monotonic intra-wave counters",
+                )
+                prev_gen, prev_acc = gen_v, acc_v
         proposed = accepted = 0
         for position, response in enumerate(responses, 1):
             timing = record(response["timings"])

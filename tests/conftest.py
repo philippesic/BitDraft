@@ -303,6 +303,10 @@ def fake_capture(tmp_path: Path) -> Path:
                 tokens[p + 1] if p + 1 < len(tokens) else 99
                 for p in positions
             ]
+            if Path(sys.argv[0]).name == "drift-token":
+                greedy[0] = 42
+            if Path(sys.argv[0]).name == "drift-eos":
+                greedy[-1] = 42
             payload = bytes(len(tokens) * HIDDEN * width)
             for tap in TAPS:
                 (out / f"layer-{tap}.{suffix}").write_bytes(payload)

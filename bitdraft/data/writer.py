@@ -422,6 +422,18 @@ def write_bank(specification: Path, output: Path) -> Record:
         or min(eog) < 0
     ):
         raise ValueError("bank writing generates bounded TRAIN slices only")
+    server_context = integer(raw.get("server_context", slot_context * concurrency))
+    if not unified_cache and server_context < slot_context * concurrency:
+        raise ValueError("server_context cannot fit the declared separate KV slots")
+    slot_env = fixed_slot_environment()
+    if target_sha == isolation.TARGET and concurrency > 1 and decode_consistent:
+        if unified_cache or any(
+            slot_env.get(key) != "1" for key in ("BITDRAFT_PREFILL", "BITDRAFT_VECTOR")
+        ):
+            raise ValueError(
+                "exact multi-slot NVFP4 writing requires separate KV, "
+                "BITDRAFT_PREFILL=1 and BITDRAFT_VECTOR=1"
+            )
     order_seed = integer(raw["order_seed"]) if "order_seed" in raw else None
     rows, protected = load_bank(bank, role, seed, order_seed)
     check_train_protection(protected)
@@ -452,7 +464,6 @@ def write_bank(specification: Path, output: Path) -> Record:
         atomic_write_bytes(protection, protection_bytes)
     protection_ref = file_ref(protection, shards_dir)
     total_proposed = total_accepted = 0
-    slot_env = fixed_slot_environment()
     bindings: dict[Path, str] = {}
     pending: list[tuple[int, Path, list[Record]]] = []
     for index, start in enumerate(range(0, count, shard_records)):
@@ -506,8 +517,38 @@ def write_bank(specification: Path, output: Path) -> Record:
         ):
             raise ValueError("writer result differs from its recorded shards")
         return result | {"shards": saved}
+
+    measured: list[Record] = []
+
+    def finish() -> Record:
+        files = [verified_shard(path, binding) for path, binding in bindings.items()]
+        wall = now() - began
+        generated = sum(integer(shard["generated_tokens"]) for shard in measured)
+        result = {
+            "schema": "bank-writing-result-v2",
+            "status": "complete",
+            "shards": files,
+            "session_seconds": wall,
+            "session_generated_tokens_per_second": generated / wall if wall > 0 else 0.0,
+            "this_session": measured,
+            "rows_sha256": canonical_identity([string(row["id"]) for row in rows]),
+            "row_ids": [string(row["id"]) for row in rows],
+        }
+        if drafter_path is not None:
+            if not total_proposed:
+                raise ValueError(
+                    "no native draft proposals recorded during speculative bank writing"
+                )
+            result["draft_proposed"] = total_proposed
+            result["draft_accepted"] = total_accepted
+        write_json(
+            output / "result.json", result | {"shards": [rebase_ref(v, output) for v in files]}
+        )
+        return result
+
+    if not pending:
+        return finish()
     port = port_number()
-    server_context = integer(raw.get("server_context", slot_context * concurrency))
     batch_size = integer(raw.get("batch", 512))
     argv = server_argv(
         binary,
@@ -528,14 +569,19 @@ def write_bank(specification: Path, output: Path) -> Record:
     command_record: Record = {"argv": argv, "consistent": decode_consistent}
     if slot_env:
         command_record["env"] = slot_env
-    write_json(output / "server" / "command.json", command_record)
-    measured: list[Record] = []
+    session = output / "server"
+    attempt = 0
+    while session.exists():
+        attempt += 1
+        session = output / "server" / f"attempt-{attempt}"
+    session.mkdir()
+    write_json(session / "command.json", command_record)
     with (
-        Tokenizer(helper, target, output / "tokenizer.log") as tokenizer,
+        Tokenizer(helper, target, (session if attempt else output) / "tokenizer.log") as tokenizer,
         launch_server(
             argv,
             binary.parent,
-            output / "server" / "server.log",
+            session / "server.log",
             port,
             device="cuda",
             consistent=32 if decode_consistent else 0,
@@ -629,23 +675,4 @@ def write_bank(specification: Path, output: Path) -> Record:
                 next_batch = next(batches, None)
                 if next_batch is not None:
                     queue.append(next_batch)
-    files = [verified_shard(path, binding) for path, binding in bindings.items()]
-    wall = now() - began
-    generated = sum(integer(shard["generated_tokens"]) for shard in measured)
-    result = {
-        "schema": "bank-writing-result-v2",
-        "status": "complete",
-        "shards": files,
-        "session_seconds": wall,
-        "session_generated_tokens_per_second": generated / wall if wall > 0 else 0.0,
-        "this_session": measured,
-        "rows_sha256": canonical_identity([string(row["id"]) for row in rows]),
-        "row_ids": [string(row["id"]) for row in rows],
-    }
-    if drafter_path is not None:
-        if not total_proposed:
-            raise ValueError("no native draft proposals recorded during speculative bank writing")
-        result["draft_proposed"] = total_proposed
-        result["draft_accepted"] = total_accepted
-    write_json(output / "result.json", result | {"shards": [rebase_ref(v, output) for v in files]})
-    return result
+    return finish()

@@ -90,6 +90,16 @@ def _hex64(value: object, reason: str) -> str:
     return text
 
 
+def _relative_under_root(root: Path, raw_path: object, reason: str) -> tuple[str, Path]:
+    text = string(raw_path)
+    candidate_path = Path(text)
+    require(not candidate_path.is_absolute(), reason)
+    resolved_root = root.resolve()
+    resolved = (resolved_root / candidate_path).resolve()
+    require(resolved.is_relative_to(resolved_root), reason)
+    return resolved.relative_to(resolved_root).as_posix(), resolved
+
+
 def _runtime_pin(
     raw: object, expected_path: str, expected_hash: str, root: Path, reason: str
 ) -> Row:
@@ -234,7 +244,9 @@ def _parse_release_v2(root: Path, spec: Path, raw: Row, expected: dict[str, str]
     for arm in RELEASE5_ARMS:
         entry = record(arms_raw[arm])
         require(set(entry) == ARM_KEYS, f"unexpected fields for arm {arm}")
-        path = string(entry["path"])
+        path, resolved_model = _relative_under_root(
+            root, entry["path"], f"invalid model path for {arm}"
+        )
         digest = _hex64(entry["sha256"], f"invalid model sha256 for {arm}")
         fmt = string(entry["format"]).strip()
         require(bool(fmt), f"missing format for {arm}")
@@ -254,8 +266,8 @@ def _parse_release_v2(root: Path, spec: Path, raw: Row, expected: dict[str, str]
         else:
             require(witness in ARM_WITNESSES[arm], f"invalid witness for {arm}")
         require(path not in expected or expected[path] == digest, "known model pin changed")
-        require(sha256_file(root / path) == digest, f"model pin failed: {arm}")
-        gguf_info = gguf_witness(root / path, witness)
+        require(sha256_file(resolved_model) == digest, f"model pin failed: {arm}")
+        gguf_info = gguf_witness(resolved_model, witness)
         if arm in {"higher_precision", "one_bit_competitor"} and witness == "dflash":
             kinds = set(record(gguf_info["ffn_weights"]).values())
             allowed = (
@@ -269,10 +281,12 @@ def _parse_release_v2(root: Path, spec: Path, raw: Row, expected: dict[str, str]
         if entry["shortlist"] is not None:
             sl = record(entry["shortlist"])
             require(set(sl) == {"path", "sha256"}, f"invalid shortlist pin for {arm}")
-            sl_path = string(sl["path"])
+            sl_path, resolved_sl = _relative_under_root(
+                root, sl["path"], f"invalid shortlist path for {arm}"
+            )
             sl_hash = _hex64(sl["sha256"], f"invalid shortlist sha256 for {arm}")
             require(sl_path not in expected or expected[sl_path] == sl_hash, "known pin changed")
-            require(sha256_file(root / sl_path) == sl_hash, f"shortlist pin failed: {arm}")
+            require(sha256_file(resolved_sl) == sl_hash, f"shortlist pin failed: {arm}")
         training_meta: Row | None = None
         if arm not in ("target", "stock"):
             tr = record(entry["training"])

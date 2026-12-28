@@ -223,13 +223,13 @@ speculate), `stock` (pinned DFlash, `witness="dflash"`), `higher_precision`
 1-bit competitor, `dflash`/`w1m`/`wsp`) and `bitdraft` (`w1m`/`wsp`). Trained
 arms require `mode="trained"`, matching NVFP4 `teacher_sha256` and
 `corpus_sha256`, distinct `training_run` IDs and no parent link to another
-trained arm. Optional external shortlists must be pinned. Verify training
+trained arm. Pin optional shortlists. Keep model and shortlist paths relative to the artifact root. Verify training
 declarations against the fit records separately. The runner checks standard
 control FFN tensor types, GGUF markers and kernel logs. `public` runs five
 balanced blocks in a 5×5 Latin square (`b1-g{0..4}-ARM`). `batch` runs
 two reversed 16-task halves per width (`b{1,2,4,8}-g{0,1}-ARM`). `report-v2.json`
 emits full five-arm paired workload and `concurrency_paired` wave intervals,
-with no release verdict.
+with no release verdict. B8 has only four waves. Treat its intervals as exploratory.
 
 Each finished session carries a seal; repeated stages recheck completed
 sessions (preserve a failed attempt elsewhere before retrying). Reports recheck

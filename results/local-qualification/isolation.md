@@ -10,6 +10,17 @@ alone do not establish optimizer exposure. Do not
 use that DEV panel for selection. No hard identity link surfaced for the
 fixed public, reference or concurrent panels. Keep them intact.
 
+December 28 follow-up. Exposure events in completed November experimental
+fits confirm the two SWE trajectories in the long attention arm and the
+exact 258-token chat prompt in a scaling control. Both SWE trajectories
+also entered the WSP ranking. These records cannot establish membership
+in the final production fit. Keep the 52-case suite DEV panel quarantined.
+The three links do not extend to public, independent reference or
+concurrency cases. Recheck new imports against both suite exclusion
+lists and the split ledger. Private receipts are in
+`artifacts/foundation-1228/eval/verify_three_historical.json` and
+`artifacts/foundation-1228/lead/audit_packing.log`.
+
 The [reviewed bank](dataset-review.md) has 288 flagged views, including all
 158 SWE views. Common agent instructions, tool conventions and repeated
 passages can link unrelated tasks. Inspect the flagged inputs privately

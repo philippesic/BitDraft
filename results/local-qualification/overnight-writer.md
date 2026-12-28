@@ -42,7 +42,30 @@ not an estimate for the full distribution. Verify short answers, tool
 calls, human multi-turn, tail latency and EOS coverage on realistic
 inputs. Do not promote a writer until the actual capture path passes.
 
+## Short writer and recovery pilot
+
+December 28 follow-up, job 975. The maintained writer produced identical
+streams for the same 16 synthetic inputs at B1, B8 and B8 after forced
+interruption and resume. The pilot used every B8 slot with separate KV
+and 4,096 tokens per slot. Eleven rows were greedy and five seeded sampled.
+Thirteen reached EOS and three reached their cap. Two of three thinking
+rows reached a final answer. The B1 W1_M kernel ran only on the drafted
+arm and matched all 11 greedy token sequences and stops.
+
+Replay agreed on 1,088 greedy transitions and 9/9 greedy natural stops.
+The sampled answers differed from argmax at 93/763 positions. All 64
+resumed tap files matched the clean replay. CPU fusion yielded 1,664
+min3 windows and 1,140 full15 windows. The 39 rejection checks passed.
+The later retry-log and strict replay changes have CPU seam coverage.
+Long contexts, direct capture parity, CUDA fusion, real distributions
+and the updated writer on GPU still require qualification.
+
 ## Artifact disposition
+
+Keep the short pilot in `artifacts/foundation-1228/writer/` with its
+synthetic-only isolation fixture. Parent verification of generated
+streams, kernel logs, replay bytes and restored training exports lives
+in `artifacts/foundation-1228/lead/writer_ops_audit.py` and its log.
 
 Retain private scripts `proxy.py` and `proxyaudit.py` and runs
 `proxy-small/` and `proxy-long/` under `artifacts/overnight-1228/lead/`.

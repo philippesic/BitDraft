@@ -74,7 +74,7 @@ REPLAY_FIELDS = {
     "chunk",
     "capture_limit_bytes",
 }
-REPLAY_OPTIONAL = {"source", "libraries", "corpora", "streams", "soft_targets"}
+REPLAY_OPTIONAL = {"source", "libraries", "corpora", "streams", "soft_targets", "strict_greedy"}
 
 
 class CaptureProgress:
@@ -440,6 +440,7 @@ def checked_metadata(
     raw_capture_ref: Record,
     soft: int = 0,
     directory: Path | None = None,
+    strict_greedy: bool = False,
 ) -> Record:
     positions = tuple(pos for first, last in item.spans for pos in range(first, last + 1))
     if (
@@ -475,6 +476,12 @@ def checked_metadata(
             differing_tokens=sum(x != y for x, y in zip(answer, greedy[:-1], strict=True)),
             eos_agreement=greedy[-1] in eog if item.origin["stop_type"] == "eos" else None,
         )
+        if (
+            strict_greedy
+            and number(item.origin["temperature"]) == 0
+            and (provenance["differing_tokens"] or provenance["eos_agreement"] is False)
+        ):
+            raise ValueError(f"greedy token or EOS disagreement for {item.row['id']}")
     return metadata | {
         **(
             {"screen_sha256": canonical_identity(item.row["screen"])}
@@ -791,6 +798,7 @@ def replay_tokens(specification: Path, output: Path) -> Record:
     dtype, context = string(raw["feature_dtype"]), integer(raw["context"])
     chunk, limit = integer(raw["chunk"]), integer(raw["capture_limit_bytes"])
     soft = integer(raw.get("soft_targets", 0))
+    strict_greedy = boolean(raw.get("strict_greedy", False))
     if not 0 <= soft <= 64:
         raise ValueError("soft targets take 0 to 64 entries")
     if dtype not in {"float16", "float32"} or not 1024 <= context <= 32768 or not 1 <= chunk <= 512:
@@ -802,6 +810,10 @@ def replay_tokens(specification: Path, output: Path) -> Record:
     )
     if any(item.target != target_sha for item in streams.values()):
         raise ValueError("replay target differs from the records' capture target")
+    if strict_greedy and any(
+        item.origin is None or "temperature" not in item.origin for item in streams.values()
+    ):
+        raise ValueError("strict_greedy requires classified writer streams")
     forecast = sum(
         len(streams[key].tokens) * 2560 * 8 * (2 if dtype == "float16" else 4) for key in selected
     )
@@ -837,6 +849,7 @@ def replay_tokens(specification: Path, output: Path) -> Record:
                 record(metadata["raw_capture"]),
                 soft,
                 directory,
+                strict_greedy,
             ):
                 raise ValueError("replay progress metadata differs from the selected record")
     else:
@@ -884,6 +897,7 @@ def replay_tokens(specification: Path, output: Path) -> Record:
                     file_ref(destination / "capture.json", destination),
                     soft,
                     destination,
+                    strict_greedy,
                 )
                 if item.source is not None:
                     atomic_write_bytes(destination / "source.json", canonical_json(item.source))

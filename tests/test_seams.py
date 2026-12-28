@@ -950,12 +950,36 @@ def test_write_bank_opt_in_drafter_guards_and_replay_agreement(
         write_bank(bad_control, tmp_path / "bad-control")
     monkeypatch.setenv("BITDRAFT_PREFILL", "1")
     monkeypatch.setenv("BITDRAFT_VECTOR", "1")
-    control_spec = write_json(tmp_path / "control.json", base_spec | {"concurrency": 2})
+    multi = base_spec | {"concurrency": 2, "shard_records": 1}
+    small = write_json(tmp_path / "small.json", multi | {"server_context": 2047})
+    with pytest.raises(ValueError, match="separate KV slots"):
+        write_bank(small, tmp_path / "too-small")
+    assert not (tmp_path / "too-small").exists()
+    control_spec = write_json(tmp_path / "control.json", multi)
     control = tmp_path / "control"
+    with monkeypatch.context() as scoped:
+        scoped.setattr(isolation, "TARGET", sha256_file(target))
+        scoped.setattr(isolation, "CURRENT", tmp_path / "missing.json")
+        scoped.delenv("BITDRAFT_VECTOR")
+        with pytest.raises(ValueError, match="BITDRAFT_VECTOR"):
+            write_bank(control_spec, control)
+        scoped.setenv("BITDRAFT_VECTOR", "1")
+        with pytest.raises(ValueError, match="missing active"):
+            write_bank(control_spec, control)
     assert "draft_proposed" not in write_bank(control_spec, control)
     args = sequence(read_json(control / "server" / "command.json")["argv"])
     assert "--no-kv-unified" in args and "--cont-batching" in args and "-md" not in args
     assert args[args.index("--spec-type") + 1] == "none"
+    initial = control / "server/command.json"
+    first_command = initial.read_bytes()
+    (control / "result.json").unlink()
+    for suffix in ("json", "receipt"):
+        (control / f"shards/streams-00001.{suffix}").unlink()
+    retry = write_bank(control_spec, control)
+    assert [record(s)["shard"] for s in sequence(retry["this_session"])] == [1]
+    assert initial.read_bytes() == first_command
+    assert (control / "server/attempt-1/server.log").is_file()
+    assert (control / "server/attempt-1/command.json").is_file()
     spec_path = write_json(tmp_path / "draft-spec.json", base_spec | spec_fields)
     out = tmp_path / "draft-written"
     written = write_bank(spec_path, out)
@@ -970,6 +994,7 @@ def test_write_bank_opt_in_drafter_guards_and_replay_agreement(
             write_bank(spec_path, out)
     resumed = write_bank(spec_path, out)
     assert resumed["this_session"] == []
+    assert not (out / "server/attempt-1").exists()
     assert resumed["draft_proposed"] == 6 and resumed["draft_accepted"] == 4
     cmd = read_json(out / "server" / "command.json")
     argv = [str(v) for v in sequence(cmd["argv"])]
@@ -999,6 +1024,37 @@ def test_write_bank_opt_in_drafter_guards_and_replay_agreement(
         },
     )
     replayed = replay_tokens(replay_spec, tmp_path / "draft-replay")
+    strict = read_json(replay_spec) | {"strict_greedy": True}
+    strict_spec = write_json(tmp_path / "strict.json", strict)
+    assert replay_tokens(strict_spec, tmp_path / "strict")["records"] == 2
+    assert replay_tokens(strict_spec, tmp_path / "strict")["records"] == 2
+    for where in ("token", "eos"):
+        drift = tmp_path / f"drift-{where}"
+        drift.write_bytes(fake_capture.read_bytes())
+        drift.chmod(0o700)
+        bad_spec = write_json(
+            tmp_path / f"strict-{where}.json", strict | {"binary": file_ref(drift)}
+        )
+        bad_out = tmp_path / f"strict-{where}"
+        with pytest.raises(ValueError, match="greedy token or EOS disagreement"):
+            replay_tokens(bad_spec, bad_out)
+        assert not (bad_out / "corpus.json").exists()
+        assert not (bad_out / "result.json").exists()
+    sample_spec = write_json(
+        tmp_path / "write-mixed.json", base_spec | {"bank": file_ref(sampled_bank)}
+    )
+    mixed = write_bank(sample_spec, tmp_path / "mixed")
+    sampled_replay = write_json(
+        tmp_path / "sample-replay.json",
+        strict
+        | {
+            "streams": mixed["shards"],
+            "ids": ["train-1"],
+            "binary": file_ref(tmp_path / "drift-token"),
+        },
+    )
+    sample = replay_tokens(sampled_replay, tmp_path / "sample-replay")
+    assert record(sample["writer_agreement"])["sampled_differing_tokens"] == 1
     agreement = record(replayed["writer_agreement"])
     assert integer(agreement["greedy_records"]) == 2
     assert integer(agreement["greedy_transitions"]) == 36

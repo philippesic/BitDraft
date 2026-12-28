@@ -48,6 +48,28 @@ corruption makes stock memory testing the first diagnostic. The six
 older GPU disconnects warrant a separate GPU and PCIe check. Neither
 history identifies the cause of this incident. Keep long fits on hold.
 
+## Second interruption
+
+December 28, 2026 PST. The prior journal ends at 12:45:20 without a
+shutdown trail. Local writes continued until at least 12:47:08, including
+a B4 W1_M cache experiment and a CPU recipe rehearsal. The last saved
+system activity sample at 12:40 showed 21.4 GiB available. The 12:50
+sample is absent. The next boot began at 13:23:51. The reset reason
+reports an ACPI power transition. These records establish neither the
+cause nor the exact time or initiator of the reset. The kernel journal
+has no warnings after 12:25 in the prior boot. Both DIMMs still report
+6400 MT/s configured. Keep the GPU queue paused pending investigation.
+
+Exclude interrupted job 979 from comparisons. Earlier job 978 completed.
+Replaying its nine control cells on CPU reproduced 144 target signatures
+and per-request draft counts. The B8 WSP 65K profile recorded 141 draft
+calls for 817 sequences, a maximum of four positions per draft microbatch
+and no batched feature handoff. Packing was disabled. Its pilot never ran.
+
+Private evidence lives in `artifacts/foundation-1228/lead/incident-1247/`,
+`lead/audit_packing.py` and `lead/audit_packing.log` under the same
+foundation directory. Preserve the original `artifacts/batch-1228/` runs.
+
 ## What the damaged bytes did
 
 Direct reads of the archived affected blocks reproduced all 597 recorded
