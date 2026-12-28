@@ -211,6 +211,14 @@ No production QAT or publication. See
 
 ## Next
 
+2026-12-27. When Philip returns to the training data audit, remind him
+to consider a publicly reproducible contamination audit in place of a
+post-training challenge. Check prompts and teacher responses for exact
+and near matches, shared source families and paraphrases. Cover calibration,
+WSP fitting, shortlist ranking and model selection as well as QAT.
+Review what others can reproduce from the released data, pinned manifests,
+audit code and flagged examples. Keep benchmark selection fixed in advance.
+
 Review the paired screen and agree on evaluation criteria before generation.
 Do not run either original 1,000-row writer manifest. Keep the screening
 calibration set separate. Preserve the original Q4_K_M and NVFP4 inputs.
