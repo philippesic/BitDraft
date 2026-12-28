@@ -123,6 +123,22 @@ of the chosen recipe.
 
 ## State
 
+2026-12-28 15:59 Pacific. Private drafter packing passed its throughput
+screen on 64 exposed NVFP4 DEV prompts at depth three, cap 128, in two
+orders. With GPU top-1 active on both sides, WSP65 gained 6.94% at B2,
+9.28% at B4 and 11.08% at B8. B8 combined up to 32 draft tokens instead
+of four. WSP65 still trailed target alone by 21.76% at B4 and 38.04% at
+B8. Keep the patch private. Test it with the verification changes and
+matched attention settings before deciding on integration. B1 needs no
+packing. No claim about continuous arrivals or long prompts.
+
+Rechecked 5,120 measured and 192 stress outputs against the target and
+the enabled and disabled runtime counters. Draft counts were invariant
+across widths within the treatment. They changed on 29/64 WSP65 prompts
+against the control, with 4,816 accepted tokens in both. Switching off
+stream-K attention was part of the treatment. Evidence under
+`artifacts/batch-1228/packing/` and `artifacts/foundation-1228/lead/packing_result.py`.
+
 2026-12-28 15:50 Pacific. The first bank replaced 58 fit prompts, two
 calibration prompts and 35 general DEV prompts. Four of the 60 agentic
 prompts matched quarantined suite DEV exactly. Preserve the original,
@@ -179,10 +195,10 @@ reproduced the uninterrupted 36-update export after changing work roots.
 CPU validation only. Cloud durability and cross-GPU replay remain open.
 
 2026-12-28 13:23 Pacific. Second [interruption](../results/local-qualification/host-diagnosis.md#second-interruption).
-GPU queue paused. Exclude the incomplete cache comparison and interrupted
-CPU run. No packing treatment ran. Verified all 144 baseline responses
+The queue paused before packing ran. Exclude the incomplete cache
+comparison and interrupted CPU run. Verified all 144 baseline responses
 and counts. With eight slots WSP still used at most four tokens per
-drafter microbatch. Validate the private packing patch after host clearance.
+drafter microbatch. The post-reboot packing tests above supersede this hold.
 
 The mix pilot passed 23 CPU checks but accepted invalid comparisons in
 seven additional probes. Keep ranking blocked pending native receipt
