@@ -1,11 +1,24 @@
 # Model corruption on the RTX 5080
 
-2026-12-27 PST. **Hold long QAT on this host. Test the memory configuration
-first.** The incident boot reports 6400 MT/s on a Ryzen 7 9850X3D, 14%
+2026-12-27 PST. The incident boot reported 6400 MT/s on a Ryzen 7 9850X3D, 14%
 above [AMD's 5600 MT/s limit for two single-rank modules](https://www.amd.com/en/products/processors/desktops/ryzen/9000-series/amd-ryzen-7-9850x3d.html).
 This is a concrete stability risk. The failed component remains unknown.
 Keep [both compromised orders excluded](../binary-screen/result.md#input-integrity-incident)
 and use the verified replacements only for screening.
+
+## December 28 restart
+
+At 14:22 Pacific, Philip authorized resuming local screens after changing
+the BIOS settings. He deferred offline testing unless problems recur.
+Both DIMMs now report 6000 MT/s. We have no independent readback of
+the new Curve Optimizer or boost settings. The earlier configuration
+used EXPO I, forced UCLK equal to MEMCLK, 2000 MHz FCLK, PBO Enhancement,
+a positive boost override and all-core Curve Optimizer.
+
+Both earlier resets were manual after lost remote access. The cause
+remains open. Use fresh controls after the reboot and stop if an outage
+or unexplained hash mismatch recurs. This lifts the screening hold only.
+Production QAT remains on hold.
 
 ## December 28 interruption
 
@@ -43,10 +56,10 @@ reason (ACPI power state transition) does not explain the earlier crash.
   controlled timing study. Job 954 was stopped during the investigation.
   No v2 architecture pilot ran.
 
-The same two single-rank modules still report 6400 MT/s. Prior transient
+The same two single-rank modules then reported 6400 MT/s. Prior transient
 corruption makes stock memory testing the first diagnostic. The six
 older GPU disconnects warrant a separate GPU and PCIe check. Neither
-history identifies the cause of this incident. Keep long fits on hold.
+history identifies the cause of this incident.
 
 ## Second interruption
 
@@ -57,8 +70,8 @@ system activity sample at 12:40 showed 21.4 GiB available. The 12:50
 sample is absent. The next boot began at 13:23:51. The reset reason
 reports an ACPI power transition. Philip confirmed another manual reboot
 after loss of remote access. The cause and failure time remain unknown. The kernel journal
-has no warnings after 12:25 in the prior boot. Both DIMMs still report
-6400 MT/s configured. Keep the GPU queue paused pending investigation.
+has no warnings after 12:25 in the prior boot. Both DIMMs still reported
+6400 MT/s configured. The GPU queue was paused for investigation.
 
 Exclude interrupted job 979 from comparisons. Earlier job 978 completed.
 Replaying its nine control cells on CPU reproduced 144 target signatures
@@ -141,13 +154,12 @@ could all produce disagreement between cached and direct reads.
 ## Offline test for Philip
 
 December 28, 13:41 Pacific. Philip reported Curve Optimizer tuning and
-possible manual FCLK. Exact values remain unknown. Record them before
-changing anything. A 60-second Linux stressapptest on 8 GiB at 6400
+possible manual FCLK. A 60-second Linux stressapptest on 8 GiB at 6400
 reported no errors. The check covered only a subset of RAM. Philip
 authorized imaging the newly inserted 57.6 GiB Lexar USB only. Direct
 readback matched all 258 MiB and the signed EFI executable. No firmware
 or boot settings changed. The first two preparation steps are complete.
-Offline testing is pending. Private receipts are in
+Offline testing was subsequently deferred. Private receipts are in
 `artifacts/foundation-1228/lead/live-host/` (`ram-6400.log`,
 `smart.log`, `usb-direct.log`).
 The full procedure and read-back check are in `artifacts/host-diagnosis-1227/README.md`.

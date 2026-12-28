@@ -14,7 +14,7 @@ on two suite DEV cases. Keep the roster fixed and out of selection. The
 | ID | Status | Headline takeaway | Detail |
 | --- | --- | --- | --- |
 | F070 | active-caveat | GPU token selection gained 7.4–9.4% at one request with drafters on short NVFP4 DEV. All 5,120 outputs and draft counts matched | [GPU token selection](results/local-qualification/gpu-token-selection.md) |
-| F069 | quarantined | Two interruptions during GPU screens. Cause unresolved, GPU queue paused | [December 28 interruption](results/local-qualification/host-diagnosis.md#december-28-interruption) |
+| F069 | quarantined | Two interruptions at 6400 MT/s. Local screens resumed at 6000 MT/s. Cause unresolved | [December 28 restart](results/local-qualification/host-diagnosis.md#december-28-restart) |
 | F068 | active-caveat | The maintained NVFP4 writer matched B1 on 16 short synthetic rows at B8 and after restart. Long and real-data tests remain open | [Writer pilot](results/local-qualification/overnight-writer.md#short-writer-and-recovery-pilot) |
 | F067 | active-caveat | Native NVFP4 and IQ1_S exports ran. Q1_0 conversion trailed target alone. Price a fitted IQ1_S control before choosing | [Control feasibility](results/local-qualification/overnight-controls.md) |
 | F066 | active-caveat | On short NVFP4 DEV, test depth two at B2 and target-only above it. B8 depth five broke greedy parity. DFlash 2 trailed stock at B1 | [Depth by concurrency](results/local-qualification/overnight-depth.md) |

@@ -123,11 +123,17 @@ of the chosen recipe.
 
 ## State
 
+2026-12-28 14:22 Pacific. Philip authorized resuming local screens after
+the BIOS changes and deferred extended testing. Both DIMMs report 6000 MT/s.
+The [restart](../results/local-qualification/host-diagnosis.md#december-28-restart)
+supersedes the earlier queue hold. Serialize GPU work, verify inputs and
+stop for a repeat outage or unexplained integrity failure. Production QAT
+remains out of scope.
+
 2026-12-28 13:41 Pacific. Philip confirmed both resets were manual after
 loss of remote access. He requested hardware diagnosis and authorized
-the spare Lexar USB image. Readback and signature verified. Keep GPU
-work paused for [offline testing](../results/local-qualification/host-diagnosis.md#offline-test-for-philip).
-Record current Curve Optimizer and possible fabric tuning alongside EXPO.
+the spare Lexar USB image. Readback and signature verified. GPU work
+paused for [offline testing](../results/local-qualification/host-diagnosis.md#offline-test-for-philip).
 
 2026-12-28. Parent reproduced an incorrect healthy status on a corrupted
 backup. Status now returns degraded and exits 1, and generation checks
