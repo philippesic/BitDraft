@@ -68,6 +68,12 @@ of the chosen recipe.
 
 ## State
 
+2026-12-27. Philip favors selecting about 100K training examples from
+roughly 200K candidates. Require two-way checks for training and benchmark
+overlap, including benchmarks introduced later. Review effective training
+weights, human follow-ups and agent histories separately before freezing
+the mix. These are design decisions. Production generation remains open.
+
 2026-12-27. Philip provisionally accepted the staged feature-screening
 proposal for later review. Treat 192–256, 1K, 5K and 15K–25K families
 as planning sizes only. Price the trained 4-bit and alternative one-bit
