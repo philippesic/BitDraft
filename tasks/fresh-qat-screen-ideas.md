@@ -9,6 +9,13 @@ compact WSP candidate separately if neither dominates. Keep the FFN binary.
 
 ## Authorized
 
+2026-12-27. Philip allows 14 RTX 5080 GPU-hours for dataset screening
+with flexibility to extend if justified. Prioritize genuine human
+multi-turn conversations and open redistribution where feasible. Flag
+risks before deleting data or intermediate files. Thinking coverage is
+under review. Resolve isolation and host stability before the screen.
+No production generation, QAT, upload or publication approved.
+
 2026-12-27. Philip approved implementing and validating the compact
 NVFP4 public benchmark locally. Use 342 requests per model (110 general,
 24 thinking, 66 distinct sampled, 16 multi-turn, 24 long, 30 agentic,
@@ -69,11 +76,16 @@ of the chosen recipe.
 ## State
 
 2026-12-27. Philip favors a reusable recipe with about 100K unique training
-families selected from roughly 200K candidates. He is comfortable with
-7–14 RTX 5080 GPU-hours for dataset screening, pending sign-off. No launch
-or production generation approved. Prioritize training position selection,
-human follow-ups and greedy versus sampled responses. Recheck finalists
-during larger architecture screens. Keep agent histories distinct.
+families selected from roughly 200K candidates. Compare thinking on
+and off alongside position selection, human follow-ups and greedy versus
+sampled responses. Keep agent histories distinct. Recheck finalists
+during larger architecture screens.
+
+The 192-prompt Q4 pilot contained 15 thinking requests. Twelve hit their
+limit before the closing thinking tag. Those 15 supplied 19,303 of 80,241
+three-label windows. Limiting each answer to 256 windows would give them
+3,840 of 39,200. Repeat on NVFP4 and separate reasoning from final answers
+before setting a production share.
 
 The [isolation audit](../results/local-qualification/isolation.md) blocks
 admission pending review. Keep the 52-case suite DEV panel out of selection.
