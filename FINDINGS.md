@@ -6,10 +6,10 @@ and the local backup outside this repository.
 
 ## Summary index
 
-2026-12-27. The [1.3 isolation audit](results/local-qualification/isolation.md)
-found a historical TRAIN token match and a repository shared with WSP ranking
-on two suite DEV cases. Keep the roster fixed and out of selection. The
-1,114 proposed fit and calibration views remain under review.
+2026-12-28. The [1.3 isolation audit](results/local-qualification/isolation.md)
+still finds three historical identity matches on two suite DEV cases.
+Keep that entire panel out of selection. The revised 2,289 fit and 32
+calibration views have no hard identity matches. Semantic review is pending.
 
 | ID | Status | Headline takeaway | Detail |
 | --- | --- | --- | --- |

@@ -21,6 +21,21 @@ lists and the split ledger. Private receipts are in
 `artifacts/foundation-1228/eval/verify_three_historical.json` and
 `artifacts/foundation-1228/lead/audit_packing.log`.
 
+### December 28 combined inventory
+
+The revised seven banks contain 2,289 fit views and 32 calibration views.
+These include alternative presentations of the same prompts. The scan
+included five DEV pools, 23 workloads, 24 verified gate links and 1,234
+frozen DEV projections. The only hard findings were the three historical
+matches above. Retrieval flagged 416 fit and 10 calibration views. The
+370,410 candidate pairs across all roles include 131,853 from repeated
+recipe panels. Removing those projections and remapping the ordinals
+reproduced every finding in the smaller audit. Pair counts measure review
+work, not confirmed leaks. The inventory remains inactive pending independent
+semantic review. No generated answers from these banks were included.
+
+### December 27 inventory
+
 The [reviewed bank](dataset-review.md) has 288 flagged views, including all
 158 SWE views. Common agent instructions, tool conventions and repeated
 passages can link unrelated tasks. Inspect the flagged inputs privately
@@ -122,3 +137,9 @@ Report SHA-256 is
 `36ecb2c9d69afb24f6d7f11164345823be48f8f1637c1251aa1d9dfdcb5c5c0f`.
 A separate CPU rebuild reproduced both files byte for byte. The source
 archives, release run and frozen rosters were read-only.
+
+Retain the December 28 private inputs and report in
+`artifacts/foundation-1228/lead/integrated-v1/`. The spec SHA-256 is
+`f77e9f008aa9ebb608c97dbcde2624e48903e2e77cf4f76a4c9d1b0a3a33ce7b`.
+The report SHA-256 is
+`0220e57405719717579ec56408e1456f946d4f4bb85076a32e46b3607e1c0b37`.
