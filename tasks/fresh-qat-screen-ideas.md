@@ -9,6 +9,11 @@ compact WSP candidate separately if neither dominates. Keep the FFN binary.
 
 ## Authorized
 
+2026-12-27. Philip requested a fix for stock DFlash concurrency. An
+agent is investigating the GPU sampling path in a separate checkout.
+Require B1 signatures and counts for swapped slots and the existing
+B2/B4/B8 panels, with the CPU fallback kept as a diagnostic control.
+
 2026-12-27. Philip approved two hours on the 5080 for fresh NVFP4
 baselines, order and repeat checks, CUDA sampling qualification and
 B2/B4/B8 correctness before concurrent timing. Use exposed DEV only.
