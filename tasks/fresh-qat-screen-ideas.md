@@ -9,6 +9,10 @@ compact WSP candidate separately if neither dominates. Keep the FFN binary.
 
 ## Authorized
 
+2026-12-28 10:40 Pacific. Philip authorized the short local recovery batch
+covering GPU token selection, three v2 overlap probes and six runtime
+experiments. Keep private work separate and long fits on hold.
+
 2026-12-28 00:35 Pacific. Philip started local overnight screening
 through about 11:00. Neon handles most lanes with parent verification.
 One separate xhigh Neon optimization investigation is for Philip's
@@ -109,17 +113,21 @@ of the chosen recipe.
 
 ## State
 
-2026-12-28 03:23 PST. Both private Neon investigations have stopped.
-The optimizer finished its low-load CPU review early after Philip reported
-loss of remote access and a manual reboot. Its seven local commits through
-`398a40c6` remain separate for Philip’s review. No optimization or
-architecture changes adopted. The GPU queue remains paused.
+2026-12-28. [GPU token selection](../results/local-qualification/gpu-token-selection.md)
+passed the fresh 80-cell comparison. Job 965 gained 7.4–9.4% at B1 with
+drafters on short DEV. Retest longer and mixed workloads with all arms.
 [Incident checks](../results/local-qualification/host-diagnosis.md#december-28-interruption)
-found no conclusive cause. Jobs 953 and 954 saved 49 of 80 cells together.
-Keep the incomplete timing study out of selection. No GPU training,
-v2 architecture pilot, optimizer kernel benchmark or combined WSP rebuild.
+found no conclusive cause. Exclude split jobs 953 and 954. Keep long fits
+on hold. No production training or combined WSP rebuild.
 
-2026-12-28 overnight screening paused. Parent owns local jobwatch GPU queue,
+Both private Neon investigations ended early after the interruption.
+The optimizer’s seven local commits through `398a40c6` remain separate.
+At 11:21 PST all three v2 architecture screens, six kernel tests and
+their 512-request follow-up finished. See private overlap and kernel reports.
+Keep these results and implementations private for Philip’s review.
+Receipts in `artifacts/overnight-1228/morning/`. No adoption.
+
+2026-12-28 overnight screening interrupted. Parent owns local jobwatch GPU queue,
 preflight and receipts in `artifacts/overnight-1228/lead/`. Test 929
 failed exact greedy parity at width 8, depth 5 on all eight DEV prompts.
 930 matched at the 32-token boundary. Keep larger verification blocks
@@ -129,8 +137,7 @@ routing. DFlash 2 trailed stock on 48 longer general cases. The
 [control probes](../results/local-qualification/overnight-controls.md)
 matched the target on all 112 requests. Compare a direct IQ1_S pack
 with Q1_0 before choosing the one-bit training control. Keep the
-NVFP4 format decision open. Test greedy GPU selection on the fixed
-sampler after job 935. Job 937 never dispatched the wider kernel
+NVFP4 format decision open. Job 937 never dispatched the wider kernel
 at B4 depth three. Job 942 confirmed wide execution only at the larger tested depths
 (nine and fifteen). Defer that kernel at current depths. The
 [synthetic writer](../results/local-qualification/overnight-writer.md)
@@ -425,8 +432,8 @@ Open beyond the broad pass, in priority order:
 3. For compact WSP, refit codes on representative TRAIN, compare frozen,
    joint, polish and ordinary paths, check FC, export, memory and serving.
    The shared-tokenizer prototype only tested reconstruction.
-4. For serving speed, integrate and time the exact 16-position FFN and
-   eligible GPU top-1 paths separately. Verify WSP dispatch and profile
+4. For serving speed, retest GPU top-1 on longer prompts and mixed
+   sampling. Defer the 16-position FFN until dispatch changes. Profile
    target prefill. Use the fixed sampler for future concurrent comparisons.
    Retest all arms together before ranking serving throughput.
 
