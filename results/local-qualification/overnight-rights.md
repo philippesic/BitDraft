@@ -62,6 +62,27 @@ answers in the audit because past generated replies triggered shared spans.
 - Protect fixed membership. No benchmark replacement or waiver based on
   observed outcomes. Missing historical records limit retrospective claims.
 
+## Private substitution checks
+
+The original proposal remains untouched. In a private copy, Neon replaced
+the six high-risk controls with local examples matching source, category,
+subtype, thinking mode, sampling mode, convention and answer cap. Total
+input length over the 1,000 base families fell from 1,602,587 tokens to
+1,602,586. All six replacement rows have zero findings in the v2 audit.
+A second copy also substitutes twelve borderline cases, costing 1,102
+input tokens relative to the original. Three of those replacements
+still trigger wrapper or adapter text matches. Hold them for review.
+
+The parent reran both audits. Hashes matched the independent reports
+(`3c8bd162`, `ca789483`). Both cover both suite ledgers and the split
+audit, retain the other token and identity hashes, and keep the same
+three historical hard findings and all 24 linked gate tasks. Both are
+quarantined. Four more controls share a hashed network identifier
+with evaluation follow-ups. Shared network metadata alone cannot
+establish the same user or text leakage. Check alternatives privately.
+These are proposed screening inputs. Neither copy is cleared for use,
+redistribution or production.
+
 ## Artifact disposition
 
 Private inputs and aggregate checks remain under
@@ -70,3 +91,7 @@ directory against `SHA256SUMS`. Retain the scripts, audit reports,
 `substantive_review.json`, `sources_and_safeguards.json` and the independent
 `lead/checkrisk.py`. No protected outcomes or network identifiers are in
 this record. Review and preserve the old bank before any replacement.
+
+Retain `artifacts/overnight-1228/reserve/run1/` and its build scripts,
+plus the parent’s `lead/rescheck.py`, `lead/reserve-alt6/` and
+`lead/reserve-alt18/` in the same overnight directory. No activation.

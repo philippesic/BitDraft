@@ -82,6 +82,19 @@ High proposal acceptance at depth two did not yield the fastest responses.
 Deprioritize this export for this workload. The comparison does not
 establish how a retrained architecture or another runtime would perform.
 
+## Wider binary FFN kernel
+
+Job 937 exercised only the narrow kernel at B4 depth three. Job 942
+checked the actual number of rows with CPU dispatch and GPU execution
+counters for W1_M and WSP. At depth three each drafter launch took at
+most four positions, even at B8. Both modes recorded zero wide launches.
+B1 depth nine and B1/B2 depth fifteen reached ten and sixteen positions.
+Both wide operations executed with the switch enabled, never with it
+disabled. All 160 responses matched the target with identical counts
+at equal depth. Instrumented timings cannot establish a kernel speedup.
+Defer it for current serving depths. Retest if a future runtime groups
+drafter work from multiple slots into one operation.
+
 ## Artifact disposition
 
 Philip owns the retained private receipts in
@@ -95,3 +108,6 @@ With the lead environment sourced, reproduce offline with
 Keep `lead/d2pilot/`, `lead/d2long/`, `lead/d2.py` and the private
 `lead/newD2.gguf` (SHA-256 prefix `e6a4d0ba`). Replay the longer
 comparison with `python "$D/report.py" d2long`.
+
+Retain `lead/tiles.py`, `lead/tile-proof/`, `lead/tilefix.py`,
+`lead/tile-diagnostic/` and the private `tile/` build and patch.

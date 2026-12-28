@@ -121,7 +121,12 @@ matched the target on all 112 requests. Compare a direct IQ1_S pack
 with Q1_0 before choosing the one-bit training control. Keep the
 NVFP4 format decision open. Test greedy GPU selection on the fixed
 sampler after job 935. Job 937 never dispatched the wider kernel
-at B4 depth three. Check actual drafter rows at larger depths.
+at B4 depth three. Job 942 confirmed wide execution only at the larger tested depths
+(nine and fifteen). Defer that kernel at current depths. The
+[synthetic writer](../results/local-qualification/overnight-writer.md)
+passed mixed B8 and greedy W1_M generation with exact greedy replay.
+Two private replacement proposals reproduce the independent audit.
+Keep both quarantined and check the four network metadata matches.
 No TRAIN or protected suite inference. Keep both independent
 optimization investigations private for Philip.
 

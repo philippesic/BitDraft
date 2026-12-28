@@ -13,6 +13,7 @@ on two suite DEV cases. Keep the roster fixed and out of selection. The
 
 | ID | Status | Headline takeaway | Detail |
 | --- | --- | --- | --- |
+| F068 | active-caveat | Eight concurrent NVFP4 requests exceeded twice B1 throughput in both synthetic panels. Real writer and distribution still need qualification | [Writer proxy](results/local-qualification/overnight-writer.md) |
 | F067 | active-caveat | Native NVFP4 and IQ1_S exports ran. Q1_0 conversion trailed target alone. Price a fitted IQ1_S control before choosing | [Control feasibility](results/local-qualification/overnight-controls.md) |
 | F066 | active-caveat | On short NVFP4 DEV, test depth two at B2 and target-only above it. B8 depth five broke greedy parity. DFlash 2 trailed stock at B1 | [Depth by concurrency](results/local-qualification/overnight-depth.md) |
 | F065 | quarantined | Six proposed fit families overlap historical DEV or protected material. Twelve others need review. Both new suite ledgers must be included | [Source and overlap review](results/local-qualification/overnight-rights.md) |
