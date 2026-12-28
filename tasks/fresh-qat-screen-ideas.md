@@ -123,18 +123,21 @@ of the chosen recipe.
 
 ## State
 
-2026-12-28 15:01 Pacific. The fresh bank replaced 58 fit prompts, two
+2026-12-28 15:18 Pacific. The first bank replaced 58 fit prompts, two
 calibration prompts and 35 general DEV prompts. Four of the 60 agentic
 prompts matched quarantined suite DEV exactly. Preserve the original,
 use the 56 disjoint rows for screening and keep all 60 excluded from
-training. The [combined scan](../results/local-qualification/isolation.md#december-28-combined-inventory)
-awaits two independent reviews. The synthetic writer passed eight-way
-generation and restart. All 293 planned shards matched the seven banks.
-Direct export checks passed a tiny two-update CPU fit. No real writes,
-scores, activation or recipe decision.
+training. [Semantic review](../results/local-qualification/isolation.md#december-28-combined-inventory)
+blocked that inventory. Replace eight control families and one human
+conversation tree, including all variants. Rebuild both draws with the
+five shared WildChat address groups kept together. Refresh writer plans
+and review the full inventory before generation. The old 293-shard plan
+is superseded. The synthetic writer passed eight-way generation and
+restart. Direct export checks passed a tiny two-update CPU fit. No real
+writes, scores, activation or recipe decision.
 
-Private handoff in `artifacts/foundation-1228/lead/preflight.md`. For
-the generated-stream audit add the five staged DEV subsets before scoring.
+Private handoff in `artifacts/foundation-1228/lead/preflight.md`. Add
+the five staged DEV subsets in the rebuilt inventory.
 Keep shared agent templates together, with 23 screening and 33 independent
 confirmation cases. Use 13 thinking cases per round. Report replacement
 diagnostics separately to avoid double counting. Preserve original files

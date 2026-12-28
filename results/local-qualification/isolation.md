@@ -30,9 +30,23 @@ frozen DEV projections. The only hard findings were the three historical
 matches above. Retrieval flagged 416 fit and 10 calibration views. The
 370,410 candidate pairs across all roles include 131,853 from repeated
 recipe panels. Removing those projections and remapping the ordinals
-reproduced every finding in the smaller audit. Pair counts measure review
-work, not confirmed leaks. The inventory remains inactive pending independent
-semantic review. No generated answers from these banks were included.
+reproduced every finding in the smaller audit. No generated answers from
+these banks were included.
+
+**Blocked before generation.** Independent review explained all 6,148
+retrieval groups involving current fit or calibration inputs, then identified
+five likely rewrites outside the retrieved pairs. Two affected proposed
+confirmation tasks. The other three involved frozen DEV. No substantive
+overlap with the public release suite was identified in this review.
+
+Replace those five training families and four precautionary cases. The
+latter include a companion volume, a history containing an answer, and two
+similar problem templates. Keep separate works with distinct tasks and
+passages. The nine families span 14 views including sampling and thinking
+variants. The parent reproduced all nine retrieval misses and tested
+rejection by family and by normalized content. Preserve the evaluations.
+Require fresh review of the rebuilt inventory and later of the generated
+answers. Never transfer the original decisions by finding number.
 
 ### December 27 inventory
 
@@ -143,3 +157,5 @@ Retain the December 28 private inputs and report in
 `f77e9f008aa9ebb608c97dbcde2624e48903e2e77cf4f76a4c9d1b0a3a33ce7b`.
 The report SHA-256 is
 `0220e57405719717579ec56408e1456f946d4f4bb85076a32e46b3607e1c0b37`.
+Preserve the blocked review in `artifacts/foundation-1228/semantic-current/`
+and its regression checks in `artifacts/foundation-1228/lead/semantic_revision.py`.

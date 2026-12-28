@@ -6,10 +6,11 @@ and the local backup outside this repository.
 
 ## Summary index
 
-2026-12-28. The [1.3 isolation audit](results/local-qualification/isolation.md)
-still finds three historical identity matches on two suite DEV cases.
-Keep that entire panel out of selection. The revised 2,289 fit and 32
-calibration views have no hard identity matches. Semantic review is pending.
+2026-12-28. [Independent review](results/local-qualification/isolation.md#december-28-combined-inventory)
+blocked the proposed 1.3 training bank. Five likely task rewrites escaped
+retrieval, including two in proposed confirmation. Replace nine training
+families including precautionary cases. Preserve benchmark membership and
+keep the historically exposed suite DEV panel out of selection.
 
 | ID | Status | Headline takeaway | Detail |
 | --- | --- | --- | --- |
