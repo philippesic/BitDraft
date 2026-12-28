@@ -96,6 +96,8 @@ def _render_human_status(report: Record) -> str:
             f"Backup store: {bk['backup_root']} | status={bk['status']} "
             f"| current={bk.get('current')} | previous={bk.get('previous')}"
         )
+        for name, error in record(bk.get("pointer_errors", {})).items():
+            lines.append(f"  {name}: {error}")
         orphans = sequence(bk.get("orphaned_staging", []))
         if orphans:
             lines.append(f"  orphaned_staging: {', '.join(str(x) for x in orphans)}")
@@ -242,8 +244,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         report = workspace_status(work_root=work, backup_root=backup)
         if _bool(args, "human"):
             print(_render_human_status(report))
-            return 0
-        return _emit(report)
+        else:
+            _emit(report)
+        return int(backup is not None and record(report["backup"])["status"] != "ok")
     if cmd == "jobwatch-cmd":
         work = _path(args, "work_root")
         if not (work / "ops" / "stage-manifest.json").is_file():

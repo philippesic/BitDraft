@@ -182,7 +182,7 @@ def compute_progress(work_root: Path) -> tuple[int, int]:
 
 def _progress_pair(raw: object) -> tuple[int, int]:
     obj = record(raw)
-    return (integer(obj["completed_steps"]), integer(obj["train_updates"]))
+    return (integer(obj.get("completed_steps")), integer(obj.get("train_updates")))
 
 
 def _verify_generation_dir(
@@ -190,7 +190,7 @@ def _verify_generation_dir(
     *,
     expected_run_id: str,
     expected_plan_sha256: str,
-    expected_gen_sha256: str | None = None,
+    pointer: Record | None = None,
 ) -> Record:
     if gen_dir.is_symlink() or not gen_dir.is_dir():
         raise ValueError(f"missing generation directory: {gen_dir}")
@@ -207,7 +207,7 @@ def _verify_generation_dir(
     sentinel_sha = sentinel_path.read_text(encoding="utf-8").strip()
     if sentinel_sha != actual_manifest_sha:
         raise ValueError(f"generation sentinel mismatch in {gen_dir.name}")
-    if expected_gen_sha256 is not None and actual_manifest_sha != expected_gen_sha256:
+    if pointer is not None and actual_manifest_sha != pointer["generation_sha256"]:
         raise ValueError(f"pointer manifest sha256 mismatch for {gen_dir.name}")
 
     manifest = read_json(manifest_path)
@@ -221,6 +221,11 @@ def _verify_generation_dir(
         )
     if manifest.get("plan_sha256") != expected_plan_sha256:
         raise ValueError("generation plan_sha256 mismatch")
+
+    if pointer is not None and any(
+        manifest.get(key) != pointer[key] for key in ("seq", "progress", "content_sha256")
+    ):
+        raise ValueError(f"pointer metadata mismatch for {gen_dir.name}")
 
     expected_files: set[str] = set()
     entries: list[Record] = []
@@ -285,11 +290,11 @@ class BackupStore:
             raise ValueError(f"invalid pointer schema in {name}")
         if ptr.get("run_id") != store["run_id"] or ptr.get("plan_sha256") != store["plan_sha256"]:
             raise ValueError(f"pointer identity mismatch in {name}")
-        validate_sha256(ptr["generation_sha256"], f"{name} generation_sha256")
-        validate_sha256(ptr["content_sha256"], f"{name} content_sha256")
-        integer(ptr["seq"])
-        _progress_pair(ptr["progress"])
-        string(ptr["gen_id"])
+        validate_sha256(ptr.get("generation_sha256"), f"{name} generation_sha256")
+        validate_sha256(ptr.get("content_sha256"), f"{name} content_sha256")
+        integer(ptr.get("seq"))
+        _progress_pair(ptr.get("progress"))
+        validate_id(string(ptr.get("gen_id")), "generation")
         return ptr
 
     def backup(
@@ -374,6 +379,8 @@ class BackupStore:
                 durable_write_json(store_path, store)
 
             current_ptr = self._read_pointer("current.json", store)
+            if current_ptr is None and self._read_pointer("previous.json", store) is not None:
+                raise ValueError("missing current backup pointer, preserve previous for recovery")
             existing_seqs = [
                 int(parts[1])
                 for p in self.generations_dir.iterdir()
@@ -388,7 +395,7 @@ class BackupStore:
                     self.generations_dir / string(current_ptr["gen_id"]),
                     expected_run_id=run_id,
                     expected_plan_sha256=plan_sha,
-                    expected_gen_sha256=string(current_ptr["generation_sha256"]),
+                    pointer=current_ptr,
                 )
                 cur_prog = _progress_pair(current_ptr["progress"])
                 if progress < cur_prog:
@@ -578,13 +585,13 @@ class BackupStore:
         if expected_plan_sha256 is not None and plan_sha != expected_plan_sha256:
             raise ValueError("store plan_sha256 mismatch")
 
-        expected_gen_sha: str | None = None
+        pointer: Record | None = None
         if generation is None:
             ptr = self._read_pointer("current.json", store)
             if ptr is None:
                 raise ValueError(f"backup store has no committed generation: {self.root}")
             gen_id = string(ptr["gen_id"])
-            expected_gen_sha = string(ptr["generation_sha256"])
+            pointer = ptr
         else:
             gen_id = validate_id(generation, "generation")
             for ptr_name in ("current.json", "previous.json"):
@@ -593,14 +600,14 @@ class BackupStore:
                 except ValueError:
                     continue
                 if ptr is not None and ptr["gen_id"] == gen_id:
-                    expected_gen_sha = string(ptr["generation_sha256"])
+                    pointer = ptr
                     break
 
         return _verify_generation_dir(
             self.generations_dir / gen_id,
             expected_run_id=run_id,
             expected_plan_sha256=plan_sha,
-            expected_gen_sha256=expected_gen_sha,
+            pointer=pointer,
         )
 
     def inspect(self) -> Record:
@@ -611,11 +618,17 @@ class BackupStore:
         plan_sha = string(store["plan_sha256"])
         current_id: str | None = None
         previous_id: str | None = None
+        pointers: dict[str, Record] = {}
         pointer_errors: dict[str, str] = {}
         for name in ("current.json", "previous.json"):
             try:
                 ptr = self._read_pointer(name, store)
                 if ptr is not None:
+                    gen = string(ptr["gen_id"])
+                    if gen in pointers:
+                        pointer_errors[name] = "current and previous point to the same generation"
+                        continue
+                    pointers[gen] = ptr
                     if name == "current.json":
                         current_id = string(ptr["gen_id"])
                     else:
@@ -623,6 +636,8 @@ class BackupStore:
             except ValueError as exc:
                 pointer_errors[name] = str(exc)
 
+        if current_id is None:
+            pointer_errors.setdefault("current.json", "missing current backup pointer")
         gens: list[Record] = []
         orphaned_staging: list[str] = []
         if self.generations_dir.is_dir():
@@ -637,6 +652,7 @@ class BackupStore:
                         entry,
                         expected_run_id=run_id,
                         expected_plan_sha256=plan_sha,
+                        pointer=pointers.get(entry.name),
                     )
                     gens.append(
                         {
@@ -650,10 +666,14 @@ class BackupStore:
                             "total_bytes": verified["total_bytes"],
                         }
                     )
-                except ValueError as exc:
+                except (ValueError, OSError, KeyError) as exc:
                     gens.append({"gen_id": entry.name, "verified": False, "error": str(exc)})
+        for name, gen_id in (("current.json", current_id), ("previous.json", previous_id)):
+            if gen_id is not None and not any(g["gen_id"] == gen_id for g in gens):
+                pointer_errors[name] = f"missing generation {gen_id}"
+        healthy = not pointer_errors and all(g["verified"] for g in gens)
         return {
-            "status": "ok" if not pointer_errors else "degraded",
+            "status": "ok" if healthy else "degraded",
             "backup_root": str(self.root),
             "run_id": run_id,
             "plan_sha256": plan_sha,

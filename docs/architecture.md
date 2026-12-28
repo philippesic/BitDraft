@@ -75,5 +75,12 @@ Enforced mechanically by [tools/check.py](../tools/check.py):
 
 ### Verified locally vs. requires cloud rehearsal
 
+`python -m bitdraft.ops status --backup BACKUP_ROOT` checks the saved
+generations against their manifests and the current and previous
+pointers. Both JSON and `--human` return a nonzero exit code on an
+uninitialized or degraded store. Use `verify --backup BACKUP_ROOT
+--generation ID` before an explicit rollback. Temporary staging
+directories from interrupted copies do not count as backups.
+
 - **Verified locally (CPU, limited threads):** code fingerprinting, input pinning/rebinding, explicit artifact selection, secret/symlink/mismatch refusals, torn backups at all atomic commit boundaries, post-commit corruption and explicit rollback to `previous`, cross-root restore after deleting the original root, real `write-bank` + `compare` CLI seams, and a real tiny W1_M `train` → `eval-dev` → `shortlist` pipeline with `SIGTERM` preemption and bit-identical resumed GGUF export.
 - **Requires live cloud/GPU rehearsal:** network/FUSE mount durability quirks (e.g., Google Drive latency and non-POSIX fsync behavior), multi-GB checkpoint upload bandwidth under active CUDA training, provider-specific preemption warning windows (Colab disconnects, Vast.ai/RunPod stop signals), and cross-GPU numerical/throughput parity.

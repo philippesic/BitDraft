@@ -123,6 +123,18 @@ of the chosen recipe.
 
 ## State
 
+2026-12-28. Parent reproduced an incorrect healthy status on a corrupted
+backup. Status now returns degraded and exits 1, and generation checks
+verify saved progress against the manifest. See the before and after
+logs under `artifacts/foundation-1228/lead/ops-status-*`.
+
+Trainer pilot 977 completed sections 1–5 before a section 6 fixture error.
+The fixed harness passed on CPU. Resume within each build matched. The
+private trainer changed 10,846 of 11,010,048 binary signs after ten
+synthetic CUDA steps relative to control. Keep it separate. Do not mix
+builds across comparisons. Full-size GPU checks remain open. See
+`artifacts/foundation-1228/trainer/REPORT.md` and `bd28ft_pilot3.log`.
+
 2026-12-28. [Writer pilot](../results/local-qualification/overnight-writer.md#short-writer-and-recovery-pilot)
 passed on short synthetic inputs before the second interruption. Retest
 the new retry and strict replay checks on GPU after clearance. Run long

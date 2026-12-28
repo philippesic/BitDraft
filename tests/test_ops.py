@@ -409,6 +409,7 @@ def test_atomic_backup_torn_faults_corruption_mismatch_and_restore(tmp_path: Pat
     gen2 = string(r2["gen_id"])
     assert integer(r2["seq"]) > integer(r1["seq"])
     info = store.inspect()
+    assert info["status"] == "ok"
     assert info["current"] == gen2
     assert info["previous"] == gen1
     assert len(sequence(info["orphaned_staging"])) >= 1
@@ -442,9 +443,41 @@ def test_atomic_backup_torn_faults_corruption_mismatch_and_restore(tmp_path: Pat
     assert (backup_root / "generations" / gen2).is_dir()
     assert (backup_root / "generations" / gen3).is_dir()
 
+    status_args = ["status", "--backup", str(backup_root)]
+    assert ops_main(status_args) == 0
+    current = backup_root / "current.json"
+    pointer = read_json(current)
+    previous = backup_root / "previous.json"
+    fallback = read_json(previous)
+    write_json(previous, pointer)
+    assert store.inspect()["status"] == "degraded"
+    write_json(previous, fallback)
+    for broken in (
+        {"generation_sha256": "0" * 64},
+        {"progress": {"completed_steps": 0, "train_updates": 0}},
+        {"seq": 0},
+        {"gen_id": "gen-999999-missing"},
+    ):
+        write_json(current, pointer | broken)
+        assert store.inspect()["status"] == "degraded"
+        with pytest.raises(ValueError):
+            store.verify()
+        with pytest.raises(ValueError):
+            store.backup(work, selection=sel)
+        assert store.verify(generation=gen2)["gen_id"] == gen2
+    current.unlink()
+    assert ops_main(status_args) == 1
+    with pytest.raises(ValueError, match="missing current"):
+        store.backup(work, selection=sel)
+    write_json(current, pointer)
+    assert ops_main(status_args) == 0
+
     # Corrupt latest generation gen3 -> default verify & restore FAIL CLOSED and name intact gen2!
     corrupt_target = backup_root / "generations" / gen3 / "files" / "out-a" / "ckpt.bin"
     corrupt_target.write_bytes(b"CORRUPTED-BITS")
+    assert store.inspect()["status"] == "degraded"
+    assert ops_main(status_args) == 1
+    assert ops_main([*status_args, "--human"]) == 1
     with pytest.raises(ValueError, match="corrupted file"):
         store.verify()
     with pytest.raises(ValueError, match=gen2):
