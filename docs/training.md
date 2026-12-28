@@ -191,7 +191,8 @@ Bare paths carry no content guarantee.
 
 Current checkpoints bind the component manifests, effective sampling and
 window policy, and loaded model inputs. Earlier checkpoints establish only
-the dataset identity stored in their clocks. Exact resume from a current
-checkpoint checks the cursor, Adam parameter groups, steps and moments,
-tied weights and RNG state layout before copying weights. Preserve and
+the dataset identity stored in their clocks. Both `resume` and `continue`
+check a current checkpoint's cursor, Adam parameter groups, steps and moments,
+tied weights and RNG state layout before copying weights. Only `resume`
+requires the same dataset and recipe. Preserve and
 verify a separate checkpoint digest to catch other byte changes.

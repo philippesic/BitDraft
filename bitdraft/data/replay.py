@@ -49,7 +49,6 @@ from bitdraft.io import (
     write_json,
 )
 from bitdraft.supervision import capture_supervision, prompt_identity, record_names
-from bitdraft.train.dataset import load_capture
 
 CAPTURE_FIELDS = {
     "schema",
@@ -196,6 +195,8 @@ def _capture_process(
 
 
 def _publish_cell(record_id: str, root: Path, cell: Path, metadata: Record) -> Record:
+    from bitdraft.train.dataset import load_capture
+
     meta_path = atomic_write_bytes(cell / "training-metadata.json", canonical_json(metadata))
     meta_ref = file_ref(meta_path, root)
     files = [

@@ -9,6 +9,12 @@ compact WSP candidate separately if neither dominates. Keep the FFN binary.
 
 ## Authorized
 
+2026-12-28 12:30 Pacific. Philip started the 1.3 data, pipeline and
+training recipe screens and requested tested local and cloud recovery.
+Keep runtime work in parallel. Defer model design and quantization.
+No production QAT, upload, paid compute or host changes. Keep the
+private overnight optimizer changes separate for review.
+
 2026-12-28 12:21 Pacific. Philip requested Neon work on batched
 throughput with active drafting. Prioritize batching and selective L2
 reuse. Keep full residency open as a later option.
@@ -116,6 +122,13 @@ decision needs larger independent comparisons and a complete rehearsal
 of the chosen recipe.
 
 ## State
+
+2026-12-28. Seven Neon assignments cover screening inputs, evaluation
+exclusions, paired data mixes, writer and replay, trainer validation,
+recipe comparisons and operational readiness. Private evidence goes
+under `artifacts/foundation-1228/`. Parent owns independent checks and
+admission. Keep the existing hold on sustained local fits pending memory
+qualification or an explicit change. Short synthetic checks can proceed.
 
 2026-12-28. Three private Neon investigations started under
 `artifacts/batch-1228/`. The throughput agent owns scheduling and

@@ -585,13 +585,13 @@ class Trainer:
                 raise ValueError("resume input mismatch")
             if state.get("last_loss") is not None:
                 saved_loss = number(state["last_loss"])
+        if mode in ("resume", "continue"):
             if schema == "checkpoint-v2":
                 if not 0 <= saved_cursor <= saved_updates or (
                     not lineage and saved_cursor != saved_updates
                 ):
                     raise ValueError("checkpoint cursor and updates disagree")
                 self._verify_adam(record(state["optimizer"]), saved_updates, saved_cursor)
-        if mode in ("resume", "continue"):
             rng = state["rng"]
             if (
                 not torch.is_tensor(rng)

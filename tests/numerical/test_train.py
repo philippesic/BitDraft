@@ -413,7 +413,7 @@ class TestTrainerAndPrefetch(unittest.TestCase):
             self.assertEqual(record(resumed["export"])["sha256"], record(whole["export"])["sha256"])
             self.assertEqual(record(resumed["binary_counts"])["adam"], 1)
 
-    def test_exact_resume_rejects_damaged_state_before_copy(self) -> None:
+    def test_resume_and_continue_reject_damaged_state_before_copy(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             geom = tiny_geometry(layers=1)
@@ -459,11 +459,15 @@ class TestTrainerAndPrefetch(unittest.TestCase):
                             state["model"][name] = state["model"][name] + 1
                         damaged = root / "damaged.pt"
                         torch.save(state, damaged)
-                        with self.assertRaisesRegex(ValueError, "checkpoint"):
-                            trainer.restore(damaged)
-                        self.assertEqual(model.output_norm._version, version)
-                        self.assertFalse(trainer.optimizer.state)
-                        self.assertEqual(trainer.updates, 0)
+                        for mode in ("resume", "continue"):
+                            with (
+                                self.subTest(mode=mode),
+                                self.assertRaisesRegex(ValueError, "checkpoint"),
+                            ):
+                                trainer.restore(damaged, mode=mode)
+                            self.assertEqual(model.output_norm._version, version)
+                            self.assertFalse(trainer.optimizer.state)
+                            self.assertEqual(trainer.updates, 0)
                 trainer.restore(checkpoint)
                 self.assertEqual(trainer.last_loss, source.last_loss)
 

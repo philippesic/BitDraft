@@ -41,6 +41,17 @@ from bitdraft.train.dataset import TrainingCorpus
 from bitdraft.wsp.quantize import load_wsp_capture
 
 
+def test_training_imports_without_cli_initialization() -> None:
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "from bitdraft.train import Trainer; from bitdraft.data import replay_tokens",
+        ],
+        check=True,
+    )
+
+
 def test_local_runtime_relative_output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     git_vars = subprocess.check_output(["git", "rev-parse", "--local-env-vars"], text=True)
     for name in git_vars.splitlines():
