@@ -68,11 +68,22 @@ of the chosen recipe.
 
 ## State
 
-2026-12-27. Philip favors selecting about 100K training examples from
-roughly 200K candidates. Require two-way checks for training and benchmark
-overlap, including benchmarks introduced later. Review effective training
-weights, human follow-ups and agent histories separately before freezing
-the mix. These are design decisions. Production generation remains open.
+2026-12-27. Philip favors a reusable recipe with about 100K unique training
+families selected from roughly 200K candidates. He is comfortable with
+7–14 RTX 5080 GPU-hours for dataset screening, pending sign-off. No launch
+or production generation approved. Prioritize training position selection,
+human follow-ups and greedy versus sampled responses. Recheck finalists
+during larger architecture screens. Keep agent histories distinct.
+
+The [isolation audit](../results/local-qualification/isolation.md) blocks
+admission pending review. Keep the 52-case suite DEV panel out of selection.
+Require two-way checks on training and benchmark imports. Audit generated
+answers before replay and each future benchmark against prior exposures.
+The current OpenAssistant TRAIN adapter yields 4,600
+distinct families with reviewed follow-ups before exclusions. The pinned
+SWE source covers 6,306 distinct issues. The writer accepts only the first
+WildChat user turn. Check supply, privacy and redistribution before fixing
+production quotas. Keep the frozen benchmark membership intact.
 
 2026-12-27. Philip provisionally accepted the staged feature-screening
 proposal for later review. Treat 192–256, 1K, 5K and 15K–25K families
