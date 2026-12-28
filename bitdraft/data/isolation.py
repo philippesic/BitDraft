@@ -7,7 +7,12 @@ from pathlib import Path
 
 from bitdraft.config import project_root
 from bitdraft.data.overlap import Index, aliases, identities, passages
-from bitdraft.data.protection import canonical_identity
+from bitdraft.data.protection import (
+    canonical_identity,
+    has_heldout_record_identity,
+    protected_names,
+    source_names,
+)
 from bitdraft.data.streams import shard_binding, verified_shard
 from bitdraft.data.tokenizer import json_rows
 from bitdraft.io import (
@@ -25,6 +30,7 @@ from bitdraft.io import (
 )
 
 TARGET = "5447bdb8596601fa20f41e849da0a15fca7da389d3ffdab6d0aeb64634064fa5"
+DEV_TEMPLATE = "a4aee8afcf2e0711942cf848899be66016f8d14a889ff9ede07bca099c28f715"
 SNAPSHOT = "ac0075b9a8d571b9de30cc7a146960de20459e7264a044b92c3a83e02705452f"
 POLICY = "isolation-1.3-v1"
 POLICY_V2 = "isolation-1.3-v2"
@@ -215,6 +221,62 @@ def identity_hits(row: Record, excluded: set[str], suite: set[str]) -> dict[str,
     if keys & suite:
         result["suite-ids"] = {"identity"}
     return result
+
+
+def _dev_task(row: Record, cap: int) -> Record:
+    ancestry = {
+        key: row[key]
+        for key in ("source", "source_key", "aliases", "token_sha256", "branch", "template_sha256")
+        if key in row
+    }
+    ancestry.update(bank_row=canonical_identity(row), subtype=row.get("subtype", "default"))
+    return {
+        "id": row["id"],
+        "group": row.get("split", row["group"]),
+        "role": "dev",
+        "category": row["category"],
+        "scenario": "agentic" if row["category"] == "agentic" else "general",
+        "messages": row["messages"],
+        "tools": row.get("tools", []),
+        "thinking": row["thinking"],
+        "output_cap": cap,
+        "ancestry": ancestry,
+    }
+
+
+def _dev_bindings(
+    paths: list[Path],
+    frozen: dict[str, Record],
+    excluded: set[str],
+    suite: set[str],
+    suite_contents: set[str],
+) -> tuple[dict[str, str], dict[Path, str]]:
+    bindings: dict[str, str] = {}
+    ledgers: dict[Path, set[str]] = {}
+    pins: dict[Path, str] = {}
+    for path in paths:
+        for row in json_rows(path):
+            original = frozen.get(string(row["id"]))
+            if original is None or row.get("template_sha256") != DEV_TEMPLATE:
+                continue
+            if "protection" not in row or original.get("role") != "dev":
+                continue
+            expected = original | dict(template_sha256=DEV_TEMPLATE, protection=row["protection"])
+            if canonical_identity(row) != canonical_identity(expected):
+                continue
+            ledger = pinned(row["protection"], path.parent)
+            if ledger not in ledgers:
+                pins[ledger] = string(record(row["protection"])["sha256"])
+                ledgers[ledger] = protected_names(ledger)
+            required = source_names(row) | {"heldout24", string(row["token_sha256"])}
+            if not required <= ledgers[ledger]:
+                raise ValueError("incomplete rebound DEV protection")
+            for view in (row, _dev_task(row, 128), _dev_task(row, 512)):
+                if not has_heldout_record_identity(view) and not linked_identity_hits(
+                    view, original, excluded, suite, suite_contents
+                ):
+                    bindings[canonical_identity(view)] = canonical_identity(original)
+    return bindings, pins
 
 
 def _expected_long_category(gate_row: Record) -> str:
@@ -440,6 +502,7 @@ def audit(spec: Path, output: Path, review: Path | None = None, activate: bool =
         return f"{role}/{counts[role]}"
 
     known_dev: set[str] = set()
+    frozen_dev: dict[str, Record] = {}
     known_gate: dict[str, tuple[int, Record]] = {}
     suite_contents: set[str] = set()
     dev_admissions: set[str] = set()
@@ -451,6 +514,7 @@ def audit(spec: Path, output: Path, review: Path | None = None, activate: bool =
             continue
         if role == "dev":
             known_dev.add(canonical_identity(row))
+            frozen_dev[string(row["id"])] = row
         if role == "gate":
             gate_sha = canonical_identity(row)
             if gate_sha in known_gate:
@@ -467,7 +531,12 @@ def audit(spec: Path, output: Path, review: Path | None = None, activate: bool =
     gate_links_by_record: dict[tuple[str, str], Record] = {}
     links_path: Path | None = None
     links_sha256: str | None = None
+    dev_bindings: dict[str, str] = {}
+    dev_pins: dict[Path, str] = {}
     if schema == POLICY_V2:
+        dev_bindings, dev_pins = _dev_bindings(
+            files["dev"], frozen_dev, excluded, suite, suite_contents
+        )
         links_path = files["gate_links"][0]
         links_sha256 = string(record(raw_spec["gate_links"])["sha256"])
         workload_hashes = {string(record(v)["sha256"]) for v in sequence(raw_spec["workloads"])}
@@ -476,6 +545,7 @@ def audit(spec: Path, output: Path, review: Path | None = None, activate: bool =
         )
     findings: list[Record] = []
     verified_links: list[Record] = []
+    dev_links: dict[str, str] = {}
     used_links: set[tuple[str, str]] = set()
     for workload_sha, kind, row in _bench_entries(files):
         tag = label(kind)
@@ -530,7 +600,16 @@ def audit(spec: Path, output: Path, review: Path | None = None, activate: bool =
                         residual_identity_hit=bool(residual),
                     )
                 )
-        if not linked and row_sha not in known_dev and identity_hits(row, excluded, suite):
+        if kind == "import-dev" and row_sha in dev_bindings:
+            dev_links[tag] = dev_bindings[row_sha]
+        elif not linked and (
+            (row_sha not in known_dev and identity_hits(row, excluded, suite))
+            or (
+                schema == POLICY_V2
+                and row_sha in known_dev
+                and linked_identity_hits(row, row, excluded, suite, suite_contents)
+            )
+        ):
             findings.append(
                 dict(train="reserved/0", benchmark=kind, rows=[counts[kind]], reasons=["identity"])
             )
@@ -561,7 +640,7 @@ def audit(spec: Path, output: Path, review: Path | None = None, activate: bool =
 
     screens: dict[str, str] = {}
     admissions: set[str] = set()
-    dependencies: set[Path] = set()
+    dependencies = set(dev_pins)
     if links_path is not None:
         dependencies.add(links_path)
     for bank in files["banks"]:
@@ -623,7 +702,9 @@ def audit(spec: Path, output: Path, review: Path | None = None, activate: bool =
             view = stream_view(row, decoder) if role == "prior-stream" else row
             note(tag, reverse.matches(view))
     inputs(spec)
-    if binding != canonical_identity([schema, read_json(spec)]):
+    if binding != canonical_identity([schema, read_json(spec)]) or any(
+        sha256_file(ledger) != digest for ledger, digest in dev_pins.items()
+    ):
         raise ValueError("isolation inputs changed")
 
     def affected(key: str) -> dict[str, int]:
@@ -656,6 +737,8 @@ def audit(spec: Path, output: Path, review: Path | None = None, activate: bool =
         report["gate_links_sha256"] = links_sha256
         report["linked_gate_tasks"] = len(verified_links)
         report["gate_links"] = verified_links
+        if dev_links:
+            report["frozen_dev_links"] = dev_links
     output.mkdir(parents=True, exist_ok=False)
     report_path = write_json(output / "report.json", report)
     digest = sha256_file(report_path)

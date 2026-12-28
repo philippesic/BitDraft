@@ -72,6 +72,13 @@ extra. This check is offline and needs no model inference.
    use `isolation-1.3-v2` with an additional `gate_links` pin. The review
    must bind `gate_links_sha256` and set `gate_links_review` to `clear`
    after verifying the frozen source, group and rendered tokens.
+   For NVFP4 DEV reuse, include the exact DEV bank and each comparison
+   workload. V2 records `frozen_dev_links` for rows matching the frozen
+   prompt, tokens and provenance with only the NVFP4 template digest and
+   verified protection ledger rebound. General and agentic tasks at caps
+   128 and 512 must match the corresponding bank row and its digest.
+   Suite matches remain blocked. The audit still checks every linked view
+   against training inputs and generated streams.
 4. Run `python -m bitdraft audit-isolation SPEC OUT` in a new directory.
    Exit 2 with a report means quarantine pending review. Invalid inputs fail.
    The report contains counts and one-based ordinals per role in file order.

@@ -123,6 +123,13 @@ of the chosen recipe.
 
 ## State
 
+2026-12-28 14:37 Pacific. The fresh bank replaced 58 fit prompts, two
+calibration prompts and 35 general DEV prompts. Four of the 60 agentic
+prompts matched quarantined suite DEV exactly. Preserve the original,
+use the 56 disjoint rows for screening and keep all 60 excluded from
+training. The unified inventory and model provenance checks remain
+pending. No scores or activation.
+
 2026-12-28 14:22 Pacific. Philip authorized resuming local screens after
 the BIOS changes and deferred extended testing. Both DIMMs report 6000 MT/s.
 The [restart](../results/local-qualification/host-diagnosis.md#december-28-restart)

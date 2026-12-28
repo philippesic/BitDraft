@@ -6,7 +6,7 @@ import bitdraft.data.isolation as isolation
 import bitdraft.eval.isolation13 as isolation13
 import bitdraft.eval.suite13_roster as suite13_roster
 from bitdraft.cli import main
-from bitdraft.data.protection import canonical_identity
+from bitdraft.data.protection import canonical_identity, source_names
 from bitdraft.data.writer import screen_row
 from bitdraft.io import (
     Record,
@@ -1007,3 +1007,114 @@ def test_isolation13_gate_links_builder_seam(
     with pytest.raises(ValueError, match="archived gate long-input changed"):
         isolation13.gate_links(tmp_path, [panel], tmp_path / "links-tampered.json")
     assert suite13_roster.ROSTER_HASH
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "none",
+        "prompt",
+        "template",
+        "alias",
+        "tokens",
+        "role",
+        "suite",
+        "suite-content",
+        "frozen-suite-content",
+        "train",
+        "missing-bank",
+        "missing-protection",
+    ],
+)
+def test_v2_rebound_dev_requires_frozen_prompt_and_bound_bank(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    frozen: Record = dict(
+        id="dev-issue",
+        group="issue-7",
+        split="project-7",
+        role="dev",
+        source="issues",
+        source_key="issue-key",
+        category="agentic",
+        subtype="fix",
+        token_sha256="c" * 64,
+        template_sha256="d" * 64,
+        aliases=["issue-alias"],
+        messages=[dict(role="user", content=QUESTION)],
+        tools=[],
+        thinking=False,
+        output_cap=768,
+    )
+    identities = sorted(source_names(frozen) | {"heldout24", "c" * 64})
+    ledger = write_json(
+        tmp_path / "protection.json",
+        dict(
+            schema="bank-protection-v1",
+            identities=identities if change != "missing-protection" else ["heldout24"],
+        ),
+    )
+    dev = frozen | dict(template_sha256=isolation.DEV_TEMPLATE, protection=file_ref(ledger))
+    if change == "template":
+        dev["template_sha256"] = "e" * 64
+    if change == "tokens":
+        dev["token_sha256"] = "f" * 64
+    ancestor: Record = {
+        k: dev[k]
+        for k in ("source", "source_key", "aliases", "subtype", "token_sha256", "template_sha256")
+    }
+    ancestor["bank_row"] = canonical_identity(dev)
+    task_row: Record = {
+        k: dev[k] for k in ("id", "category", "messages", "tools", "thinking", "role")
+    }
+    task_row.update(group=dev["split"], scenario="agentic", output_cap=128, ancestry=ancestor)
+    if change == "prompt":
+        task_row["messages"] = [dict(role="user", content="Different issue")]
+    if change == "alias":
+        ancestor["aliases"] = ["unrelated"]
+    if change == "role":
+        task_row["role"] = "public"
+    docs: list[Record] = [dict(role="dev", row=frozen)]
+    if change in {"suite-content", "frozen-suite-content"}:
+        docs.append(dict(role="suite-dev", row=dict(messages=dev["messages"], tools=[])))
+    if change == "frozen-suite-content":
+        dev = frozen
+    spec, links, panel, _, _ = v2_fixture(
+        tmp_path,
+        monkeypatch,
+        extra_snapshot_docs=docs,
+        extra_excluded=["dev-issue"],
+        extra_suite=["issue-key"] if change == "suite" else [],
+        extra_workloads_rows=[] if change == "frozen-suite-content" else [task_row],
+        dev_rows=[] if change == "missing-bank" else [dev],
+        bank=bank_row(group="project-7") if change == "train" else None,
+    )
+    if change == "missing-protection":
+        with pytest.raises(ValueError, match="incomplete rebound DEV protection"):
+            isolation.audit(spec, tmp_path / "audit")
+        return
+    result = isolation.audit(spec, tmp_path / "audit")
+    if change != "none":
+        assert integer(result["hard"]) > 0
+        return
+    assert result["hard"] == 0
+    report = tmp_path / "audit/report.json"
+    assert read_json(report)["frozen_dev_links"] == {
+        f"import-dev/{i}": canonical_identity(frozen) for i in (1, 2)
+    }
+    review = write_json(
+        tmp_path / "review.json",
+        dict(
+            reviewer="tester",
+            report_sha256=sha256_file(report),
+            semantic_review="clear",
+            gate_links_review="clear",
+            gate_links_sha256=sha256_file(links),
+            false_positives={},
+        ),
+    )
+    isolation.audit(spec, tmp_path / "active", review, True)
+    isolation.Clearance().require("workloads", sha256_file(panel))
+    ledger.write_bytes(ledger.read_bytes() + b" ")
+    with pytest.raises(ValueError, match="pin mismatch"):
+        isolation.Clearance()
