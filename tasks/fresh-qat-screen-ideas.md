@@ -9,6 +9,14 @@ compact WSP candidate separately if neither dominates. Keep the FFN binary.
 
 ## Authorized
 
+2026-12-27. Philip approved expanding the 342-case benchmark to 428
+by increasing follow-ups to 48, long inputs to 48 and agentic tasks
+to 60. Preserve all original cases and the independent reference.
+The expansion still needs isolation review and independent validation.
+Philip also requested a Neon review of generation and SoloSpec runtime
+speedups, Colab CLI installation and live accelerator availability checks.
+This does not authorize training in the cloud or uploading project data.
+
 2026-12-27. Philip allows 14 RTX 5080 GPU-hours for dataset screening
 with flexibility to extend if justified. Prioritize genuine human
 multi-turn conversations and open redistribution where feasible. Flag
@@ -74,6 +82,19 @@ decision needs larger independent comparisons and a complete rehearsal
 of the chosen recipe.
 
 ## State
+
+2026-12-27. Generation budget correction. The November production run
+used 32 concurrent sequences, shared KV and decode consistency off.
+The rental speed test reached 839 tokens/s on the 5090. See the runbook
+at `2154f07a:tasks/release-retrain.md` and the [data card](../release/DATA_CARD.md).
+The local November 1,000-row rehearsal in
+`artifacts/datasets/retrain-01/long/writer/result.json` produced 763,066
+tokens in 1,098.6 seconds. The [December reference](../results/binary-rehearsal/result.md)
+used one slot at 187 tokens/s. Keep that exact control. Qualify a separate
+NVFP4 training writer before using batched rates for production planning.
+Compare replay drift and usable labels, end decisions, rejection rates,
+throughput and matched downstream acceptance. Preserve exact greedy
+checks for evaluation.
 
 2026-12-27. Philip provisionally locked the 1.3 data design. Revisit
 individual choices on screening evidence. Select about 100K unique
