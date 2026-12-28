@@ -1,0 +1,808 @@
+from __future__ import annotations
+
+import fcntl
+import fnmatch
+import os
+import shutil
+import tempfile
+from collections.abc import Callable
+from pathlib import Path, PurePosixPath
+from typing import cast
+
+from bitdraft.io import (
+    Record,
+    canonical_json,
+    integer,
+    read_json,
+    record,
+    sequence,
+    sha256_bytes,
+    sha256_file,
+    string,
+)
+from bitdraft.ops.manifest import (
+    HOST_BINDINGS_SCHEMA,
+    STAGE_SCHEMA,
+    STATE_SCHEMA,
+    ArtifactSelection,
+    check_not_sensitive,
+    check_separate_roots,
+    code_fingerprint,
+    copy_file_durable,
+    durable_write_bytes,
+    durable_write_json,
+    fsync_dir,
+    resolve_within,
+    safe_relpath,
+    utc_now,
+    validate_id,
+    validate_sha256,
+)
+
+STORE_SCHEMA = "bitdraft-ops-store-v1"
+GENERATION_SCHEMA = "bitdraft-ops-generation-v1"
+POINTER_SCHEMA = "bitdraft-ops-pointer-v1"
+
+MANDATORY_OPS_INCLUDES: tuple[str, ...] = (
+    "ops/plan.json",
+    "ops/stage-manifest.json",
+    "ops/state.json",
+    "ops/status.json",
+    "ops/events.jsonl",
+    "ops/ops.log",
+    "ops/steps/**",
+)
+TEMP_EXCLUDES: tuple[str, ...] = (".tmp-*", ".pending-*", "*.lock")
+
+
+def _matches_pattern(rel: PurePosixPath, pattern: str) -> bool:
+    rel_s = rel.as_posix()
+    if "**" not in pattern:
+        return fnmatch.fnmatchcase(rel_s, pattern)
+    if pattern.endswith("/**"):
+        prefix = pattern[:-3]
+        return rel_s == prefix or rel_s.startswith(prefix + "/")
+    if pattern.startswith("**/"):
+        tail = pattern[3:]
+        return fnmatch.fnmatchcase(rel.name, tail) or fnmatch.fnmatchcase(rel_s, tail)
+    return fnmatch.fnmatchcase(rel_s, pattern)
+
+
+def _is_temp_excluded(rel: PurePosixPath) -> bool:
+    return any(fnmatch.fnmatchcase(part, pat) for part in rel.parts for pat in TEMP_EXCLUDES)
+
+
+def _walk_regular_files(root: Path) -> list[PurePosixPath]:
+    base = root.resolve()
+    found: list[PurePosixPath] = []
+    for dirpath, dirnames, filenames in os.walk(base, followlinks=False):
+        current = Path(dirpath)
+        kept_dirs: list[str] = []
+        for dname in sorted(dirnames):
+            dpath = current / dname
+            if dpath.is_symlink():
+                continue
+            if any(fnmatch.fnmatchcase(dname, pat) for pat in TEMP_EXCLUDES):
+                continue
+            kept_dirs.append(dname)
+        dirnames[:] = kept_dirs
+        for fname in sorted(filenames):
+            fpath = current / fname
+            if fpath.is_symlink() or not fpath.is_file():
+                continue
+            rel = PurePosixPath(fpath.relative_to(base).as_posix())
+            if _is_temp_excluded(rel):
+                continue
+            found.append(rel)
+    return sorted(found)
+
+
+def _pattern_has_magic(pattern: str) -> bool:
+    return any(ch in pattern for ch in "*?[")
+
+
+def select_artifacts(
+    work_root: Path,
+    selection: ArtifactSelection,
+    *,
+    include_ops_metadata: bool = True,
+) -> list[PurePosixPath]:
+    base = work_root.resolve()
+    all_files = _walk_regular_files(base)
+
+    # Explicit non-glob paths must not silently point at symlinks or escape root.
+    for raw_pat in selection.include:
+        if not _pattern_has_magic(raw_pat):
+            candidate = base / Path(*safe_relpath(raw_pat).parts)
+            if candidate.exists() or candidate.is_symlink():
+                resolve_within(base, raw_pat)
+
+    selected_set: set[PurePosixPath] = set()
+    for rel in all_files:
+        if any(_matches_pattern(rel, pat) for pat in selection.include):
+            if any(_matches_pattern(rel, pat) for pat in selection.exclude):
+                continue
+            selected_set.add(rel)
+
+    if include_ops_metadata:
+        for rel in all_files:
+            if any(_matches_pattern(rel, pat) for pat in MANDATORY_OPS_INCLUDES):
+                if rel.as_posix() == "ops/host-bindings.json":
+                    continue
+                selected_set.add(rel)
+
+    if selection.latest_only:
+        for pat, limit in selection.latest_only.items():
+            matched = sorted(rel for rel in selected_set if _matches_pattern(rel, pat))
+            if len(matched) > limit:
+                for drop in matched[:-limit]:
+                    selected_set.discard(drop)
+
+    selected = sorted(selected_set)
+
+    for req_pat in selection.required:
+        matches = [rel for rel in selected if _matches_pattern(rel, req_pat)]
+        if not matches:
+            raise ValueError(f"required backup artifact missing: {req_pat}")
+        for rel in matches:
+            resolved = resolve_within(base, rel)
+            if resolved.stat().st_size == 0:
+                raise ValueError(f"required backup artifact is empty: {rel.as_posix()}")
+
+    total_bytes = 0
+    for rel in selected:
+        resolved = resolve_within(base, rel)
+        check_not_sensitive(rel, resolved)
+        total_bytes += resolved.stat().st_size
+
+    if selection.max_bytes is not None and total_bytes > selection.max_bytes:
+        raise ValueError(
+            f"selected artifacts ({total_bytes} bytes) exceed max_bytes ({selection.max_bytes})"
+        )
+    return selected
+
+
+def compute_progress(work_root: Path) -> tuple[int, int]:
+    state_path = work_root.resolve() / "ops" / "state.json"
+    if not state_path.is_file():
+        return (0, 0)
+    state = read_json(state_path)
+    steps = record(state.get("steps", {}))
+    completed = 0
+    total_updates = 0
+    for raw in steps.values():
+        srec = record(raw)
+        if srec.get("status") == "completed":
+            completed += 1
+        updates = srec.get("updates")
+        if type(updates) is int and updates > 0:
+            total_updates += updates
+    return (completed, total_updates)
+
+
+def _progress_pair(raw: object) -> tuple[int, int]:
+    obj = record(raw)
+    return (integer(obj["completed_steps"]), integer(obj["train_updates"]))
+
+
+def _verify_generation_dir(
+    gen_dir: Path,
+    *,
+    expected_run_id: str,
+    expected_plan_sha256: str,
+    expected_gen_sha256: str | None = None,
+) -> Record:
+    if gen_dir.is_symlink() or not gen_dir.is_dir():
+        raise ValueError(f"missing generation directory: {gen_dir}")
+    manifest_path = gen_dir / "generation.json"
+    sentinel_path = gen_dir / "COMMITTED"
+    files_root = gen_dir / "files"
+    for req in (manifest_path, sentinel_path):
+        if req.is_symlink() or not req.is_file():
+            raise ValueError(f"incomplete or torn generation (missing {req.name}): {gen_dir.name}")
+    if files_root.is_symlink() or not files_root.is_dir():
+        raise ValueError(f"missing files payload in generation: {gen_dir.name}")
+
+    actual_manifest_sha = sha256_file(manifest_path)
+    sentinel_sha = sentinel_path.read_text(encoding="utf-8").strip()
+    if sentinel_sha != actual_manifest_sha:
+        raise ValueError(f"generation sentinel mismatch in {gen_dir.name}")
+    if expected_gen_sha256 is not None and actual_manifest_sha != expected_gen_sha256:
+        raise ValueError(f"pointer manifest sha256 mismatch for {gen_dir.name}")
+
+    manifest = read_json(manifest_path)
+    if manifest.get("schema") != GENERATION_SCHEMA:
+        raise ValueError(f"invalid generation schema in {gen_dir.name}")
+    if manifest.get("gen_id") != gen_dir.name:
+        raise ValueError(f"generation id mismatch: {manifest.get('gen_id')} != {gen_dir.name}")
+    if manifest.get("run_id") != expected_run_id:
+        raise ValueError(
+            f"generation run_id mismatch: {manifest.get('run_id')} != {expected_run_id}"
+        )
+    if manifest.get("plan_sha256") != expected_plan_sha256:
+        raise ValueError("generation plan_sha256 mismatch")
+
+    expected_files: set[str] = set()
+    entries: list[Record] = []
+    for item in sequence(manifest["files"]):
+        frec = record(item)
+        rel = safe_relpath(string(frec["path"]))
+        rel_s = rel.as_posix()
+        if rel_s in expected_files:
+            raise ValueError(f"duplicate file entry in generation manifest: {rel_s}")
+        expected_files.add(rel_s)
+        target = resolve_within(files_root, rel)
+        if not target.is_file():
+            raise ValueError(f"missing backed-up file in {gen_dir.name}: {rel_s}")
+        expected_size = integer(frec["bytes"])
+        expected_sha = validate_sha256(frec["sha256"])
+        if target.stat().st_size != expected_size:
+            raise ValueError(f"size mismatch in {gen_dir.name}: {rel_s}")
+        if sha256_file(target) != expected_sha:
+            raise ValueError(f"corrupted file in {gen_dir.name}: {rel_s}")
+        entries.append({"path": rel_s, "sha256": expected_sha, "bytes": expected_size})
+
+    if sha256_bytes(canonical_json(entries)) != validate_sha256(manifest["content_sha256"]):
+        raise ValueError(f"content_sha256 mismatch in {gen_dir.name}")
+
+    actual_on_disk = {rel.as_posix() for rel in _walk_regular_files(files_root)}
+    extras = sorted(actual_on_disk - expected_files)
+    if extras:
+        raise ValueError(f"unmanifested files in {gen_dir.name}: {extras[0]}")
+    for path in files_root.rglob("*"):
+        if path.is_symlink():
+            raise ValueError(
+                f"symlink refused inside backup generation {gen_dir.name}: {path.name}"
+            )
+
+    return manifest | {"generation_sha256": actual_manifest_sha}
+
+
+class BackupStore:
+    def __init__(self, root: Path) -> None:
+        self.root = root.resolve()
+        self.generations_dir = self.root / "generations"
+
+    def _read_store_identity(self) -> Record:
+        path = self.root / "store.json"
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"backup store not initialized: {self.root}")
+        raw = read_json(path)
+        if raw.get("schema") != STORE_SCHEMA:
+            raise ValueError("invalid backup store schema")
+        validate_id(string(raw["run_id"]), "store run_id")
+        validate_sha256(raw["plan_sha256"], "store plan_sha256")
+        return raw
+
+    def _read_pointer(self, name: str, store: Record) -> Record | None:
+        path = self.root / name
+        if not path.exists() and not path.is_symlink():
+            return None
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"corrupted pointer {name} in backup store")
+        ptr = read_json(path)
+        if ptr.get("schema") != POINTER_SCHEMA:
+            raise ValueError(f"invalid pointer schema in {name}")
+        if ptr.get("run_id") != store["run_id"] or ptr.get("plan_sha256") != store["plan_sha256"]:
+            raise ValueError(f"pointer identity mismatch in {name}")
+        validate_sha256(ptr["generation_sha256"], f"{name} generation_sha256")
+        validate_sha256(ptr["content_sha256"], f"{name} content_sha256")
+        integer(ptr["seq"])
+        _progress_pair(ptr["progress"])
+        string(ptr["gen_id"])
+        return ptr
+
+    def backup(
+        self,
+        work_root: Path,
+        *,
+        selection: ArtifactSelection,
+        reason: str = "manual",
+        keep_generations: int = 2,
+        live_retry: int = 0,
+        _fault_hook: Callable[[str, Path], None] | None = None,
+    ) -> Record:
+        if type(live_retry) is not int or live_retry < 0:
+            raise ValueError("live_retry must be a nonnegative integer")
+        attempts = live_retry + 1
+        for attempt in range(attempts):
+            try:
+                return self._backup_once(
+                    work_root,
+                    selection=selection,
+                    reason=reason,
+                    keep_generations=keep_generations,
+                    _fault_hook=_fault_hook,
+                )
+            except (FileNotFoundError, ValueError) as exc:
+                is_transient = isinstance(exc, FileNotFoundError) or (
+                    "source file changed during copy" in str(exc)
+                )
+                if not is_transient or attempt + 1 >= attempts:
+                    raise
+        raise ValueError("backup failed after retries")
+
+    def _backup_once(
+        self,
+        work_root: Path,
+        *,
+        selection: ArtifactSelection,
+        reason: str = "manual",
+        keep_generations: int = 2,
+        _fault_hook: Callable[[str, Path], None] | None = None,
+    ) -> Record:
+        if type(keep_generations) is not int or keep_generations < 2:
+            raise ValueError("keep_generations must be >= 2 to preserve previous known-good")
+        work = work_root.resolve()
+        check_separate_roots(work, self.root)
+
+        stage_manifest = read_json(work / "ops" / "stage-manifest.json")
+        if stage_manifest.get("schema") != STAGE_SCHEMA:
+            raise ValueError("invalid work_root stage-manifest schema")
+        run_id = validate_id(string(stage_manifest["run_id"]), "run_id")
+        plan_sha = validate_sha256(stage_manifest["plan_sha256"], "plan_sha256")
+        state = read_json(work / "ops" / "state.json")
+        if (
+            state.get("schema") != STATE_SCHEMA
+            or state.get("run_id") != run_id
+            or state.get("plan_sha256") != plan_sha
+        ):
+            raise ValueError("work_root state.json identity mismatch")
+
+        progress = compute_progress(work)
+        selected = select_artifacts(work, selection, include_ops_metadata=True)
+
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.generations_dir.mkdir(parents=True, exist_ok=True)
+        with (self.root / ".lock").open("ab") as lock_file:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+            store_path = self.root / "store.json"
+            if store_path.exists() or store_path.is_symlink():
+                store = self._read_store_identity()
+                if store["run_id"] != run_id or store["plan_sha256"] != plan_sha:
+                    raise ValueError(
+                        f"backup store identity mismatch: store=({store['run_id']}, "
+                        f"{store['plan_sha256']}) != work=({run_id}, {plan_sha})"
+                    )
+            else:
+                store = {
+                    "schema": STORE_SCHEMA,
+                    "run_id": run_id,
+                    "plan_sha256": plan_sha,
+                    "created_utc": utc_now(),
+                }
+                durable_write_json(store_path, store)
+
+            current_ptr = self._read_pointer("current.json", store)
+            existing_seqs = [
+                int(parts[1])
+                for p in self.generations_dir.iterdir()
+                if p.is_dir()
+                and p.name.startswith("gen-")
+                and len(parts := p.name.split("-")) >= 3
+                and parts[1].isdigit()
+            ]
+            next_seq = max(existing_seqs, default=0) + 1
+            if current_ptr is not None:
+                _verify_generation_dir(
+                    self.generations_dir / string(current_ptr["gen_id"]),
+                    expected_run_id=run_id,
+                    expected_plan_sha256=plan_sha,
+                    expected_gen_sha256=string(current_ptr["generation_sha256"]),
+                )
+                cur_prog = _progress_pair(current_ptr["progress"])
+                if progress < cur_prog:
+                    raise ValueError(
+                        f"backup progress regression: work root {progress} is behind "
+                        f"store current {cur_prog}"
+                    )
+                next_seq = max(next_seq, integer(current_ptr["seq"]) + 1)
+
+            staging = Path(
+                tempfile.mkdtemp(prefix=f".staging-{next_seq:06d}-", dir=self.generations_dir)
+            )
+            snap_dir = Path(tempfile.mkdtemp(prefix=".tmp-snap-", dir=work / "ops"))
+            files_dir = staging / "files"
+            files_dir.mkdir(parents=True, exist_ok=True)
+            copied_entries: list[Record] = []
+            total_bytes = 0
+            try:
+                # Pin rotating checkpoint files via same-FS hardlink before slow cross-FS copy/fsync.
+                pinned_sources: dict[PurePosixPath, Path] = {}
+                for idx, rel in enumerate(selected):
+                    if rel.suffix == ".pt":
+                        src = resolve_within(work, rel)
+                        snap_target = snap_dir / f"{idx:06d}-{rel.name}"
+                        try:
+                            os.link(src, snap_target)
+                            pinned_sources[rel] = snap_target
+                        except OSError:
+                            pass
+
+                copy_order = sorted(
+                    selected,
+                    key=lambda rel: (
+                        0
+                        if rel.suffix == ".pt"
+                        else 1
+                        if not rel.as_posix().startswith("inputs/")
+                        else 2,
+                        rel,
+                    ),
+                )
+                for idx, rel in enumerate(copy_order):
+                    src = pinned_sources.get(rel) or resolve_within(work, rel)
+                    dst = files_dir / Path(*rel.parts)
+                    digest, size = copy_file_durable(src, dst)
+                    copied_entries.append({"path": rel.as_posix(), "sha256": digest, "bytes": size})
+                    total_bytes += size
+                    if _fault_hook is not None and idx == 0:
+                        _fault_hook("mid_copy", staging)
+
+                copied_entries.sort(key=lambda item: string(item["path"]))
+
+                if _fault_hook is not None:
+                    _fault_hook("after_copy_before_manifest", staging)
+
+                content_sha = sha256_bytes(canonical_json(copied_entries))
+                if (
+                    current_ptr is not None
+                    and current_ptr["content_sha256"] == content_sha
+                    and _progress_pair(current_ptr["progress"]) == progress
+                ):
+                    shutil.rmtree(staging)
+                    return {
+                        "status": "unchanged",
+                        "gen_id": current_ptr["gen_id"],
+                        "seq": current_ptr["seq"],
+                        "run_id": run_id,
+                        "content_sha256": content_sha,
+                        "files": len(copied_entries),
+                        "bytes": total_bytes,
+                    }
+
+                gen_id = f"gen-{next_seq:06d}-{content_sha[:12]}"
+                created = utc_now()
+                gen_manifest: Record = {
+                    "schema": GENERATION_SCHEMA,
+                    "gen_id": gen_id,
+                    "seq": next_seq,
+                    "run_id": run_id,
+                    "plan_sha256": plan_sha,
+                    "code_fingerprint": stage_manifest["code_fingerprint"],
+                    "external_pins": stage_manifest.get("external_pins", {}),
+                    "progress": {
+                        "completed_steps": progress[0],
+                        "train_updates": progress[1],
+                    },
+                    "reason": reason,
+                    "created_utc": created,
+                    "content_sha256": content_sha,
+                    "total_bytes": total_bytes,
+                    "files": copied_entries,
+                }
+                manifest_path = durable_write_json(staging / "generation.json", gen_manifest)
+
+                # Read-back verification before committing.
+                for frec in copied_entries:
+                    rel = safe_relpath(string(frec["path"]))
+                    target = resolve_within(files_dir, rel)
+                    if target.stat().st_size != integer(frec["bytes"]):
+                        raise ValueError(f"staged backup size verification failed: {rel}")
+                    if sha256_file(target) != string(frec["sha256"]):
+                        raise ValueError(f"staged backup sha256 verification failed: {rel}")
+
+                manifest_sha = sha256_file(manifest_path)
+                durable_write_bytes(staging / "COMMITTED", (manifest_sha + "\n").encode("utf-8"))
+
+                if _fault_hook is not None:
+                    _fault_hook("after_manifest_before_rename", staging)
+
+                final_dir = self.generations_dir / gen_id
+                if final_dir.exists():
+                    raise ValueError(f"target generation already exists: {gen_id}")
+                os.rename(staging, final_dir)
+                fsync_dir(self.generations_dir)
+
+                if _fault_hook is not None:
+                    _fault_hook("after_rename_before_pointer", final_dir)
+
+                new_ptr: Record = {
+                    "schema": POINTER_SCHEMA,
+                    "gen_id": gen_id,
+                    "seq": next_seq,
+                    "run_id": run_id,
+                    "plan_sha256": plan_sha,
+                    "progress": {
+                        "completed_steps": progress[0],
+                        "train_updates": progress[1],
+                    },
+                    "generation_sha256": manifest_sha,
+                    "content_sha256": content_sha,
+                    "created_utc": created,
+                }
+                if current_ptr is not None:
+                    durable_write_json(self.root / "previous.json", current_ptr)
+                durable_write_json(self.root / "current.json", new_ptr)
+
+                self._prune(keep_generations, new_ptr, current_ptr)
+                return {
+                    "status": "backed_up",
+                    "gen_id": gen_id,
+                    "seq": next_seq,
+                    "run_id": run_id,
+                    "plan_sha256": plan_sha,
+                    "progress": {"completed_steps": progress[0], "train_updates": progress[1]},
+                    "content_sha256": content_sha,
+                    "files": len(copied_entries),
+                    "bytes": total_bytes,
+                    "reason": reason,
+                }
+            except BaseException:
+                if _fault_hook is None:
+                    shutil.rmtree(staging, ignore_errors=True)
+                raise
+            finally:
+                shutil.rmtree(snap_dir, ignore_errors=True)
+
+    def _prune(
+        self, keep_generations: int, current_ptr: Record, previous_ptr: Record | None
+    ) -> None:
+        protected = {string(current_ptr["gen_id"])}
+        if previous_ptr is not None:
+            protected.add(string(previous_ptr["gen_id"]))
+        committed = sorted(
+            p.name
+            for p in self.generations_dir.iterdir()
+            if p.is_dir() and not p.is_symlink() and p.name.startswith("gen-")
+        )
+        excess = len(committed) - keep_generations
+        for name in committed[: max(0, excess)]:
+            if name in protected:
+                continue
+            shutil.rmtree(self.generations_dir / name)
+        fsync_dir(self.generations_dir)
+
+    def verify(
+        self,
+        *,
+        generation: str | None = None,
+        expected_run_id: str | None = None,
+        expected_plan_sha256: str | None = None,
+    ) -> Record:
+        store = self._read_store_identity()
+        run_id = string(store["run_id"])
+        plan_sha = string(store["plan_sha256"])
+        if expected_run_id is not None and run_id != expected_run_id:
+            raise ValueError(f"store run_id mismatch: {run_id} != {expected_run_id}")
+        if expected_plan_sha256 is not None and plan_sha != expected_plan_sha256:
+            raise ValueError("store plan_sha256 mismatch")
+
+        expected_gen_sha: str | None = None
+        if generation is None:
+            ptr = self._read_pointer("current.json", store)
+            if ptr is None:
+                raise ValueError(f"backup store has no committed generation: {self.root}")
+            gen_id = string(ptr["gen_id"])
+            expected_gen_sha = string(ptr["generation_sha256"])
+        else:
+            gen_id = validate_id(generation, "generation")
+            for ptr_name in ("current.json", "previous.json"):
+                try:
+                    ptr = self._read_pointer(ptr_name, store)
+                except ValueError:
+                    continue
+                if ptr is not None and ptr["gen_id"] == gen_id:
+                    expected_gen_sha = string(ptr["generation_sha256"])
+                    break
+
+        return _verify_generation_dir(
+            self.generations_dir / gen_id,
+            expected_run_id=run_id,
+            expected_plan_sha256=plan_sha,
+            expected_gen_sha256=expected_gen_sha,
+        )
+
+    def inspect(self) -> Record:
+        if not (self.root / "store.json").exists():
+            return {"status": "uninitialized", "backup_root": str(self.root), "generations": []}
+        store = self._read_store_identity()
+        run_id = string(store["run_id"])
+        plan_sha = string(store["plan_sha256"])
+        current_id: str | None = None
+        previous_id: str | None = None
+        pointer_errors: dict[str, str] = {}
+        for name in ("current.json", "previous.json"):
+            try:
+                ptr = self._read_pointer(name, store)
+                if ptr is not None:
+                    if name == "current.json":
+                        current_id = string(ptr["gen_id"])
+                    else:
+                        previous_id = string(ptr["gen_id"])
+            except ValueError as exc:
+                pointer_errors[name] = str(exc)
+
+        gens: list[Record] = []
+        orphaned_staging: list[str] = []
+        if self.generations_dir.is_dir():
+            for entry in sorted(self.generations_dir.iterdir()):
+                if entry.name.startswith(".staging-"):
+                    orphaned_staging.append(entry.name)
+                    continue
+                if not entry.is_dir() or not entry.name.startswith("gen-"):
+                    continue
+                try:
+                    verified = _verify_generation_dir(
+                        entry,
+                        expected_run_id=run_id,
+                        expected_plan_sha256=plan_sha,
+                    )
+                    gens.append(
+                        {
+                            "gen_id": entry.name,
+                            "verified": True,
+                            "seq": verified["seq"],
+                            "progress": verified["progress"],
+                            "reason": verified["reason"],
+                            "created_utc": verified["created_utc"],
+                            "files": len(sequence(verified["files"])),
+                            "total_bytes": verified["total_bytes"],
+                        }
+                    )
+                except ValueError as exc:
+                    gens.append({"gen_id": entry.name, "verified": False, "error": str(exc)})
+        return {
+            "status": "ok" if not pointer_errors else "degraded",
+            "backup_root": str(self.root),
+            "run_id": run_id,
+            "plan_sha256": plan_sha,
+            "current": current_id,
+            "previous": previous_id,
+            "pointer_errors": cast(Record, pointer_errors),
+            "orphaned_staging": orphaned_staging,
+            "generations": gens,
+        }
+
+    def restore(
+        self,
+        dest_work_root: Path,
+        *,
+        generation: str | None = None,
+        expected_run_id: str | None = None,
+        expected_plan_sha256: str | None = None,
+        external_bindings: dict[str, Path] | None = None,
+        repo_root: Path | None = None,
+        allow_code_change: bool = False,
+    ) -> Record:
+        dest = dest_work_root.resolve()
+        check_separate_roots(dest, self.root)
+        if dest.exists() and any(dest.iterdir()):
+            raise ValueError(f"refusing to restore into non-empty work root: {dest}")
+
+        try:
+            verified = self.verify(
+                generation=generation,
+                expected_run_id=expected_run_id,
+                expected_plan_sha256=expected_plan_sha256,
+            )
+        except ValueError as exc:
+            if generation is None:
+                info = self.inspect()
+                prev = info.get("previous")
+                good_prev = [
+                    string(record(g)["gen_id"])
+                    for g in sequence(info.get("generations", []))
+                    if record(g).get("verified") is True and record(g).get("gen_id") == prev
+                ]
+                if good_prev:
+                    raise ValueError(
+                        f"{exc}; previous known-good generation {good_prev[0]!r} is intact "
+                        f"(restore explicitly with --generation {good_prev[0]})"
+                    ) from exc
+            raise
+
+        gen_id = string(verified["gen_id"])
+        run_id = string(verified["run_id"])
+        plan_sha = string(verified["plan_sha256"])
+
+        gen_fp = record(verified["code_fingerprint"])
+        live_fp = code_fingerprint(repo_root)
+        if not allow_code_change:
+            if live_fp["source_sha256"] != gen_fp["source_sha256"]:
+                raise ValueError(
+                    "code fingerprint mismatch on restore: backup source_sha256 "
+                    f"{gen_fp['source_sha256']} != live {live_fp['source_sha256']}"
+                )
+            if live_fp["uv_lock_sha256"] != gen_fp["uv_lock_sha256"]:
+                raise ValueError("uv.lock mismatch on restore")
+
+        external_pins = record(verified.get("external_pins", {}))
+        resolved_bindings: dict[str, Record] = {}
+        supplied = external_bindings or {}
+        for name, pin_raw in external_pins.items():
+            pin = record(pin_raw)
+            if name not in supplied:
+                raise ValueError(
+                    f"restore requires explicit --input {name}=<path> for external pinned input"
+                )
+            candidate = supplied[name].resolve()
+            if candidate.is_symlink() or not candidate.is_file():
+                raise ValueError(f"missing external input {name!r}: {candidate}")
+            expected_size = integer(pin["bytes"])
+            expected_sha = validate_sha256(pin["sha256"])
+            if candidate.stat().st_size != expected_size:
+                raise ValueError(f"size mismatch for rebound external input {name!r}: {candidate}")
+            if sha256_file(candidate) != expected_sha:
+                raise ValueError(
+                    f"sha256 mismatch for rebound external input {name!r}: {candidate}"
+                )
+            resolved_bindings[name] = {
+                "path": str(candidate),
+                "sha256": expected_sha,
+                "bytes": expected_size,
+            }
+
+        gen_files = self.generations_dir / gen_id / "files"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        temp_dest = Path(tempfile.mkdtemp(prefix=f".restore-{dest.name}-", dir=dest.parent))
+        try:
+            restored_count = 0
+            for item in sequence(verified["files"]):
+                frec = record(item)
+                rel = safe_relpath(string(frec["path"]))
+                src = resolve_within(gen_files, rel)
+                dst = temp_dest / Path(*rel.parts)
+                digest, size = copy_file_durable(src, dst)
+                if size != integer(frec["bytes"]) or digest != string(frec["sha256"]):
+                    raise ValueError(f"restore verification failed for {rel.as_posix()}")
+                restored_count += 1
+
+            durable_write_json(
+                temp_dest / "ops" / "host-bindings.json",
+                {
+                    "schema": HOST_BINDINGS_SCHEMA,
+                    "run_id": run_id,
+                    "bindings": cast(Record, resolved_bindings),
+                },
+            )
+            durable_write_json(
+                temp_dest / "ops" / "status.json",
+                {
+                    "schema": "bitdraft-ops-status-v1",
+                    "run_id": run_id,
+                    "plan_sha256": plan_sha,
+                    "state": "restored",
+                    "updated_utc": utc_now(),
+                    "restored_from": gen_id,
+                    "completed_steps": [
+                        sid
+                        for sid, sraw in record(
+                            read_json(temp_dest / "ops" / "state.json")["steps"]
+                        ).items()
+                        if record(sraw).get("status") == "completed"
+                    ],
+                    "current_step": None,
+                    "latest_backup": gen_id,
+                    "error": None,
+                },
+            )
+            if dest.exists():
+                dest.rmdir()
+            os.rename(temp_dest, dest)
+            fsync_dir(dest.parent)
+            return {
+                "status": "restored",
+                "work_root": str(dest),
+                "backup_root": str(self.root),
+                "gen_id": gen_id,
+                "seq": verified["seq"],
+                "run_id": run_id,
+                "plan_sha256": plan_sha,
+                "progress": verified["progress"],
+                "restored_files": restored_count,
+                "external_bindings": len(resolved_bindings),
+            }
+        except BaseException:
+            shutil.rmtree(temp_dest, ignore_errors=True)
+            raise

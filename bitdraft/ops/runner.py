@@ -1,0 +1,1064 @@
+from __future__ import annotations
+
+import fcntl
+import os
+import re
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+from collections.abc import Callable
+from pathlib import Path
+from typing import cast
+
+from bitdraft.clock import now, pause
+from bitdraft.config import project_root
+from bitdraft.io import (
+    Record,
+    canonical_json,
+    file_ref,
+    integer,
+    parse_json,
+    read_json,
+    rebase_ref,
+    record,
+    resolve_ref,
+    sequence,
+    sha256_file,
+    string,
+)
+from bitdraft.ops.backup import BackupStore, compute_progress
+from bitdraft.ops.manifest import (
+    OpsPlan,
+    StepSpec,
+    check_separate_roots,
+    durable_write_bytes,
+    durable_write_json,
+    load_host_bindings,
+    resolve_within,
+    safe_relpath,
+    utc_now,
+    validate_sha256,
+    verify_workspace,
+)
+
+CKPT_RE = re.compile(r"^step-(\d+)\.pt$")
+TRAIN_INTERRUPTED_EXIT = 75
+TEMPLATE_RE = re.compile(r"\{(work_root|step_out|input:[A-Za-z0-9._-]+|step:[A-Za-z0-9._-]+)\}")
+TRAIN_PATH_FIELDS: tuple[str, ...] = (
+    "source",
+    "baseline",
+    "frozen_baseline",
+    "vocabulary",
+    "corpus",
+    "dev_corpus",
+    "calibration_corpus",
+    "table_quantizer",
+    "parent",
+)
+
+
+def _append_event(work_root: Path, run_id: str, started: float, event: Record) -> None:
+    line: Record = {
+        "ts_utc": utc_now(),
+        "elapsed_s": round(now() - started, 3),
+        "run_id": run_id,
+        **event,
+    }
+    path = work_root / "ops" / "events.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("ab") as sink:
+        sink.write(canonical_json(line))
+        sink.flush()
+        os.fsync(sink.fileno())
+
+
+def _append_log(work_root: Path, message: str) -> None:
+    path = work_root / "ops" / "ops.log"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as sink:
+        sink.write(f"[{utc_now()}] {message}\n")
+        sink.flush()
+        os.fsync(sink.fileno())
+
+
+def _write_status(
+    work_root: Path,
+    *,
+    run_id: str,
+    plan_sha: str,
+    state: str,
+    completed_steps: list[str],
+    current_step: str | None,
+    latest_backup: str | None,
+    error: str | None = None,
+) -> None:
+    durable_write_json(
+        work_root / "ops" / "status.json",
+        {
+            "schema": "bitdraft-ops-status-v1",
+            "run_id": run_id,
+            "plan_sha256": plan_sha,
+            "state": state,
+            "updated_utc": utc_now(),
+            "completed_steps": completed_steps,
+            "current_step": current_step,
+            "latest_backup": latest_backup,
+            "error": error,
+        },
+    )
+
+
+def _resolve_template(
+    token: str,
+    *,
+    work_root: Path,
+    step_out: Path,
+    staged_inputs: dict[str, Path],
+    external_inputs: dict[str, Path],
+    step_outputs: dict[str, Path],
+) -> str:
+    def _replace(match: re.Match[str]) -> str:
+        key = match.group(1)
+        if key == "work_root":
+            return str(work_root)
+        if key == "step_out":
+            return str(step_out)
+        if key.startswith("input:"):
+            name = key.split(":", 1)[1]
+            if name in staged_inputs:
+                return str(staged_inputs[name])
+            if name in external_inputs:
+                return str(external_inputs[name])
+            raise ValueError(f"unknown input placeholder: {name}")
+        if key.startswith("step:"):
+            sid = key.split(":", 1)[1]
+            if sid not in step_outputs:
+                raise ValueError(f"unknown or future step placeholder: {sid}")
+            return str(step_outputs[sid])
+        raise ValueError(f"unsupported placeholder: {key}")
+
+    return TEMPLATE_RE.sub(_replace, token)
+
+
+def _wrap_argv_with_env(argv: list[str], env_overrides: dict[str, str]) -> list[str]:
+    if not env_overrides:
+        return argv
+    env_bin = shutil.which("env") or "/usr/bin/env"
+    pairs = [f"{key}={env_overrides[key]}" for key in sorted(env_overrides)]
+    return [env_bin, *pairs, *argv]
+
+
+def _step_env(plan: OpsPlan, step: StepSpec) -> dict[str, str]:
+    merged: dict[str, str] = {}
+    if plan.policy.threads is not None:
+        t = str(plan.policy.threads)
+        merged["OMP_NUM_THREADS"] = t
+        merged["MKL_NUM_THREADS"] = t
+        merged["OPENBLAS_NUM_THREADS"] = t
+        merged["NUMEXPR_NUM_THREADS"] = t
+    if step.env:
+        merged.update(step.env)
+    return merged
+
+
+def _latest_checkpoint(step_out: Path) -> tuple[int, Path] | None:
+    ckpt_dir = step_out / "checkpoints"
+    if not ckpt_dir.is_dir():
+        return None
+    best: tuple[int, Path] | None = None
+    for path in sorted(ckpt_dir.iterdir()):
+        if path.is_symlink() or not path.is_file():
+            continue
+        match = CKPT_RE.fullmatch(path.name)
+        if match is None:
+            continue
+        step_num = int(match.group(1))
+        if best is None or step_num > best[0]:
+            best = (step_num, path)
+    return best
+
+
+def _target_updates_from_config(cfg: Record) -> int:
+    if "budget" in cfg:
+        return integer(record(cfg["budget"])["updates"])
+    return integer(cfg.get("updates", 1000))
+
+
+def _pin_ref_for_config(target: Path, config_dir: Path, work_root: Path) -> Record:
+    resolved = target.resolve()
+    if resolved.is_symlink() or not resolved.is_file():
+        raise ValueError(f"missing training config input: {resolved}")
+    base = config_dir if resolved.is_relative_to(work_root) else None
+    return file_ref(resolved, base=base)
+
+
+def _rebase_train_config(
+    raw_cfg: Record,
+    *,
+    source_dir: Path,
+    dest_dir: Path,
+    work_root: Path,
+    config_pins: dict[str, str] | None,
+    staged_inputs: dict[str, Path],
+    external_inputs: dict[str, Path],
+    step_outputs: dict[str, Path],
+    step_out: Path,
+) -> Record:
+    rebased: Record = dict(raw_cfg)
+    pinned_fields = config_pins or {}
+    for field in TRAIN_PATH_FIELDS:
+        if field in pinned_fields:
+            target = Path(
+                _resolve_template(
+                    pinned_fields[field],
+                    work_root=work_root,
+                    step_out=step_out,
+                    staged_inputs=staged_inputs,
+                    external_inputs=external_inputs,
+                    step_outputs=step_outputs,
+                )
+            ).resolve()
+            rebased[field] = _pin_ref_for_config(target, dest_dir, work_root)
+        elif field in rebased and rebased[field] is not None:
+            resolved = resolve_ref(rebased[field], source_dir, verify=True)
+            rebased[field] = _pin_ref_for_config(resolved, dest_dir, work_root)
+    if "development" in rebased and rebased["development"] is not None:
+        dev_cfg = dict(record(rebased["development"]))
+        if "corpus" in dev_cfg and dev_cfg["corpus"] is not None:
+            resolved = resolve_ref(dev_cfg["corpus"], source_dir, verify=True)
+            dev_cfg["corpus"] = _pin_ref_for_config(resolved, dest_dir, work_root)
+        rebased["development"] = dev_cfg
+    rebased.pop("output", None)
+    return rebased
+
+
+def _prepare_train_config(
+    work_root: Path,
+    step: StepSpec,
+    step_out: Path,
+    step_state: Record,
+    *,
+    staged_inputs: dict[str, Path],
+    external_inputs: dict[str, Path],
+    step_outputs: dict[str, Path],
+) -> tuple[Path, int, int]:
+    assert step.config is not None
+    step_ops_dir = work_root / "ops" / "steps" / step.id
+    step_ops_dir.mkdir(parents=True, exist_ok=True)
+    base_cfg_path = step_ops_dir / "base-config.json"
+
+    if base_cfg_path.is_file():
+        expected_base_sha = step_state.get("base_config_sha256")
+        if expected_base_sha is not None and sha256_file(base_cfg_path) != validate_sha256(
+            expected_base_sha
+        ):
+            raise ValueError(f"base training config drifted for step {step.id}")
+        base_cfg = read_json(base_cfg_path)
+        effective_base = _rebase_train_config(
+            base_cfg,
+            source_dir=step_ops_dir,
+            dest_dir=step_ops_dir,
+            work_root=work_root,
+            config_pins=step.config_pins,
+            staged_inputs=staged_inputs,
+            external_inputs=external_inputs,
+            step_outputs=step_outputs,
+            step_out=step_out,
+        )
+        # Re-bind external paths cleanly on a new host while verifying SHA-256 unchanged!
+        for field in step.config_pins or {}:
+            if field in base_cfg and isinstance(base_cfg[field], dict):
+                old_sha = validate_sha256(record(base_cfg[field])["sha256"])
+                new_sha = validate_sha256(record(effective_base[field])["sha256"])
+                if old_sha != new_sha:
+                    raise ValueError(f"pinned input {field!r} sha256 changed for step {step.id}")
+    else:
+        src_cfg_path = resolve_within(work_root, step.config)
+        raw_cfg = read_json(src_cfg_path)
+        effective_base = _rebase_train_config(
+            raw_cfg,
+            source_dir=src_cfg_path.parent,
+            dest_dir=step_ops_dir,
+            work_root=work_root,
+            config_pins=step.config_pins,
+            staged_inputs=staged_inputs,
+            external_inputs=external_inputs,
+            step_outputs=step_outputs,
+            step_out=step_out,
+        )
+        durable_write_json(base_cfg_path, effective_base)
+        step_state["base_config_sha256"] = sha256_file(base_cfg_path)
+
+    target_updates = _target_updates_from_config(effective_base)
+    ckpt_found = _latest_checkpoint(step_out)
+    recorded_ckpt = step_state.get("latest_checkpoint")
+
+    if recorded_ckpt is not None:
+        crec = record(recorded_ckpt)
+        rec_path = resolve_within(work_root, string(crec["path"]))
+        if rec_path.is_file():
+            if rec_path.stat().st_size != integer(crec["bytes"]) or sha256_file(
+                rec_path
+            ) != validate_sha256(crec["sha256"]):
+                raise ValueError(
+                    f"recorded checkpoint corrupted for step {step.id}: {crec['path']}"
+                )
+        else:
+            rec_match = CKPT_RE.fullmatch(rec_path.name)
+            rec_step = int(rec_match.group(1)) if rec_match else -1
+            if ckpt_found is None or ckpt_found[0] <= rec_step:
+                raise ValueError(f"recorded checkpoint missing for step {step.id}: {crec['path']}")
+
+    run_cfg_path = step_ops_dir / "effective-config.json"
+    durable_write_json(run_cfg_path, effective_base)
+    if ckpt_found is not None:
+        step_num, ckpt_path = ckpt_found
+        if ckpt_path.stat().st_size == 0:
+            raise ValueError(f"empty checkpoint refused for step {step.id}: {ckpt_path.name}")
+        if step_num >= target_updates:
+            raise ValueError(
+                f"checkpoint {ckpt_path.name} reached target updates {target_updates} "
+                f"without completed receipt for step {step.id}; inspect before continuing"
+            )
+        resume_cfg = effective_base | {
+            "mode": "resume",
+            "parent": file_ref(ckpt_path, base=step_ops_dir),
+        }
+        resume_path = step_ops_dir / f"resume-from-{step_num:07d}.json"
+        durable_write_json(resume_path, resume_cfg)
+        return resume_path, target_updates, step_num
+
+    return run_cfg_path, target_updates, 0
+
+
+def _verify_completed_step(work_root: Path, step: StepSpec, step_state: Record) -> bool:
+    if step_state.get("status") != "completed":
+        return False
+    outputs = sequence(step_state.get("outputs", []))
+    if not outputs:
+        raise ValueError(f"completed step {step.id} has empty outputs receipt")
+    for raw in outputs:
+        orec = record(raw)
+        rel = safe_relpath(string(orec["path"]))
+        target = resolve_within(work_root, rel)
+        if not target.is_file():
+            raise ValueError(f"missing completed output for step {step.id}: {rel}")
+        if target.stat().st_size != integer(orec["bytes"]) or sha256_file(
+            target
+        ) != validate_sha256(orec["sha256"]):
+            raise ValueError(f"corrupted completed output for step {step.id}: {rel}")
+    if step.completion_check is not None:
+        chk_file = resolve_within(work_root, string(step.completion_check["file"]))
+        data = read_json(chk_file)
+        if data.get(string(step.completion_check["field"])) != step.completion_check["equals"]:
+            raise ValueError(f"completion_check failed for already-completed step {step.id}")
+    if step.kind == "train":
+        res_path = resolve_within(work_root, f"{step.output}/result.json")
+        res = read_json(res_path)
+        if res.get("outcome") != "budget-reached":
+            raise ValueError(f"train step {step.id} result outcome is not budget-reached")
+        resolve_ref(res["export"], res_path.parent, verify=True)
+    return True
+
+
+def _record_output_pin(work_root: Path, path: Path) -> Record:
+    resolved = path.resolve()
+    if resolved.is_symlink() or not resolved.is_file() or not resolved.is_relative_to(work_root):
+        raise ValueError(f"expected regular output inside work_root: {resolved}")
+    rel = safe_relpath(resolved.relative_to(work_root).as_posix()).as_posix()
+    return {"path": rel, "sha256": sha256_file(resolved), "bytes": resolved.stat().st_size}
+
+
+def _collect_train_outputs(
+    work_root: Path, step: StepSpec, step_out: Path
+) -> tuple[list[Record], int]:
+    res_path = step_out / "result.json"
+    if res_path.is_symlink() or not res_path.is_file():
+        raise ValueError(f"train step {step.id} did not write result.json")
+    res = read_json(res_path)
+    ckpt_rel = string(res["checkpoint"])
+    ckpt_path = resolve_within(step_out, ckpt_rel)
+    export_path = resolve_ref(res["export"], step_out, verify=True)
+    pins = [
+        _record_output_pin(work_root, res_path),
+        _record_output_pin(work_root, ckpt_path),
+        _record_output_pin(work_root, export_path),
+    ]
+    seen = {string(p["path"]) for p in pins}
+    for extra in step.expected_outputs:
+        target = resolve_within(work_root, extra)
+        if not target.is_file() or target.stat().st_size == 0:
+            raise ValueError(f"missing or empty expected output for step {step.id}: {extra}")
+        pin = _record_output_pin(work_root, target)
+        if string(pin["path"]) not in seen:
+            pins.append(pin)
+            seen.add(string(pin["path"]))
+    return pins, integer(res["updates"])
+
+
+def _maybe_backup(
+    store: BackupStore | None,
+    work_root: Path,
+    plan: OpsPlan,
+    *,
+    reason: str,
+    started: float,
+    step_id: str | None,
+    live_retry: int = 0,
+    fault_hook: Callable[[str, Path], None] | None = None,
+) -> str | None:
+    if store is None:
+        return None
+    receipt = store.backup(
+        work_root,
+        selection=plan.backup.artifacts,
+        reason=reason,
+        keep_generations=plan.backup.keep_generations,
+        live_retry=live_retry,
+        _fault_hook=fault_hook,
+    )
+    gen_id = string(receipt["gen_id"])
+    _append_event(
+        work_root,
+        plan.run_id,
+        started,
+        {"step": step_id, "event": "backup", "receipt": receipt},
+    )
+    _append_log(
+        work_root,
+        f"BACKUP_OK status={receipt['status']} gen={gen_id} seq={receipt['seq']} "
+        f"files={receipt['files']} bytes={receipt['bytes']} reason={reason}",
+    )
+    return gen_id
+
+
+def run_workspace(
+    work_root: Path,
+    *,
+    backup_root: Path | None = None,
+    repo_root: Path | None = None,
+    allow_code_change: bool = False,
+    python_executable: str | None = None,
+    _on_checkpoint_hook: Callable[[str, int, Path], None] | None = None,
+) -> Record:
+    root = work_root.resolve()
+    repo = project_root(repo_root).resolve()
+    started = now()
+
+    verify_workspace(root, repo_root=repo, check_code=True, allow_code_change=allow_code_change)
+    plan = OpsPlan.from_file(root / "ops" / "plan.json", require_source=False)
+    manifest = read_json(root / "ops" / "stage-manifest.json")
+    plan_sha = string(manifest["plan_sha256"])
+
+    store: BackupStore | None = None
+    latest_backup: str | None = None
+    if backup_root is not None:
+        check_separate_roots(root, backup_root)
+        store = BackupStore(backup_root)
+        if (store.root / "store.json").exists():
+            verified_cur = store.verify(expected_run_id=plan.run_id, expected_plan_sha256=plan_sha)
+            cur_prog_raw = record(verified_cur["progress"])
+            cur_prog = (
+                integer(cur_prog_raw["completed_steps"]),
+                integer(cur_prog_raw["train_updates"]),
+            )
+            work_prog = compute_progress(root)
+            if work_prog < cur_prog:
+                raise ValueError(
+                    f"work root progress {work_prog} is behind backup store {cur_prog}; "
+                    "restore from backup instead of running a stale root"
+                )
+            latest_backup = string(verified_cur["gen_id"])
+
+    staged_inputs: dict[str, Path] = {}
+    for item in sequence(manifest["staged_inputs"]):
+        rec = record(item)
+        staged_inputs[string(rec["name"])] = resolve_within(root, string(rec["dest"]))
+    external_inputs = load_host_bindings(root, record(manifest.get("external_pins", {})))
+
+    py = python_executable or sys.executable
+    state_path = root / "ops" / "state.json"
+    state = read_json(state_path)
+    steps_state = record(state["steps"])
+
+    stop_signal: list[int] = []
+
+    def _handle_sig(signum: int, _frame: object) -> None:
+        if not stop_signal:
+            stop_signal.append(signum)
+
+    with (root / "ops" / ".run.lock").open("ab") as lock_file:
+        try:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise ValueError(f"another ops run already holds lock on {root}") from exc
+
+        prev_term = signal.signal(signal.SIGTERM, _handle_sig)
+        prev_int = signal.signal(signal.SIGINT, _handle_sig)
+        completed_list = [
+            step.id
+            for step in plan.steps
+            if step.id in steps_state and record(steps_state[step.id]).get("status") == "completed"
+        ]
+        step_outputs: dict[str, Path] = {}
+        current_step_id: str | None = None
+        try:
+            _append_event(
+                root,
+                plan.run_id,
+                started,
+                {"step": None, "event": "run_start", "steps": len(plan.steps)},
+            )
+            _append_log(
+                root,
+                f"START run={plan.run_id} steps={len(plan.steps)} "
+                f"code={string(record(manifest['code_fingerprint'])['source_sha256'])[:12]}",
+            )
+            _write_status(
+                root,
+                run_id=plan.run_id,
+                plan_sha=plan_sha,
+                state="running",
+                completed_steps=completed_list,
+                current_step=None,
+                latest_backup=latest_backup,
+            )
+
+            for step in plan.steps:
+                current_step_id = step.id
+                step_out = resolve_within(root, step.output)
+                step_state = record(steps_state.get(step.id, {}))
+
+                if _verify_completed_step(root, step, step_state):
+                    step_outputs[step.id] = step_out
+                    _append_event(
+                        root,
+                        plan.run_id,
+                        started,
+                        {"step": step.id, "event": "step_skipped"},
+                    )
+                    _append_log(root, f"STEP_DONE step={step.id} status=skipped elapsed_s=0.0")
+                    continue
+
+                if stop_signal:
+                    sig_val = stop_signal[0]
+                    if store is not None:
+                        latest_backup = _maybe_backup(
+                            store,
+                            root,
+                            plan,
+                            reason=f"interrupted:before-{step.id}:sig-{sig_val}",
+                            started=started,
+                            step_id=step.id,
+                        )
+                    _write_status(
+                        root,
+                        run_id=plan.run_id,
+                        plan_sha=plan_sha,
+                        state="interrupted",
+                        completed_steps=completed_list,
+                        current_step=step.id,
+                        latest_backup=latest_backup,
+                    )
+                    _append_event(
+                        root,
+                        plan.run_id,
+                        started,
+                        {
+                            "step": step.id,
+                            "event": "interrupted",
+                            "signal": sig_val,
+                            "backup": latest_backup,
+                        },
+                    )
+                    _append_log(
+                        root,
+                        f"INTERRUPTED step={step.id} signal={sig_val} backup={latest_backup}",
+                    )
+                    return {
+                        "status": "interrupted",
+                        "run_id": plan.run_id,
+                        "step": step.id,
+                        "signal": sig_val,
+                        "completed_steps": completed_list,
+                        "latest_backup": latest_backup,
+                        "exit_code": TRAIN_INTERRUPTED_EXIT,
+                    }
+
+                attempt = integer(step_state.get("attempts", 0)) + 1
+                step_state["attempts"] = attempt
+                step_state["status"] = "running"
+                steps_state[step.id] = step_state
+                durable_write_json(state_path, state)
+                _write_status(
+                    root,
+                    run_id=plan.run_id,
+                    plan_sha=plan_sha,
+                    state="running",
+                    completed_steps=completed_list,
+                    current_step=step.id,
+                    latest_backup=latest_backup,
+                )
+
+                step_started = now()
+                logs_dir = root / "logs"
+                logs_dir.mkdir(parents=True, exist_ok=True)
+                log_path = logs_dir / f"{step.id}-attempt-{attempt:03d}.log"
+                env_overrides = _step_env(plan, step)
+
+                if step.kind == "train":
+                    cfg_path, target_updates, start_updates = _prepare_train_config(
+                        root,
+                        step,
+                        step_out,
+                        step_state,
+                        staged_inputs=staged_inputs,
+                        external_inputs=external_inputs,
+                        step_outputs=step_outputs,
+                    )
+                    durable_write_json(state_path, state)
+                    raw_argv = [py, "-m", "bitdraft", "train", str(cfg_path), str(step_out)]
+                else:
+                    assert step.command is not None
+                    if step.clean_incomplete_output and step_out.exists():
+                        aside = step_out.with_name(f"{step_out.name}.incomplete-{attempt:03d}")
+                        os.rename(step_out, aside)
+                    resolved_args = [
+                        _resolve_template(
+                            tok,
+                            work_root=root,
+                            step_out=step_out,
+                            staged_inputs=staged_inputs,
+                            external_inputs=external_inputs,
+                            step_outputs=step_outputs,
+                        )
+                        for tok in step.args
+                    ]
+                    raw_argv = [py, "-m", "bitdraft", step.command, *resolved_args]
+                    target_updates = 0
+                    start_updates = 0
+
+                argv = _wrap_argv_with_env(raw_argv, env_overrides)
+                _append_event(
+                    root,
+                    plan.run_id,
+                    started,
+                    {
+                        "step": step.id,
+                        "event": "step_start",
+                        "kind": step.kind,
+                        "attempt": attempt,
+                        "argv": argv,
+                        "log": str(log_path.relative_to(root)),
+                    },
+                )
+                _append_log(
+                    root,
+                    f"STEP_START step={step.id} kind={step.kind} attempt={attempt} "
+                    f"log={log_path.relative_to(root).as_posix()}",
+                )
+
+                stdout_dest = (
+                    resolve_within(root, step.capture_stdout)
+                    if step.capture_stdout is not None
+                    else None
+                )
+                stdout_tmp = (
+                    logs_dir / f"{step.id}-attempt-{attempt:03d}.stdout"
+                    if stdout_dest is not None
+                    else None
+                )
+
+                last_seen_ckpt_step = start_updates
+                forwarded = False
+
+                with log_path.open("wb") as err_sink:
+                    out_handle = stdout_tmp.open("wb") if stdout_tmp is not None else err_sink
+                    proc: subprocess.Popen[bytes] | None = None
+                    try:
+                        proc = subprocess.Popen(
+                            argv,
+                            cwd=repo,
+                            stdout=out_handle,
+                            stderr=err_sink,
+                        )
+                        while proc.poll() is None:
+                            if stop_signal and not forwarded:
+                                forwarded = True
+                                proc.send_signal(signal.SIGTERM)
+                                deadline = now() + plan.policy.grace_seconds
+                                while proc.poll() is None and now() < deadline:
+                                    pause(min(0.1, plan.backup.poll_seconds))
+                                if proc.poll() is None:
+                                    proc.kill()
+                                    proc.wait()
+                                break
+                            if step.kind == "train":
+                                found = _latest_checkpoint(step_out)
+                                if found is not None and found[0] > last_seen_ckpt_step:
+                                    ckpt_step, ckpt_path = found
+                                    try:
+                                        ckpt_pin = _record_output_pin(root, ckpt_path)
+                                    except (FileNotFoundError, ValueError):
+                                        ckpt_pin = None
+                                    if ckpt_pin is not None and integer(ckpt_pin["bytes"]) > 0:
+                                        last_seen_ckpt_step = ckpt_step
+                                        step_state["updates"] = ckpt_step
+                                        step_state["latest_checkpoint"] = ckpt_pin
+                                        durable_write_json(state_path, state)
+                                        _append_event(
+                                            root,
+                                            plan.run_id,
+                                            started,
+                                            {
+                                                "step": step.id,
+                                                "event": "checkpoint",
+                                                "updates": ckpt_step,
+                                                "target_updates": target_updates,
+                                                "checkpoint": ckpt_path.name,
+                                            },
+                                        )
+                                        _append_log(
+                                            root,
+                                            f"PROGRESS step={step.id} updates={ckpt_step} "
+                                            f"target={target_updates} checkpoint={ckpt_path.name}",
+                                        )
+                                        if plan.backup.on_checkpoint and store is not None:
+                                            try:
+                                                latest_backup = _maybe_backup(
+                                                    store,
+                                                    root,
+                                                    plan,
+                                                    reason=f"checkpoint:{step.id}:step-{ckpt_step}",
+                                                    started=started,
+                                                    step_id=step.id,
+                                                    live_retry=3,
+                                                )
+                                            except (FileNotFoundError, ValueError) as bk_exc:
+                                                is_transient = isinstance(
+                                                    bk_exc, FileNotFoundError
+                                                ) or (
+                                                    "source file changed during copy" in str(bk_exc)
+                                                )
+                                                if not is_transient or proc.poll() is None:
+                                                    raise
+                                                _append_log(
+                                                    root,
+                                                    f"BACKUP_DEFERRED step={step.id} "
+                                                    f"reason=child-exiting detail={bk_exc}",
+                                                )
+                                        if _on_checkpoint_hook is not None:
+                                            _on_checkpoint_hook(step.id, ckpt_step, ckpt_path)
+                            pause(plan.backup.poll_seconds)
+                        rc = proc.wait()
+                    finally:
+                        if proc is not None and proc.poll() is None:
+                            proc.terminate()
+                            try:
+                                proc.wait(timeout=min(5.0, plan.policy.grace_seconds))
+                            except subprocess.TimeoutExpired:
+                                proc.kill()
+                                proc.wait()
+                        if stdout_tmp is not None:
+                            out_handle.close()
+
+                # Check if a newer checkpoint landed right before child exit (e.g. signal-stop).
+                if step.kind == "train":
+                    found = _latest_checkpoint(step_out)
+                    if found is not None and found[0] > last_seen_ckpt_step:
+                        ckpt_step, ckpt_path = found
+                        if ckpt_path.stat().st_size > 0:
+                            last_seen_ckpt_step = ckpt_step
+                            step_state["updates"] = ckpt_step
+                            step_state["latest_checkpoint"] = _record_output_pin(root, ckpt_path)
+                            durable_write_json(state_path, state)
+
+                train_finished_cleanly = (
+                    step.kind == "train"
+                    and rc == 0
+                    and (step_out / "result.json").is_file()
+                    and read_json(step_out / "result.json").get("outcome") == "budget-reached"
+                    and integer(read_json(step_out / "result.json")["updates"]) == target_updates
+                )
+
+                if (stop_signal and not train_finished_cleanly) or (
+                    step.kind == "train"
+                    and rc in (0, TRAIN_INTERRUPTED_EXIT)
+                    and (step_out / "result.json").is_file()
+                    and read_json(step_out / "result.json").get("outcome") == "signal-stop"
+                ):
+                    sig_val = stop_signal[0] if stop_signal else int(signal.SIGTERM)
+                    step_state["status"] = "interrupted"
+                    durable_write_json(state_path, state)
+                    _append_log(
+                        root,
+                        f"INTERRUPTED step={step.id} signal={sig_val} updates={last_seen_ckpt_step}",
+                    )
+                    _append_event(
+                        root,
+                        plan.run_id,
+                        started,
+                        {
+                            "step": step.id,
+                            "event": "interrupted",
+                            "signal": sig_val,
+                            "updates": last_seen_ckpt_step,
+                        },
+                    )
+                    if store is not None:
+                        latest_backup = _maybe_backup(
+                            store,
+                            root,
+                            plan,
+                            reason=f"interrupted:{step.id}:sig-{sig_val}",
+                            started=started,
+                            step_id=step.id,
+                        )
+                    _write_status(
+                        root,
+                        run_id=plan.run_id,
+                        plan_sha=plan_sha,
+                        state="interrupted",
+                        completed_steps=completed_list,
+                        current_step=step.id,
+                        latest_backup=latest_backup,
+                    )
+                    return {
+                        "status": "interrupted",
+                        "run_id": plan.run_id,
+                        "step": step.id,
+                        "signal": sig_val,
+                        "completed_steps": completed_list,
+                        "latest_backup": latest_backup,
+                        "exit_code": TRAIN_INTERRUPTED_EXIT,
+                    }
+
+                if rc != 0:
+                    raise ValueError(
+                        f"step {step.id} failed with exit code {rc}; inspect {log_path}"
+                    )
+
+                if stdout_dest is not None and stdout_tmp is not None:
+                    raw_out = stdout_tmp.read_bytes()
+                    if stdout_dest.suffix == ".json":
+                        parsed = parse_json(raw_out.decode("utf-8"))
+                        durable_write_json(stdout_dest, parsed)
+                    else:
+                        durable_write_bytes(stdout_dest, raw_out)
+                    stdout_tmp.unlink(missing_ok=True)
+
+                if step.kind == "train":
+                    res_data = read_json(step_out / "result.json")
+                    if (
+                        res_data.get("outcome") != "budget-reached"
+                        or integer(res_data["updates"]) != target_updates
+                    ):
+                        raise ValueError(
+                            f"train step {step.id} stopped unexpectedly: "
+                            f"outcome={res_data.get('outcome')} updates={res_data.get('updates')}"
+                        )
+                    pins, final_updates = _collect_train_outputs(root, step, step_out)
+                    step_state["updates"] = final_updates
+                    ckpt_final = resolve_within(step_out, string(res_data["checkpoint"]))
+                    step_state["latest_checkpoint"] = _record_output_pin(root, ckpt_final)
+                    step_state["export"] = rebase_ref(res_data["export"], root, source=step_out)
+                else:
+                    pins = []
+                    seen: set[str] = set()
+                    candidates = list(step.expected_outputs)
+                    if step.capture_stdout is not None and step.capture_stdout not in candidates:
+                        candidates.append(step.capture_stdout)
+                    for rel in candidates:
+                        target = resolve_within(root, rel)
+                        if not target.is_file() or target.stat().st_size == 0:
+                            raise ValueError(
+                                f"missing or empty expected output for step {step.id}: {rel}"
+                            )
+                        pin = _record_output_pin(root, target)
+                        if string(pin["path"]) not in seen:
+                            pins.append(pin)
+                            seen.add(string(pin["path"]))
+                    if step.completion_check is not None:
+                        chk_file = resolve_within(root, string(step.completion_check["file"]))
+                        chk_data = read_json(chk_file)
+                        if (
+                            chk_data.get(string(step.completion_check["field"]))
+                            != step.completion_check["equals"]
+                        ):
+                            raise ValueError(f"completion_check failed for step {step.id}")
+                    if not pins:
+                        pins.append(_record_output_pin(root, log_path))
+
+                step_state["status"] = "completed"
+                step_state["outputs"] = cast(list[object], pins)
+                step_state["elapsed_s"] = round(now() - step_started, 3)
+                durable_write_json(state_path, state)
+                completed_list.append(step.id)
+                step_outputs[step.id] = step_out
+
+                if step.backup_after and store is not None:
+                    latest_backup = _maybe_backup(
+                        store,
+                        root,
+                        plan,
+                        reason=f"step-complete:{step.id}",
+                        started=started,
+                        step_id=step.id,
+                    )
+
+                _append_event(
+                    root,
+                    plan.run_id,
+                    started,
+                    {
+                        "step": step.id,
+                        "event": "step_complete",
+                        "elapsed_s": step_state["elapsed_s"],
+                        "outputs": len(pins),
+                        "backup": latest_backup,
+                    },
+                )
+                _append_log(
+                    root,
+                    f"STEP_DONE step={step.id} status=completed elapsed_s={step_state['elapsed_s']}",
+                )
+
+            _write_status(
+                root,
+                run_id=plan.run_id,
+                plan_sha=plan_sha,
+                state="completed",
+                completed_steps=completed_list,
+                current_step=None,
+                latest_backup=latest_backup,
+            )
+            _append_event(
+                root,
+                plan.run_id,
+                started,
+                {"step": None, "event": "run_complete", "backup": latest_backup},
+            )
+            _append_log(
+                root,
+                f"RUN_COMPLETE run={plan.run_id} steps={len(completed_list)}/{len(plan.steps)} "
+                f"backup={latest_backup}",
+            )
+            return {
+                "status": "completed",
+                "run_id": plan.run_id,
+                "plan_sha256": plan_sha,
+                "completed_steps": completed_list,
+                "latest_backup": latest_backup,
+                "exit_code": 0,
+            }
+        except BaseException as exc:
+            _write_status(
+                root,
+                run_id=plan.run_id,
+                plan_sha=plan_sha,
+                state="failed",
+                completed_steps=completed_list,
+                current_step=current_step_id,
+                latest_backup=latest_backup,
+                error=str(exc),
+            )
+            _append_event(
+                root,
+                plan.run_id,
+                started,
+                {"step": current_step_id, "event": "run_failed", "error": str(exc)},
+            )
+            _append_log(
+                root,
+                f"RUN_FAILED run={plan.run_id} step={current_step_id} error={exc}",
+            )
+            raise
+        finally:
+            signal.signal(signal.SIGTERM, prev_term)
+            signal.signal(signal.SIGINT, prev_int)
+
+
+def workspace_status(
+    *,
+    work_root: Path | None = None,
+    backup_root: Path | None = None,
+) -> Record:
+    out: Record = {"schema": "bitdraft-ops-report-v1"}
+    if work_root is not None:
+        work = work_root.resolve()
+        status_path = work / "ops" / "status.json"
+        state_path = work / "ops" / "state.json"
+        out["work"] = {
+            "work_root": str(work),
+            "status": read_json(status_path) if status_path.is_file() else None,
+            "progress": {
+                "completed_steps": compute_progress(work)[0],
+                "train_updates": compute_progress(work)[1],
+            },
+            "state": read_json(state_path) if state_path.is_file() else None,
+        }
+    if backup_root is not None:
+        out["backup"] = BackupStore(backup_root).inspect()
+    return out
+
+
+def jobwatch_command(
+    work_root: Path,
+    *,
+    backup_root: Path | None = None,
+    repo_root: Path | None = None,
+    jobwatch_script: str = "$JW",
+    project: str = "bitdraft",
+    group: str = "gpu",
+    stall: str = "30m",
+    deadline: str | None = None,
+    thread: str = "$THREAD",
+) -> Record:
+    work = work_root.resolve()
+    repo = project_root(repo_root).resolve()
+    manifest = read_json(work / "ops" / "stage-manifest.json")
+    run_id = string(manifest["run_id"])
+    py = str(repo / ".venv" / "bin" / "python")
+    inner_parts = [py, "-u", "-m", "bitdraft.ops", "run", str(work)]
+    if backup_root is not None:
+        check_separate_roots(work, backup_root)
+        inner_parts.extend(["--backup", str(backup_root.resolve())])
+    inner_cmd = shlex.join(inner_parts)
+    argv = [
+        "python3",
+        jobwatch_script,
+        "start",
+        "--job",
+        run_id,
+        "--project",
+        project,
+        "--thread",
+        thread,
+        "--group",
+        group,
+        "--cwd",
+        str(repo),
+        "--cmd",
+        inner_cmd,
+        "--log",
+        str(work / "ops" / "ops.log"),
+        "--metric",
+        "updates=updates=([0-9]+)",
+        "--stall",
+        stall,
+        "--done",
+        "RUN_COMPLETE",
+        "--fail",
+        "RUN_FAILED|Traceback",
+        "--inbox-only",
+    ]
+    if deadline is not None:
+        argv.extend(["--deadline", deadline])
+    return {
+        "schema": "bitdraft-ops-jobwatch-v1",
+        "run_id": run_id,
+        "argv": argv,
+        "shell": " ".join(part if part.startswith("$") else shlex.quote(part) for part in argv),
+    }
