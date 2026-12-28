@@ -9,10 +9,8 @@ compact WSP candidate separately if neither dominates. Keep the FFN binary.
 
 ## Authorized
 
-2026-12-27. Philip requested a fix for stock DFlash concurrency. An
-agent is investigating the GPU sampling path in a separate checkout.
-Require B1 signatures and counts for swapped slots and the existing
-B2/B4/B8 panels, with the CPU fallback kept as a diagnostic control.
+2026-12-27. Philip requested a local fix for stock DFlash concurrency,
+including swapped slots and the existing B2/B4/B8 checks against B1.
 
 2026-12-27. Philip approved two hours on the 5080 for fresh NVFP4
 baselines, order and repeat checks, CUDA sampling qualification and
@@ -61,6 +59,12 @@ decision needs larger independent comparisons and a complete rehearsal
 of the chosen recipe.
 
 ## State
+
+2026-12-27. [Stock GPU sampling](../results/local-qualification/stock-sampling.md)
+fixed in the isolated candidate. Reserving sampler outputs across slot
+changes cleared all 127 count failures. Greedy and top-k slot swaps,
+288 stock checks and 42 BitDraft controls passed. The shared serving
+runtime is unchanged. Stock timings are standalone.
 
 2026-12-27. [NVFP4 development baselines](../results/local-qualification/nvfp4-baselines.md)
 closed after 85 minutes. W1_M led general DEV by 7.04% over stock.
@@ -225,9 +229,8 @@ Open beyond the broad pass, in priority order:
    The shared-tokenizer prototype only tested reconstruction.
 4. For serving speed, integrate and time the exact 16-position FFN and
    eligible GPU top-1 paths separately. Verify WSP dispatch and profile
-   target prefill. Diagnose stock backend sampling under simultaneous
-   multi-slot load before comparing its speed. Recheck slot swaps and
-   72 cases per width against true B1 counts and output signatures.
+   target prefill. Use the fixed sampler for future concurrent comparisons.
+   Retest all arms together before ranking serving throughput.
 
 The remaining text preserves the original proposal for reference.
 Use the latest findings above to distinguish completed first passes

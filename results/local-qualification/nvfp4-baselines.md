@@ -124,6 +124,10 @@ cache reuse, variable arrival rates, saturation and sampled concurrency.
 
 ### Why stock timings are withheld
 
+The [follow-up GPU fix](stock-sampling.md) resolved the count drift
+on this panel. Its standalone timings use a separate build. The
+original comparison below preserves the failure evidence.
+
 The default stock drafter changed proposed or accepted counts in 28/72,
 42/72 and 57/72 requests at B2/B4/B8. Every such request was in a slot
 above zero. Across just the 64 common cases its acceptance fell from

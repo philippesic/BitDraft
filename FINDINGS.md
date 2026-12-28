@@ -8,6 +8,7 @@ and the local backup outside this repository.
 
 | ID | Status | Headline takeaway | Detail |
 | --- | --- | --- | --- |
+| F061 | active | Preserving GPU sampler outputs restored stock DFlash acceptance to 55.96% through B8 on the 64 common NVFP4 cases | [Stock sampling](results/local-qualification/stock-sampling.md) |
 | F060 | active-caveat | On NVFP4 DEV, W1_M gained 7.0% vs stock at B1. Short waves favored target-only at B4/B8. Stock draft counts drifted above B1 | [NVFP4 baselines](results/local-qualification/nvfp4-baselines.md) |
 | F059 | active-caveat | Guarded trainer and local v14 pass single-slot checks. Qualify host memory before long QAT | [local-qualification](results/local-qualification/result.md) |
 | F058 | active-caveat | Halving peak rates improved both batch sizes. Keep 116 windows for speed and recheck on more unique data | [binary-screen](results/binary-screen/result.md) |
@@ -26,6 +27,17 @@ and the local backup outside this repository.
 | F034 | active | 4-bit accepts more per round on matched data; W1_M wins or ties serving speed via cheaper 1-bit FFN & compact vocab | [one-bit-attribution](results/one-bit-attribution/result.md) |
 
 ## Training and evaluation audits
+
+### F061: Why did concurrent stock DFlash lose acceptance?
+
+The allocator reused candidate ID storage across draft positions when
+the active slot changed. A [local patch](results/local-qualification/stock-sampling.md)
+keeps outputs alive through readback for every sampler chain. The
+unpatched control reproduced 127 count discrepancies across 216
+concurrent requests. The fixed GPU path reproduced single-slot output
+signatures and draft counts on all 216. Apply the patch on top of the
+isolated multi-slot build for new greedy comparisons. Retain the old
+results as failure evidence and remeasure all arms together for speed claims.
 
 ### F060: What changes on the NVFP4 target?
 
