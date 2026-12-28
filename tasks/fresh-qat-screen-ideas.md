@@ -123,6 +123,12 @@ of the chosen recipe.
 
 ## State
 
+2026-12-28 13:41 Pacific. Philip confirmed both resets were manual after
+loss of remote access. He requested hardware diagnosis and authorized
+the spare Lexar USB image. Readback and signature verified. Keep GPU
+work paused for [offline testing](../results/local-qualification/host-diagnosis.md#offline-test-for-philip).
+Record current Curve Optimizer and possible fabric tuning alongside EXPO.
+
 2026-12-28. Parent reproduced an incorrect healthy status on a corrupted
 backup. Status now returns degraded and exits 1, and generation checks
 verify saved progress against the manifest. See the before and after

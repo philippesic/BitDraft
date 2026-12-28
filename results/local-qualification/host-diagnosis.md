@@ -55,8 +55,8 @@ shutdown trail. Local writes continued until at least 12:47:08, including
 a B4 W1_M cache experiment and a CPU recipe rehearsal. The last saved
 system activity sample at 12:40 showed 21.4 GiB available. The 12:50
 sample is absent. The next boot began at 13:23:51. The reset reason
-reports an ACPI power transition. These records establish neither the
-cause nor the exact time or initiator of the reset. The kernel journal
+reports an ACPI power transition. Philip confirmed another manual reboot
+after loss of remote access. The cause and failure time remain unknown. The kernel journal
 has no warnings after 12:25 in the prior boot. Both DIMMs still report
 6400 MT/s configured. Keep the GPU queue paused pending investigation.
 
@@ -120,7 +120,7 @@ could all produce disagreement between cached and direct reads.
 
 - Both 16 GB Corsair CMK32GX5M2B6400Z36 modules reported rank 1 and
   6400 configured. Repeated SPD reads agreed, including base CRCs.
-  [Corsair lists 4800 as SPD speed](https://www.corsair.com/us/en/p/memory/cmk32gx5m2b6400z36/vengeance-32gb-2x16gb-ddr5-dram-6400mt-s-cl36-memory-kit-cmk32gx5m2b6400z36).
+  [Corsair lists 6400 at 1.35 V for the tested profile and 4800 at 1.1 V for SPD](https://www.corsair.com/us/en/p/memory/cmk32gx5m2b6400z36/vengeance-32gb-2x16gb-ddr5-dram-6400mt-s-cl36-memory-kit-cmk32gx5m2b6400z36).
   SMBIOS reports no system ECC. No EDAC controller is exposed. Actual
   voltages, selected profile and CPU tuning require firmware inspection.
   [ASUS lists newer stability updates](https://rog.asus.com/nz/motherboards/rog-strix/rog-strix-x870e-e-gaming-wifi/helpdesk_bios/)
@@ -133,22 +133,29 @@ could all produce disagreement between cached and direct reads.
   check, PCIe bus error, NVMe I/O error or IOMMU fault surfaced. Older
   I/O errors named nbd15. Both pstore directories were empty.
 - The Samsung 9100 PRO still reports zero media errors and error-log
-  entries and 94 unsafe shutdowns in 117 power cycles. No timestamps tie
-  these to the incidents. Check GPU power and PCIe history separately,
+  entries. Unsafe shutdowns rose from 94 to 96 and power cycles from 117
+  to 119 across the two manual resets. Check GPU power and PCIe history separately,
   especially if another disconnect occurs. [Clean short reads under
   training load](result.md#host-integrity) do not clear intermittent faults.
 
 ## Offline test for Philip
 
-A local maintenance window, keyboard, display and an expendable USB stick
-are required. No reboot, boot changes, disk imaging or stress test performed.
+December 28, 13:41 Pacific. Philip reported Curve Optimizer tuning and
+possible manual FCLK. Exact values remain unknown. Record them before
+changing anything. A 60-second Linux stressapptest on 8 GiB at 6400
+reported no errors. The check covered only a subset of RAM. Philip
+authorized imaging the newly inserted 57.6 GiB Lexar USB only. Direct
+readback matched all 258 MiB and the signed EFI executable. No firmware
+or boot settings changed. The first two preparation steps are complete.
+Offline testing is pending. Private receipts are in
+`artifacts/foundation-1228/lead/live-host/` (`ram-6400.log`,
+`smart.log`, `usb-direct.log`).
 The full procedure and read-back check are in `artifacts/host-diagnosis-1227/README.md`.
 
 1. Finish jobs, back up, record current tuning and have recovery keys available.
    In that directory run `sha256sum -c MEDIA.sha256`. The [PassMark Free
    V12](https://www.memtest86.com/download.htm) x64 EFI signature verified
-   against this host's enrolled Microsoft UEFI CA 2023. The installed
-   Memtest86+ lacks a signature table. Actual USB boot remains untested.
+   against this host's enrolled Microsoft UEFI CA 2023. Actual USB boot remains untested.
 2. In Ubuntu Disks, identify a spare USB drive of at least 2 GB by serial and
    size. Restore `memtest86-usb.img` to that whole USB drive. **This erases
    the selected drive.** Leave the internal NVMe untouched. Restart with Del
@@ -160,7 +167,9 @@ The full procedure and read-back check are in `artifacts/host-diagnosis-1227/REA
    Philip's approval prioritize stock CPU and Auto/JEDEC memory, EXPO/XMP
    off, expected 4800. Record actual speed. Treat errors, warnings, hangs
    or incomplete tests as unresolved. Allow several hours per configuration.
-4. Failure only at 6400 favors configuration instability. Stay at the
+4. Failure with current tuning and success at stock implicates the
+   combination. Retest EXPO alone before isolating FCLK and Curve
+   Optimizer changes individually. Stay at the
    passing baseline. Failure at stock calls for separate module and slot
    tests. Errors following one stick implicate it. Errors following a
    slot implicate the board or controller path. Even after clean passes,
