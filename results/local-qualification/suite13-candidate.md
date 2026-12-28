@@ -1,4 +1,4 @@
-# NVFP4 candidate v2 preparation
+# NVFP4 candidate v2 preparation and measurement protocol
 
 December 28, 2026. **Quarantined.** The [candidate manifest](../../bitdraft/eval/suite13-candidate.json)
 extends the [original roster](../../bitdraft/eval/suite13-roster.json)
@@ -80,13 +80,43 @@ responses reproduced the [original report](suite13.md#artifact-disposition).
   Its pending rows bind first-turn tokens and expose the follow-up text
   to isolation. Keep both expanded protection files alongside the
   existing inputs. They contain 7,799 identities and 1,052 text rows.
-- Once separately authorized and available, pass `--histories DIR` to
-  the same command with a fresh destination. It accepts only a sealed
-  target session matching the exact plan. The old session failed this
-  check. Keep cap stops. The importer renders all second turns at cap
-  512 and writes a separate `assembled/` inventory for a new audit.
-  This path still needs real receipts. The original runner and report
-  accept only v1. No historical clearance transfers to the candidate.
+
+## V2 execution after clearance
+
+These stages are blocked locally. Each generation or measurement also
+requires separate compute authorization. Use fresh private directories.
+Keep the original prepared tree and sampler at `ARTIFACTS/suite13`.
+
+1. The active review must cover the pending `workloads.json` and clear
+   suite-public. Run `suite13-v2 histories ARTIFACTS PENDING --run H`
+   for the 32 target responses. Keep cap stops. H binds the review,
+   inputs, request plan, launch, raw session and completion receipt.
+2. On CPU, `suite13 candidate ARTIFACTS READY --histories H` repeats
+   deterministic preparation, verifies that archived review and session,
+   renders the follow-ups at cap 512 and writes `READY/assembled/`.
+   Keep all history inputs and audit dependencies available. A bare
+   session or historical v1 run cannot supply these answers.
+3. Independently audit both pending and assembled workload files together.
+   Every v2 measurement and report checks both registrations, current
+   stage clearance, the history receipt, regenerated follow-ups, full
+   roster and protection. Repeat requires public clearance. Run
+   `suite13-v2 STAGE ARTIFACTS READY --run R` for batch, public, repeat,
+   reference and then report. Use the same reviewed inventory throughout.
+   Keep each arm's 32 batch cases at widths 1, 2, 4 and 8 separate.
+   The 44 repeats use one public case per stratum. DEV stays out.
+4. `report-v2.json` separates SPEED and WildChat follow-ups and shows
+   paired intervals, observed reference gaps and descriptive resampling.
+   Omit finite-population estimates wherever a stratum exhausts or
+   exceeds its reference. Never top up public from reference. Optional
+   `--release MODELS` restricts comparison to public and batch plus
+   report. Neither path issues a release verdict or validates sizes.
+
+Synthetic CLI replay exercised every stage and all four arms, including
+rejection of changed launches, tasks and protection. On the real tree
+all six actions refused missing active clearance before creating a run.
+The v1 runner remains separate. Replaying the recorded v1 sessions gave
+the identical report SHA-256
+`54f91994b2b07e71f6c5294e91f8a26be6cf78dbf83ad6c578e58a755d203500`.
 
 ## Isolation remains blocking
 
@@ -100,6 +130,37 @@ writer stream to an addition. The import policy blocks reserved identities
 even for an existing gate source. Keep the flags and protection intact.
 Resolving that admission issue needs explicit isolation review. A lexical
 review alone cannot clear a hard match.
+
+The offline trace joined each of the 24 source IDs to exactly one of the
+180 frozen gate-v1 long confirmation tasks and its resolved 8K or 16K
+SPEED row. All message bytes, ancestry, tools, thinking flags and
+512-token caps agreed with the gate. Each hard hit comprised the ID
+and canonical message hash. Both occur in the protection records from
+December 26, the follow-up ledger and the 105,092-entry TRAIN exclusion
+ledger. The original reconstruction reserved the entire SPEED pool.
+The ledger records exclusion from training. It cannot establish actual
+training use.
+
+There were zero matching identities or prompt token hashes across
+5,120 retained streams, 1,040 prior bank rows, 1,114 review rows and
+1,141 DEV rows. Stream prompt hashes were recomputed. This bounds the
+claim to retained data. The longest exact contiguous normalized spans
+for the three flagged long rows in the pending workload were as follows.
+
+| Row (one-based) | Prior links | Shared passage | Tokens |
+| --- | ---: | --- | ---: |
+| 22 | 20 streams, 6 bank rows | Table separators | 24–68 |
+| 25 | 1 stream | HTTP Accept header | 34 |
+| 85 | 1 stream | MDN JavaScript reference URL prefix | 24 |
+
+Current policy rejects every reserved import and forbids clearing an
+identity hit by review. Future options require a separately approved
+design. A versioned snapshot could register the frozen gate pool as
+evaluation tasks and let the candidate reference those exact records.
+Alternatively use a new pinned pool of independently sourced long tasks
+and rerun deterministic selection and isolation as a new candidate.
+Preserve every TRAIN exclusion and screen against all writer records
+in either design. No exception or snapshot change was made here.
 
 Three long and all 30 OpenHands additions had lexical hits. No pending
 follow-up had a hit. These checks do not cover the missing target answers.
@@ -115,4 +176,7 @@ and CPU reconstruction evidence under `artifacts/suite13-inputs/`, and
 the original inputs and reports intact for Philip's review. The isolation
 plan under `probe2/` used the same pinned workload bytes. Its report hash
 is `c6dc1704cbfce8856f54c16b2610e9719895f36f4507d74180d82a1463df172d`.
+Private trace scripts, row evidence, CLI refusal logs and v1 replay are
+under `artifacts/suite13-428-checks/`. The trace SHA-256 is
+`69b6acb38def311d7c358c244ce96d63e3940b4c4ede685430cdb09a538bcb91`.
 No generation, activation, upload or publication.

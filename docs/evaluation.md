@@ -115,9 +115,9 @@ split, including the target's stop reason.
 
 The [342-case diagnostic](../results/local-qualification/suite13.md) remains quarantined.
 The separate [428-case candidate](../results/local-qualification/suite13-candidate.md)
-adds 32 follow-ups, 24 long and 30 agentic cases. Prepare it on CPU with
-`suite13 candidate ARTIFACTS NEW_DIR`. It needs 32 target answers, isolation
-review and independent measurements. All counts and runs below refer to the original suite.
+adds 32 follow-ups, 24 long and 30 agentic cases. Prepare on CPU with
+`suite13 candidate ARTIFACTS NEW_DIR`. The [v2 runner](../results/local-qualification/suite13-candidate.md#v2-execution-after-clearance)
+requires clearance before histories and fresh review before measurements. The original suite follows.
 
 Philip approved a separate evaluation protocol on December 27, 2026. Gate v1
 above and its historical results retain their original meaning. The

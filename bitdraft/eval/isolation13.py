@@ -12,7 +12,7 @@ from bitdraft.data.tokenizer import json_rows, parquet_rows
 from bitdraft.eval.gate import WORKLOADS
 from bitdraft.eval.suite13 import MODELS, Row, pins, require, verify_files
 from bitdraft.eval.suite13_data import KINDS, QUAL, REVIEW_PINS, raw_tools, retained, speed_row
-from bitdraft.eval.suite13_run import roster
+from bitdraft.eval.suite13_roster import roster
 from bitdraft.io import canonical_json, parse_json, read_json, record, sequence, sha256_file, string
 
 ARCHIVE = WORKLOADS | {

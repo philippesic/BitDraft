@@ -1,4 +1,3 @@
-from collections import Counter
 from pathlib import Path
 
 import bitdraft.data.isolation as isolation
@@ -8,7 +7,6 @@ from bitdraft.eval.suite13 import (
     FIXED,
     INPUT_HASH,
     MODELS,
-    SEED,
     TOKENIZER,
     VERIFIER,
     Row,
@@ -20,90 +18,13 @@ from bitdraft.eval.suite13 import (
     validate_session,
     verify_files,
 )
-from bitdraft.eval.suite13_data import CAPS, DEV_CAPS, build, histories, order, verify_review
+from bitdraft.eval.suite13_data import DEV_CAPS, build, histories, order, verify_review
+from bitdraft.eval.suite13_roster import ROSTER, ROSTER_HASH, SIZES, manifest, roster
+from bitdraft.eval.suite13_v2 import expanded_roster
 from bitdraft.eval.verifier import verify_sampler
-from bitdraft.io import file_ref, read_json, record, sequence, sha256_file, string, write_json
+from bitdraft.io import file_ref, read_json, record, sha256_file, string, write_json
 
-ROSTER = Path(__file__).with_name("suite13-roster.json")
-ROSTER_HASH = "552f0083580ddf4758c007cb0184c891fd4aecaca7015af250447c5bdeaff50e"
-SIZES = {
-    "public": dict(general=110, sampled=66, thinking=24, multi=16, long=24, agentic=30, tools=72),
-    "reference": dict(
-        general=176, sampled=132, thinking=40, multi=32, long=48, agentic=60, tools=144
-    ),
-    "batch": dict(batch=32),
-    "dev": dict(general=12, sampled=12, thinking=6, multi=4, long=6, agentic=6, tools=6),
-}
 STAGES = ("dev", "batch", "public", "repeat", "reference")
-
-
-def manifest(tasks: list[Row], out: Path) -> Row:
-    for part, sizes in SIZES.items():
-        require(
-            Counter(t["scenario"] for t in tasks if t["part"] == part) == sizes,
-            f"incomplete {part}",
-        )
-    require(
-        len(tasks)
-        == sum(sum(s.values()) for s in SIZES.values())
-        == len({t["id"] for t in tasks})
-        == len({json_sha256(t["tokens"]) for t in tasks}),
-        "unexpected or duplicate request",
-    )
-    require(
-        all(t["cap"] == CAPS[t["scenario"]] and t["input"] == len(t["tokens"]) for t in tasks),
-        "workload drift",
-    )
-    require(
-        len({t["group"] for t in tasks}) == len(tasks),
-        "group overlap",
-    )
-    for part in ("public", "reference"):
-        sample = Counter(
-            (t["category"], t["seed"])
-            for t in tasks
-            if t["part"] == part and t["scenario"] == "sampled"
-        )
-        require(
-            len(sample) == 33
-            and set(sample.values()) == {2 if part == "public" else 4}
-            and {k[1] for k in sample} == {9201, 9202, 9203},
-            "sampling imbalance",
-        )
-    return dict(
-        schema="bitdraft-1.3-nvfp4-suite-v1",
-        inputs=INPUT_HASH,
-        seed=SEED,
-        seeds=[9201, 9202, 9203],
-        caps=CAPS,
-        dev=DEV_CAPS,
-        draws=10000,
-        files={
-            k: sha256_file(out / k)
-            for k in ("exclusions.json", "texts.jsonl", "history.json", "audit.json")
-        },
-        tasks_sha256=json_sha256(tasks),
-        columns=["part", "scenario", "category", "source_id", "seed", "input", "task_sha256"],
-        rows=[
-            [
-                r["part"],
-                r["scenario"],
-                r["category"],
-                r["id"],
-                r["seed"],
-                r["input"],
-                json_sha256(r),
-            ]
-            for r in tasks
-        ],
-    )
-
-
-def roster(out: Path) -> list[Row]:
-    require(sha256_file(ROSTER) == ROSTER_HASH, "suite roster changed")
-    tasks = [record(t) for t in sequence(read_json(out / "tasks.json")["tasks"])]
-    require(manifest(tasks, out) == read_json(ROSTER), "unregistered tasks")
-    return tasks
 
 
 def panel(tasks: list[Row], stage: str) -> list[Row]:
@@ -159,19 +80,32 @@ def compare_rows(rows: list[Row], target: list[Row], baseline: list[Row], tasks:
 
 
 def stage_rows(
-    root: Path, out: Path, run: Path, stage: str, spec: Path | None, measure: bool
+    root: Path,
+    out: Path,
+    run: Path,
+    stage: str,
+    spec: Path | None,
+    measure: bool,
+    *,
+    v2: bool = False,
 ) -> list[Row]:
     require(stage in STAGES and (not spec or stage in ("public", "batch")), "wrong scope")
-    tasks = panel(roster(out), stage)
-    verify_review(root, out)
+    require(not v2 or stage != "dev", "DEV is outside candidate validation")
+    all_tasks, proof = expanded_roster(root, out, stage) if v2 else (roster(out), {})
+    tasks = panel(all_tasks, stage)
+    verify_review(root, out / "assembled" if v2 else out)
     models, hashes = models_for(root, spec)
-    sampler = qualification(root, out / "sampler")
+    sampler_dir = (root / "suite13" if v2 else out) / "sampler"
+    sampler = qualification(root, sampler_dir)
     dest = run / stage
     receipt = dict(
         stage=stage, models=hashes, roster=ROSTER_HASH, sampler=sampler, inputs=INPUT_HASH
     )
-    if measure or spec or "isolation" in read_json(dest / "run.json"):
+    if v2:
+        receipt.update(proof)
+    elif measure or spec or "isolation" in read_json(dest / "run.json"):
         receipt["isolation"] = isolation.Clearance().suite(stage)
+    binding = json_sha256(receipt) if v2 else None
     if measure and not dest.exists():
         dest.mkdir(parents=True)
         write_json(dest / "run.json", receipt)
@@ -184,8 +118,8 @@ def stage_rows(
         for arm in list(models)[:: -1 if stage == "repeat" or width in (2, 8) else 1]:
             folder = dest / f"b{width}-{arm}"
             if measure and not folder.exists():
-                execute(root, folder, arm, models, tasks, width)
-            rows = validate_session(root, folder, arm, models, tasks, width)
+                execute(root, folder, arm, models, tasks, width, binding)
+            rows = validate_session(root, folder, arm, models, tasks, width, binding)
             gpus.add(string(read_json(folder / "launch.json")["gpu"]))
             if width == 1:
                 b1[arm] = rows
@@ -204,10 +138,14 @@ def stage_rows(
     require(
         len(gpus) == 1
         and models_for(root, spec) == (models, hashes)
-        and qualification(root, out / "sampler") == sampler,
+        and qualification(root, sampler_dir) == sampler,
         "hardware or pins changed",
     )
-    if "isolation" in receipt:
+    if v2:
+        require(
+            expanded_roster(root, out, stage)[1] == proof, "candidate inputs or isolation changed"
+        )
+    elif "isolation" in receipt:
         require(
             isolation.Clearance().suite(stage) == receipt["isolation"],
             "isolation inventory changed",

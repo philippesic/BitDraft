@@ -92,8 +92,10 @@ def conversations(root: Path) -> list[Row]:
     return dialogues
 
 
-def history_answers(root: Path, folder: Path, tasks: list[Row]) -> list[Row]:
-    rows = validate_session(root, folder, "target", MODELS, tasks, 1)
+def history_answers(
+    root: Path, folder: Path, tasks: list[Row], binding: str | None = None
+) -> list[Row]:
+    rows = validate_session(root, folder, "target", MODELS, tasks, 1, binding)
     for i, row in enumerate(rows, 1):
         response = record(record(sequence(read_json(folder / f"{i}.json")["rows"])[0])["response"])
         row["answer"] = string(response["content"])

@@ -15,7 +15,7 @@ from bitdraft.eval.compare import run_comparison
 from bitdraft.eval.gate import gate_verdict, prepare_gate
 from bitdraft.eval.isolation13 import snapshot
 from bitdraft.eval.live import run_live
-from bitdraft.eval.suite13_candidate import prepare_candidate
+from bitdraft.eval.suite13_candidate import checked_histories, prepare_candidate
 from bitdraft.eval.suite13_report import report
 from bitdraft.eval.suite13_run import STAGES, prepare_suite, stage_rows
 from bitdraft.eval.verifier import verify_greedy, verify_sampler
@@ -175,13 +175,18 @@ def build_parser() -> argparse.ArgumentParser:
     scan.add_argument("output", type=Path)
     scan.add_argument("--review", type=Path)
     scan.add_argument("--activate", action="store_true")
-    suite = sub.add_parser("suite13")
-    suite.add_argument("action", choices=("prepare", "candidate", "report", *STAGES))
-    suite.add_argument("artifacts", type=Path)
-    suite.add_argument("prepared", type=Path)
-    suite.add_argument("--run", type=Path)
-    suite.add_argument("--release", type=Path)
-    suite.add_argument("--histories", type=Path)
+    for name, choices in (
+        ("suite13", ("prepare", "candidate", "report", *STAGES)),
+        ("suite13-v2", ("histories", "public", "repeat", "reference", "batch", "report")),
+    ):
+        suite = sub.add_parser(name)
+        suite.add_argument("action", choices=choices)
+        suite.add_argument("artifacts", type=Path)
+        suite.add_argument("prepared", type=Path)
+        suite.add_argument("--run", type=Path, required=name == "suite13-v2")
+        suite.add_argument("--release", type=Path)
+        if name == "suite13":
+            suite.add_argument("--histories", type=Path)
     return parser
 
 
@@ -200,13 +205,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         _emit(result)
         return 2 if result["status"] == "quarantined" else 0
-    if cmd == "suite13":
+    if cmd in {"suite13", "suite13-v2"}:
+        v2 = cmd == "suite13-v2"
         root = _path(args, "artifacts").resolve()
         out = _path(args, "prepared").resolve()
         action = _str(args, "action")
         spec = _opt_path(args, "release")
         run = _opt_path(args, "run")
-        histories = _opt_path(args, "histories")
+        histories = None if v2 else _opt_path(args, "histories")
         if histories and action != "candidate":
             raise ValueError("sealed history import is candidate-only")
         if action in {"prepare", "candidate"}:
@@ -217,9 +223,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _emit(prepare_suite(root, out))
         if run is None:
             raise ValueError("measurement and report require --run")
+        if action == "histories":
+            if spec:
+                raise ValueError("histories require target only")
+            answers = checked_histories(root, out, run.resolve(), measure=True)
+            return _emit(
+                dict(stage=action, requests=len(answers), cap_hits=sum(r["hit"] for r in answers))
+            )
         if action == "report":
-            return _emit(report(root, out, run.resolve(), spec))
-        rows = stage_rows(root, out, run.resolve(), action, spec, True)
+            return _emit(report(root, out, run.resolve(), spec, v2=v2))
+        rows = stage_rows(root, out, run.resolve(), action, spec, True, v2=v2)
         return _emit(dict(stage=action, requests=len(rows)))
     if cmd == "train":
         cfg = TrainConfig.from_file(_path(args, "config"), _opt_path(args, "output"))

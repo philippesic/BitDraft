@@ -121,7 +121,13 @@ def waves(tasks: list[Row], width: int) -> list[list[Row]]:
 
 
 def execute(
-    root: Path, folder: Path, arm: str, models: dict[str, str], tasks: list[Row], width: int
+    root: Path,
+    folder: Path,
+    arm: str,
+    models: dict[str, str],
+    tasks: list[Row],
+    width: int,
+    binding: str | None = None,
 ) -> None:
     require(fixed_slot_environment() == ENV, "expected fixed slot environment")
     folder.mkdir(parents=True, exist_ok=False)
@@ -138,6 +144,7 @@ def execute(
             consistent=32,
             inputs=INPUT_HASH,
             plan=json_sha256(tasks),
+            **({"binding": binding} if binding is not None else {}),
         ),
     )
     with (
@@ -178,7 +185,13 @@ def execute(
 
 
 def validate_session(
-    root: Path, folder: Path, arm: str, models: dict[str, str], tasks: list[Row], width: int
+    root: Path,
+    folder: Path,
+    arm: str,
+    models: dict[str, str],
+    tasks: list[Row],
+    width: int,
+    binding: str | None = None,
 ) -> list[Row]:
     seal = read_json(folder / "seal.json")
     require(
@@ -202,6 +215,7 @@ def validate_session(
             consistent=32,
             inputs=INPUT_HASH,
             plan=json_sha256(tasks),
+            **({"binding": binding} if binding is not None else {}),
         ),
         "launch mismatch",
     )

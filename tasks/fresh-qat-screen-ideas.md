@@ -152,10 +152,11 @@ trials and production runs. Include the separate 1.3 benchmark exclusions
 in future curation.
 
 2026-12-28. The [428-case candidate](../results/local-qualification/suite13-candidate.md)
-pins 86 additions. Two CPU preparations agreed. The historical report
-replayed exactly. All 24 added long inputs hit protected gate identities
-and all 30 agentic additions need lexical review. Resolve isolation before
-generating the missing 32 target histories or measuring independently.
+pins 86 additions. V2 runner and report replayed synthetic receipts.
+V1 replay matched byte for byte. All 24 long additions match protected
+gate tasks exactly, with no matching identity in retained writer data.
+Isolation blocks all 32 target histories pending a new admission design.
+Review lexical hits on 3 long and 30 agentic cases and measure independently.
 No generation, activation or release approved for this expansion.
 
 2026-12-27. [Stock GPU sampling](../results/local-qualification/stock-sampling.md)

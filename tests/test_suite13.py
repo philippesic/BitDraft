@@ -8,7 +8,8 @@ from bitdraft.cli import main
 from bitdraft.eval.gate import DEFINITION, default_definition_path
 from bitdraft.eval.suite13 import MODELS, Row, query, waves
 from bitdraft.eval.suite13_data import valid_bfcl
-from bitdraft.eval.suite13_run import ROSTER, ROSTER_HASH, SIZES, compare_rows, panel
+from bitdraft.eval.suite13_roster import ROSTER, ROSTER_HASH, SIZES
+from bitdraft.eval.suite13_run import compare_rows, panel
 from bitdraft.eval.suite13_stats import Sample, concurrent, coverage, precision, totals
 from bitdraft.io import read_json, sequence, sha256_file, write_json
 

@@ -167,6 +167,26 @@ def errors(
     return {k: float(np.quantile(deviation(v, point[k], k), 0.95)) for k, v in draws.items()}
 
 
+def candidate_comparison(reference: Sample, public: Sample) -> Row:
+    require(
+        {r["group"] for r in reference.cases}.isdisjoint(r["group"] for r in public.cases),
+        "reference reused",
+    )
+    full = reference.point()
+    return dict(
+        scope="descriptive only, reference informed candidate size",
+        public=len(public.cases),
+        reference=len(reference.cases),
+        observed={
+            k: float(deviation(np.asarray([v]), full[k], k)[0]) for k, v in public.point().items()
+        },
+        with_replacement_p95=errors(reference, public.counts),
+        without_replacement_p95=errors(reference, public.counts, True)
+        if all(n < reference.counts[k] for k, n in public.counts.items())
+        else None,
+    )
+
+
 def precision(reference: Sample, public: Sample, scenario: str) -> Row:
     limit = 3 if scenario == "general" else 5
     independent = reference.point()

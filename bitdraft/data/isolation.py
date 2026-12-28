@@ -368,11 +368,9 @@ def dev_key(row: Record, prompt: str) -> str:
     return canonical_identity([row["id"], row["group"], row["source"], prompt])
 
 
-class Clearance:
-    def __init__(self) -> None:
-        if not CURRENT.is_file():
-            raise ValueError("missing active 1.3 isolation audit")
-        current = read_json(CURRENT)
+class ReviewReceipt:
+    def __init__(self, current: Record) -> None:
+        self.binding = current
         receipt_path = pinned(current["receipt"], CURRENT.parent)
         receipt = read_json(receipt_path)
         root = receipt_path.parent
@@ -405,6 +403,13 @@ class Clearance:
     def require(self, group: str, digest: str) -> None:
         if digest not in self.inventory[group]:
             raise ValueError("unregistered 1.3 isolation input: " + group)
+
+
+class Clearance(ReviewReceipt):
+    def __init__(self) -> None:
+        if not CURRENT.is_file():
+            raise ValueError("missing active 1.3 isolation audit")
+        super().__init__(read_json(CURRENT))
 
     def stream(self, screen: object, tokens: object) -> None:
         if (

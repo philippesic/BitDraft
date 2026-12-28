@@ -4,10 +4,11 @@ from pathlib import Path
 
 from bitdraft.eval.suite13 import SEED, Row, require, verify_files
 from bitdraft.eval.suite13_data import DEV_CAPS, KINDS, raw_tools, verify_review
-from bitdraft.eval.suite13_run import ROSTER_HASH, STAGES, models_for, stage_rows
+from bitdraft.eval.suite13_run import STAGES, models_for, stage_rows
 from bitdraft.eval.suite13_stats import (
     DRAWS,
     Sample,
+    candidate_comparison,
     cap_summary,
     concurrent,
     coverage,
@@ -117,13 +118,15 @@ def evidence_scope(receipts: Row, release: bool) -> str:
     return "release comparison" if release else "reference validation"
 
 
-def report(root: Path, out: Path, run: Path, spec: Path | None) -> Row:
-    stages = STAGES if not spec else ("public", "batch")
+def report(root: Path, out: Path, run: Path, spec: Path | None, *, v2: bool = False) -> Row:
+    stages: tuple[str, ...] = STAGES if not spec else ("public", "batch")
+    if v2:
+        stages = tuple(stage for stage in stages if stage != "dev")
     arms = list(models_for(root, spec)[0])
     receipts: Row = {}
     rows = {}
     for stage in stages:
-        rows[stage] = stage_rows(root, out, run, stage, spec, False)
+        rows[stage] = stage_rows(root, out, run, stage, spec, False, v2=v2)
         receipts[stage] = read_json(run / stage / "complete.json")
     require(
         all(
@@ -133,46 +136,58 @@ def report(root: Path, out: Path, run: Path, spec: Path | None) -> Row:
         "cross-stage drift",
     )
     data: Row = dict(
-        schema="bitdraft-1.3-nvfp4-report-v1",
+        schema="bitdraft-1.3-nvfp4-report-v2" if v2 else "bitdraft-1.3-nvfp4-report-v1",
         scope=evidence_scope(receipts, spec is not None),
-        roster=ROSTER_HASH,
+        roster=receipts["public"]["roster"],
         receipts=receipts,
         draws=DRAWS,
         seed=SEED,
         workloads={},
         concurrency=concurrent(rows["batch"], arms),
-        review=verify_review(root, out),
+        review=verify_review(root, out / "assembled" if v2 else out),
     )
+    if v2:
+        data["scope"] = "candidate v2 diagnostic only, independent validation pending"
+        data["candidate"] = receipts["public"]["candidate"]
     data["bfcl_shape"] = {
         stage: tool_audit(root, run, stage, rows[stage])
         for stage in ("public", "reference")
         if stage in stages
     }
-    if not spec:
+    if not spec and not v2:
         data["caps"] = cap_summary(rows["dev"], run, arms)
     for scenario in DEV_CAPS:
         public = subset(rows["public"], scenario=scenario)
         details = describe(public, arms)
+        if v2 and scenario == "multi":
+            details["sources"] = {
+                name: describe(subset(public, family=name), arms) for name in ("speed", "wildchat")
+            }
         if not spec:
             details["repeat"] = repeatability(
                 public, subset(rows["repeat"], scenario=scenario), arms, scenario
             )
             reference = subset(rows["reference"], scenario=scenario)
             details["reference"] = describe(reference, arms)
-            size = precision(Sample(reference, arms), Sample(public, arms), scenario)
-            details["validation"] = size
-            if len(size["trials"]) > 1:
-                larger = extended(public, reference, size["trials"][-1]["n"])
-                details["extension"] = dict(
-                    ids=[r["id"] for r in subset(larger, arm="target")],
-                    measurements=describe(larger, arms),
+            if v2:
+                details["comparison"] = candidate_comparison(
+                    Sample(reference, arms), Sample(public, arms)
                 )
+            else:
+                size = precision(Sample(reference, arms), Sample(public, arms), scenario)
+                details["validation"] = size
+                if len(size["trials"]) > 1:
+                    larger = extended(public, reference, size["trials"][-1]["n"])
+                    details["extension"] = dict(
+                        ids=[r["id"] for r in subset(larger, arm="target")],
+                        measurements=describe(larger, arms),
+                    )
         data["workloads"][scenario] = details
-    path = write_json(run / "report.json", data, indent=None)
+    path = write_json(run / ("report-v2.json" if v2 else "report.json"), data, indent=None)
     return dict(
         report=str(path),
         sha256=sha256_file(path),
-        roster=ROSTER_HASH,
+        roster=receipts["public"]["roster"],
         stages=list(stages),
         scope=data["scope"],
     )

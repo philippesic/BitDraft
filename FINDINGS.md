@@ -41,8 +41,9 @@ met its 10,000-draw limits on general, thinking, sampled and tools. The
 separate 632-case reference suggests 48 follow-ups, 48 long and 60 agentic
 for 428 total. These are conditional estimates only. The [December 28
 candidate](results/local-qualification/suite13-candidate.md) preserves the
-original panels and pins 86 additions. It still needs 32 target histories
-and independent measurements. [Isolation review](results/local-qualification/isolation.md)
+original panels and pins 86 additions. All 24 long additions exactly match
+protected gate tasks. V2 execution remains blocked before the 32 target
+histories and independent measurements. [Isolation review](results/local-qualification/isolation.md)
 blocks release use. The [DEV cap results](results/local-qualification/suite13-caps.md)
 are quarantined. All 512 [wave checks](results/local-qualification/suite13-audit.md#b1-and-concurrency)
 matched B1 target outputs and draft counts where applicable.

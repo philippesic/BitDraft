@@ -3,7 +3,7 @@ from itertools import islice
 from pathlib import Path
 
 from bitdraft.data.bank import comparison_texts, text_fingerprints
-from bitdraft.data.isolation import SNAPSHOT
+from bitdraft.data.isolation import SNAPSHOT, Clearance, ReviewReceipt
 from bitdraft.data.overlap import aliases, identities
 from bitdraft.data.protection import (
     canonical_identity,
@@ -15,11 +15,13 @@ from bitdraft.data.sources import candidate, swe_rebench
 from bitdraft.data.tokenizer import Tokenizer, json_rows, parquet_rows
 from bitdraft.eval.metrics import json_sha256
 from bitdraft.eval.suite13 import (
+    FIXED,
     INPUT_HASH,
     MODELS,
     SEED,
     TOKENIZER,
     Row,
+    execute,
     pins,
     require,
     verify_files,
@@ -34,9 +36,10 @@ from bitdraft.eval.suite13_data import (
     user,
     verify_review,
 )
-from bitdraft.eval.suite13_run import ROSTER_HASH, SIZES, roster
+from bitdraft.eval.suite13_roster import ROSTER_HASH, SIZES, roster
 from bitdraft.io import (
     canonical_json,
+    file_ref,
     parse_json,
     read_json,
     record,
@@ -228,10 +231,84 @@ def with_history(source: Row, answer: Row) -> Row:
     )
 
 
-def assemble(
-    root: Path, out: Path, base: list[Row], sources: dict[str, Row], plan: list[Row], folder: Path
-) -> str:
-    answers = history_answers(root, folder, plan)
+def rows(path: Path) -> list[Row]:
+    return [record(v) for v in sequence(read_json(path)["tasks"])]
+
+
+def candidate_files(out: Path) -> dict[str, str]:
+    require(
+        sha256_file(CANDIDATE) == sha256_file(out / "candidate.json") == CANDIDATE_HASH,
+        "unregistered v2 candidate",
+    )
+    files = {name: sha256_file(out / name) for name in record(read_json(CANDIDATE)["files"])}
+    require(files == read_json(CANDIDATE)["files"], "v2 candidate files changed")
+    return files
+
+
+def history_receipt(root: Path, out: Path, review: ReviewReceipt) -> Row:
+    files = candidate_files(out)
+    review.require("workloads", files["workloads.json"])
+    digest = review.suite("public")
+    verify_review(root, out)
+    verify_files(
+        root,
+        [
+            name
+            for name in pins()
+            if name.startswith(FIXED) or name in (TOKENIZER, MODELS["target"])
+        ],
+    )
+    return dict(
+        schema="bitdraft-1.3-nvfp4-histories-v2",
+        inputs=INPUT_HASH,
+        candidate=CANDIDATE_HASH,
+        plan=files["history-plan.json"],
+        workloads=files["workloads.json"],
+        isolation=digest,
+        review=review.binding,
+    )
+
+
+def checked_histories(root: Path, out: Path, run: Path, *, measure: bool) -> list[Row]:
+    clearance: ReviewReceipt
+    if measure:
+        clearance = Clearance()
+        roster(root / "suite13")
+    else:
+        clearance = ReviewReceipt(record(read_json(run / "run.json")["review"]))
+    receipt = history_receipt(root, out, clearance)
+    plan = rows(out / "history-plan.json")
+    require(
+        len(plan) == 32
+        and all(
+            t["scenario"] == "history" and t["seed"] == 8101 and t["cap"] == 1024 for t in plan
+        ),
+        "expected 32 history requests",
+    )
+    if measure and not run.exists():
+        run.mkdir(mode=0o700, parents=True)
+        write_json(run / "run.json", receipt)
+    require(read_json(run / "run.json") == receipt, "history stage changed")
+    session = run / "session"
+    binding = json_sha256(receipt)
+    if measure and not session.exists():
+        execute(root, session, "target", MODELS, plan, 1, binding)
+    answers = history_answers(root, session, plan, binding)
+    if measure:
+        require(
+            history_receipt(root, out, Clearance()) == receipt,
+            "history clearance or inputs changed",
+        )
+    bound = receipt | dict(seal=sha256_file(session / "seal.json"), answers=json_sha256(answers))
+    if measure and not (run / "complete.json").exists():
+        write_json(run / "complete.json", bound)
+    require(read_json(run / "complete.json") == bound, "history result changed")
+    return answers
+
+
+def assemble(root: Path, out: Path, base: list[Row], sources: dict[str, Row], run: Path) -> str:
+    answers = checked_histories(root, out.parent, run, measure=False)
+    receipt = file_ref(run / "complete.json", out)
     for row in answers:
         sources[row["id"]] = with_history(sources[row["id"]], row)
     out.mkdir(mode=0o700, exist_ok=False)
@@ -251,7 +328,8 @@ def assemble(
     result = dict(
         schema="bitdraft-1.3-nvfp4-assembly-v2",
         candidate=CANDIDATE_HASH,
-        histories=sha256_file(folder / "seal.json"),
+        histories=sha256_file(run / "session/seal.json"),
+        history_receipt=receipt,
         files={
             name: sha256_file(out / name)
             for name in ("tasks.json", "workloads.json", "exclusions.json", "texts.jsonl")
@@ -330,7 +408,7 @@ def prepare_candidate(root: Path, out: Path, histories: Path | None = None) -> R
     )
     write_json(out / "candidate.json", result)
     assembly = (
-        assemble(root, out / "assembled", base, sources, plan, histories)
+        assemble(root, out / "assembled", base, sources, histories)
         if histories is not None
         else None
     )
