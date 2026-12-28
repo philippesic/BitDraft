@@ -109,12 +109,13 @@ of the chosen recipe.
 
 ## State
 
-2026-12-28 02:50 PST. Philip confirmed a host crash and manual reboot.
+2026-12-28 02:50 PST. Philip observed loss of remote access and rebooted manually.
 [Incident checks](../results/local-qualification/host-diagnosis.md#december-28-interruption)
 found no conclusive cause. GPU queue stopped. Jobs 953 and 954 saved
 49 of 80 cells together. Keep the incomplete timing study out of
-selection. No GPU training or v2 architecture pilot. Both Neon
-investigations restricted to light private CPU work during diagnosis.
+selection. No GPU training or v2 architecture pilot. The architecture agent
+paused after saving the private review. General optimization remains
+limited to light CPU work during diagnosis.
 
 2026-12-28 overnight in progress. Parent owns local jobwatch GPU queue,
 preflight and receipts in `artifacts/overnight-1228/lead/`. Test 929

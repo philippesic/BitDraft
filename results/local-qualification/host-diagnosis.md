@@ -9,11 +9,20 @@ and use the verified replacements only for screening.
 
 ## December 28 interruption
 
-Philip reported a PC crash followed by a manual reboot. The last
-persisted response was at 02:36:51 PST. The next boot began at 02:46:49.
+Philip observed loss of remote access and rebooted manually. Local screen
+and keyboard behavior are unknown. The last persisted response was at
+02:36:51 PST. The next boot began at 02:46:49.
 The interruption time and the faulting component are unknown. The reset
 reason (ACPI power state transition) does not explain the earlier crash.
 
+- The localhost benchmark stopped saving results and the scheduled
+  02:40 system activity sample is absent. No link loss, network driver
+  reset, Tailscale failure or suspend entry survived in the logs.
+  Ethernet receive drops stayed near 0.62 per second through 02:30,
+  with zero reported receive or transmit errors. A host or storage stall
+  fits both missing local records better than lost connectivity alone.
+  On recurrence, compare the physical console, a direct LAN connection
+  and Tailscale before resetting if feasible.
 - Job 953 was serving NVFP4 with the released W1_M drafter, eight slots,
   depth three. The experimental GPU top-1 switch was **off**. The CPU
   isolation audit was also in progress. No training was running.
@@ -21,7 +30,7 @@ reason (ACPI power state transition) does not explain the earlier crash.
   and no blocked tasks. No contemporaneous out-of-memory kill, GPU Xid,
   machine check, PCIe or NVMe fault survived. The previous journal ends
   at 02:33:42. Kdump was loaded but no dump or pstore record survived.
-  There is no reliable temperature or power sample at the freeze.
+  There is no reliable temperature or power sample at the interruption.
 - Apport identified the 02:06:47 segfault as a Python test server in
   the five-arm pytest fixture. The actual benchmark started at 02:20.
   Investigate the fixture separately. The SSD recorded one additional
