@@ -9,6 +9,10 @@ compact WSP candidate separately if neither dominates. Keep the FFN binary.
 
 ## Authorized
 
+2026-12-28 12:21 Pacific. Philip requested Neon work on batched
+throughput with active drafting. Prioritize batching and selective L2
+reuse. Keep full residency open as a later option.
+
 2026-12-28 10:40 Pacific. Philip authorized the short local recovery batch
 covering GPU token selection, three v2 overlap probes and six runtime
 experiments. Keep private work separate and long fits on hold.
@@ -112,6 +116,15 @@ decision needs larger independent comparisons and a complete rehearsal
 of the chosen recipe.
 
 ## State
+
+2026-12-28. Three private Neon investigations started under
+`artifacts/batch-1228/`. The throughput agent owns scheduling and
+verification, packing owns cross-request drafter work, and cache owns
+selective retention. Allow up to 2.5, 2 and 1 local GPU-hours respectively
+in short serialized tests after pilots. Look for repeatable 3% gains in
+B4/B8 full-request throughput with exact greedy output and confirmed
+drafting. Compare against matched drafting and target alone separately.
+Keep changes private pending review. Long fits remain on hold.
 
 2026-12-28. [GPU token selection](../results/local-qualification/gpu-token-selection.md)
 passed the fresh 80-cell comparison. Job 965 gained 7.4–9.4% at B1 with
