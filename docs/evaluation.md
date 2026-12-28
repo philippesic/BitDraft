@@ -113,6 +113,10 @@ split, including the target's stop reason.
 
 ## Compact BitDraft 1.3 NVFP4 suite
 
+The [December 27 diagnostic](../results/local-qualification/suite13.md)
+is quarantined. Four of seven workloads met the planned precision limits.
+Keep the original roster fixed and out of selection and release claims.
+
 Philip approved a separate evaluation protocol on December 27, 2026. Gate v1
 above and its historical results retain their original meaning. The
 [input pins](../bitdraft/eval/suite13-inputs.json) and

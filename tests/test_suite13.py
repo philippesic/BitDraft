@@ -159,3 +159,27 @@ def test_concurrent_uses_wave_span() -> None:
     data = concurrent(rows, list(MODELS))
     assert data["8"]["stock"]["seconds"] == 4 and data["8"]["stock"]["wave_ci95"] == [2, 2]
     assert data["2"]["target"]["seconds"] == 32
+
+
+def test_bfcl_shape_does_not_count_plain_or_partial_answers() -> None:
+    from bitdraft.eval.suite13_report import call_shape
+
+    offered = {"weather": {"town"}}
+    good = "<tool_call>\n<function=weather>\n<parameter=town>Rome</parameter>\n</function>\n</tool_call>"
+    assert call_shape(good * 2, offered) == "complete_named_call"
+    assert call_shape("Sunny", offered) == "no_call"
+    assert call_shape(good[:-1], offered) == "incomplete"
+    assert call_shape(good.replace("town", "name"), offered) == "missing_required"
+    assert call_shape(good.replace("weather", "news"), offered) == "unknown_function"
+
+
+def test_historical_runs_cannot_become_release_reports() -> None:
+    from bitdraft.eval.suite13_report import evidence_scope
+
+    receipt = {"isolation": "a" * 64}
+    assert evidence_scope({"public": {}}, False).startswith("historical")
+    assert evidence_scope({"public": receipt, "batch": receipt}, True) == "release comparison"
+    with pytest.raises(ValueError, match="release needs isolation"):
+        evidence_scope({"public": {}}, True)
+    with pytest.raises(ValueError, match="inconsistent isolation"):
+        evidence_scope({"public": receipt, "batch": {}}, False)

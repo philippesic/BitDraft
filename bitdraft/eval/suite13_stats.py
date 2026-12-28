@@ -51,6 +51,8 @@ def coverage(rows: list[Row]) -> Row:
         part = subset(rows, category=cat)
         result[cat] = dict(
             prompts=len(part),
+            acceptance=totals(part)["acceptance"],
+            cap_hits=sum(r["hit"] for r in part),
             prompt_share=len(part) / len(rows),
             token_share=sum(r["n"] for r in part) / full["tokens"],
             time_share=sum(r["seconds"] for r in part) / full["seconds"],

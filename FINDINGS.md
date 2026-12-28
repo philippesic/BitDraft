@@ -13,6 +13,7 @@ on two suite DEV cases. Keep the roster fixed and out of selection. The
 
 | ID | Status | Headline takeaway | Detail |
 | --- | --- | --- | --- |
+| F062 | quarantined | NVFP4 compact study missed precision targets on follow-ups, long inputs and agentic replay. No selection or release claims | [1.3 suite](results/local-qualification/suite13.md) |
 | F061 | active | Preserving GPU sampler outputs restored stock DFlash acceptance to 55.96% through B8 on the 64 common NVFP4 cases | [Stock sampling](results/local-qualification/stock-sampling.md) |
 | F060 | active-caveat | On NVFP4 DEV, W1_M gained 7.0% vs stock at B1. Short waves favored target-only at B4/B8. Stock draft counts drifted above B1 | [NVFP4 baselines](results/local-qualification/nvfp4-baselines.md) |
 | F059 | active-caveat | Guarded trainer and local v14 pass single-slot checks. Qualify host memory before long QAT | [local-qualification](results/local-qualification/result.md) |
@@ -32,6 +33,17 @@ on two suite DEV cases. Keep the roster fixed and out of selection. The
 | F034 | active | 4-bit accepts more per round on matched data; W1_M wins or ties serving speed via cheaper 1-bit FFN & compact vocab | [one-bit-attribution](results/one-bit-attribution/result.md) |
 
 ## Training and evaluation audits
+
+### F062: How precise was the compact NVFP4 benchmark?
+
+On December 27 the [historical 342-case study](results/local-qualification/suite13.md)
+met its 10,000-draw limits on general, thinking, sampled and tools. The
+separate 632-case reference suggests 48 follow-ups, 48 long and 60 agentic
+for 428 total. These are conditional estimates only. Keep the original IDs
+and counts. [Isolation review](results/local-qualification/isolation.md)
+blocks release use. The [DEV cap results](results/local-qualification/suite13-caps.md)
+are quarantined. All 512 [wave checks](results/local-qualification/suite13-audit.md#b1-and-concurrency)
+matched B1 target outputs and draft counts where applicable.
 
 ### F061: Why did concurrent stock DFlash lose acceptance?
 

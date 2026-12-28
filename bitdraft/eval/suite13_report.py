@@ -1,8 +1,9 @@
+import re
 from collections import Counter
 from pathlib import Path
 
-from bitdraft.eval.suite13 import SEED, Row, require
-from bitdraft.eval.suite13_data import DEV_CAPS, verify_review
+from bitdraft.eval.suite13 import SEED, Row, require, verify_files
+from bitdraft.eval.suite13_data import DEV_CAPS, KINDS, raw_tools, verify_review
 from bitdraft.eval.suite13_run import ROSTER_HASH, STAGES, models_for, stage_rows
 from bitdraft.eval.suite13_stats import (
     DRAWS,
@@ -14,7 +15,46 @@ from bitdraft.eval.suite13_stats import (
     subset,
     totals,
 )
-from bitdraft.io import read_json, sha256_file, write_json
+from bitdraft.io import read_json, record, sequence, sha256_file, string, write_json
+
+
+def call_shape(text: str, offered: dict[str, set[str]]) -> str:
+    blocks = re.findall(
+        r"<tool_call>\s*<function=([^>]+)>(.*?)</function>\s*</tool_call>", text, re.S
+    )
+    if not blocks and "<tool_call>" not in text:
+        return "no_call"
+    if len(blocks) != text.count("<tool_call>") or len(blocks) != text.count("</tool_call>"):
+        return "incomplete"
+    for name, body in blocks:
+        if name not in offered:
+            return "unknown_function"
+        args = re.findall(r"<parameter=([^>]+)>.*?</parameter>", body, re.S)
+        if len(args) != body.count("<parameter=") or len(args) != body.count("</parameter>"):
+            return "incomplete"
+        if not offered[name] <= set(args):
+            return "missing_required"
+    return "complete_named_call"
+
+
+def tool_audit(root: Path, run: Path, stage: str, rows: list[Row]) -> Row:
+    verify_files(root, [f"update-gate/inputs/BFCL_v3_{kind}.json" for kind in KINDS])
+    schemas = {
+        r["id"]: {
+            f["function"]["name"]: set(f["function"]["parameters"].get("required", []))
+            for f in r["tools"]
+        }
+        for kind in KINDS
+        for r in raw_tools(root, kind)
+    }
+    counts: Counter[str] = Counter()
+    for i, r in enumerate(subset(rows, arm="target"), 1):
+        if r["scenario"] != "tools":
+            continue
+        row = record(sequence(read_json(run / stage / "b1-target" / f"{i}.json")["rows"])[0])
+        require(row["id"] == r["id"], "BFCL receipt mismatch")
+        counts[call_shape(string(record(row["response"])["content"]), schemas[r["id"]])] += 1
+    return dict(counts)
 
 
 def repeatability(primary: list[Row], second: list[Row], arms: list[str], scenario: str) -> Row:
@@ -65,6 +105,18 @@ def extended(primary: list[Row], reference: list[Row], n: int) -> list[Row]:
     return primary + [r for r in reference if r["id"] in ids]
 
 
+def evidence_scope(receipts: Row, release: bool) -> str:
+    inventory = {r.get("isolation") for r in receipts.values()}
+    require(len(inventory) == 1, "inconsistent isolation receipts")
+    if inventory == {None}:
+        require(not release, "release needs isolation receipts")
+        return "historical diagnostic only, no selection or release use"
+    require(
+        bool(re.fullmatch("[a-f0-9]{64}", string(inventory.pop()))), "invalid isolation receipt"
+    )
+    return "release comparison" if release else "reference validation"
+
+
 def report(root: Path, out: Path, run: Path, spec: Path | None) -> Row:
     stages = STAGES if not spec else ("public", "batch")
     arms = list(models_for(root, spec)[0])
@@ -82,6 +134,7 @@ def report(root: Path, out: Path, run: Path, spec: Path | None) -> Row:
     )
     data: Row = dict(
         schema="bitdraft-1.3-nvfp4-report-v1",
+        scope=evidence_scope(receipts, spec is not None),
         roster=ROSTER_HASH,
         receipts=receipts,
         draws=DRAWS,
@@ -90,6 +143,11 @@ def report(root: Path, out: Path, run: Path, spec: Path | None) -> Row:
         concurrency=concurrent(rows["batch"], arms),
         review=verify_review(root, out),
     )
+    data["bfcl_shape"] = {
+        stage: tool_audit(root, run, stage, rows[stage])
+        for stage in ("public", "reference")
+        if stage in stages
+    }
     if not spec:
         data["caps"] = cap_summary(rows["dev"], run, arms)
     for scenario in DEV_CAPS:
@@ -111,4 +169,10 @@ def report(root: Path, out: Path, run: Path, spec: Path | None) -> Row:
                 )
         data["workloads"][scenario] = details
     path = write_json(run / "report.json", data, indent=None)
-    return dict(report=str(path), sha256=sha256_file(path), roster=ROSTER_HASH, stages=list(stages))
+    return dict(
+        report=str(path),
+        sha256=sha256_file(path),
+        roster=ROSTER_HASH,
+        stages=list(stages),
+        scope=data["scope"],
+    )
