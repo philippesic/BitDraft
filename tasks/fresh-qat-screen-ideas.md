@@ -13,7 +13,7 @@ compact WSP candidate separately if neither dominates. Keep the FFN binary.
 with flexibility to extend if justified. Prioritize genuine human
 multi-turn conversations and open redistribution where feasible. Flag
 risks before deleting data or intermediate files. Thinking coverage is
-under review. Resolve isolation and host stability before the screen.
+part of the screen. Resolve isolation and host stability before it runs.
 No production generation, QAT, upload or publication approved.
 
 2026-12-27. Philip approved implementing and validating the compact
@@ -37,8 +37,8 @@ replaces all 26 quarantined TRAIN families, reserves 32 for calibration
 and splits the other 968 into two disjoint draws. The 56 human follow-ups
 and 58 issue-only controls are paired alternatives. Both builds matched
 byte for byte and all 140 shard bindings verified. No fresh generation
-or GPU trial ran. The production size, mixture, training budget and
-internal selection criteria remain open.
+or GPU trial ran. The provisional recipe below supersedes the original
+fixture proportions. Production training remains a separate decision.
 
 2026-12-27. Philip authorized follow-up work on local foundation issues,
 including NVFP4 installation and verification, corruption diagnosis,
@@ -75,11 +75,24 @@ of the chosen recipe.
 
 ## State
 
-2026-12-27. Philip favors a reusable recipe with about 100K unique training
-families selected from roughly 200K candidates. Compare thinking on
-and off alongside position selection, human follow-ups and greedy versus
-sampled responses. Keep agent histories distinct. Recheck finalists
-during larger architecture screens.
+2026-12-27. Philip provisionally locked the 1.3 data design. Revisit
+individual choices on screening evidence. Select about 100K unique
+families from roughly 200K candidates in balanced nested subsets. Use
+NVFP4 target responses and one supervised turn per family initially.
+Reserve calibration and freeze TRAIN-only ranking before comparisons.
+
+Starting prompt shares in percent are code 20, conversation 15,
+reasoning 15, agentic 12, documents 10, multilingual 8, writing 8,
+tools 8 and structured 4. Across domains aim for 55% single turn,
+30% ordinary human follow-ups including 10% longer conversations,
+10% agent histories and 5% multi-step tool histories. Aim for 5–10%
+at 8K+ input tokens. Treat quotas as provisional given source limits.
+
+Compare thinking at the fixture rate (~7%), 30% and 60%. The provisional
+domain-weighted mix gives about 42%. Check completed reasoning and final
+answers separately. Compare the mixed sampler against greedy before
+adding more sampled rows. Match exposure for training window comparisons
+and recheck finalists during larger architecture screens.
 
 The 192-prompt Q4 pilot contained 15 thinking requests. Twelve hit their
 limit before the closing thinking tag. Those 15 supplied 19,303 of 80,241
@@ -100,13 +113,13 @@ production quotas. Keep the frozen benchmark membership intact.
 2026-12-27. Philip provisionally accepted the staged feature-screening
 proposal for later review. Treat 192–256, 1K, 5K and 15K–25K families
 as planning sizes only. Price the trained 4-bit and alternative one-bit
-controls before deciding. No new compute or production run authorized.
-The dataset review resumed. Both stored builds verified against 36adacfd
-again. Include the separate 1.3 benchmark exclusions in future curation.
+controls before deciding. The dataset budget excludes architecture
+trials and production runs. Include the separate 1.3 benchmark exclusions
+in future curation.
 
 2026-12-27. Astra is implementing and validating the public suite.
-Historical WSP resampling informed its size. NVFP4 validation remains
-pending. Review internal feature screening and finalist selection next.
+Keep the current NVFP4 measurements diagnostic pending isolation review.
+Set the release priorities and narrow the feature shortlist next.
 
 2026-12-27. [Stock GPU sampling](../results/local-qualification/stock-sampling.md)
 fixed in the isolated candidate. Reserving sampler outputs across slot
