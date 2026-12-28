@@ -21,6 +21,10 @@ isolates prompt processing, separates KV streams and keeps vector
 attention for small verification batches. Its greedy tests used the
 single-slot target as an external reference. Always check both concurrent
 arms against that reference, since both can agree and still drift from B1.
+Compare proposed and accepted counts per request against the same drafter
+at B1 as well. On the [NVFP4 development panel](../results/local-qualification/nvfp4-baselines.md),
+stock DFlash matched target text even as its B8 acceptance fell from
+55.96% to 16.28% on identical inputs. Exclude affected timings.
 
 ## Comparisons
 

@@ -9,6 +9,10 @@ compact WSP candidate separately if neither dominates. Keep the FFN binary.
 
 ## Authorized
 
+2026-12-27. Philip approved two hours on the 5080 for fresh NVFP4
+baselines, order and repeat checks, CUDA sampling qualification and
+B2/B4/B8 correctness before concurrent timing. Use exposed DEV only.
+
 2026-12-27. Philip provisionally approved dataset repair, verification
 tooling and tests for later review. The [screening bank](../results/local-qualification/dataset-review.md)
 replaces all 26 quarantined TRAIN families, reserves 32 for calibration
@@ -53,6 +57,14 @@ of the chosen recipe.
 
 ## State
 
+2026-12-27. [NVFP4 development baselines](../results/local-qualification/nvfp4-baselines.md)
+closed after 85 minutes. W1_M led general DEV by 7.04% over stock.
+The CUDA sampler passed. Under short synchronized load W1_M won at
+B1/B2 and target-only won at B4/B8. All BitDraft models matched B1
+outputs and counts. Stock's backend sampling changed counts in nonzero
+slots. CPU draft selection with a low positive threshold restored counts
+but costs speed. Keep B1 primary. No production or release-gate run.
+
 2026-12-27. [NVFP4 installation and single-slot checks](../results/local-qualification/nvfp4.md)
 passed. All three drafters matched the target on ten synthetic greedy
 prompts each. Native NVFP4 kernels ran in both traces. Synthetic replay
@@ -82,9 +94,9 @@ B2/B4/B8, 16 mixed-length and 24 slot-reuse entries, and 16 NVFP4 B4
 entries. The NVFP4 panel reused six prompts. Keep official serving and
 the training writer at B1. No speed measurement or shared runtime change.
 
-The fresh 1,000-prompt screening bank contains
-1,604,820 input tokens. Agentic and document prompts supply 82.6% of
-those tokens. Only 62 prompts contain an earlier assistant message, all
+The repaired 1,000-prompt screening bank contains
+1,602,587 input tokens. Agentic and document prompts supply 82.6% of
+those tokens. Only 61 prompts contain an earlier assistant message, all
 agentic. Measure scored labels and update weights separately after replay.
 
 2026-12-27. Philip selected NVFP4 as the main 1.3 target. Use the
@@ -201,16 +213,16 @@ Open beyond the broad pass, in priority order:
 2. Keep the 320 general DEV groups reserved. Only 296 passed the wider
    split audit. Resolve or replace the 24 quarantined groups before
    using the proposed 320-group design.
-   Include long, thinking, sampled and coding tasks. Collect
-   fresh sampled qualification evidence. Reprice full training and validation.
+   Include long, thinking, sampled and coding tasks. Requalify sampling
+   if runtime or target changes. Reprice full training and validation.
 3. For compact WSP, refit codes on representative TRAIN, compare frozen,
    joint, polish and ordinary paths, check FC, export, memory and serving.
    The shared-tokenizer prototype only tested reconstruction.
 4. For serving speed, integrate and time the exact 16-position FFN and
    eligible GPU top-1 paths separately. Verify WSP dispatch and profile
-   target prefill. For concurrency, check the isolated candidate on broader
-   NVFP4 inputs at B2/B4/B8, including long contexts, then measure prefill
-   latency and throughput separately from batched verification.
+   target prefill. Diagnose stock backend sampling under simultaneous
+   multi-slot load before comparing its speed. Recheck slot swaps and
+   72 cases per width against true B1 counts and output signatures.
 
 The remaining text preserves the original proposal for reference.
 Use the latest findings above to distinguish completed first passes

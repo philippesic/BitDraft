@@ -8,6 +8,7 @@ and the local backup outside this repository.
 
 | ID | Status | Headline takeaway | Detail |
 | --- | --- | --- | --- |
+| F060 | active-caveat | On NVFP4 DEV, W1_M gained 7.0% vs stock at B1. Short waves favored target-only at B4/B8. Stock draft counts drifted above B1 | [NVFP4 baselines](results/local-qualification/nvfp4-baselines.md) |
 | F059 | active-caveat | Guarded trainer and local v14 pass single-slot checks. Qualify host memory before long QAT | [local-qualification](results/local-qualification/result.md) |
 | F058 | active-caveat | Halving peak rates improved both batch sizes. Keep 116 windows for speed and recheck on more unique data | [binary-screen](results/binary-screen/result.md) |
 | F057 | active | Guarded binary pass took 12% less time with identical final weights. Fresh-process restart matched through native serving | [binary-rehearsal](results/binary-rehearsal/result.md) |
@@ -25,6 +26,18 @@ and the local backup outside this repository.
 | F034 | active | 4-bit accepts more per round on matched data; W1_M wins or ties serving speed via cheaper 1-bit FFN & compact vocab | [one-bit-attribution](results/one-bit-attribution/result.md) |
 
 ## Training and evaluation audits
+
+### F060: What changes on the NVFP4 target?
+
+On 48 exposed general prompts, W1_M reached 379.82 tok/s versus
+354.83 for stock, 370.83 for published WSP and 369.97 for derived WSP
+65K. All five launch orders and the reverse check agreed on the leader.
+The [development study](results/local-qualification/nvfp4-baselines.md)
+also qualified the CUDA sampler on this build and target. The isolated
+multi-slot candidate matched single-slot outputs and counts for BitDraft
+through B8. Default stock returned exact text but lost acceptance in
+nonzero slots under simultaneous load. Exclude that impaired comparator
+from concurrent speed claims. Keep B1 as the primary measurement.
 
 ### F059: What is ready for the next local screen?
 
