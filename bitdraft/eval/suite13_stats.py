@@ -26,7 +26,11 @@ def totals(rows: list[Row]) -> Row:
     rounds = sum(r.get("rounds", 0) for r in rows)
     latency = [r["seconds"] * 1000 for r in rows]
     require(
-        n > 0 and seconds > 0 and 0 <= a <= p and (rows[0]["arm"] == "target" or p > 0),
+        n > 0
+        and seconds > 0
+        and 0 <= a <= p
+        and (rows[0]["arm"] == "target" or p > 0)
+        and (rows[0]["arm"] != "target" or (p == 0 and a == 0)),
         "invalid totals",
     )
     return dict(
@@ -71,6 +75,7 @@ def stratum(r: Row) -> tuple[str, int]:
 
 class Sample:
     def __init__(self, rows: list[Row], arms: list[str]) -> None:
+        require(bool(arms) and arms[0] == "target", "first arm must be target")
         self.arms = arms
         self.cases = sorted(subset(rows, arm="target"), key=lambda r: r["id"])
         ids = [(r["id"], r["group"], stratum(r)) for r in self.cases]
@@ -109,6 +114,7 @@ class Sample:
 
     def evaluate(self, weights: Matrix) -> dict[str, Matrix]:
         totals = (weights @ self.values).reshape(len(weights), len(self.arms), 4)
+        require(bool(np.all(totals[:, 0, 2:] == 0)), "target cannot speculate")
         require(bool(np.all(totals[:, 1:, 3] > 0)), "undefined draft acceptance")
         speeds = totals[:, :, 0] / totals[:, :, 1]
         acceptance = totals[:, 1:, 2] / totals[:, 1:, 3]
@@ -279,4 +285,70 @@ def concurrent(rows: list[Row], arms: list[str]) -> Row:
                 seconds[:, 0] / seconds[:, i], [0.025, 0.975]
             ).tolist()
         result[str(width)] = summary
+    return result
+
+
+def _wave_evaluate(w: Matrix, values: Matrix, arms: list[str]) -> dict[str, Matrix]:
+    agg = (w @ values).reshape(len(w), len(arms), 4)
+    require(bool(np.all(agg[:, 0, 2:] == 0)), "target cannot speculate")
+    require(bool(np.all(agg[:, 1:, 3] > 0)), "undefined draft acceptance")
+    speeds = agg[:, :, 0] / agg[:, :, 1]
+    acceptance = agg[:, 1:, 2] / agg[:, 1:, 3]
+    out = {arm + "/acceptance": acceptance[:, i - 1] for i, arm in enumerate(arms) if i}
+    for i, j in combinations(range(len(arms)), 2):
+        key = arms[j] + "/" + arms[i]
+        out[key + "/speed"] = speeds[:, j] / speeds[:, i]
+        if i:
+            out[key + "/difference"] = acceptance[:, j - 1] - acceptance[:, i - 1]
+    return out
+
+
+def concurrent_paired(rows: list[Row], arms: list[str]) -> Row:
+    require(bool(arms) and arms[0] == "target", "first arm must be target")
+    result: Row = {}
+    for width in (1, 2, 4, 8):
+        panel = subset(rows, width=width)
+        waves = sorted({r["wave"] for r in panel})
+        require(len(waves) * width == 32, "missing concurrent wave")
+        matrix = []
+        for wave in waves:
+            per_arm = []
+            for arm in arms:
+                part = subset(panel, arm=arm, wave=wave)
+                require(len(part) == width, "incomplete concurrent wave")
+                walls = {r["wall"] for r in part}
+                require(len(walls) == 1, "inconsistent wave wall time")
+                per_arm.append(
+                    [
+                        sum(r["n"] for r in part),
+                        walls.pop(),
+                        sum(r["accepted"] for r in part),
+                        sum(r["proposed"] for r in part),
+                    ]
+                )
+            matrix.append(per_arm)
+        values = np.asarray(matrix, dtype=np.float64).reshape(len(waves), len(arms) * 4)
+        weights = np.asarray(
+            np.random.default_rng(SEED).multinomial(
+                len(waves), np.full(len(waves), 1 / len(waves)), DRAWS
+            ),
+            dtype=np.float64,
+        )
+        point = {
+            k: float(v[0])
+            for k, v in _wave_evaluate(
+                np.ones((1, len(waves)), dtype=np.float64), values, arms
+            ).items()
+        }
+        draws = _wave_evaluate(weights, values, arms)
+        result[str(width)] = {
+            k: dict(
+                estimate=point[k],
+                ci95=np.quantile(v, [0.025, 0.975]).tolist(),
+                simultaneous95=np.quantile(
+                    v, [0.025 / len(draws), 1 - 0.025 / len(draws)]
+                ).tolist(),
+            )
+            for k, v in draws.items()
+        }
     return result

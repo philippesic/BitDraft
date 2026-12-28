@@ -39,6 +39,13 @@ MODELS = dict(
     w1m="release/hf-staging/Qwen3.5-4B-BitDraft-W1_M.gguf",
     wsp="wsp-clean/W1_M-WSP.gguf",
 )
+WITNESSES = ("none", "dflash", "w1m", "wsp")
+DEFAULT_WITNESS: dict[str, str] = {
+    "target": "none",
+    "stock": "dflash",
+    "w1m": "w1m",
+    "wsp": "wsp",
+}
 TOKENIZER = "runtime-fix-1227/helpers/bin/binary-tokenize"
 VERIFIER = "runtime-fix-1227/helpers/bin/binary-verifier-test"
 SEED = 1301227
@@ -47,6 +54,69 @@ SEED = 1301227
 def require(condition: bool, reason: str) -> None:
     if not condition:
         raise ValueError(reason)
+
+
+def gguf_witness(path: Path, witness: str) -> Row:
+    from bitdraft.model.weights import gguf_api
+
+    require(witness in WITNESSES, f"unknown draft witness: {witness}")
+    require(path.is_file(), f"missing model file: {path}")
+    with path.open("rb") as handle:
+        require(handle.read(4) == b"GGUF", f"model is not a GGUF file: {path}")
+    try:
+        reader = gguf_api().GGUFReader(str(path))
+        fields = reader.fields
+    except Exception as exc:
+        raise ValueError(f"unreadable GGUF model: {path}") from exc
+    arch = (
+        string(fields["general.architecture"].contents())
+        if "general.architecture" in fields
+        else ""
+    )
+    w1ax = (
+        integer(fields["dflash.w1ax.version"].contents())
+        if "dflash.w1ax.version" in fields
+        else None
+    )
+    wsp = (
+        integer(fields["dflash.wsp.version"].contents()) if "dflash.wsp.version" in fields else None
+    )
+    shortlist_size = (
+        integer(fields["dflash.vocab_shortlist.size"].contents())
+        if "dflash.vocab_shortlist.size" in fields
+        else None
+    )
+    if witness == "none":
+        require(
+            arch == "qwen35" and w1ax is None and wsp is None,
+            "target GGUF cannot carry drafter or WSP markers",
+        )
+    elif witness == "dflash":
+        require(
+            arch == "dflash" and w1ax is None and wsp is None,
+            "standard DFlash GGUF cannot carry W1_M or WSP markers",
+        )
+    elif witness == "w1m":
+        require(
+            arch == "dflash" and w1ax is not None and w1ax >= 1 and wsp is None,
+            "W1_M GGUF requires dflash.w1ax.version without WSP marker",
+        )
+    else:
+        require(
+            arch == "dflash" and w1ax is not None and w1ax >= 1 and wsp == 1,
+            "WSP GGUF requires dflash.w1ax.version and dflash.wsp.version == 1",
+        )
+    return dict(
+        architecture=arch,
+        ffn_weights={
+            t.name: t.tensor_type.name
+            for t in reader.tensors
+            if t.name.endswith((".ffn_gate.weight", ".ffn_up.weight", ".ffn_down.weight"))
+        },
+        w1ax_version=w1ax,
+        wsp_version=wsp,
+        shortlist_size=shortlist_size,
+    )
 
 
 def pins() -> dict[str, str]:
@@ -103,10 +173,25 @@ def query(task: Row, slot: int) -> Row:
     ) | dict(id_slot=slot)
 
 
-def command(root: Path, arm: str, models: dict[str, str], port: int, width: int) -> list[str]:
+def command(
+    root: Path,
+    arm: str,
+    models: dict[str, str],
+    port: int,
+    width: int,
+    shortlist: str | None = None,
+) -> list[str]:
     draft = root / models[arm] if arm != "target" else None
+    require(arm != "target" or (draft is None and shortlist is None), "target cannot speculate")
+    target = root / models.get("target", MODELS["target"])
     argv = server_argv(
-        root / BINS / "llama-server", root / MODELS["target"], port, 32768, draft, slots=width
+        root / BINS / "llama-server",
+        target,
+        port,
+        32768,
+        draft,
+        slots=width,
+        shortlist=root / shortlist if shortlist is not None else None,
     )
     if width > 1:
         argv += ["--cont-batching", "--no-kv-unified"]
@@ -128,11 +213,18 @@ def execute(
     tasks: list[Row],
     width: int,
     binding: str | None = None,
+    *,
+    shortlist: str | None = None,
+    witness: str | None = None,
 ) -> None:
     require(fixed_slot_environment() == ENV, "expected fixed slot environment")
+    if arm == "target":
+        require(shortlist is None and witness in (None, "none"), "target cannot speculate")
+    elif witness is not None:
+        require(witness in WITNESSES and witness != "none", "drafter needs non-none witness")
     folder.mkdir(parents=True, exist_ok=False)
     port = port_number()
-    argv = command(root, arm, models, port, width)
+    argv = command(root, arm, models, port, width, shortlist)
     write_json(
         folder / "launch.json",
         dict(
@@ -192,7 +284,12 @@ def validate_session(
     tasks: list[Row],
     width: int,
     binding: str | None = None,
+    *,
+    shortlist: str | None = None,
+    witness: str | None = None,
 ) -> list[Row]:
+    if arm == "target":
+        require(shortlist is None and witness in (None, "none"), "target cannot speculate")
     seal = read_json(folder / "seal.json")
     require(
         seal
@@ -209,7 +306,7 @@ def validate_session(
         == dict(
             arm=arm,
             port=launch["port"],
-            argv=command(root, arm, models, integer(launch["port"]), width),
+            argv=command(root, arm, models, integer(launch["port"]), width, shortlist),
             env=ENV,
             gpu=string(launch["gpu"]),
             consistent=32,
@@ -231,10 +328,16 @@ def validate_session(
         and ("DFlash exec_cropped active" in log) == draft,
         "slot or draft mismatch",
     )
-    if arm in MODELS:
+    expected_witness = witness if witness is not None else DEFAULT_WITNESS.get(arm)
+    if arm == "target":
+        require(expected_witness == "none", "target cannot speculate")
+    if expected_witness is not None:
+        require(expected_witness in WITNESSES, "unknown draft witness")
+        require((expected_witness != "none") == draft, "target cannot speculate")
         require(
-            ("WSP CUDA packed projections launched" in log) == (arm == "wsp")
-            and ("W1_M fused gate+up+swiglu+down_pack launched" in log) == (arm in ("wsp", "w1m")),
+            ("WSP CUDA packed projections launched" in log) == (expected_witness == "wsp")
+            and ("W1_M fused gate+up+swiglu+down_pack launched" in log)
+            == (expected_witness in ("w1m", "wsp")),
             "wrong kernel",
         )
     result: list[Row] = []

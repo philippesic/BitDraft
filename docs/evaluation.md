@@ -148,51 +148,41 @@ slots, cap 256. Natural EOS throughout. No tools execute.
 
 ### Reconstruction and audit
 
-Use the pinned local artifact tree. Keep all prompts, rendered tokens,
-restricted source material and responses private. See the input manifest
-for upstream repositories, revisions and SHA-256. The NVIDIA Model
-Optimizer resolver at 3497c11ea16ff44109e8a2d581026cb1d5a7e828 restores
-masked turns in original parquet order. The retained recipe lives in
-`artifacts/update-gate/REPLAY.md`. Reuse the verified v1 long and agentic
-workloads, including those exact cuts. The 30 additional reference
-repositories use the maintained SWE adapter and the retained exclusion
-ledger. Full reconstruction also requires the private historical bank and
-calibration receipts, native tokenizer helper and [fixed local runtime](../results/local-qualification/stock-sampling.md#reproduction).
-The suite checks their digests. An arbitrary rebuild cannot replace a pin.
+Use the pinned local artifact tree and keep prompts, rendered tokens,
+restricted source material and responses private. See the input manifest for
+upstream repositories, revisions and SHA-256. The NVIDIA Model Optimizer
+resolver at 3497c11ea16ff44109e8a2d581026cb1d5a7e828 restores masked turns in
+parquet order (`artifacts/update-gate/REPLAY.md`). Reuse the verified v1 long
+and agentic workloads and cuts; the 30 additional reference repositories use
+the maintained SWE adapter and exclusion ledger. Full reconstruction also
+requires the private historical bank and calibration receipts, native tokenizer
+helper and [fixed local runtime](../results/local-qualification/stock-sampling.md#reproduction);
+the suite checks their digests.
 
-[Preparation](../bitdraft/eval/suite13_data.py) sorts by SHA-256 of
-canonical JSON containing seed 1301227 and the scenario and ID. It reserves
-reviewed follow-ups first, then fills fixed quotas in order, skipping
-ineligible records. Frozen target answers use greedy seed 8101, cap 1,024.
-Cap stops are retained. No first-turn time enters follow-up throughput.
-Reject duplicate source groups, repeated normalized user texts, near matches
-(12 shared 13-token shingles and 35% containment), known bank identities,
-invalid tool shapes, repeated BFCL function schemas, missing template data
-and overlength inputs. SWE is split by repository to avoid template overlap.
-A missing quota or a changed roster stops preparation. Review the generated
-audit before measuring. For future banks include the generated
-`exclusions.json` and `texts.jsonl` in addition to existing exclusions and
-gate texts. Keep the inherited calibration, ranking, heldout and DEV guards.
+[Preparation](../bitdraft/eval/suite13_data.py) sorts by SHA-256 of canonical
+JSON (`seed=1301227`, scenario, ID), reserves reviewed follow-ups first, then
+fills fixed quotas. Frozen target answers use greedy seed 8101, cap 1,024 (cap
+stops retained; no first-turn time enters follow-up throughput). Reject
+duplicate source groups, repeated normalized user texts, near matches (12
+shared 13-token shingles and 35% containment), known bank identities, invalid
+tool shapes, repeated BFCL schemas, missing template data and overlength
+inputs; SWE splits by repository. Review the audit before measuring and include
+`exclusions.json` and `texts.jsonl` in future banks alongside existing
+exclusions, gate texts and inherited calibration/ranking/heldout/DEV guards.
 Missing archives and unrecognized forks limit what these checks can prove.
 
 ### Isolation before new measurements
 
 Follow [1.3 isolation](training.md#bitdraft-13-isolation) first. New suite
-measurements bind the active receipt at start and finish. Repeat inherits
+measurements bind the active receipt at start and finish; repeat inherits
 public quarantine. Earlier validation reports without this receipt remain
-historical only. Release reports require a receipt. A blocked part must
-remain visible as missing coverage. Do not replace individual cases.
-
-Register future schema-1 task files under `workloads` before an NVFP4
-comparison, including DEV, confirmation and concurrent panels. Give each
-task an explicit role, ID, group, messages and ancestry with `source`,
-`source_key` and native `token_sha256`. Preserve split, aliases, tree and
-branch IDs, issue and repository, document and tool identities wherever
-applicable. Use `dev` for DEV-only capture banks. The runner checks actual
-workload bytes and native tokenization. Register all fitting banks and their
-authenticated answers, including historical use of the model being tested.
-The fixed suite is already in the snapshot. See the [current coverage and
-quarantine](../results/local-qualification/isolation.md).
+historical only; release reports require a receipt. Blocked parts stay visible
+as missing coverage; do not replace individual cases. Register future schema-1
+task files under `workloads` (explicit role, ID, group, messages, ancestry
+with `source`, `source_key`, native `token_sha256`, plus split/aliases/tree/
+branch/issue/repository/document/tool identities), `dev` for DEV-only banks,
+and all fitting banks and authenticated answers. The fixed suite is already in
+the snapshot; see [current coverage and quarantine](../results/local-qualification/isolation.md).
 
 ### Running
 
@@ -213,38 +203,47 @@ for stage in dev batch public repeat reference report; do
 done
 ```
 
-Preparation qualifies both native CUDA samplers and generates the histories.
-A CPU-only reconstruction can reuse the saved sampler and history session
-directories under the same names in a fresh directory. The diagnostic DEV
-stage uses 52 disjoint source prompts at 186 real caps per arm. Repeat
+Preparation qualifies both native CUDA samplers and generates histories (a
+CPU-only reconstruction can reuse saved `sampler/` and `histories/` in a
+fresh directory). DEV runs 52 disjoint sources at 186 caps per arm; repeat
 reverses arm and request order on one public prompt per scenario/category.
-For a release, pass `--release MODELS.json` to only `batch`, `public` and
-`report` with a fresh run directory. The object contains `prior` and
-`candidate`, each with a file path relative to the artifact tree or absolute
-and an independently supplied SHA-256 under keys `path` and `sha256`.
-This keeps target and stock fixed. All four files must differ.
+For a four-way release, pass `--release MODELS.json` (`prior` and `candidate`
+with `path` and `sha256`, keeping target and stock fixed with four distinct
+files) to only `batch`, `public` and `report` with a fresh run directory.
 
-Each finished session carries a seal. A repeated stage rechecks completed
-sessions. Preserve a failed, unsealed attempt elsewhere before retrying.
-The report checks the roster, runtime, sampler, settings, raw requests,
-responses, native counters, wall times and seals again. Every concurrent
-arm must match external target B1 and its own B1 draft counts. Use summed
-wave spans for aggregate concurrency throughput and actual HTTP latencies
-for percentiles. Each wave must overlap. Single-request speed includes prefill.
-Report scenarios separately. No semantic correctness or task-success claim.
+For `suite13-v2` five-model releases, pass an explicit manifest
+(`schema: "bitdraft-1.3-nvfp4-release-v2"`) via `--release MANIFEST.json` to
+only `batch`, `public` and `report` (rejected on `suite13` v1 and `histories`).
+It pins `runtime` (`inputs`, `source`, `server`, `verifier`, `libraries`,
+`env`, `consistent=32`, `context=32768`, `depth=3`,
+`shortlist_request_rows=2048`, `kv_type="f16"`, `speculation="draft-dflash"`)
+and five distinct arms: `target` (NVFP4 alone, `witness="none"`, cannot
+speculate), `stock` (pinned DFlash, `witness="dflash"`), `higher_precision`
+(trained control, `witness="dflash"`), `one_bit_competitor` (separately trained
+1-bit competitor, `dflash`/`w1m`/`wsp`) and `bitdraft` (`w1m`/`wsp`). Trained
+arms require `mode="trained"`, matching NVFP4 `teacher_sha256` and
+`corpus_sha256`, distinct `training_run` IDs and no parent link to another
+trained arm. Optional external shortlists must be pinned. Verify training
+declarations against the fit records separately. The runner checks standard
+control FFN tensor types, GGUF markers and kernel logs. `public` runs five
+balanced blocks in a 5×5 Latin square (`b1-g{0..4}-ARM`). `batch` runs
+two reversed 16-task halves per width (`b{1,2,4,8}-g{0,1}-ARM`). `report-v2.json`
+emits full five-arm paired workload and `concurrency_paired` wave intervals,
+with no release verdict.
 
-The private report includes category prompt, token and time shares,
-source/subject and format counts, input ranges and compression as a rough
-repetition indicator. It reports acceptance and all paired speed ratios,
-with 10,000 paired source-group draws within category and sampling seed.
-Intervals condition on the fixed strata and runtime. Whole waves are the
-paired unit at concurrency. The size study reports both replacement and
-finite-population draws from the independent reference. Only the former
-drive the 95th percentile absolute error check (3 points acceptance and
-3% relative speed vs target on general, 5 points and 5% elsewhere).
-When deficient, test double, then triple size where balanced reserves permit.
-Use only preordered reference rows for these conditional extensions.
-Their performance is descriptive since the reference informed the size.
-DEV tail acceptance uses counter differences only where the shorter
-completion is an exact token prefix. Cap-boundary effects may enter those
-differences. All elapsed times come from complete HTTP requests.
+Each finished session carries a seal; repeated stages recheck completed
+sessions (preserve a failed attempt elsewhere before retrying). Reports recheck
+roster, runtime, sampler, settings, raw requests, responses, native counters,
+wall times and seals. Concurrent arms must match external target B1 and their
+own B1 draft counts; aggregate concurrency throughput uses summed wave spans
+(each wave must overlap) and percentiles use actual HTTP latencies.
+Single-request speed includes prefill. Report scenarios separately; no semantic
+correctness or task-success claim.
+
+Private reports include category shares, source/subject/format counts, input
+ranges, compression, acceptance and paired speed ratios/differences (10,000
+paired source-group draws within category and seed; whole waves at concurrency),
+conditioned on fixed strata and runtime. Replacement draws drive the p95 error
+check (3 pts / 3% vs target on general, 5 pts / 5% elsewhere), testing 2× then
+3× preordered reserves when deficient (descriptive only). DEV tail acceptance
+uses counter differences only on exact prefixes; elapsed times are complete HTTP.

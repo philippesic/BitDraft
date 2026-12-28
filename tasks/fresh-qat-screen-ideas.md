@@ -114,8 +114,11 @@ isolation, rights/privacy, five-way comparisons, trained control
 feasibility, GPU top-1, historical screening and a separate review-only
 optimization investigation. Keep the latter out of main.
 
-2026-12-28. The [release runner](../bitdraft/eval/suite13_run.py) pins
-four models. Extend and test the comparisons and ordering for five.
+2026-12-28. The [release runner](../bitdraft/eval/suite13_run.py) accepts
+the opt-in five-model manifest for v2 batch, public and report. Synthetic CLI
+and replay cover balanced scheduling, paired intervals, missing arms, model
+and control tensor checks. Reconcile fit metadata with training records and
+qualify the actual arms after isolation. No five-model release verdict.
 The [1.0 IQ1_S comparison](../results/release-retrain/result.md) used
 post-training quantization only. The December 192-prompt plain control
 processed 80,241 windows in 162.29 and 162.70 seconds on the 5080

@@ -4,18 +4,26 @@ from pathlib import Path
 
 from bitdraft.eval.suite13 import SEED, Row, require, verify_files
 from bitdraft.eval.suite13_data import DEV_CAPS, KINDS, raw_tools, verify_review
-from bitdraft.eval.suite13_run import STAGES, models_for, stage_rows
+from bitdraft.eval.suite13_run import (
+    STAGES,
+    panel,
+    release_plan,
+    schedule_blocks,
+    stage_rows,
+)
 from bitdraft.eval.suite13_stats import (
     DRAWS,
     Sample,
     candidate_comparison,
     cap_summary,
     concurrent,
+    concurrent_paired,
     coverage,
     precision,
     subset,
     totals,
 )
+from bitdraft.eval.suite13_v2 import expanded_roster
 from bitdraft.io import read_json, record, sequence, sha256_file, string, write_json
 
 
@@ -38,7 +46,14 @@ def call_shape(text: str, offered: dict[str, set[str]]) -> str:
     return "complete_named_call"
 
 
-def tool_audit(root: Path, run: Path, stage: str, rows: list[Row]) -> Row:
+def tool_audit(
+    root: Path,
+    run: Path,
+    stage: str,
+    rows: list[Row],
+    *,
+    target_sessions: dict[str, tuple[str, int]] | None = None,
+) -> Row:
     verify_files(root, [f"update-gate/inputs/BFCL_v3_{kind}.json" for kind in KINDS])
     schemas = {
         r["id"]: {
@@ -52,7 +67,12 @@ def tool_audit(root: Path, run: Path, stage: str, rows: list[Row]) -> Row:
     for i, r in enumerate(subset(rows, arm="target"), 1):
         if r["scenario"] != "tools":
             continue
-        row = record(sequence(read_json(run / stage / "b1-target" / f"{i}.json")["rows"])[0])
+        if target_sessions is not None:
+            folder_name, wave_index = target_sessions[r["id"]]
+            receipt_path = run / stage / folder_name / f"{wave_index}.json"
+        else:
+            receipt_path = run / stage / "b1-target" / f"{i}.json"
+        row = record(sequence(read_json(receipt_path)["rows"])[0])
         require(row["id"] == r["id"], "BFCL receipt mismatch")
         counts[call_shape(string(record(row["response"])["content"]), schemas[r["id"]])] += 1
     return dict(counts)
@@ -122,17 +142,27 @@ def report(root: Path, out: Path, run: Path, spec: Path | None, *, v2: bool = Fa
     stages: tuple[str, ...] = STAGES if not spec else ("public", "batch")
     if v2:
         stages = tuple(stage for stage in stages if stage != "dev")
-    arms = list(models_for(root, spec)[0])
+    plan = release_plan(root, spec, v2=v2)
+    arms = list(plan.models)
     receipts: Row = {}
     rows = {}
     for stage in stages:
         rows[stage] = stage_rows(root, out, run, stage, spec, False, v2=v2)
         receipts[stage] = read_json(run / stage / "complete.json")
+    shared_keys: tuple[str, ...] = ("gpu", "models", "sampler", "roster", "inputs")
+    if plan.five_way:
+        shared_keys += (
+            "release_schema",
+            "release_manifest",
+            "shortlists",
+            "witnesses",
+            "candidate",
+            "histories",
+            "pending",
+            "workloads",
+        )
     require(
-        all(
-            len({str(r[k]) for r in receipts.values()}) == 1
-            for k in ("gpu", "models", "sampler", "roster", "inputs")
-        ),
+        all(len({str(r[k]) for r in receipts.values()}) == 1 for k in shared_keys),
         "cross-stage drift",
     )
     data: Row = dict(
@@ -147,10 +177,29 @@ def report(root: Path, out: Path, run: Path, spec: Path | None, *, v2: bool = Fa
         review=verify_review(root, out / "assembled" if v2 else out),
     )
     if v2:
-        data["scope"] = "candidate v2 diagnostic only, independent validation pending"
+        data["scope"] = (
+            "five-model candidate v2 release comparison, no release verdict"
+            if plan.five_way
+            else "candidate v2 diagnostic only, independent validation pending"
+        )
         data["candidate"] = receipts["public"]["candidate"]
+    if plan.five_way:
+        data["release"] = record(plan.manifest) | dict(
+            schedules={stage: receipts[stage]["schedule"] for stage in stages}
+        )
+        data["concurrency_paired"] = concurrent_paired(rows["batch"], arms)
+    target_sessions: dict[str, dict[str, tuple[str, int]]] = {}
+    if plan.five_way:
+        public_tasks = panel(expanded_roster(root, out, "public")[0], "public")
+        target_sessions["public"] = {
+            task["id"]: (f"b{width}-g{group}-target", wave_index)
+            for width, group, block_tasks, _ in schedule_blocks(
+                public_tasks, arms, "public", five_way=True
+            )
+            for wave_index, task in enumerate(block_tasks, 1)
+        }
     data["bfcl_shape"] = {
-        stage: tool_audit(root, run, stage, rows[stage])
+        stage: tool_audit(root, run, stage, rows[stage], target_sessions=target_sessions.get(stage))
         for stage in ("public", "reference")
         if stage in stages
     }
@@ -184,10 +233,13 @@ def report(root: Path, out: Path, run: Path, spec: Path | None, *, v2: bool = Fa
                     )
         data["workloads"][scenario] = details
     path = write_json(run / ("report-v2.json" if v2 else "report.json"), data, indent=None)
-    return dict(
+    summary: Row = dict(
         report=str(path),
         sha256=sha256_file(path),
         roster=receipts["public"]["roster"],
         stages=list(stages),
         scope=data["scope"],
     )
+    if plan.five_way:
+        summary.update(arms=arms, manifest=plan.manifest_sha256)
+    return summary

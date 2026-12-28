@@ -1,9 +1,15 @@
+import re
+from collections import defaultdict
+from dataclasses import dataclass
 from pathlib import Path
 
 import bitdraft.data.isolation as isolation
 from bitdraft.data.tokenizer import Tokenizer
 from bitdraft.eval.metrics import json_sha256
 from bitdraft.eval.suite13 import (
+    BINS,
+    DEFAULT_WITNESS,
+    ENV,
     FIXED,
     INPUT_HASH,
     MODELS,
@@ -11,6 +17,7 @@ from bitdraft.eval.suite13 import (
     VERIFIER,
     Row,
     execute,
+    gguf_witness,
     libraries,
     pins,
     qualification,
@@ -22,9 +29,77 @@ from bitdraft.eval.suite13_data import DEV_CAPS, build, histories, order, verify
 from bitdraft.eval.suite13_roster import ROSTER, ROSTER_HASH, SIZES, manifest, roster
 from bitdraft.eval.suite13_v2 import expanded_roster
 from bitdraft.eval.verifier import verify_sampler
-from bitdraft.io import file_ref, read_json, record, sha256_file, string, write_json
+from bitdraft.io import file_ref, integer, read_json, record, sha256_file, string, write_json
 
 STAGES = ("dev", "batch", "public", "repeat", "reference")
+RELEASE5_SCHEMA = "bitdraft-1.3-nvfp4-release-v2"
+RELEASE5_ARMS = ("target", "stock", "higher_precision", "one_bit_competitor", "bitdraft")
+ARM_WITNESSES: dict[str, tuple[str, ...]] = {
+    "target": ("none",),
+    "stock": ("dflash",),
+    "higher_precision": ("dflash",),
+    "one_bit_competitor": ("dflash", "w1m", "wsp"),
+    "bitdraft": ("w1m", "wsp"),
+}
+PUBLIC5_ORDERS: tuple[tuple[int, ...], ...] = (
+    (0, 1, 2, 3, 4),
+    (2, 4, 1, 0, 3),
+    (3, 0, 4, 2, 1),
+    (1, 3, 0, 4, 2),
+    (4, 2, 3, 1, 0),
+)
+HEX64 = re.compile(r"^[a-f0-9]{64}$")
+RUNTIME_KEYS = frozenset(
+    {
+        "inputs",
+        "source",
+        "server",
+        "verifier",
+        "libraries",
+        "env",
+        "consistent",
+        "context",
+        "depth",
+        "shortlist_request_rows",
+        "kv_type",
+        "speculation",
+    }
+)
+ARM_KEYS = frozenset({"path", "sha256", "format", "witness", "shortlist", "training"})
+TRAINING_REQUIRED = frozenset(
+    {"mode", "teacher_sha256", "corpus_sha256", "precision_class", "training_run"}
+)
+TRAINING_OPTIONAL = frozenset({"parent_model_sha256"})
+
+
+@dataclass(frozen=True)
+class ReleasePlan:
+    models: dict[str, str]
+    hashes: dict[str, str]
+    witnesses: dict[str, str | None]
+    shortlists: dict[str, str | None]
+    shortlist_hashes: dict[str, str | None]
+    five_way: bool
+    manifest_sha256: str | None = None
+    manifest: Row | None = None
+
+
+def _hex64(value: object, reason: str) -> str:
+    text = string(value)
+    require(bool(HEX64.fullmatch(text)), reason)
+    return text
+
+
+def _runtime_pin(
+    raw: object, expected_path: str, expected_hash: str, root: Path, reason: str
+) -> Row:
+    pin = record(raw)
+    require(set(pin) == {"path", "sha256"}, reason)
+    path = string(pin["path"])
+    digest = _hex64(pin["sha256"], reason)
+    require(path == expected_path and digest == expected_hash, reason)
+    require(sha256_file(root / path) == digest, reason)
+    return dict(path=path, sha256=digest)
 
 
 def panel(tasks: list[Row], stage: str) -> list[Row]:
@@ -43,11 +118,249 @@ def panel(tasks: list[Row], stage: str) -> list[Row]:
     return rows
 
 
-def models_for(root: Path, spec: Path | None) -> tuple[dict[str, str], dict[str, str]]:
+def schedule_blocks(
+    tasks: list[Row], arms: list[str], stage: str, *, five_way: bool
+) -> list[tuple[int, int | None, list[Row], list[str]]]:
+    if not five_way:
+        return [
+            (width, None, tasks, list(arms)[:: -1 if stage == "repeat" or width in (2, 8) else 1])
+            for width in ((1, 2, 4, 8) if stage == "batch" else (1,))
+        ]
+    require(len(arms) == 5, "five-model schedule requires five arms")
+    if stage == "public":
+        ordered = sorted(
+            tasks,
+            key=lambda t: (
+                string(t["scenario"]),
+                string(t["family"]),
+                string(t["category"]),
+                integer(t["seed"]),
+                order(["block", t["id"]]),
+            ),
+        )
+        buckets: list[list[Row]] = [[] for _ in range(5)]
+        for index, task in enumerate(ordered):
+            buckets[index % 5].append(task)
+        return [
+            (
+                1,
+                group,
+                sorted(bucket, key=lambda t: order(["run", t["id"]])),
+                [arms[i] for i in perm],
+            )
+            for group, (bucket, perm) in enumerate(zip(buckets, PUBLIC5_ORDERS, strict=True))
+        ]
+    require(stage == "batch" and len(tasks) == 32, "five-model batch requires 32 tasks")
+    ordered = sorted(
+        tasks,
+        key=lambda t: (string(t["scenario"]), string(t["category"]), order(["block", t["id"]])),
+    )
+    halves = [
+        sorted(ordered[0::2], key=lambda t: order(["run", t["id"]])),
+        sorted(ordered[1::2], key=lambda t: order(["run", t["id"]])),
+    ]
+    require(len(halves[0]) == 16 and len(halves[1]) == 16, "unbalanced batch halves")
+    blocks: list[tuple[int, int | None, list[Row], list[str]]] = []
+    for shift, width in enumerate((1, 2, 4, 8)):
+        forward = arms[shift:] + arms[:shift]
+        blocks.append((width, 0, halves[0], list(forward)))
+        blocks.append((width, 1, halves[1], list(reversed(forward))))
+    return blocks
+
+
+def _parse_release_v2(root: Path, spec: Path, raw: Row, expected: dict[str, str]) -> ReleasePlan:
+    require(raw.get("schema") == RELEASE5_SCHEMA, "unsupported release manifest schema")
+    require(set(raw) == {"schema", "runtime", "arms"}, "unexpected release manifest fields")
+    rt = record(raw["runtime"])
+    require(set(rt) == RUNTIME_KEYS, "incomplete or unexpected runtime pins")
+    require(rt["inputs"] == INPUT_HASH, "runtime inputs hash mismatch")
+    pinned_libs = {k: v for k, v in expected.items() if k.startswith(BINS + "lib")}
+    raw_libs = record(rt["libraries"])
+    require(
+        {k: _hex64(v, "invalid library hash") for k, v in raw_libs.items()} == pinned_libs,
+        "runtime libraries pin mismatch",
+    )
+    for lib_path, lib_hash in pinned_libs.items():
+        require(sha256_file(root / lib_path) == lib_hash, f"runtime pin failed: {lib_path}")
+    runtime_record: Row = dict(
+        inputs=INPUT_HASH,
+        source=_runtime_pin(
+            rt["source"],
+            FIXED + "source.patch",
+            expected[FIXED + "source.patch"],
+            root,
+            "runtime source pin mismatch",
+        ),
+        server=_runtime_pin(
+            rt["server"],
+            BINS + "llama-server",
+            expected[BINS + "llama-server"],
+            root,
+            "runtime server pin mismatch",
+        ),
+        verifier=_runtime_pin(
+            rt["verifier"], VERIFIER, expected[VERIFIER], root, "runtime verifier pin mismatch"
+        ),
+        libraries=pinned_libs,
+        env=ENV,
+        consistent=32,
+        context=32768,
+        depth=3,
+        shortlist_request_rows=2048,
+        kv_type="f16",
+        speculation="draft-dflash",
+    )
+    require(
+        record(rt["env"]) == ENV
+        and integer(rt["consistent"]) == 32
+        and integer(rt["context"]) == 32768
+        and integer(rt["depth"]) == 3
+        and integer(rt["shortlist_request_rows"]) == 2048
+        and string(rt["kv_type"]) == "f16"
+        and string(rt["speculation"]) == "draft-dflash",
+        "runtime serving policy mismatch",
+    )
+    arms_raw = record(raw["arms"])
+    require(set(arms_raw) == set(RELEASE5_ARMS), "expected all five approved release arms")
+    models: dict[str, str] = {}
+    hashes: dict[str, str] = {}
+    witnesses: dict[str, str | None] = {}
+    shortlists: dict[str, str | None] = {}
+    shortlist_hashes: dict[str, str | None] = {}
+    arms_meta: Row = {}
+    corpora: set[str] = set()
+    runs: set[str] = set()
+    parents: dict[str, str] = {}
+    for arm in RELEASE5_ARMS:
+        entry = record(arms_raw[arm])
+        require(set(entry) == ARM_KEYS, f"unexpected fields for arm {arm}")
+        path = string(entry["path"])
+        digest = _hex64(entry["sha256"], f"invalid model sha256 for {arm}")
+        fmt = string(entry["format"]).strip()
+        require(bool(fmt), f"missing format for {arm}")
+        witness = string(entry["witness"])
+        if arm == "target":
+            require(
+                witness == "none" and entry["shortlist"] is None and entry["training"] is None,
+                "target cannot speculate",
+            )
+            require(digest == expected[MODELS["target"]], "target must match pinned NVFP4 model")
+        elif arm == "stock":
+            require(
+                witness == "dflash" and entry["shortlist"] is None and entry["training"] is None,
+                "stock arm must stay untouched",
+            )
+            require(digest == expected[MODELS["stock"]], "stock must match pinned DFlash model")
+        else:
+            require(witness in ARM_WITNESSES[arm], f"invalid witness for {arm}")
+        require(path not in expected or expected[path] == digest, "known model pin changed")
+        require(sha256_file(root / path) == digest, f"model pin failed: {arm}")
+        gguf_info = gguf_witness(root / path, witness)
+        if arm in {"higher_precision", "one_bit_competitor"} and witness == "dflash":
+            kinds = set(record(gguf_info["ffn_weights"]).values())
+            allowed = (
+                {"Q1_0", "IQ1_S", "IQ1_M", "TQ1_0"}
+                if arm == "one_bit_competitor"
+                else {"Q4_K", "Q6_K", "NVFP4", "Q4_0", "Q4_1", "Q5_K", "Q8_0", "F16", "BF16", "F32"}
+            )
+            require(bool(kinds) and kinds <= allowed, f"unexpected GGUF FFN precision for {arm}")
+        sl_path: str | None = None
+        sl_hash: str | None = None
+        if entry["shortlist"] is not None:
+            sl = record(entry["shortlist"])
+            require(set(sl) == {"path", "sha256"}, f"invalid shortlist pin for {arm}")
+            sl_path = string(sl["path"])
+            sl_hash = _hex64(sl["sha256"], f"invalid shortlist sha256 for {arm}")
+            require(sl_path not in expected or expected[sl_path] == sl_hash, "known pin changed")
+            require(sha256_file(root / sl_path) == sl_hash, f"shortlist pin failed: {arm}")
+        training_meta: Row | None = None
+        if arm not in ("target", "stock"):
+            tr = record(entry["training"])
+            require(
+                TRAINING_REQUIRED <= set(tr) <= (TRAINING_REQUIRED | TRAINING_OPTIONAL),
+                f"invalid training metadata for {arm}",
+            )
+            require(tr["mode"] == "trained", "comparable controls must be trained, not PTQ-only")
+            require(
+                tr["teacher_sha256"] == expected[MODELS["target"]],
+                "control trained on wrong teacher",
+            )
+            corpus = _hex64(tr["corpus_sha256"], f"invalid corpus sha256 for {arm}")
+            expected_class = "higher_precision" if arm == "higher_precision" else "one_bit"
+            require(tr["precision_class"] == expected_class, f"wrong precision class for {arm}")
+            run_id = string(tr["training_run"]).strip()
+            require(bool(run_id), f"missing training_run for {arm}")
+            corpora.add(corpus)
+            runs.add(run_id)
+            parent_hash: str | None = None
+            if tr.get("parent_model_sha256") is not None:
+                parent_hash = _hex64(
+                    tr["parent_model_sha256"], f"invalid parent_model_sha256 for {arm}"
+                )
+                parents[arm] = parent_hash
+            training_meta = dict(
+                mode="trained",
+                teacher_sha256=expected[MODELS["target"]],
+                corpus_sha256=corpus,
+                precision_class=expected_class,
+                training_run=run_id,
+                **({"parent_model_sha256": parent_hash} if parent_hash is not None else {}),
+            )
+        models[arm] = path
+        hashes[arm] = digest
+        witnesses[arm] = witness
+        shortlists[arm] = sl_path
+        shortlist_hashes[arm] = sl_hash
+        arms_meta[arm] = dict(
+            path=path,
+            sha256=digest,
+            format=fmt,
+            witness=witness,
+            gguf=gguf_info,
+            shortlist=dict(path=sl_path, sha256=sl_hash) if sl_path is not None else None,
+            training=training_meta,
+        )
+    require(len(set(hashes.values())) == 5, "all five release models must be distinct")
+    require(
+        all(h not in hashes.values() for h in shortlist_hashes.values() if h is not None),
+        "shortlist cannot alias a model",
+    )
+    require(len(corpora) == 1, "trained release arms must share the same pinned training corpus")
+    require(
+        len(runs) == 3,
+        "bitdraft, higher_precision and one_bit_competitor must be separately trained",
+    )
+    trained_hashes = {hashes[k] for k in ("higher_precision", "one_bit_competitor", "bitdraft")}
+    require(
+        all(parent not in trained_hashes for parent in parents.values()),
+        "trained control or competitor cannot be derived from another trained release arm",
+    )
+    verify_files(root, [k for k in expected if k.startswith(FIXED) or k == VERIFIER])
+    digest = sha256_file(spec)
+    return ReleasePlan(
+        models=models,
+        hashes=hashes,
+        witnesses=witnesses,
+        shortlists=shortlists,
+        shortlist_hashes=shortlist_hashes,
+        five_way=True,
+        manifest_sha256=digest,
+        manifest=dict(
+            schema=RELEASE5_SCHEMA,
+            manifest_sha256=digest,
+            runtime=runtime_record,
+            arms=arms_meta,
+        ),
+    )
+
+
+def release_plan(root: Path, spec: Path | None, *, v2: bool = False) -> ReleasePlan:
     expected = pins()
-    models = MODELS.copy()
     if spec is not None:
         raw = read_json(spec)
+        if "schema" in raw:
+            require(v2, "five-model release requires suite13-v2")
+            return _parse_release_v2(root, spec, raw, expected)
         require(set(raw) == {"prior", "candidate"}, "expected prior and candidate")
         models = {k: MODELS[k] for k in ("target", "stock")}
         for arm in ("prior", "candidate"):
@@ -58,6 +371,10 @@ def models_for(root: Path, spec: Path | None) -> tuple[dict[str, str], dict[str,
             )
             expected[name] = string(pin["sha256"])
             models[arm] = name
+        witnesses: dict[str, str | None] = {arm: DEFAULT_WITNESS.get(arm) for arm in models}
+    else:
+        models = MODELS.copy()
+        witnesses = {arm: DEFAULT_WITNESS[arm] for arm in models}
     hashes = {k: expected[path] for k, path in models.items()}
     require(
         len(set(hashes.values())) == 4
@@ -65,7 +382,21 @@ def models_for(root: Path, spec: Path | None) -> tuple[dict[str, str], dict[str,
         "model pins or distinctness",
     )
     verify_files(root, [k for k in pins() if k.startswith(FIXED) or k == VERIFIER])
-    return models, hashes
+    return ReleasePlan(
+        models=models,
+        hashes=hashes,
+        witnesses=witnesses,
+        shortlists={arm: None for arm in models},
+        shortlist_hashes={arm: None for arm in models},
+        five_way=False,
+    )
+
+
+def models_for(
+    root: Path, spec: Path | None, *, v2: bool = False
+) -> tuple[dict[str, str], dict[str, str]]:
+    plan = release_plan(root, spec, v2=v2)
+    return plan.models, plan.hashes
 
 
 def compare_rows(rows: list[Row], target: list[Row], baseline: list[Row], tasks: list[Row]) -> None:
@@ -94,13 +425,32 @@ def stage_rows(
     all_tasks, proof = expanded_roster(root, out, stage) if v2 else (roster(out), {})
     tasks = panel(all_tasks, stage)
     verify_review(root, out / "assembled" if v2 else out)
-    models, hashes = models_for(root, spec)
+    plan = release_plan(root, spec, v2=v2)
+    arms = list(plan.models)
+    blocks = schedule_blocks(tasks, arms, stage, five_way=plan.five_way)
     sampler_dir = (root / "suite13" if v2 else out) / "sampler"
     sampler = qualification(root, sampler_dir)
     dest = run / stage
-    receipt = dict(
-        stage=stage, models=hashes, roster=ROSTER_HASH, sampler=sampler, inputs=INPUT_HASH
+    receipt: Row = dict(
+        stage=stage, models=plan.hashes, roster=ROSTER_HASH, sampler=sampler, inputs=INPUT_HASH
     )
+    if plan.five_way:
+        receipt.update(
+            release_schema=RELEASE5_SCHEMA,
+            release_manifest=plan.manifest_sha256,
+            shortlists=plan.shortlist_hashes,
+            witnesses=plan.witnesses,
+            schedule=[
+                dict(
+                    width=width,
+                    group=group,
+                    arms=arm_order,
+                    count=len(block_tasks),
+                    plan=json_sha256(block_tasks),
+                )
+                for width, group, block_tasks, arm_order in blocks
+            ],
+        )
     if v2:
         receipt.update(proof)
     elif measure or spec or "isolation" in read_json(dest / "run.json"):
@@ -110,22 +460,58 @@ def stage_rows(
         dest.mkdir(parents=True)
         write_json(dest / "run.json", receipt)
     require(read_json(dest / "run.json") == receipt, "stage changed")
-    result = []
-    b1 = {}
-    gpus = set()
+    result: list[Row] = []
+    b1_by_id: dict[str, dict[str, Row]] = {arm: {} for arm in arms}
+    wave_offsets: dict[tuple[int, str], int] = defaultdict(int)
+    expected_folders: set[str] = set()
+    gpus: set[str] = set()
     total = 0
-    for width in (1, 2, 4, 8) if stage == "batch" else (1,):
-        for arm in list(models)[:: -1 if stage == "repeat" or width in (2, 8) else 1]:
-            folder = dest / f"b{width}-{arm}"
+    for width, group, block_tasks, arm_order in blocks:
+        block_rows: dict[str, list[Row]] = {}
+        for arm in arm_order:
+            name = f"b{width}-{arm}" if group is None else f"b{width}-g{group}-{arm}"
+            expected_folders.add(name)
+            folder = dest / name
             if measure and not folder.exists():
-                execute(root, folder, arm, models, tasks, width, binding)
-            rows = validate_session(root, folder, arm, models, tasks, width, binding)
+                execute(
+                    root,
+                    folder,
+                    arm,
+                    plan.models,
+                    block_tasks,
+                    width,
+                    binding,
+                    shortlist=plan.shortlists[arm],
+                    witness=plan.witnesses[arm],
+                )
+            rows = validate_session(
+                root,
+                folder,
+                arm,
+                plan.models,
+                block_tasks,
+                width,
+                binding,
+                shortlist=plan.shortlists[arm],
+                witness=plan.witnesses[arm],
+            )
             gpus.add(string(read_json(folder / "launch.json")["gpu"]))
+            if group is not None and stage == "batch":
+                offset = wave_offsets[width, arm]
+                rows = [r | dict(wave=integer(r["wave"]) + offset) for r in rows]
+                wave_offsets[width, arm] = offset + len(block_tasks) // width
+            block_rows[arm] = rows
             if width == 1:
-                b1[arm] = rows
-            if "target" in b1:
-                compare_rows(rows, b1["target"], b1[arm], tasks)
-            for t, r in zip(tasks, rows, strict=True):
+                for row in rows:
+                    b1_by_id[arm][row["id"]] = row
+            else:
+                compare_rows(
+                    rows,
+                    [b1_by_id["target"][t["id"]] for t in block_tasks],
+                    [b1_by_id[arm][t["id"]] for t in block_tasks],
+                    block_tasks,
+                )
+            for t, r in zip(block_tasks, rows, strict=True):
                 result.append(
                     {k: v for k, v in t.items() if k != "tokens"}
                     | r
@@ -133,11 +519,19 @@ def stage_rows(
                 )
             total += len(rows)
             print("validated", stage, width, arm, total, "requests", flush=True)
-    for rows in b1.values():
-        compare_rows(rows, b1["target"], rows, tasks)
+        if width == 1:
+            for arm in arm_order:
+                compare_rows(block_rows[arm], block_rows["target"], block_rows[arm], block_tasks)
+    for arm in arms:
+        compare_rows(
+            [b1_by_id[arm][t["id"]] for t in tasks],
+            [b1_by_id["target"][t["id"]] for t in tasks],
+            [b1_by_id[arm][t["id"]] for t in tasks],
+            tasks,
+        )
     require(
         len(gpus) == 1
-        and models_for(root, spec) == (models, hashes)
+        and release_plan(root, spec, v2=v2) == plan
         and qualification(root, sampler_dir) == sampler,
         "hardware or pins changed",
     )
@@ -150,10 +544,17 @@ def stage_rows(
             isolation.Clearance().suite(stage) == receipt["isolation"],
             "isolation inventory changed",
         )
+    sessions = {p.parent.name: sha256_file(p) for p in sorted(dest.glob("*/seal.json"))}
+    if plan.five_way:
+        dirs = {p.name for p in dest.iterdir() if p.is_dir()}
+        require(
+            set(sessions) == expected_folders and dirs == expected_folders,
+            "unexpected or missing session directory",
+        )
     bound = receipt | dict(
         gpu=gpus.pop(),
         rows=json_sha256(result),
-        sessions={p.parent.name: sha256_file(p) for p in sorted(dest.glob("*/seal.json"))},
+        sessions=sessions,
     )
     if measure and not (dest / "complete.json").exists():
         write_json(dest / "complete.json", bound)

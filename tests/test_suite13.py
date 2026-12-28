@@ -319,3 +319,243 @@ def test_pending_history_is_auditable_without_a_standin_answer(
         complete = materialize(final, tok, "multi")
         assert complete["tokens"] != history["tokens"] and complete["history"] == "digest"
         assert complete["cap"] == 512
+
+
+def _write_gguf(
+    path: Path,
+    arch: str,
+    *,
+    w1ax: int | None = None,
+    wsp: int | None = None,
+    shortlist_size: int | None = None,
+    tag: str = "",
+) -> Path:
+    import gguf
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    writer = gguf.GGUFWriter(str(path), arch)
+    if tag:
+        writer.add_string("general.name", tag)
+    if w1ax is not None:
+        writer.add_uint32("dflash.w1ax.version", w1ax)
+    if wsp is not None:
+        writer.add_uint32("dflash.wsp.version", wsp)
+    if shortlist_size is not None:
+        writer.add_uint32("dflash.vocab_shortlist.size", shortlist_size)
+    writer.write_header_to_file()
+    writer.write_kv_data_to_file()
+    writer.write_ti_data_to_file()
+    writer.close()
+    return path
+
+
+def test_gguf_witness_and_target_cannot_speculate_command(tmp_path: Path) -> None:
+    from bitdraft.eval.suite13 import command, gguf_witness
+
+    target = _write_gguf(tmp_path / "target.gguf", "qwen35", tag="target")
+    stock = _write_gguf(tmp_path / "stock.gguf", "dflash", tag="stock")
+    w1m = _write_gguf(tmp_path / "w1m.gguf", "dflash", w1ax=2, shortlist_size=65536, tag="w1m")
+    wsp = _write_gguf(
+        tmp_path / "wsp.gguf", "dflash", w1ax=2, wsp=1, shortlist_size=24576, tag="wsp"
+    )
+    bad_wsp = _write_gguf(tmp_path / "bad_wsp.gguf", "dflash", w1ax=2, wsp=2, tag="bad")
+    raw = tmp_path / "plain.bin"
+    raw.write_bytes(b"not-a-gguf")
+
+    assert gguf_witness(target, "none") == dict(
+        architecture="qwen35",
+        w1ax_version=None,
+        wsp_version=None,
+        shortlist_size=None,
+        ffn_weights={},
+    )
+    assert gguf_witness(stock, "dflash")["architecture"] == "dflash"
+    assert gguf_witness(w1m, "w1m")["w1ax_version"] == 2
+    assert gguf_witness(wsp, "wsp") == dict(
+        architecture="dflash", w1ax_version=2, wsp_version=1, shortlist_size=24576, ffn_weights={}
+    )
+
+    with pytest.raises(ValueError, match="not a GGUF"):
+        gguf_witness(raw, "dflash")
+    with pytest.raises(ValueError, match="target GGUF"):
+        gguf_witness(stock, "none")
+    with pytest.raises(ValueError, match="target GGUF"):
+        gguf_witness(wsp, "none")
+    with pytest.raises(ValueError, match="standard DFlash"):
+        gguf_witness(w1m, "dflash")
+    with pytest.raises(ValueError, match="standard DFlash"):
+        gguf_witness(wsp, "dflash")
+    with pytest.raises(ValueError, match="without WSP"):
+        gguf_witness(wsp, "w1m")
+    with pytest.raises(ValueError, match="W1_M GGUF"):
+        gguf_witness(stock, "w1m")
+    with pytest.raises(ValueError, match="WSP GGUF"):
+        gguf_witness(w1m, "wsp")
+    with pytest.raises(ValueError, match="WSP GGUF"):
+        gguf_witness(bad_wsp, "wsp")
+
+    models = dict(target="target.gguf", bitdraft="wsp.gguf", higher_precision="stock.gguf")
+    target_argv = command(tmp_path, "target", models, 8000, 1)
+    assert (
+        "--spec-type" in target_argv and target_argv[target_argv.index("--spec-type") + 1] == "none"
+    )
+    assert "-md" not in target_argv and "--spec-draft-shortlist" not in target_argv
+    assert "--spec-draft-shortlist-request-rows" not in target_argv
+    with pytest.raises(ValueError, match="target cannot speculate"):
+        command(tmp_path, "target", models, 8000, 1, shortlist="sl.i32")
+    hp_argv = command(tmp_path, "higher_precision", models, 8000, 4, shortlist="sl.i32")
+    assert hp_argv[hp_argv.index("--spec-type") + 1] == "draft-dflash"
+    assert hp_argv[hp_argv.index("--spec-draft-shortlist") + 1] == str(tmp_path / "sl.i32")
+    assert "--cont-batching" in hp_argv and "--no-kv-unified" in hp_argv
+
+
+def test_five_way_balanced_schedule_properties() -> None:
+    from itertools import combinations
+
+    from bitdraft.eval.suite13_run import RELEASE5_ARMS, schedule_blocks
+
+    arms = list(RELEASE5_ARMS)
+    public_tasks: list[Row] = []
+    idx = 0
+    for scenario, count, cats in (
+        ("general", 110, [f"c{i}" for i in range(11)]),
+        ("thinking", 24, [f"t{i}" for i in range(4)]),
+        ("sampled", 66, [f"c{i}" for i in range(11)]),
+        ("multi", 48, ["code", "writing", "extraction", "reasoning", "science"]),
+        ("long", 48, [f"l{i}" for i in range(6)]),
+        ("agentic", 60, ["agentic"]),
+        ("tools", 72, [f"f{i}" for i in range(6)]),
+    ):
+        for j in range(count):
+            idx += 1
+            public_tasks.append(
+                dict(
+                    id=f"{scenario}-{j}",
+                    scenario=scenario,
+                    family="wildchat" if scenario == "multi" and j >= 16 else "speed",
+                    category=cats[j % len(cats)],
+                    seed=9201 + (j % 3) if scenario == "sampled" else 8101,
+                )
+            )
+    blocks = schedule_blocks(public_tasks, arms, "public", five_way=True)
+    assert len(blocks) == 5
+    seen_ids = [t["id"] for _, _, blk, _ in blocks for t in blk]
+    assert len(seen_ids) == len(set(seen_ids)) == 428
+    for scenario in ("general", "thinking", "sampled", "multi", "long", "agentic", "tools"):
+        per_block = [sum(t["scenario"] == scenario for t in blk) for _, _, blk, _ in blocks]
+        assert max(per_block) - min(per_block) <= 1
+    orders = [ord_arms for _, _, _, ord_arms in blocks]
+    for arm in arms:
+        positions = [ord_arms.index(arm) for ord_arms in orders]
+        assert sorted(positions) == [0, 1, 2, 3, 4]
+    for a, b in combinations(arms, 2):
+        before = sum(ord_arms.index(a) < ord_arms.index(b) for ord_arms in orders)
+        assert before in (2, 3)
+
+    batch_tasks = [
+        dict(id=f"batch-{j}", scenario="batch", category=f"cat-{j % 4}", seed=8101)
+        for j in range(32)
+    ]
+    b_blocks = schedule_blocks(batch_tasks, arms, "batch", five_way=True)
+    assert len(b_blocks) == 8
+    middles = []
+    for width in (1, 2, 4, 8):
+        w_blocks = [(g, blk, ord_arms) for w, g, blk, ord_arms in b_blocks if w == width]
+        assert [g for g, _, _ in w_blocks] == [0, 1]
+        assert [len(blk) for _, blk, _ in w_blocks] == [16, 16]
+        assert len({t["id"] for _, blk, _ in w_blocks for t in blk}) == 32
+        ord0, ord1 = w_blocks[0][2], w_blocks[1][2]
+        assert ord1 == list(reversed(ord0))
+        middles.append(ord0[2])
+        for arm in arms:
+            assert (ord0.index(arm) + ord1.index(arm)) / 2 == 2.0
+        for a, b in combinations(arms, 2):
+            assert (ord0.index(a) < ord0.index(b)) != (ord1.index(a) < ord1.index(b))
+    assert len(set(middles)) == 4
+
+
+def test_five_way_stats_target_cannot_speculate_and_concurrent_paired() -> None:
+    from bitdraft.eval.suite13_run import RELEASE5_ARMS
+    from bitdraft.eval.suite13_stats import concurrent_paired
+
+    arms = list(RELEASE5_ARMS)
+    rates = dict(
+        target=(0, 0, 1.0),
+        stock=(2, 4, 0.8),
+        higher_precision=(3, 4, 0.7),
+        one_bit_competitor=(3, 5, 0.75),
+        bitdraft=(4, 5, 0.5),
+    )
+    rows: list[Row] = [
+        dict(
+            id=str(i),
+            category=str(i % 2),
+            group=str(i),
+            family="source",
+            seed=8101,
+            arm=arm,
+            n=100,
+            wall=rates[arm][2],
+            seconds=rates[arm][2],
+            accepted=rates[arm][0],
+            proposed=rates[arm][1],
+            hit=False,
+            width=1,
+            input=32,
+            subject="test",
+            format="text",
+            compress=0.7,
+        )
+        for i in range(4)
+        for arm in arms
+    ]
+    paired = Sample(rows, arms).intervals()
+    assert len(paired) == 20
+    assert paired["bitdraft/target/speed"]["estimate"] == pytest.approx(2.0)
+    assert paired["bitdraft/stock/speed"]["estimate"] == pytest.approx(1.6)
+    assert paired["bitdraft/higher_precision/speed"]["estimate"] == pytest.approx(1.4)
+    assert paired["bitdraft/one_bit_competitor/speed"]["estimate"] == pytest.approx(1.5)
+    assert paired["bitdraft/higher_precision/difference"]["estimate"] == pytest.approx(0.05)
+    assert paired["bitdraft/one_bit_competitor/difference"]["estimate"] == pytest.approx(0.2)
+
+    bad_target = [r | dict(proposed=2, accepted=1) if r["arm"] == "target" else r for r in rows]
+    with pytest.raises(ValueError, match="invalid totals"):
+        totals([r for r in bad_target if r["arm"] == "target"])
+    with pytest.raises(ValueError, match="target cannot speculate"):
+        Sample(bad_target, arms).point()
+    with pytest.raises(ValueError, match="first arm must be target"):
+        Sample(rows, list(reversed(arms)))
+
+    batch_rows: list[Row] = [
+        dict(
+            id=str(i),
+            category="0",
+            group=str(i),
+            family="source",
+            seed=8101,
+            arm=arm,
+            n=100,
+            wall=rates[arm][2],
+            seconds=rates[arm][2],
+            accepted=rates[arm][0],
+            proposed=rates[arm][1],
+            hit=False,
+            width=w,
+            wave=(i // w) + 1,
+        )
+        for w in (1, 2, 4, 8)
+        for i in range(32)
+        for arm in arms
+    ]
+    cp = concurrent_paired(batch_rows, arms)
+    assert set(cp) == {"1", "2", "4", "8"}
+    for w in ("1", "2", "4", "8"):
+        assert len(cp[w]) == 20
+        assert cp[w]["bitdraft/target/speed"]["estimate"] == pytest.approx(2.0)
+        assert cp[w]["bitdraft/stock/speed"]["ci95"] == pytest.approx([1.6, 1.6])
+        assert cp[w]["bitdraft/one_bit_competitor/difference"]["estimate"] == pytest.approx(0.2)
+    with pytest.raises(ValueError, match="target cannot speculate"):
+        concurrent_paired(
+            [r | dict(proposed=1, accepted=0) if r["arm"] == "target" else r for r in batch_rows],
+            arms,
+        )
