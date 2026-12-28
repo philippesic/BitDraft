@@ -9,6 +9,21 @@ compact WSP candidate separately if neither dominates. Keep the FFN binary.
 
 ## Authorized
 
+2026-12-28. Philip approved recognizing existing protected gate tasks as
+evaluation inputs while retaining all training exclusions. Require an
+exact link to the frozen record and independent review. Permit incidental
+shared text only after inspection. Publish reproducible isolation evidence
+subject to a license, attribution and privacy review. Flag unresolved
+redistribution rights, personal information and secrets before release.
+This decision does not activate a roster or authorize publication.
+
+Philip wants five release arms. Include the NVFP4 target, stock DFlash,
+BitDraft, a trained higher-precision control and a separately trained
+one-bit competitor. Exact control formats are open. Keep the feature
+shortlist open. Screening is provisional pending the external methods
+review. The next overnight launch, cloud use and production fits await
+separate instructions.
+
 2026-12-27. Philip approved expanding the 342-case benchmark to 428
 by increasing follow-ups to 48, long inputs to 48 and agentic tasks
 to 60. Preserve all original cases and the independent reference.
@@ -83,11 +98,8 @@ of the chosen recipe.
 
 ## State
 
-2026-12-28. Philip selected NVFP4 target alone, stock DFlash and BitDraft
-as the core release comparisons. Keep the feature shortlist open, finish
-outstanding screens and carry clear wins forward. This is a priority,
-not a new compute allocation. A trained higher-precision drafter and
-a separately trained extreme-quantization competitor are under consideration.
+2026-12-28. The [release runner](../bitdraft/eval/suite13_run.py) pins
+four models. Extend and test the comparisons and ordering for five.
 The [1.0 IQ1_S comparison](../results/release-retrain/result.md) used
 post-training quantization only. The December 192-prompt plain control
 processed 80,241 windows in 162.29 and 162.70 seconds on the 5080
@@ -166,7 +178,8 @@ Include the separate 1.3 benchmark exclusions in future curation.
 pins 86 additions. V2 runner and report replayed synthetic receipts.
 V1 replay matched byte for byte. All 24 long additions match protected
 gate tasks exactly, with no matching identity in retained writer data.
-Isolation blocks all 32 target histories pending a new admission design.
+Isolation blocks all 32 target histories pending implementation and
+independent review of the approved frozen-task linkage.
 Review lexical hits on 3 long and 30 agentic cases and measure independently.
 No generation, activation or release approved for this expansion.
 
@@ -309,12 +322,25 @@ No production QAT or publication. See
 
 ## Next
 
-2026-12-27. Review a publicly reproducible contamination audit in place of a
-post-training challenge. Check prompts and teacher responses for exact
-and near matches, shared source families and paraphrases. Cover calibration,
-WSP fitting, shortlist ranking and model selection as well as QAT.
-Review what others can reproduce from the released data, pinned manifests,
-audit code and flagged examples. Keep benchmark selection fixed in advance.
+2026-12-28. Check source terms and privacy before selecting production
+inputs and recheck the exact release files, generated answers, audit
+examples and logs. Keep flagged records private. Prepare reproducible
+manifests and aggregate results where raw examples cannot be shared.
+Audit prompts, teacher responses, calibration, WSP fitting, shortlists
+and selection. Preserve fixed benchmark membership and gate v1.
+
+Record early decisions before longer fits and advance a sample of
+borderline losses. Track rank reversals by feature type, following
+[DataDecide](https://proceedings.mlr.press/v267/magnusson25a.html).
+Use matched examples with tuning by precision
+([ParetoQ](https://arxiv.org/abs/2502.02631)). Check actual serving speed
+and accepted tokens per verification at fixed depth, then tune depth
+on separate DEV by concurrency for finalists
+([DFlash](https://arxiv.org/abs/2602.06036),
+[SPEED-Bench](https://arxiv.org/abs/2604.09557)).
+Reprice after measuring writer throughput, replay, fit rates and peak
+disk for a representative shard shared by three training runs. Only
+174 GiB free at planning time. No deletion or cloud transfer approved.
 
 Review the paired screen and agree on evaluation criteria before generation.
 Do not run either original 1,000-row writer manifest. Keep the screening
