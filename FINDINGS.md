@@ -9,8 +9,10 @@ and the local backup outside this repository.
 2026-12-28. [Independent review](results/local-qualification/isolation.md#december-28-combined-inventory)
 blocked the first 1.3 screening bank. Five likely task rewrites escaped
 retrieval, including two in proposed confirmation. The rebuild replaced
-nine training families including precautionary cases. Review is pending.
-Keep the historically exposed suite DEV panel out of selection.
+nine training families including precautionary cases. A second review
+identified 12 private DEV prompts related to older streams or proposals.
+The reduced screening set awaits review. Preserve the public benchmarks
+and keep the historically exposed suite DEV panel out of selection.
 
 | ID | Status | Headline takeaway | Detail |
 | --- | --- | --- | --- |

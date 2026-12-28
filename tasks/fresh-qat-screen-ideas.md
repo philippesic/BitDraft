@@ -123,7 +123,7 @@ of the chosen recipe.
 
 ## State
 
-2026-12-28 15:44 Pacific. The first bank replaced 58 fit prompts, two
+2026-12-28 15:50 Pacific. The first bank replaced 58 fit prompts, two
 calibration prompts and 35 general DEV prompts. Four of the 60 agentic
 prompts matched quarantined suite DEV exactly. Preserve the original,
 use the 56 disjoint rows for screening and keep all 60 excluded from
@@ -136,13 +136,15 @@ prompts and historical exposure separately. Direct export checks passed
 a tiny two-update CPU fit. No real writes, scores, activation or recipe
 decision.
 
-Private handoff in `artifacts/foundation-1228/lead/preflight.md`. The
-five DEV subsets are included. All 15 panel configurations loaded.
-All five confirmation panels refused access without the explicit flag.
-Keep shared agent templates together, with 23 screening and 33 independent
-confirmation cases. Use 13 thinking cases per round. Report replacement
-diagnostics separately to avoid double counting. Preserve original files
-and recheck storage before replay. Raw features alone could reach 202 GiB.
+Historical review also blocked the second inventory. The third
+[screening set](../results/local-qualification/isolation.md#december-28-screening-subset)
+omits 12 private DEV cases from all views before scoring. Preserve every
+training exclusion. Use 184 screening and 244 confirmation cases with
+12 thinking cases per round and 23/33 agentic cases grouped by template.
+Keep replacement diagnostics separate. Use only the new panel bindings in
+`artifacts/foundation-1228/lead/integrated-v3/` after review. Compare B1,
+B4 and B8 on matched calibration prompts. Recheck storage before replay.
+Raw features alone could reach 202 GiB. Preserve original files.
 
 2026-12-28 14:22 Pacific. Philip authorized resuming local screens after
 the BIOS changes and deferred extended testing. Both DIMMs report 6000 MT/s.

@@ -50,7 +50,7 @@ answers. Never transfer the original decisions by finding number.
 
 ### December 28 second inventory
 
-**Quarantined pending fresh review.** Two builds of the revised base bank
+**Blocked by historical review.** Two builds of the revised base bank
 matched on 25 files. The final seven banks changed eight control entries,
 four sampling or thinking variants and both turns of one human exchange.
 The two 484-family draws retain their quotas and share no WildChat address
@@ -63,6 +63,31 @@ the original findings for all unchanged inputs. The expanded scan has
 442,536 candidate pairs in 13,664 groups. The only hard matches are the
 same three historical suite DEV links. The nine original misses show
 why those counts alone cannot establish separation.
+
+### December 28 screening subset
+
+Historical review found six substantive overlap groups in imported DEV
+and flagged six more cases outside retrieval. The parent matched the
+12 inputs to the second inventory. Four involve prior streams, including
+1,629 matching words in a 3,844-word report and one shared instruction
+with different payloads. Eight involve old proposals whose IDs were
+absent from the current banks and recorded prior inputs. Those eight
+do not establish training exposure. A 137-word copied prefix escaped
+the lexical check because punctuation broke up the matching spans.
+
+Before any scoring, exclude all 12 from private screening, including the
+borderline cases. Keep their training exclusions. This leaves 557 of
+569 DEV inputs. The two screening lengths use the same 184 cases, with
+244 separate confirmation cases. Only ten exclusions affect those panels.
+The other two are in the larger diagnostic pool. All 15 configurations
+loaded and all five confirmation workloads required explicit permission.
+
+The fresh audit reproduced the exact subset of the previous findings
+after mapping each retained row and group. There are 441,984 candidate
+pairs in 13,658 groups, including the same three historical hard matches.
+All 24 gate links and the public, reference and concurrent inputs are
+unchanged. The original snapshots, exclusions and seven training banks
+are intact. **Pending independent review.** No generation or scoring.
 
 ### December 27 inventory
 
@@ -181,3 +206,10 @@ Its spec SHA-256 is
 `b49239866ddcec19cba7a622a44b0d037f3943d9afc04732a7cc25a9a65aa1e1`.
 The report SHA-256 is
 `bd027ade17f852d6b63fb3e281d5a7e50b3c7bdee0f2304cdd94c1969c1076fc`.
+
+The reduced private inventory lives in `artifacts/foundation-1228/lead/integrated-v3/`.
+Retain the historical evidence, ordinal mapping and both preceding inventories.
+The spec SHA-256 is
+`a6e105d901679feb0a18d0443ea70689347e2648df91ecc35c1ef546acf2addd`.
+The report SHA-256 is
+`2e3d312756b9957e7bca6b0baff5ce8870cb1129c449a4c734938e1a9e5584ae`.
