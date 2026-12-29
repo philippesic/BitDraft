@@ -154,6 +154,14 @@ and compare verified model and checkpoint hashes.
 
 ## Artifact disposition
 
+On December 28 Philip approved retiring 1,856 raw layer arrays under
+`artifacts/broad-1227/data/replay/` (21.6 GiB). All 232 retained fused
+rows loaded with verification enabled, yielding 96,960 min3 windows.
+Fresh fusion requires teacher replay from the 29 retained stream shards.
+Keep the cleanup manifest and verification log under
+`artifacts/foundation-1228/lead/replay-ver/storage-approved/` through
+the next pipeline decision.
+
 Philip owns the retained `artifacts/broad-1227/` tree through the next
 1.3 screening decision. Keep `data/`, `writercheck/`, `helpers/`, `init/`,
 `speed/`, `reference/`, `cache1/`, `recompute/`, `fits/`, `fourbit/`,
@@ -165,5 +173,4 @@ environment with the checkout on PYTHONPATH. The stress report is
 under `artifacts/overnight-1226/`. Keep `check-target/` including the byte
 differences, direct and suspect cached copies, `target-audit.json`,
 `rehash.json` and `special.json` through the stability investigation.
-Do not load those diagnostic copies as model inputs. No earlier run was
-retired.
+Do not load those diagnostic copies as model inputs.

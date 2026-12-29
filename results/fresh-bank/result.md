@@ -209,9 +209,11 @@ checks. The corrected code is `daf7c714`. No new GPU measurements were made.
 
 Retained pinned inputs, exclusions, final and diagnostic banks, templates,
 private run scripts, local helper and runtime receipts, stream shards,
-replay captures, fusion data, benchmark records and planned restart states
+replay metadata, fusion data, benchmark records and planned restart states
 under the local root for review and further screening. Failed selector,
 source-check and pilot attempts are diagnostic only. No original TRAIN,
 release model or public gate was retired. Keep `artifacts/review-1226/`
 through the next training decision. The temporary protection round trip
-created no replacement dataset or trained state.
+created no replacement dataset or trained state. See the
+[December 28 retirement](../four-slot-screen/result.md#artifact-disposition)
+of the screening raw layer arrays before attempting a new fusion.

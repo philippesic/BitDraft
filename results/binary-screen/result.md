@@ -193,7 +193,8 @@ Investigate host stability before production.
 
 Philip owns `artifacts/broad-1227/`. Keep the pilot bank and dependencies,
 `fits/`, `fourbit/`, `joint/`, `rates/`, `unclip/`, `native/`, fitted initializers
-and local launchers through the next screening decision. Nothing retired.
+and local launchers through the next screening decision. See the
+[December 28 raw layer retirement](../binary-rehearsal/result.md#artifact-disposition).
 Use `experiments.broad_report` with `--adjust 32` on `fits/`, then the local
 `review.py` per panel, `final_audit.py` and `metrics.py` with the checkout on
 PYTHONPATH.

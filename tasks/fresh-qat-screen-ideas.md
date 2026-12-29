@@ -9,6 +9,12 @@ compact WSP candidate separately if neither dominates. Keep the FFN binary.
 
 ## Authorized
 
+2026-12-28 17:01 Pacific. Philip approved removing the two older
+screening runs' raw layer arrays and rebuildable dataset caches. This
+supersedes the retention instructions below for those arrays only.
+Preserve new raw layers and checkpoints. Keep the original streams,
+metadata, fused features and exports.
+
 2026-12-28 12:30 Pacific. Philip started the 1.3 data, pipeline and
 training recipe screens and requested tested local and cloud recovery.
 Keep runtime work in parallel. Defer model design and quantization.
@@ -123,8 +129,17 @@ of the chosen recipe.
 
 ## State
 
-2026-12-28 16:56 Pacific. Preserve all existing files. Local disk has
-152.4 GiB free. At 94 written shards the seven banks projected to 199.9
+2026-12-28 17:04 Pacific. Local cleanup recovered 191.3 GiB. Both
+[December 26](../results/four-slot-screen/result.md#artifact-disposition)
+and [December 27](../results/binary-rehearsal/result.md#artifact-disposition)
+fused corpora reloaded fully. The active v4 receipt is unchanged.
+343.8 GiB free covers all seven replay banks. Stage training by contrast
+and reprice actual checkpoints before expanding. The private trainer
+bridge passed nine CPU tests including seven synthetic fits. The live
+readiness check refused the prompt-only receipt. A real training result
+still requires Stage 2 clearance and CUDA replay.
+
+At 94 written shards the seven banks projected to 199.9
 GiB for raw plus fused features before training. A real W1_M checkpoint
 weighs 4.75 GiB. Ignore the older plan's 1.125 GiB per arm. Keep a 30
 GiB working reserve and budget temporary saves, backups and exports.
@@ -159,8 +174,7 @@ Require 293 canonical shards, independent semantic review of generated
 answers, unchanged gate links and a new receipt before replay. Reprice
 disk from actual lengths. Keep raw files. Three of four thinking calibration
 rows hit the cap before a final answer. Run `cap_audit.py` in the lead
-directory on every bank before judging exposures. The trainer handoff
-is under review. No recipe or data arm has won.
+directory on every bank before judging exposures. No recipe or data arm has won.
 
 The [matched batch screen](../results/local-qualification/batch-throughput.md)
 still favors target alone at four and eight requests. Keep the private

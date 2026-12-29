@@ -137,7 +137,11 @@ and intervals. It does not repeat training. The input receipt includes all
 
 ## Artifact disposition
 
-Retained the pilot bank, writer streams, raw and fused captures, inputs,
+On December 28 Philip approved retiring 7,424 raw layer arrays from
+`artifacts/overnight-1226/screen/replay/` (80.2 GiB). The verified
+loader reopened all 928 fused rows and counted 387,401 min3 windows.
+Fresh fusion requires teacher replay from the 116 retained stream shards.
+Retained the pilot bank, writer streams, capture metadata, fused features, inputs,
 qualification states, trained checkpoints and exports, and quarter and
 end DEV evidence in the local directory above. Store retention rotated
 intermediate recovery states during training. Arbitrary intermediate steps
