@@ -129,6 +129,12 @@ of the chosen recipe.
 
 ## State
 
+2026-12-28 20:07 Pacific. [First draw-one control](../results/local-qualification/overnight-writer.md#first-complete-recipe-fit)
+passed the full 2,050 updates, export checks and offline comparison
+setup for all 184 short DEV cases. Five other fits and serving remain.
+Use the two 516,660-label arms for the matched comparison on this draw.
+Keep the unrestricted interim for diagnostics only.
+
 2026-12-28 20:00 Pacific. The [5080 restart pilot](../results/local-qualification/overnight-writer.md#recipe-restart-pilot)
 passed. Keep expandable CUDA allocator segments on for the six draw-one
 recipe fits. Verify each export and score the same DEV cases before

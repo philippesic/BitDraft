@@ -281,7 +281,32 @@ The CPU restore drill copied the files, checked their hashes and loaded
 all 104 optimizer entries at step 10. A wrong plan and a bad digest both
 failed verification. The drill did not continue on GPU or test disk loss.
 
+## First complete recipe fit
+
+2026-12-28. Draw one, seed 8101, unrestricted min3 at the half rate.
+The completed fit preserved the pilot's checkpoint hash and all 20
+exposure rows. All 2,050 planned updates and 624,879 labels matched.
+The 2,425 physical pieces produced 43,650 sign and TF32 calls each
+with zero recomputations. Updates took 403.02 seconds in total. The
+resuming process took 471.76 seconds including setup and export but
+excluding the earlier pilot. Peak reserved memory was 14.69 GiB.
+
+The private scorer now checks the GPU wrapper's nested final file
+reference against the original six-field export and the actual file.
+The parent verified both GGUFs and checked all 184 short DEV cases
+offline with the final export, fixed drafter vocabulary and no shortlist
+on the target. This provides no acceptance or serving speed result.
+
+The interim at step 1,693 crossed the planned 516,660 labels by 207.
+For an exact within-record comparison use the full15 and matched min3
+final fits, both planned for 1,770 updates and 516,660 labels.
+
 ## Artifact disposition
+
+Keep the first control under `recipe-live-v4/run/fits/p116_r050-8101/`
+in `artifacts/foundation-1228/`. The parent checks in `lead/score-review/`
+are `fitcheck.py p116_r050-8101` and `first-export.py`. The scorer
+and offline tests live in `recipe-score-v4/` under the same root.
 
 Keep `artifacts/foundation-1228/recipe-live-v4/pilot/`, the step-10
 backup and the pinned plan. Under `artifacts/foundation-1228/lead/pilot-review/`,
