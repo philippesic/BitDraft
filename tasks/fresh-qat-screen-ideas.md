@@ -123,6 +123,12 @@ of the chosen recipe.
 
 ## State
 
+2026-12-28 16:04 Pacific. Independent review cleared the third
+[prompt inventory](../results/local-qualification/isolation.md#december-28-screening-subset)
+for current fit and calibration inputs. Parent verified 6,148 decisions.
+Wait for separate historical and gate-link review before activation.
+Recheck the five disclosed topic groups when auditing generated answers.
+
 2026-12-28 15:59 Pacific. Private drafter packing passed its throughput
 screen on 64 exposed NVFP4 DEV prompts at depth three, cap 128, in two
 orders. With GPU top-1 active on both sides, WSP65 gained 6.94% at B2,

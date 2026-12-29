@@ -87,7 +87,23 @@ after mapping each retained row and group. There are 441,984 candidate
 pairs in 13,658 groups, including the same three historical hard matches.
 All 24 gate links and the public, reference and concurrent inputs are
 unchanged. The original snapshots, exclusions and seven training banks
-are intact. **Pending independent review.** No generation or scoring.
+are intact.
+
+**Current prompts cleared independently. Historical review pending.**
+The reviewer checked 2,289 fit and 32 calibration views. All 6,148
+current groups (178,737 candidate pairs) were incidental. Shared coding
+agent instructions and tool formatting account for 5,937 groups.
+Additional checks for paraphrases, punctuation changes, cross-language
+matches and copied conversation history found no further blockers.
+None of the 14 replacement views produced a finding. This is evidence
+about the prompt inventory only. Check generated answers separately,
+including the five disclosed groups of related topics.
+
+The parent verified the review against the spec, report and ordinal map.
+For 51 explanations a missing source label read as “none”. All 180
+affected pairs matched protected records with a text field alone. The
+parent recomputed the shared spans and clarified those labels in a
+separate copy. No decisions changed. No activation, generation or scoring.
 
 ### December 27 inventory
 
@@ -213,3 +229,7 @@ The spec SHA-256 is
 `a6e105d901679feb0a18d0443ea70689347e2648df91ecc35c1ef546acf2addd`.
 The report SHA-256 is
 `2e3d312756b9957e7bca6b0baff5ce8870cb1129c449a4c734938e1a9e5584ae`.
+Retain the independent review in `artifacts/foundation-1228/semantic-v2-current/v3/`.
+The decision SHA-256 is
+`50a7fddac8a56260decdc12d1eb0672d0efb595925f53b6bc052667f89e5b60d`.
+Keep the separate parent checks and revised labels beside the third spec.
