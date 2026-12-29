@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import bitdraft.data.isolation as isolation
+from bitdraft.data.protection import has_heldout_record_identity
 from bitdraft.data.tokenizer import Tokenizer
 from bitdraft.eval.metrics import json_sha256
 from bitdraft.eval.suite13 import (
@@ -113,13 +114,14 @@ def _runtime_pin(
 
 
 def panel(tasks: list[Row], stage: str) -> list[Row]:
+    part = "public" if stage == "repeat" else stage
+    rows = [t for t in tasks if t["part"] == part]
+    require(not any(map(has_heldout_record_identity, rows)), "protected suite identity")
     if stage == "repeat":
         chosen: dict[tuple[str, str], Row] = {}
-        for t in tasks:
-            if t["part"] == "public":
-                chosen.setdefault((t["scenario"], t["category"]), t)
+        for t in rows:
+            chosen.setdefault((t["scenario"], t["category"]), t)
         return list(chosen.values())[::-1]
-    rows = [t for t in tasks if t["part"] == stage]
     if stage == "dev":
         return sorted(
             [t | dict(cap=cap) for t in rows for cap in DEV_CAPS[t["scenario"]]],

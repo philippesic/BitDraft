@@ -76,6 +76,8 @@ def test_schema_seed_caps_and_wave_policy() -> None:
     tool["function"]["parameters"]["required"] = ["city"]
     assert not valid_bfcl([tool], "simple")
     task: Row = dict(part="dev", scenario="sampled", cap=1024, seed=9202, id="a", tokens=[1, 2, 3])
+    with pytest.raises(ValueError, match="protected suite identity"):
+        panel([task | dict(family="org/Held_Out-24")], "dev")
     caps = panel([task], "dev")
     assert sorted(t["cap"] for t in caps) == [256, 512, 1024, 2048]
     payload = query(task, 3)

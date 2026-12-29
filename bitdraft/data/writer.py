@@ -19,11 +19,17 @@ from bitdraft.data.protection import (
 from bitdraft.data.screen import admission, check_train_protection
 from bitdraft.data.sources import validate_source
 from bitdraft.data.streams import (
+    PROVENANCE as PROVENANCE,
+)
+from bitdraft.data.streams import (
     answer_tokens,
     publish_shard,
     shard_binding,
     token_stream,
     verified_shard,
+)
+from bitdraft.data.streams import (
+    provenance as provenance,
 )
 from bitdraft.data.tokenizer import Tokenizer
 from bitdraft.io import (
@@ -84,23 +90,6 @@ OPTIONAL = {
     "speculation",
 }
 BANDS = (2048, 8192)
-PROVENANCE = (
-    "source_key",
-    "source_sha256",
-    "source_license",
-    "category",
-    "subtype",
-    "convention",
-    "thinking",
-    "sampling",
-    "license",
-    "repository",
-    "revision",
-    "branch",
-    "trajectory_sha256",
-    "cut",
-    "parent_id",
-)
 
 
 @dataclass(frozen=True)
@@ -359,10 +348,6 @@ def stream_row(
             origin,
         ),
     }
-
-
-def provenance(row: Record) -> Record:
-    return {key: row[key] for key in PROVENANCE if key in row}
 
 
 def write_bank(specification: Path, output: Path) -> Record:

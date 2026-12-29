@@ -19,6 +19,7 @@ SHARED_SHINGLES = 12
 CONTAINMENT = 0.35
 EXACT_TOKENS = 25
 HELDOUT_MARKER = "heldout24"
+HELDOUT_ALIAS = re.compile(r"(?<![^\W_])" + r"[\W_]*".join(HELDOUT_MARKER) + r"(?![^\W_])")
 FAMILY = (
     "id",
     "group",
@@ -124,7 +125,8 @@ def source_names(row: Record, rendered: str | None = None) -> set[str]:
 
 
 def is_heldout_identity(name: str) -> bool:
-    return HELDOUT_MARKER in unicodedata.normalize("NFKC", name).casefold()
+    normalized = unicodedata.normalize("NFKC", name).casefold()
+    return HELDOUT_MARKER in normalized or HELDOUT_ALIAS.search(normalized) is not None
 
 
 def has_heldout_identity(names: Iterable[str]) -> bool:
@@ -162,13 +164,22 @@ def family_identifiers(row: Record) -> Iterable[str]:
 def has_heldout_record_identity(row: Record) -> bool:
     if has_heldout_identity(family_identifiers(row)):
         return True
-    for fields in (row, row.get("ancestry"), row.get("source_row")):
-        if isinstance(fields, dict):
-            data = record(fields)
-            for field in ("source", "role_origin", "prior_use", "repository"):
-                if data.get(field) is not None and is_heldout_identity(string(data[field])):
-                    return True
-    return False
+    for field in ("source", "role_origin", "prior_use", "repository", "family"):
+        if row.get(field) is not None and is_heldout_identity(string(row[field])):
+            return True
+    for field in ("project", "question_id", "src_id"):
+        value = row.get(field)
+        if isinstance(value, str) and is_heldout_identity(value):
+            return True
+    for tool in sequence(row.get("tools", [])):
+        function = record(record(tool).get("function", tool))
+        if "name" in function and is_heldout_identity(string(function["name"])):
+            return True
+    return any(
+        has_heldout_record_identity(record(value))
+        for value in (row.get("ancestry"), row.get("source_row"))
+        if isinstance(value, dict)
+    )
 
 
 def bind_bank_role(row: Record, roles: dict[str, str]) -> None:

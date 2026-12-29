@@ -5,8 +5,9 @@ from bitdraft.data.protection import (
     canonical_identity,
     has_heldout_identity,
     has_heldout_record_identity,
+    source_names,
 )
-from bitdraft.io import Record, record, string
+from bitdraft.io import Record, read_json, record, resolve_ref, sequence, string
 from bitdraft.supervision import record_names
 
 SUPERSEDED_PROTECTION = "1f9ffa1290c834758c643780a22bc4f198359ff53465b93c34ccff39fdb9dc23"
@@ -42,6 +43,23 @@ def admission(
     }
 
 
+def capture_source(row: Record, root: Path, *, verify_all: bool = False) -> Record | None:
+    source: Record | None = None
+    files = row["files"] if verify_all else row.get("files", [])
+    for ref in sequence(files):
+        path = root / (ref if isinstance(ref, str) else string(record(ref)["path"]))
+        is_source = path.name == "source.json" or (
+            path.is_symlink() and path.resolve().name == "source.json"
+        )
+        if verify_all or is_source:
+            path = resolve_ref(ref, root, verify=True)
+        if is_source:
+            if source is not None:
+                raise ValueError("ambiguous replay source record")
+            source = read_json(path)
+    return source
+
+
 class ScreenGuard:
     def __init__(self, protected: set[str], purpose: str | None = None) -> None:
         check_train_protection(protected)
@@ -59,11 +77,27 @@ class ScreenGuard:
         target: str,
         evidence: Record,
         *,
+        source: Record | None = None,
         metadata_root: Path | None = None,
         stream_tokens: tuple[int, ...] | None = None,
     ) -> None:
         if has_heldout_record_identity(row):
             raise ValueError("repeated or protected screening family")
+        if source is not None:
+            if any(
+                field in source and source[field] != row.get(field)
+                for field in ("id", "role", "group", "source")
+            ):
+                raise ValueError("capture source disagrees with selected TRAIN record")
+            names = record_names(row | source)
+            if "source_key" in source:
+                names.update(source_names(row | source))
+            if (
+                names & self.protected
+                or has_heldout_identity(names)
+                or has_heldout_record_identity(source)
+            ):
+                raise ValueError("protected source identity in TRAIN")
         if target == isolation.TARGET:
             if "screen" not in row:
                 raise ValueError("1.3 requires screened TRAIN inputs")

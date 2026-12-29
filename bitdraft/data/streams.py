@@ -1,7 +1,7 @@
 from pathlib import Path
 from typing import TypeAlias
 
-from bitdraft.data.protection import canonical_identity
+from bitdraft.data.protection import canonical_identity, has_heldout_record_identity
 from bitdraft.io import (
     Record,
     atomic_write_bytes,
@@ -9,12 +9,54 @@ from bitdraft.io import (
     file_ref,
     integer,
     read_json,
+    record,
     sequence,
     sha256_bytes,
     string,
 )
 
 Spans: TypeAlias = tuple[tuple[int, int], ...]
+
+PROVENANCE = (
+    "source_key",
+    "source_sha256",
+    "source_license",
+    "category",
+    "subtype",
+    "convention",
+    "thinking",
+    "sampling",
+    "license",
+    "repository",
+    "revision",
+    "branch",
+    "trajectory_sha256",
+    "cut",
+    "parent_id",
+)
+
+
+def provenance(row: Record) -> Record:
+    return {key: row[key] for key in PROVENANCE if key in row}
+
+
+def check_shard_provenance(shard: Record, rows: list[Record]) -> None:
+    fields = record(shard.get("provenance", {}))
+    screened = any("screen" in row for row in rows)
+    if screened and set(fields) != {string(row["id"]) for row in rows}:
+        raise ValueError("writer provenance differs from shard records")
+    for row in rows:
+        name = string(row["id"])
+        if name not in fields:
+            continue
+        source = record(fields[name])
+        if has_heldout_record_identity(source):
+            raise ValueError("protected writer provenance")
+        if (
+            screened
+            and canonical_identity(source) != record(row.get("screen"))["provenance_sha256"]
+        ):
+            raise ValueError("writer provenance differs from screen")
 
 
 def shard_binding(specification: Record, ids: list[str]) -> str:

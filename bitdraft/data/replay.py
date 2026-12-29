@@ -19,9 +19,10 @@ from bitdraft.data.protection import (
     protected_names,
     source_names,
 )
-from bitdraft.data.screen import ScreenGuard, check_train_protection
+from bitdraft.data.screen import ScreenGuard, capture_source, check_train_protection
 from bitdraft.data.streams import (
     Spans,
+    check_shard_provenance,
     replay_spans,
     shard_binding,
     token_stream,
@@ -275,13 +276,7 @@ def _corpus_stream(row: Record, root: Path, target: str) -> Stream:
     metadata_path = resolve_ref(row["metadata"], root, verify=True)
     metadata = read_json(metadata_path)
     tokens, spans = replay_spans(metadata)
-    source: Record | None = None
-    for value in sequence(row["files"]):
-        path = resolve_ref(value, root, verify=True)
-        if path.name == "source.json":
-            if source is not None:
-                raise ValueError("ambiguous replay source record")
-            source = read_json(path)
+    source = capture_source(row, root, verify_all=True)
     if source is not None:
         if "supervised_spans" in source:
             if source["supervised_spans"] != metadata.get("supervised_spans") or integer(
@@ -330,20 +325,14 @@ def locate_streams(
                     verified.add(binding)
             protected.update(string(v).strip() for v in sequence(manifest["protected"]))
             target = string(manifest["target_sha256"])
-            if is_bank and any("screen" in record(v) for v in sequence(manifest["records"])):
-                spec = read_json(path.parent.parent / "specification.json")
-                ids = [string(record(v)["id"]) for v in sequence(manifest["records"])]
-                verified_shard(path, shard_binding(spec, ids))
-                for v in sequence(manifest["records"]):
-                    item_row = record(v)
-                    fields = record(manifest["provenance"])[string(item_row["id"])]
-                    if (
-                        canonical_identity(fields)
-                        != record(item_row.get("screen"))["provenance_sha256"]
-                    ):
-                        raise ValueError("writer provenance differs from screen")
-            for value in sequence(manifest["records"]):
-                row = record(value)
+            entries = [record(v) for v in sequence(manifest["records"])]
+            if is_bank:
+                if any("screen" in row for row in entries):
+                    spec = read_json(path.parent.parent / "specification.json")
+                    ids = [string(row["id"]) for row in entries]
+                    verified_shard(path, shard_binding(spec, ids))
+                check_shard_provenance(manifest, entries)
+            for row in entries:
                 name = string(row["id"])
                 if row["role"] != "train":
                     protected.update(record_names(row))
@@ -392,6 +381,7 @@ def locate_streams(
             prompt,
             target,
             evidence,
+            source=item.source,
             stream_tokens=item.tokens if is_bank else None,
             metadata_root=None if is_bank else item.metadata.parent,
         )
@@ -400,25 +390,6 @@ def locate_streams(
         if prompt in prompts or name.strip() in identities:
             raise ValueError("duplicate replay prompt or identity: " + name)
         prompts.add(prompt)
-        if item.source is not None:
-            source = item.source
-            if any(
-                source.get(field, row[field]) != row[field]
-                for field in ("id", "role", "group", "source")
-            ):
-                raise ValueError("replay source disagrees with selected TRAIN record")
-            if (
-                record_names(row | source) & protected
-                or has_heldout_record_identity(source)
-                or (
-                    "source_key" in source
-                    and (
-                        source_names(row | source) & protected
-                        or has_heldout_identity(source_names(row | source))
-                    )
-                )
-            ):
-                raise ValueError("protected source identity in replay")
         source_name = string(row["source"])
         aliases = [string(v).strip() for v in sequence(row.get("aliases", []))]
         identities[name.strip()] = (name, False)

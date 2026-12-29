@@ -4,17 +4,41 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
+from bitdraft.data import isolation
 from bitdraft.data.bank import select_retrain
 from bitdraft.data.isolation import identity_hits
 from bitdraft.data.protection import bind_bank_role, canonical_identity
 from bitdraft.data.replay import capture, locate_streams, replay_tokens
 from bitdraft.data.screen import ScreenGuard
 from bitdraft.data.sources import ADAPTERS, TRAINING_FILES
-from bitdraft.data.streams import publish_shard, replay_spans, token_stream, verified_shard
+from bitdraft.data.streams import (
+    publish_shard,
+    replay_spans,
+    shard_binding,
+    token_stream,
+    verified_shard,
+)
 from bitdraft.data.tokenizer import Tokenizer, json_rows
-from bitdraft.data.writer import load_bank, screen_row, stream_aliases, write_bank
+from bitdraft.data.writer import (
+    Item,
+    load_bank,
+    provenance,
+    screen_row,
+    stream_aliases,
+    stream_row,
+    write_bank,
+)
 from bitdraft.eval.compare import Comparison, FilePin, run_comparison
-from bitdraft.io import Record, canonical_json, file_ref, sequence, sha256_file, write_json
+from bitdraft.io import (
+    Record,
+    canonical_json,
+    file_ref,
+    read_json,
+    record,
+    sequence,
+    sha256_file,
+    write_json,
+)
 from bitdraft.model.shortlist import label_frequencies
 from bitdraft.train.dataset import (
     TAP_SEMANTICS,
@@ -26,6 +50,8 @@ from bitdraft.train.dataset import (
 )
 from bitdraft.train.diagnostics import _load_dev_spec
 from bitdraft.train.fusing import fuse_corpus
+from tests.test_isolation import bank_row, v2_fixture
+from tests.test_isolation import task as isolation_task
 
 TARGET = "a" * 64
 
@@ -239,6 +265,13 @@ def test_dev_bank_relocated_protection_must_match_digest(tmp_path: Path) -> None
 HELDOUT_ALIASES = (
     "heldout24",
     "HeldOut24",
+    "heldout-24",
+    "org/ＨＥＬＤ＿ＯＵＴ－２４/view",
+    "a/H_e.l-d/oUt:2 4/x",
+    "withheldout24h",
+    "Held_Out_24",
+    "heldout 24",
+    "repository:org/HELD.OUT.２４-case",
     "prefix-heldout24-alias",
     "repository:org/HeldOut24_case",
     "\uff48\uff45\uff4c\uff44\uff4f\uff55\uff54\uff12\uff14",
@@ -360,6 +393,7 @@ def test_heldout24_aliases_rejected_by_isolation_and_protection(alias: str) -> N
     [
         {"source_row": {"repository_aliases": ["repo/HeldOut24"]}},
         {"document_id": "docs/HeldOut24/2"},
+        {"tools": [{"function": {"name": "Held_Out-24"}}]},
         {"messages": [{"role": "user", "content": "Example", "message_id": "HeldOut24.5"}]},
         {"ancestry": {"conversation_tree_id": "HeldOut24.3"}},
     ],
@@ -918,3 +952,126 @@ def test_compare_accepts_free_text_mentioning_heldout24(
     spec = _compare_spec(tmp_path, fake_llama_server, [task], role=role, tier=tier)
     loaded = Comparison.load(spec)
     assert len(loaded.tasks) == 1 and loaded.role == role
+
+
+@pytest.mark.parametrize("field", ["project", "question_id", "src_id"])
+def test_dev_import_source_ids(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_llama_server: Path, field: str
+) -> None:
+    row = isolation_task() | dict(role="dev", category="code", output_cap=8)
+    fields = row if field == "project" else record(row["ancestry"])
+    fields[field] = "org/Held_Out-24"
+    spec, *_ = v2_fixture(tmp_path, monkeypatch, extra_workloads_rows=[row], forge_link=False)
+    assert isolation.audit(spec, tmp_path / "report")["hard"] == 1
+    with pytest.raises(ValueError, match="protected heldout"):
+        Comparison.load(_compare_spec(tmp_path, fake_llama_server, [row]))
+
+
+@pytest.mark.parametrize("case", ["fit", "calibration", "marked", "drift", "shard-only"])
+def test_v2_writer_and_capture_provenance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    marker = "org/Held_Out-24"
+    target = isolation.TARGET
+    protected = ["heldout24"]
+    purpose = "calibration" if case == "calibration" else "fit"
+    bank = screen_row(
+        bank_row(
+            thinking=False,
+            template_sha256="e" * 64,
+            token_sha256=canonical_identity({"tokens": [0, 0]}),
+        ),
+        target,
+        canonical_identity(protected),
+        purpose,
+    )
+    fields = provenance(bank)
+    if case in {"marked", "drift"}:
+        fields["repository"] = marker if case == "marked" else "different"
+        record(bank["screen"])["provenance_sha256"] = canonical_identity(fields)
+    if case == "shard-only":
+        fields["repository"] = marker
+    row = stream_row(
+        Item(bank, (0, 0), 19, 0.0, 1.0, 42),
+        dict(tokens=[0] * 19, stop_type="limit"),
+        frozenset({99}),
+        target,
+    )
+    spec, *_ = v2_fixture(tmp_path, monkeypatch, bank=bank, forge_link=False)
+    write_json(tmp_path / "specification.json", {})
+    shard = tmp_path / "shards/stream.json"
+    payload = dict(
+        schema="token-stream-bank-v1",
+        records=[row],
+        protected=protected,
+        skipped=[],
+        target_sha256=target,
+        provenance={"example": fields},
+    )
+    publish_shard(shard, canonical_json(payload), shard_binding({}, ["example"]))
+    write_json(spec, read_json(spec) | dict(streams=[file_ref(shard)]))
+    if case in {"marked", "drift", "shard-only"}:
+        error = "protected writer provenance" if case == "shard-only" else "invalid screening bank"
+        with pytest.raises(ValueError, match=error):
+            isolation.audit(spec, tmp_path / "report")
+        if case != "drift":
+            with pytest.raises(ValueError, match="protected writer provenance"):
+                locate_streams((), ("example",), (shard,))
+        return
+    audit = isolation.audit(spec, tmp_path / "report")
+    assert audit["groups"] == 0
+    review = write_json(
+        tmp_path / "review.json",
+        dict(
+            reviewer="test",
+            semantic_review="clear",
+            false_positives={},
+            report_sha256=audit["report"],
+            gate_links_review="clear",
+            gate_links_sha256=audit["gate_links"],
+        ),
+    )
+    assert isolation.audit(spec, tmp_path / "approved", review, True)["status"] == "active"
+    stream = locate_streams((), ("example",), (shard,))[0]["example"]
+    assert stream.source is not None
+    meta = _metadata() | dict(
+        input_tokens=list(stream.tokens),
+        greedy_ids=[0] * 20,
+        target_sha256=target,
+        screen_sha256=stream.source["screen_sha256"],
+    )
+    meta.update(
+        raw_capture=file_ref(write_json(tmp_path / "raw.json", meta)),
+        token_replay=dict(
+            source_metadata=file_ref(shard), tokens_sha256=record(row["stream"])["tokens_sha256"]
+        ),
+    )
+    entry = {k: v for k, v in row.items() if k not in {"source_row", "stream"}}
+    entry["metadata"] = file_ref(write_json(tmp_path / "capture/meta.json", meta), tmp_path)
+    corpus = tmp_path / "corpus.json"
+    source = tmp_path / "capture/source.json"
+    original = stream.source
+
+    def save(repo: str) -> None:
+        write_json(source, original | dict(repository=repo, description=marker))
+        entry["files"] = [file_ref(source, tmp_path)]
+        write_json(
+            corpus, dict(schema=1, records=[entry], target_sha256=target, protected=protected)
+        )
+
+    save("clean")
+    assert "example" in locate_streams((corpus,), ("example",))[0]
+    with TrainingCorpus(corpus, verify=True, calibration_only=purpose == "calibration") as train:
+        assert train.count == 6
+    if purpose == "fit":
+        assert label_frequencies(corpus) == [(0, 20)]
+    else:
+        with pytest.raises(ValueError, match="screen purpose"):
+            label_frequencies(corpus)
+    save(marker)
+    with pytest.raises(ValueError, match="protected source"):
+        locate_streams((corpus,), ("example",))
+    with pytest.raises(ValueError, match="protected source"):
+        TrainingCorpus(corpus, verify=True, calibration_only=purpose == "calibration")
+    with pytest.raises(ValueError, match="protected source"):
+        label_frequencies(corpus)

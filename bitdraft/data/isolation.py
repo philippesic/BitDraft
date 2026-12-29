@@ -9,11 +9,12 @@ from bitdraft.config import project_root
 from bitdraft.data.overlap import Index, aliases, identities, passages
 from bitdraft.data.protection import (
     canonical_identity,
+    has_heldout_identity,
     has_heldout_record_identity,
     protected_names,
     source_names,
 )
-from bitdraft.data.streams import shard_binding, verified_shard
+from bitdraft.data.streams import check_shard_provenance, provenance, shard_binding, verified_shard
 from bitdraft.data.tokenizer import json_rows
 from bitdraft.io import (
     Record,
@@ -216,7 +217,7 @@ def identity_keys(row: Record) -> set[str]:
 def identity_hits(row: Record, excluded: set[str], suite: set[str]) -> dict[str, set[str]]:
     keys = identity_keys(row)
     result = {}
-    if keys & excluded or any("heldout24" in k for k in keys):
+    if keys & excluded or has_heldout_identity(keys) or has_heldout_record_identity(row):
         result["protected-ids"] = {"identity"}
     if keys & suite:
         result["suite-ids"] = {"identity"}
@@ -272,9 +273,7 @@ def _dev_bindings(
             if not required <= ledgers[ledger]:
                 raise ValueError("incomplete rebound DEV protection")
             for view in (row, _dev_task(row, 128), _dev_task(row, 512)):
-                if not has_heldout_record_identity(view) and not linked_identity_hits(
-                    view, original, excluded, suite, suite_contents
-                ):
+                if not linked_identity_hits(view, original, excluded, suite, suite_contents):
                     bindings[canonical_identity(view)] = canonical_identity(original)
     return bindings, pins
 
@@ -473,7 +472,12 @@ def linked_identity_hits(
     row_keys = identity_keys(row)
     gate_keys = identity_keys(gate_row)
     result: dict[str, set[str]] = {}
-    if ((row_keys & excluded) - gate_keys) or any("heldout24" in k for k in row_keys | gate_keys):
+    if (
+        (row_keys & excluded) - gate_keys
+        or has_heldout_identity(row_keys | gate_keys)
+        or has_heldout_record_identity(row)
+        or has_heldout_record_identity(gate_row)
+    ):
         result["protected-ids"] = {"identity"}
     content_sha = canonical_identity([gate_row["messages"], sequence(gate_row.get("tools", []))])
     if ((row_keys | gate_keys) & suite) or content_sha in suite_contents:
@@ -512,7 +516,7 @@ def audit(spec: Path, output: Path, review: Path | None = None, activate: bool =
         tag = label(role)
         if role.startswith("prior-") or role == "review":
             continue
-        if role == "dev":
+        if role == "dev" and not has_heldout_record_identity(row):
             known_dev.add(canonical_identity(row))
             frozen_dev[string(row["id"])] = row
         if role == "gate":
@@ -657,6 +661,7 @@ def audit(spec: Path, output: Path, review: Path | None = None, activate: bool =
                 or screen["target_sha256"] != TARGET
                 or screen["bank_sha256"]
                 != canonical_identity({k: v for k, v in row.items() if k != "screen"})
+                or screen["provenance_sha256"] != canonical_identity(provenance(row))
                 or key in screens
             ):
                 raise ValueError("invalid screening bank or duplicate view")
@@ -671,6 +676,7 @@ def audit(spec: Path, output: Path, review: Path | None = None, activate: bool =
         verified_shard(path, shard_binding(writer, [string(r["id"]) for r in rows]))
         if not rows or shard["target_sha256"] != TARGET or shard["skipped"]:
             raise ValueError("incomplete or wrong writer")
+        check_shard_provenance(shard, rows)
         for row in rows:
             view = stream_view(row, decoder)
             source_row = record(row["source_row"])
@@ -679,8 +685,6 @@ def audit(spec: Path, output: Path, review: Path | None = None, activate: bool =
             if (
                 screens.get(string(source_row["bank_row_sha256"])) != screen_id
                 or source_row["screen_sha256"] != screen_id
-                or record(row["screen"])["provenance_sha256"]
-                != canonical_identity(record(shard["provenance"])[string(row["id"])])
                 or stream["target_sha256"] != TARGET
             ):
                 raise ValueError("writer outside screened banks")

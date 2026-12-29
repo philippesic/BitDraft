@@ -65,6 +65,7 @@ ALLOWED_COMMANDS: frozenset[str] = frozenset(
     }
 )
 
+CKPT_RE = re.compile(r"^step-(\d+)\.pt$")
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -108,6 +109,29 @@ ARTIFACT_KEYS = frozenset({"include", "exclude", "required", "latest_only", "max
 POLICY_KEYS = frozenset(
     {"require_clean_git", "allow_code_change_on_resume", "threads", "grace_seconds"}
 )
+
+
+def latest_checkpoint(step_out: Path) -> tuple[int, Path] | None:
+    ckpt_dir = step_out / "checkpoints"
+    if not ckpt_dir.is_dir():
+        return None
+    best: tuple[int, Path] | None = None
+    for path in sorted(ckpt_dir.iterdir()):
+        if path.is_symlink() or not path.is_file():
+            continue
+        match = CKPT_RE.fullmatch(path.name)
+        if match is None:
+            continue
+        step_num = int(match.group(1))
+        if best is None or step_num > best[0]:
+            best = (step_num, path)
+    return best
+
+
+def target_updates_from_config(cfg: Record) -> int:
+    if "budget" in cfg:
+        return integer(record(cfg["budget"])["updates"])
+    return integer(cfg.get("updates", 1000))
 
 
 def utc_now() -> str:
@@ -403,6 +427,13 @@ class StepSpec:
     env: dict[str, str] | None = None
     backup_after: bool = True
     clean_incomplete_output: bool = False
+
+    def log_path(self, attempt: int) -> str:
+        return f"logs/{self.id}-attempt-{attempt:03d}.log"
+
+    @property
+    def implicit_log(self) -> bool:
+        return self.kind == "bitdraft" and not self.expected_outputs and self.capture_stdout is None
 
     @classmethod
     def parse(cls, raw: object) -> StepSpec:
@@ -911,6 +942,65 @@ def load_host_bindings(work_root: Path, external_pins: Record) -> dict[str, Path
     return resolved
 
 
+def verify_completion(root: Path, step: StepSpec, state: Record) -> None:
+    pins = [record(pin) for pin in sequence(state.get("outputs", []))]
+    paths = {string(pin["path"]): integer(pin["bytes"]) for pin in pins}
+    required = set(step.expected_outputs)
+    if step.kind == "bitdraft" and step.capture_stdout is not None:
+        required.add(step.capture_stdout)
+    if step.implicit_log:
+        required.add(step.log_path(integer(state.get("attempts"))))
+    if (
+        not paths
+        or not required.issubset(paths)
+        or (not step.implicit_log and any(paths[path] <= 0 for path in required))
+    ):
+        raise ValueError(f"incomplete outputs receipt for step {step.id}")
+    check = step.completion_check
+    if check is not None:
+        data = read_json(resolve_within(root, string(check["file"])))
+        field = string(check["field"])
+        if field not in data or data[field] != check["equals"]:
+            raise ValueError(f"completion_check failed for step {step.id}")
+
+
+def verify_staged_inputs(
+    root: Path, manifest: Record, copied: dict[str, Record] | None = None
+) -> int:
+    count = 0
+    for raw in sequence(manifest["staged_inputs"]):
+        entry = record(raw)
+        tree = entry["kind"] == "tree"
+        pins = sequence(entry["files"]) if tree else [entry]
+        rebuilt: list[Record] = []
+        for item in pins:
+            pin = record(item)
+            rel = safe_relpath(string(pin["path" if tree else "dest"])).as_posix()
+            if copied is None:
+                target = resolve_within(root, rel)
+                if not target.is_file():
+                    raise ValueError(f"missing staged input file: {rel}")
+                size = target.stat().st_size
+                sha = sha256_file(target)
+            else:
+                if rel not in copied:
+                    raise ValueError(f"missing staged input file: {rel}")
+                size = integer(copied[rel]["bytes"])
+                sha = string(copied[rel]["sha256"])
+            if size != integer(pin["bytes"]):
+                raise ValueError(f"size mismatch for staged input: {rel}")
+            if sha != validate_sha256(pin["sha256"]):
+                raise ValueError(f"sha256 mismatch for staged input: {rel}")
+            rebuilt.append({"path": rel, "sha256": sha, "bytes": size})
+            count += 1
+        if tree and (
+            sha256_bytes(canonical_json(rebuilt)) != validate_sha256(entry["tree_sha256"])
+            or sum(integer(f["bytes"]) for f in rebuilt) != integer(entry["bytes"])
+        ):
+            raise ValueError(f"tree digest or size mismatch for staged input {entry['name']!r}")
+    return count
+
+
 def verify_workspace(
     work_root: Path,
     *,
@@ -962,37 +1052,7 @@ def verify_workspace(
                 "uv.lock digest mismatch between staged workspace and current checkout"
             )
 
-    verified_files = 0
-    for item in sequence(manifest["staged_inputs"]):
-        entry = record(item)
-        kind = string(entry["kind"])
-        if kind == "tree":
-            rebuilt: list[Record] = []
-            for file_raw in sequence(entry["files"]):
-                frec = record(file_raw)
-                rel = safe_relpath(string(frec["path"]))
-                target = resolve_within(root, rel)
-                if not target.is_file():
-                    raise ValueError(f"missing staged tree file: {rel.as_posix()}")
-                size = integer(frec["bytes"])
-                sha = validate_sha256(frec["sha256"])
-                if target.stat().st_size != size or sha256_file(target) != sha:
-                    raise ValueError(f"corrupted staged tree file: {rel.as_posix()}")
-                rebuilt.append({"path": rel.as_posix(), "sha256": sha, "bytes": size})
-                verified_files += 1
-            if sha256_bytes(canonical_json(rebuilt)) != validate_sha256(entry["tree_sha256"]):
-                raise ValueError(f"tree digest mismatch for staged input {entry['name']!r}")
-        else:
-            rel = safe_relpath(string(entry["dest"]))
-            target = resolve_within(root, rel)
-            if not target.is_file():
-                raise ValueError(f"missing staged input file: {rel.as_posix()}")
-            if target.stat().st_size != integer(entry["bytes"]):
-                raise ValueError(f"size mismatch for staged input: {rel.as_posix()}")
-            if sha256_file(target) != validate_sha256(entry["sha256"]):
-                raise ValueError(f"sha256 mismatch for staged input: {rel.as_posix()}")
-            verified_files += 1
-
+    verified_files = verify_staged_inputs(root, manifest)
     external_pins = record(manifest.get("external_pins", {}))
     external_paths = load_host_bindings(root, external_pins)
 
@@ -1028,14 +1088,14 @@ def verify_workspace(
                 raise ValueError(f"missing completed checkpoint for step {step_id}: {rel}")
             else:
                 # Allow keep-last-K rotation only if a strictly newer checkpoint exists.
-                rec_match = re.fullmatch(r"step-(\d+)\.pt", target.name)
+                rec_match = CKPT_RE.fullmatch(target.name)
                 rec_step = int(rec_match.group(1)) if rec_match else -1
                 newer = [
                     p
                     for p in (target.parent.iterdir() if target.parent.is_dir() else [])
                     if p.is_file()
                     and not p.is_symlink()
-                    and (m := re.fullmatch(r"step-(\d+)\.pt", p.name)) is not None
+                    and (m := CKPT_RE.fullmatch(p.name)) is not None
                     and int(m.group(1)) > rec_step
                 ]
                 if not newer:

@@ -150,6 +150,21 @@ def inputs(root: Path, tokenizer: Path, patch: pytest.MonkeyPatch) -> list[Row]:
             )
         )
         files[name] = sha256_file(path)
+    retained_inputs(root, files, patch)
+    sampler = origin / "sampler"
+    receipt = _qualification(
+        dict(
+            target=file_ref(root / MODELS["target"]),
+            source=file_ref(root / native.FIXED / "source.patch"),
+        )
+    ) | dict(library_sha256={}, verifier_sha256=files[native.VERIFIER])
+    for name in ("stdout", "result"):
+        write_json(sampler / (name + ".json"), receipt)
+    (sampler / "library-maps.txt").write_bytes(b"")
+    return tasks
+
+
+def retained_inputs(root: Path, files: dict[str, str], patch: pytest.MonkeyPatch) -> None:
     records = [
         dict(
             id=f"bank-{i}",
@@ -172,17 +187,98 @@ def inputs(root: Path, tokenizer: Path, patch: pytest.MonkeyPatch) -> list[Row]:
     manifest = write_json(root / "inputs.json", dict(files=files))
     patch.setattr(native, "INPUTS", manifest)
     patch.setattr(native, "INPUT_HASH", sha256_file(manifest))
-    sampler = origin / "sampler"
-    receipt = _qualification(
-        dict(
-            target=file_ref(root / MODELS["target"]),
-            source=file_ref(root / native.FIXED / "source.patch"),
+
+
+def test_bfcl_source_before_projection(tmp_path: Path) -> None:
+    marker = "org/Held_Out-24"
+    path = tmp_path / "update-gate/inputs/BFCL_v3_simple.json"
+    raw = dict(
+        id="standard",
+        question=[[data.user("Discuss " + marker)]],
+        function=[
+            dict(
+                name="lookup",
+                description=marker,
+                parameters=dict(type="object", properties={}, required=[]),
+            )
+        ],
+    )
+    path.parent.mkdir(parents=True)
+    path.write_bytes(canonical_json(raw))
+    assert data.raw_tools(tmp_path, "simple")[0]["id"] == "bfcl:standard"
+    for change in (
+        dict(source=marker),
+        dict(prior_use=marker),
+        dict(aliases=[marker]),
+        dict(ancestry=dict(src_id=marker)),
+    ):
+        path.write_bytes(canonical_json(raw | change))
+        with pytest.raises(ValueError, match="protected suite source"):
+            data.raw_tools(tmp_path, "simple")
+
+
+def test_suite_identity_selection(
+    tmp_path: Path, fake_tokenizer: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    retained_inputs(tmp_path, {}, monkeypatch)
+    marker = "Held_Out-24"
+    row: Row = dict(
+        id="withheld_out_24h",
+        group="sheld_out_240",
+        family="example",
+        subject="example",
+        category="code",
+        messages=[data.user("Discuss heldout24 and Held_Out-24.")],
+    )
+    speed = dict(
+        question_id="ok",
+        source="https://example.org/data",
+        src_id="clean",
+        turns=[marker],
+        category="code",
+        sub_category="example",
+    )
+    assert data.speed_row(speed)["id"] == "ok"
+    for field in ("source", "src_id", "question_id"):
+        with pytest.raises(ValueError, match="protected suite source"):
+            data.speed_row(speed | {field: marker})
+    with Tokenizer(fake_tokenizer, tmp_path / "model", tmp_path / "log") as tok:
+        audit = data.Audit(tmp_path, tok)
+        for change in (
+            dict(group=marker),
+            dict(ancestry=dict(source=marker)),
+            dict(source_row=dict(role_origin=marker)),
+            dict(repository=marker, source_sha256="a" * 64),
+            dict(family=marker),
+        ):
+            assert not audit.take(row | change, "general", "public")
+        assert audit.take(row, "general", "public")
+        with pytest.raises(ValueError, match="protected suite identity"):
+            data.materialize(row | dict(prior_use=marker), tok, "multi")
+        write_json(
+            tmp_path / "data-followup-1227/frozen.json",
+            dict(rosters=dict(reserved=[], calibration=[])),
         )
-    ) | dict(library_sha256={}, verifier_sha256=files[native.VERIFIER])
-    for name in ("stdout", "result"):
-        write_json(sampler / (name + ".json"), receipt)
-    (sampler / "library-maps.txt").write_bytes(b"")
-    return tasks
+        categories = ["code", "conversation", "documents", "multilingual", "reasoning", "writing"]
+        small = categories * 4 + ["code", "reasoning"] * 3 + ["tools"] * 6
+        banks = [
+            row
+            | dict(
+                id=str(i),
+                role="dev",
+                convention="native",
+                category=cat,
+                input_tokens=32 if i < len(small) else 8192,
+                source="fake",
+                subtype="test",
+            )
+            for i, cat in enumerate(small + ["documents", "agentic"] * 6)
+        ]
+        banks.append(banks[0] | dict(id="alternate"))
+        first = min((banks[0], banks[-1]), key=lambda b: data.order(b["id"]))
+        first["source"] = marker
+        selected = data.dev_rows(tmp_path, tok, banks)
+        assert len(selected) == 48 and all(t["id"] != first["id"] for t in selected)
 
 
 def session(

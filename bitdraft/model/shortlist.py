@@ -4,7 +4,7 @@ from typing import cast
 import numpy as np
 
 from bitdraft.data.protection import has_heldout_identity, has_heldout_record_identity
-from bitdraft.data.screen import ScreenGuard
+from bitdraft.data.screen import ScreenGuard, capture_source
 from bitdraft.io import (
     Record,
     atomic_write_bytes,
@@ -99,6 +99,7 @@ def label_frequencies(corpus_path: Path) -> list[tuple[int, int]]:
                 prompt,
                 string(corpus["target_sha256"]),
                 metadata,
+                source=capture_source(row, root),
                 metadata_root=meta_path.parent,
             )
             if prompt in protected:

@@ -6,6 +6,7 @@ import os
 import shutil
 import tempfile
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path, PurePosixPath
 from typing import cast
 
@@ -14,6 +15,7 @@ from bitdraft.io import (
     canonical_json,
     integer,
     read_json,
+    rebase_ref,
     record,
     sequence,
     sha256_bytes,
@@ -21,10 +23,13 @@ from bitdraft.io import (
     string,
 )
 from bitdraft.ops.manifest import (
+    CKPT_RE,
     HOST_BINDINGS_SCHEMA,
     STAGE_SCHEMA,
     STATE_SCHEMA,
     ArtifactSelection,
+    OpsPlan,
+    StepSpec,
     check_not_sensitive,
     check_separate_roots,
     code_fingerprint,
@@ -32,11 +37,15 @@ from bitdraft.ops.manifest import (
     durable_write_bytes,
     durable_write_json,
     fsync_dir,
+    latest_checkpoint,
     resolve_within,
     safe_relpath,
+    target_updates_from_config,
     utc_now,
     validate_id,
     validate_sha256,
+    verify_completion,
+    verify_staged_inputs,
 )
 
 STORE_SCHEMA = "bitdraft-ops-store-v1"
@@ -143,7 +152,7 @@ def select_artifacts(
     for req_pat in selection.required:
         matches = [rel for rel in selected if _matches_pattern(rel, req_pat)]
         if not matches:
-            raise ValueError(f"required backup artifact missing: {req_pat}")
+            raise _MissingArtifact(f"required backup artifact missing: {req_pat}")
         for rel in matches:
             resolved = resolve_within(base, rel)
             if resolved.stat().st_size == 0:
@@ -162,21 +171,169 @@ def select_artifacts(
     return selected
 
 
-def compute_progress(work_root: Path) -> tuple[int, int]:
+class MissingCompletionReceipt(ValueError):
+    pass
+
+
+class _MissingArtifact(ValueError):
+    pass
+
+
+def _check_pin(pin: Record, files: dict[str, Record]) -> str:
+    path = safe_relpath(string(pin.get("path"))).as_posix()
+    if path not in files:
+        raise ValueError(f"missing pinned backup artifact: {path}")
+    actual = files[path]
+    if (
+        integer(pin.get("bytes")) != actual["bytes"]
+        or validate_sha256(pin.get("sha256")) != actual["sha256"]
+    ):
+        raise ValueError(f"corrupted pinned backup artifact: {path}")
+    return path
+
+
+def _check_train_receipt(
+    root: Path, step: StepSpec, state: Record, files: dict[str, Record], target: int
+) -> None:
+    outputs = {_check_pin(record(pin), files) for pin in sequence(state.get("outputs", []))}
+    result_path = f"{step.output}/result.json"
+    if result_path not in outputs:
+        raise ValueError(f"incomplete outputs receipt for step {step.id}")
+    result = read_json(resolve_within(root, result_path))
+    if result.get("outcome") != "budget-reached" or integer(result.get("updates")) != target:
+        raise ValueError(f"invalid completed result for step {step.id}")
+    checkpoint = f"{step.output}/{safe_relpath(string(result.get('checkpoint')))}"
+    export = rebase_ref(result.get("export"), root, source=root / step.output)
+    path = safe_relpath(string(export["path"])).as_posix()
+    if (
+        checkpoint != record(state["latest_checkpoint"])["path"]
+        or checkpoint not in outputs
+        or path not in outputs
+        or record(state.get("export")) != export
+        or export.get("sha256", files[path]["sha256"]) != files[path]["sha256"]
+        or export.get("bytes", files[path]["bytes"]) != files[path]["bytes"]
+    ):
+        raise ValueError(f"invalid completed checkpoint or export for step {step.id}")
+
+
+def _check_train_snapshot(
+    root: Path,
+    step: StepSpec,
+    progress: Record,
+    selected: list[PurePosixPath],
+    files: dict[str, Record] | None,
+) -> None:
+    completed = progress.get("status") == "completed"
+    directory = PurePosixPath(step.output) / "checkpoints"
+    checkpoints = {
+        rel: int(match.group(1))
+        for rel in selected
+        if rel.parent == directory and (match := CKPT_RE.fullmatch(rel.name))
+    }
+    latest = max(checkpoints.values(), default=-1)
+    updates = integer(progress.get("updates", 0))
+    pin = progress.get("latest_checkpoint")
+    if not completed and not updates and pin is None and not checkpoints:
+        return
+    assert step.config is not None
+    config = resolve_within(root, step.config)
+    if "base_config_sha256" in progress:
+        base = f"ops/steps/{step.id}/base-config.json"
+        config = resolve_within(root, base)
+        digest = sha256_file(config) if files is None else files.get(base, {}).get("sha256")
+        if digest != validate_sha256(progress["base_config_sha256"]):
+            raise ValueError(f"base training config drifted for step {step.id}")
+    target = target_updates_from_config(read_json(config))
+    if not completed and max(updates, latest) >= target:
+        raise MissingCompletionReceipt(
+            f"checkpoint at update {max(updates, latest)} reached target updates {target} "
+            f"without completed receipt for step {step.id}"
+        )
+    if pin is not None:
+        rel = safe_relpath(string(record(pin).get("path")))
+        match = CKPT_RE.fullmatch(rel.name)
+        if rel.parent != directory or not match or int(match.group(1)) != updates:
+            raise ValueError(f"inconsistent recorded checkpoint for step {step.id}")
+        if rel not in checkpoints and (completed or latest <= updates):
+            raise _MissingArtifact(f"missing recorded checkpoint for step {step.id}: {rel}")
+        if files is not None and rel in checkpoints:
+            _check_pin(record(pin), files)
+    elif updates or completed:
+        raise ValueError(f"missing checkpoint pin for step {step.id}")
+    if files is not None:
+        for rel in checkpoints:
+            if not files[rel.as_posix()]["bytes"]:
+                raise ValueError(f"empty checkpoint refused: {rel}")
+        if completed:
+            if updates != target or latest != target:
+                raise ValueError(f"inconsistent completed updates for step {step.id}")
+            _check_train_receipt(root, step, progress, files, target)
+
+
+def _snapshot_metadata(root: Path, manifest: Record) -> tuple[OpsPlan, Record]:
+    raw = read_json(root / "ops" / "plan.json")
+    if (
+        sha256_bytes(canonical_json(raw)) != manifest["plan_sha256"]
+        or raw.get("run_id") != manifest["run_id"]
+    ):
+        raise ValueError("ops/plan.json disagrees with stage-manifest.json")
+    plan = OpsPlan.parse(raw, require_source=False)
+    state = read_json(root / "ops" / "state.json")
+    if (
+        state.get("schema") != STATE_SCHEMA
+        or state.get("run_id") != manifest["run_id"]
+        or state.get("plan_sha256") != manifest["plan_sha256"]
+    ):
+        raise ValueError("work_root state.json identity mismatch")
+    steps = record(state["steps"])
+    if set(steps).difference(step.id for step in plan.steps):
+        raise ValueError("unknown step in ops/state.json")
+    return plan, state
+
+
+def _check_snapshot(
+    root: Path,
+    plan: OpsPlan,
+    state: Record,
+    selected: list[PurePosixPath],
+    files: dict[str, Record] | None = None,
+) -> None:
+    steps = record(state["steps"])
+    for step in plan.steps:
+        progress = record(steps.get(step.id, {}))
+        if step.kind == "train":
+            _check_train_snapshot(root, step, progress, selected, files)
+        if files is not None and progress.get("status") == "completed":
+            if step.kind != "train":
+                for output in sequence(progress.get("outputs", [])):
+                    _check_pin(record(output), files)
+            verify_completion(root, step, progress)
+
+
+def compute_progress(work_root: Path, plan: OpsPlan | None = None) -> tuple[int, int]:
     state_path = work_root.resolve() / "ops" / "state.json"
     if not state_path.is_file():
         return (0, 0)
-    state = read_json(state_path)
-    steps = record(state.get("steps", {}))
+    if plan is None:
+        plan = OpsPlan.from_file(state_path.with_name("plan.json"), require_source=False)
+    return _state_progress(work_root, plan, read_json(state_path))
+
+
+def _state_progress(root: Path, plan: OpsPlan, state: Record) -> tuple[int, int]:
+    steps = record(state["steps"])
     completed = 0
     total_updates = 0
-    for raw in steps.values():
-        srec = record(raw)
-        if srec.get("status") == "completed":
+    for step in plan.steps:
+        progress = record(steps.get(step.id, {}))
+        updates = integer(progress.get("updates", 0))
+        if progress.get("status") == "completed":
             completed += 1
-        updates = srec.get("updates")
-        if type(updates) is int and updates > 0:
-            total_updates += updates
+        elif step.kind == "train":
+            # A newly published file can be ahead of the runner's last observed pin.
+            latest = latest_checkpoint(resolve_within(root, step.output))
+            if latest is not None:
+                updates = max(updates, latest[0])
+        total_updates += max(0, updates)
     return (completed, total_updates)
 
 
@@ -320,7 +477,7 @@ class BackupStore:
                     _fault_hook=_fault_hook,
                 )
             except (FileNotFoundError, ValueError) as exc:
-                is_transient = isinstance(exc, FileNotFoundError) or (
+                is_transient = isinstance(exc, (FileNotFoundError, _MissingArtifact)) or (
                     "source file changed during copy" in str(exc)
                 )
                 if not is_transient or attempt + 1 >= attempts:
@@ -346,23 +503,27 @@ class BackupStore:
             raise ValueError("invalid work_root stage-manifest schema")
         run_id = validate_id(string(stage_manifest["run_id"]), "run_id")
         plan_sha = validate_sha256(stage_manifest["plan_sha256"], "plan_sha256")
-        state = read_json(work / "ops" / "state.json")
-        if (
-            state.get("schema") != STATE_SCHEMA
-            or state.get("run_id") != run_id
-            or state.get("plan_sha256") != plan_sha
-        ):
-            raise ValueError("work_root state.json identity mismatch")
-
-        progress = compute_progress(work)
+        plan, state = _snapshot_metadata(work, stage_manifest)
+        steps = record(state["steps"])
+        logs = tuple(
+            step.log_path(integer(receipt.get("attempts")))
+            for step in plan.steps
+            if step.implicit_log
+            and (receipt := record(steps.get(step.id, {}))).get("status") == "completed"
+        )
+        if logs:
+            selection = replace(selection, include=selection.include + logs)
         selected = select_artifacts(work, selection, include_ops_metadata=True)
+        # Defer a known final checkpoint before paying for a large copy. Only staged progress commits.
+        _check_snapshot(work, plan, state, selected)
 
         self.root.mkdir(parents=True, exist_ok=True)
         self.generations_dir.mkdir(parents=True, exist_ok=True)
         with (self.root / ".lock").open("ab") as lock_file:
             fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
             store_path = self.root / "store.json"
-            if store_path.exists() or store_path.is_symlink():
+            initialized = store_path.exists() or store_path.is_symlink()
+            if initialized:
                 store = self._read_store_identity()
                 if store["run_id"] != run_id or store["plan_sha256"] != plan_sha:
                     raise ValueError(
@@ -376,7 +537,6 @@ class BackupStore:
                     "plan_sha256": plan_sha,
                     "created_utc": utc_now(),
                 }
-                durable_write_json(store_path, store)
 
             current_ptr = self._read_pointer("current.json", store)
             if current_ptr is None and self._read_pointer("previous.json", store) is not None:
@@ -397,12 +557,6 @@ class BackupStore:
                     expected_plan_sha256=plan_sha,
                     pointer=current_ptr,
                 )
-                cur_prog = _progress_pair(current_ptr["progress"])
-                if progress < cur_prog:
-                    raise ValueError(
-                        f"backup progress regression: work root {progress} is behind "
-                        f"store current {cur_prog}"
-                    )
                 next_seq = max(next_seq, integer(current_ptr["seq"]) + 1)
 
             staging = Path(
@@ -451,6 +605,20 @@ class BackupStore:
                 if _fault_hook is not None:
                     _fault_hook("after_copy_before_manifest", staging)
 
+                if read_json(files_dir / "ops" / "stage-manifest.json") != stage_manifest:
+                    raise ValueError("stage manifest changed during backup")
+                files = {string(item["path"]): item for item in copied_entries}
+                plan, state = _snapshot_metadata(files_dir, stage_manifest)
+                verify_staged_inputs(files_dir, stage_manifest, files)
+                _check_snapshot(files_dir, plan, state, selected, files)
+                progress = _state_progress(files_dir, plan, state)
+                if current_ptr is not None and progress < _progress_pair(current_ptr["progress"]):
+                    raise ValueError(
+                        f"backup progress regression: staged progress {progress} is behind store current"
+                    )
+
+                if not initialized:
+                    durable_write_json(store_path, store)
                 content_sha = sha256_bytes(canonical_json(copied_entries))
                 if (
                     current_ptr is not None

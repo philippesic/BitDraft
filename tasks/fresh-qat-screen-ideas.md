@@ -11,6 +11,8 @@ Carry fast and compact WSP options separately if neither dominates.
 
 All dates are Pacific. Philip's latest decisions supersede earlier holds.
 
+- **2026-12-29, 12:30.** Use Neon agents for new work (supersedes the
+  earlier Astra routing after Codex hit its usage limit).
 - **2026-12-29, 00:18 and 00:45.** Use Astra at medium or high effort
   for new work. Continue local foundation qualification through 11 a.m.
   Complete the data screen, longer outputs, identical-model timing,
@@ -68,22 +70,42 @@ requires independent comparisons, a complete rehearsal and a separate go.
 
 ## State
 
-2026-12-29, 04:10. The [20 training fits](../results/local-qualification/fit-health.md)
-and all 11,326 short requests verified. Keep [min3](../results/local-qualification/recipe-admission.md),
-[mixed teaching](../results/local-qualification/core-data.md) and
-[natural weighting](../results/local-qualification/prompt-weighting.md) as controls.
-[Thinking exposure](../results/local-qualification/training-exposure.md)
-rose much faster than prompt share. History changes include [format](../results/local-qualification/swe-format.md).
-The [longer runs](../results/local-qualification/long-greedy.md) verified
-3,328 requests including the amended pilot and another 162 for
-[human follow-ups](../results/local-qualification/human-followups.md).
-Keep caps for a full-exposure retest and 60% thinking out of default selection.
-
-Next measure identical-launch variation. Confirm the runtime, trainer
-numerics, allocator warnings and local recovery, then use spare capacity
-for the separate sampled checks. Reserve the final 45 minutes for review.
-Two staged fixes protect source identities and checkpoint publication.
-Recheck the actual inventory and recovery after the pinned runs.
+2026-12-29, 12:30. Local foundation qualification pass complete.
+- **Data & recipe screens (F072–F082):** All 20 fits and 11,326 short
+  plus 3,490 longer greedy requests verified. Keep [min3](../results/local-qualification/recipe-admission.md),
+  [mixed teaching](../results/local-qualification/core-data.md),
+  [natural weighting](../results/local-qualification/prompt-weighting.md)
+  and current [human mix](../results/local-qualification/human-followups.md)
+  as controls. Keep caps for a full-exposure retest (tools +6.34 at 384,
+  thinking −0.16 at 512) and 60% thinking out of default selection.
+- **Launch timing (F083):** 3,072 identical-model B1 greedy requests
+  stayed within 0.85% across all 32 scenario pairs (0/32 ≥ 1%, order
+  bias ≤ 0.19%). See [launch-timing.md](../results/local-qualification/launch-timing.md).
+- **Trainer numerics (F084):** On CUDA, `dot` + `share` caused all
+  10,846 sign diffs in private `398a40c6` while `clamp`/`norm`/`pack`/`rope`/`weights`
+  were bit-exact; FP64 gradients matched (<8e-7) and synthetic ABBA ran
+  1.14–1.15×. Real-shape step-2031 branch hit `probe.py`'s 15.0 GiB free
+  VRAM guard on 14.86 GiB CUDA free. Private build stays unintegrated.
+  See [trainer-numerics.md](../results/local-qualification/trainer-numerics.md).
+- **Runtime qualification (F085):** 5,896 matched NVFP4 requests across
+  B1/B2/B4/B8 verified GPU token selection (+10.3% general / +11.6%
+  thinking at B1 512-cap, clean sampled fallback), consistent packing
+  `p1f1` (+4.5%/+6.3%/+7.4% at B2/B4/B8; unsafe `p1f0` disqualified),
+  and the exact verification kernel stack (+23.5%/+29.2% at B4/B8, led
+  by wide NVFP4 MMVQ). Adaptive depth was flat vs fixed d2 and graph
+  caching ≤ +1.8%. W1_M beats optimized target-only at B1 and B2
+  (+14.5%); target-only wins at B4 and B8. Private builds stay
+  unintegrated. See [runtime-qualification.md](../results/local-qualification/runtime-qualification.md).
+- **Recovery & safety guards (F086):** Integrated `alias-v3` and
+  `checkpoint-v3` (19 files), re-audited the live v4 inventory, and
+  passed all three 5080 local recovery drills (`native-recovery` DEV +
+  writer, live integrated `recovery-fixed` training). See
+  [local-recovery.md](../results/local-qualification/local-recovery.md).
+- **Deferred (expired 10:00–11:00 PST window pins):** Four frozen
+  diagnostic packages (`pressure`, `pressure-early`, `sampled-length`,
+  `sampled-weighting`) had hardcoded morning window cutoffs and were
+  left untouched after the Codex quota pause; ready to re-pin if Philip
+  wants them run.
 
 **Data boundary.** Use only [v4](../results/local-qualification/isolation.md#december-28-generated-answers)
 with clearance `7e450230f298`, 2,321 answer streams including 32 calibration

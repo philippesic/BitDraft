@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import signal
+import textwrap
 from pathlib import Path
 
 import pytest
@@ -339,6 +341,15 @@ def test_atomic_backup_torn_faults_corruption_mismatch_and_restore(tmp_path: Pat
         tmp_path / "plan.json",
         _minimal_plan(
             run_id="durable-01",
+            steps=[
+                dict(
+                    id="step-a",
+                    kind="bitdraft",
+                    command="replay-agreement",
+                    output="out-a",
+                    expected_outputs=["out-a/ckpt.bin"],
+                )
+            ],
             inputs=[
                 {"name": "in1", "source": str(src), "mode": "copy", "dest": "inputs/in1.txt"},
                 {"name": "base", "source": str(ext), "mode": "external"},
@@ -435,7 +446,11 @@ def test_atomic_backup_torn_faults_corruption_mismatch_and_restore(tmp_path: Pat
 
     # Gen 3 prunes gen1 while preserving gen2 as previous known-good.
     (work / "out-a" / "ckpt.bin").write_bytes(b"step-4-weights")
-    record(state["steps"])["step-a"] = {"status": "completed", "updates": 4}
+    record(state["steps"])["step-a"] = {
+        "status": "completed",
+        "updates": 4,
+        "outputs": [file_ref(work / "out-a/ckpt.bin", base=work)],
+    }
     write_json(work / "ops" / "state.json", state)
     r3 = store.backup(work, selection=sel, reason="ckpt-4", keep_generations=2)
     gen3 = string(r3["gen_id"])
@@ -516,6 +531,335 @@ def test_atomic_backup_torn_faults_corruption_mismatch_and_restore(tmp_path: Pat
     assert restored["gen_id"] == gen2
     assert (dest_b / "out-a" / "ckpt.bin").read_bytes() == b"step-2-weights"
     assert verify_workspace(dest_b, repo_root=repo)["status"] == "verified"
+
+
+def _checkpoint_run(
+    tmp_path: Path, *, interrupt: bool = False, backup_after: bool = True, first: int = 1
+) -> tuple[Path, Path, BackupStore]:
+    repo = _fake_repo(tmp_path)
+    (repo / "bitdraft" / "__main__.py").write_text(
+        textwrap.dedent(
+            """
+            import json, os, signal, sys
+            from pathlib import Path
+
+            config, out = map(Path, sys.argv[-2:])
+            cfg = json.loads(config.read_text())
+            checkpoints = out / "checkpoints"
+            checkpoints.mkdir(parents=True, exist_ok=True)
+            if cfg.get("mode") == "resume":
+                assert (config.parent / cfg["parent"]["path"]).read_bytes() == b"update-1"
+                (out / "resumed").touch()
+            else:
+                signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGUSR1})
+                (out / "pid").write_text(str(os.getpid()))
+                for update in range(cfg["first"], 3):
+                    tmp = checkpoints / ".tmp-checkpoint"
+                    tmp.write_text(f"update-{update}")
+                    tmp.replace(checkpoints / f"step-{update:07d}.pt")
+                    (checkpoints / f"step-{update-1:07d}.pt").unlink(missing_ok=True)
+                    assert signal.sigtimedwait({signal.SIGUSR1}, 10)
+            (checkpoints / "step-0000002.pt").write_bytes(b"update-2")
+            (out / "model.gguf").write_bytes(b"export")
+            (out / "result.json").write_text(json.dumps({
+                "outcome": "budget-reached", "updates": 2,
+                "checkpoint": "checkpoints/step-0000002.pt", "export": "model.gguf"
+            }))
+            """
+        ),
+        encoding="utf-8",
+    )
+    write_json(tmp_path / "config.json", {"budget": {"updates": 2}, "first": first})
+    plan = _minimal_plan(
+        inputs=[{"name": "cfg", "source": "config.json", "dest": "inputs/config.json"}],
+        steps=[
+            {
+                "id": "fit",
+                "kind": "train",
+                "output": "out-a",
+                "config": "inputs/config.json",
+                "backup_after": backup_after,
+            }
+        ],
+        policy={"threads": 1},
+    )
+    work = tmp_path / "work"
+    store = BackupStore(tmp_path / "store")
+    stage_workspace(write_json(tmp_path / "plan.json", plan), work, repo_root=repo)
+    seen: list[int] = []
+
+    def release(_step: str, update: int, path: Path) -> None:
+        seen.append(update)
+        if interrupt and update == 2:
+            signal.raise_signal(signal.SIGTERM)
+        else:
+            os.kill(int((path.parents[1] / "pid").read_text()), signal.SIGUSR1)
+
+    if interrupt:
+        with pytest.raises(ValueError, match="without completed receipt"):
+            run_workspace(work, backup_root=store.root, repo_root=repo, _on_checkpoint_hook=release)
+    else:
+        result = run_workspace(
+            work, backup_root=store.root, repo_root=repo, _on_checkpoint_hook=release
+        )
+        assert result["status"] == "completed"
+    assert seen == list(range(first, 3))
+    return repo, work, store
+
+
+def test_checkpoint_fallback_can_finish_after_newest_is_lost(tmp_path: Path) -> None:
+    repo, work, store = _checkpoint_run(tmp_path)
+    current = store.verify()
+    assert current["progress"] == {"completed_steps": 1, "train_updates": 2}
+    previous = string(store.inspect()["previous"])
+    (store.generations_dir / string(current["gen_id"]) / "files/out-a/model.gguf").write_bytes(
+        b"broken"
+    )
+    dest = tmp_path / "restored"
+    with pytest.raises(ValueError, match=previous):
+        store.restore(dest, repo_root=repo)
+    assert not dest.exists()
+    store.restore(dest, generation=previous, repo_root=repo)
+    assert verify_workspace(dest, repo_root=repo)["completed_steps"] == 0
+    work.rename(tmp_path / "offline")
+    assert (
+        run_workspace(dest, repo_root=repo, backup_root=tmp_path / "new-store")["status"]
+        == "completed"
+    )
+    assert (dest / "out-a/resumed").exists()
+    assert store.verify(generation=previous)["progress"] == {
+        "completed_steps": 0,
+        "train_updates": 1,
+    }
+
+
+@pytest.mark.parametrize("first", [1, 2])
+def test_checkpoint_interruption_at_budget_fails_closed(tmp_path: Path, first: int) -> None:
+    repo, work, store = _checkpoint_run(tmp_path, interrupt=True, first=first)
+    if first == 1:
+        assert store.verify()["progress"] == {"completed_steps": 0, "train_updates": 1}
+    else:
+        assert store.inspect()["status"] == "uninitialized"
+    with pytest.raises(ValueError, match="without completed receipt"):
+        run_workspace(work, repo_root=repo)
+    final = work / "out-a/checkpoints/step-0000002.pt"
+    final.write_bytes(b"update-X")
+    with pytest.raises(ValueError, match="sha256 mismatch for checkpoint"):
+        run_workspace(work, repo_root=repo)
+    final.unlink()
+    with pytest.raises(ValueError, match="missing recorded checkpoint"):
+        run_workspace(work, repo_root=repo)
+
+
+def test_checkpoint_backup_rechecks_selection_on_live_retry(tmp_path: Path) -> None:
+    repo, _, store = _checkpoint_run(tmp_path, backup_after=False)
+    assert store.verify()["progress"] == {"completed_steps": 0, "train_updates": 1}
+    dest = tmp_path / "retry"
+    store.restore(dest, repo_root=repo)
+    final = dest / "out-a/checkpoints/step-0000002.pt"
+
+    def publish(phase: str, _staging: Path) -> None:
+        if phase == "mid_copy" and not final.exists():
+            final.write_bytes(b"update-2")
+            raise FileNotFoundError("checkpoint rotated")
+
+    selection = ArtifactSelection(
+        include=("inputs/**", "out-a/**"), latest_only={"out-a/checkpoints/*.pt": 1}
+    )
+    with pytest.raises(ValueError, match="without completed receipt"):
+        store.backup(dest, selection=selection, live_retry=1, _fault_hook=publish)
+    assert final.exists()
+    assert store.verify()["seq"] == 1
+    assert store.inspect()["previous"] is None
+
+
+def test_backup_validates_copied_state_plan_and_completed_pins(tmp_path: Path) -> None:
+    repo, work, store = _checkpoint_run(tmp_path, backup_after=False)
+    selection = ArtifactSelection(include=("inputs/**", "out-a/**"))
+    dest = tmp_path / "manual"
+    store.restore(dest, repo_root=repo)
+    state_path = dest / "ops/state.json"
+    original = read_json(state_path)
+    completed = read_json(work / "ops/state.json")
+    fit = record(record(completed["steps"])["fit"])
+    plan_path = dest / "ops/plan.json"
+    drift = read_json(plan_path)
+    record(sequence(drift["steps"])[0])["output"] = "other"
+
+    def advance(phase: str, _path: Path) -> None:
+        if phase == "mid_copy":
+            write_json(state_path, completed)
+
+    def change_plan(phase: str, _path: Path) -> None:
+        if phase == "mid_copy":
+            write_json(plan_path, drift)
+
+    with pytest.raises(ValueError, match="missing recorded checkpoint"):
+        store.backup(dest, selection=selection, _fault_hook=advance)
+    write_json(state_path, original)
+    with pytest.raises(ValueError, match="plan.json"):
+        store.backup(dest, selection=selection, _fault_hook=change_plan)
+    with pytest.raises(ValueError, match="plan.json"):
+        ops_main(["backup", str(dest), str(store.root)])
+
+    outputs = fit.pop("outputs")
+    write_json(work / "ops/state.json", completed)
+    with pytest.raises(ValueError, match="outputs receipt"):
+        store.backup(work, selection=selection)
+    fit["outputs"] = outputs
+    write_json(work / "ops/state.json", completed)
+    (work / "out-a/model.gguf").write_bytes(b"broken")
+    with pytest.raises(ValueError, match="corrupted pinned"):
+        store.backup(work, selection=selection)
+    assert store.verify()["seq"] == 1
+    assert store.inspect()["previous"] is None
+
+
+def test_backup_rotation_requires_pinned_or_strictly_newer_checkpoint(tmp_path: Path) -> None:
+    repo, _, store = _checkpoint_run(tmp_path, backup_after=False)
+    work = tmp_path / "rotate"
+    store.restore(work, repo_root=repo)
+    state_path = work / "ops/state.json"
+    newer_state = read_json(state_path)
+    older_state = read_json(state_path)
+    fit = record(record(older_state["steps"])["fit"])
+    new = work / "out-a/checkpoints/step-0000001.pt"
+    old = new.with_name("step-0000000.pt")
+    old.write_bytes(b"update-0")
+    fit.update(updates=0, latest_checkpoint=file_ref(old, base=work))
+    write_json(state_path, older_state)
+    selection = ArtifactSelection(
+        include=("inputs/**", "out-a/**"), latest_only={"out-a/checkpoints/*.pt": 1}
+    )
+    candidate = BackupStore(tmp_path / "candidate")
+    first = candidate.backup(work, selection=selection)
+    assert first["progress"] == {"completed_steps": 0, "train_updates": 1}
+    restored = tmp_path / "newer"
+    candidate.restore(restored, repo_root=repo)
+    assert verify_workspace(restored, repo_root=repo)["status"] == "verified"
+    assert record(workspace_status(work_root=restored)["work"])["progress"] == first["progress"]
+
+    def advance(phase: str, _staging: Path) -> None:
+        if phase == "mid_copy":
+            write_json(state_path, newer_state)
+
+    result = candidate.backup(work, selection=selection, _fault_hook=advance)
+    assert result["progress"] == {"completed_steps": 0, "train_updates": 1}
+    write_json(state_path, older_state)
+    new.unlink()
+    with pytest.raises(ValueError, match="progress regression"):
+        candidate.backup(work, selection=selection)
+    with pytest.raises(ValueError, match="behind backup store"):
+        run_workspace(work, repo_root=repo, backup_root=candidate.root)
+    attempts = []
+
+    def rotate(phase: str, _staging: Path) -> None:
+        if phase == "mid_copy":
+            attempts.append(phase)
+        if phase == "mid_copy" and old.exists():
+            new.write_bytes(b"update-1")
+            old.unlink()
+            write_json(state_path, newer_state)
+
+    result = candidate.backup(work, selection=selection, live_retry=1, _fault_hook=rotate)
+    assert result["status"] == "unchanged"
+    assert len(attempts) == 2
+    assert candidate.verify()["seq"] == 2
+    new.write_bytes(b"update-X")
+    with pytest.raises(ValueError, match="corrupted pinned"):
+        candidate.backup(work, selection=selection)
+    new.unlink()
+    with pytest.raises(ValueError, match="missing recorded checkpoint"):
+        candidate.backup(work, selection=selection, live_retry=1)
+    assert candidate.verify()["seq"] == 2
+    assert (
+        run_workspace(restored, repo_root=repo, backup_root=candidate.root)["status"] == "completed"
+    )
+    assert (restored / "out-a/resumed").exists()
+
+
+def test_missing_or_changed_staged_inputs_never_rotate(tmp_path: Path) -> None:
+    repo = _fake_repo(tmp_path)
+    (tmp_path / "tree").mkdir()
+    (tmp_path / "tree/rows").write_bytes(b"rows")
+    (tmp_path / "config").write_bytes(b"cfg")
+    plan = _minimal_plan(
+        inputs=[
+            {"name": "cfg", "source": "config", "dest": "inputs/config"},
+            {"name": "data", "source": "tree", "kind": "tree", "dest": "inputs/tree"},
+        ]
+    )
+    work = tmp_path / "work"
+    stage_workspace(write_json(tmp_path / "plan.json", plan), work, repo_root=repo)
+    store = BackupStore(tmp_path / "store")
+    selection = ArtifactSelection(include=("inputs/**",))
+    seed = store.backup(work, selection=selection)
+    for rel in ("inputs/config", "inputs/tree/rows"):
+        path = work / rel
+        payload = path.read_bytes()
+        path.unlink()
+        with pytest.raises(ValueError, match="missing staged input"):
+            store.backup(work, selection=selection)
+        path.write_bytes(payload.upper())
+        with pytest.raises(ValueError, match="sha256 mismatch for staged input"):
+            store.backup(work, selection=selection)
+        path.write_bytes(payload)
+    assert store.verify()["gen_id"] == seed["gen_id"]
+    assert store.inspect()["previous"] is None
+    dest = tmp_path / "restored"
+    store.restore(dest, repo_root=repo)
+    assert verify_workspace(dest, repo_root=repo)["verified_files"] == 2
+
+
+@pytest.mark.parametrize("capture", [True, False])
+def test_completed_command_needs_its_receipt(tmp_path: Path, capture: bool) -> None:
+    repo = _fake_repo(tmp_path)
+    (repo / "bitdraft/__main__.py").write_text(
+        "from pathlib import Path\nimport sys\nout = Path(sys.argv[-1])\n"
+        "out.mkdir()\n(out/'body').write_text('ok')\nprint('{\"ok\": true}')\n"
+    )
+    step: Record = dict(
+        id="cmd", kind="bitdraft", command="replay-agreement", args=["{step_out}"], output="out-a"
+    )
+    if capture:
+        step.update(
+            capture_stdout="out-a/result.json",
+            expected_outputs=["out-a/body"],
+            completion_check=dict(file="out-a/result.json", field="ok", equals=True),
+        )
+    work = tmp_path / "work"
+    plan = _minimal_plan(steps=[step], policy={"threads": 1})
+    stage_workspace(write_json(tmp_path / "plan.json", plan), work, repo_root=repo)
+    store = BackupStore(tmp_path / "store")
+    assert run_workspace(work, repo_root=repo, backup_root=store.root)["status"] == "completed"
+    dest = tmp_path / "restored"
+    store.restore(dest, repo_root=repo)
+    assert run_workspace(dest, repo_root=repo, backup_root=store.root)["status"] == "completed"
+    selection = ArtifactSelection(include=("out-a/**",))
+    state_file = dest / "ops/state.json"
+    state = read_json(state_file)
+    receipt = record(record(state["steps"])["cmd"])
+    pins = sequence(receipt["outputs"])
+    for bad in ([], [file_ref(dest / "out-a/body", base=dest)]):
+        receipt["outputs"] = bad
+        write_json(state_file, state)
+        with pytest.raises(ValueError, match="outputs receipt"):
+            store.backup(dest, selection=selection)
+        with pytest.raises(ValueError, match="outputs receipt"):
+            run_workspace(dest, repo_root=repo)
+    receipt["outputs"] = pins
+    write_json(state_file, state)
+    if capture:
+        result = write_json(dest / "out-a/result.json", {"ok": False})
+        pins[-1] = file_ref(result, base=dest)
+        write_json(state_file, state)
+        with pytest.raises(ValueError, match="completion_check"):
+            store.backup(dest, selection=selection)
+    else:
+        (dest / "logs/cmd-attempt-001.log").unlink()
+        with pytest.raises(ValueError, match="missing pinned"):
+            store.backup(dest, selection=selection)
+    assert store.verify()["seq"] == 1
 
 
 def test_real_write_bank_and_compare_cli_workflow_restore_and_repeat(

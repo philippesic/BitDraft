@@ -28,22 +28,25 @@ from bitdraft.io import (
     sha256_file,
     string,
 )
-from bitdraft.ops.backup import BackupStore, compute_progress
+from bitdraft.ops.backup import BackupStore, MissingCompletionReceipt, compute_progress
 from bitdraft.ops.manifest import (
+    CKPT_RE,
     OpsPlan,
     StepSpec,
     check_separate_roots,
     durable_write_bytes,
     durable_write_json,
+    latest_checkpoint,
     load_host_bindings,
     resolve_within,
     safe_relpath,
+    target_updates_from_config,
     utc_now,
     validate_sha256,
+    verify_completion,
     verify_workspace,
 )
 
-CKPT_RE = re.compile(r"^step-(\d+)\.pt$")
 TRAIN_INTERRUPTED_EXIT = 75
 TEMPLATE_RE = re.compile(r"\{(work_root|step_out|input:[A-Za-z0-9._-]+|step:[A-Za-z0-9._-]+)\}")
 TRAIN_PATH_FIELDS: tuple[str, ...] = (
@@ -163,29 +166,6 @@ def _step_env(plan: OpsPlan, step: StepSpec) -> dict[str, str]:
     return merged
 
 
-def _latest_checkpoint(step_out: Path) -> tuple[int, Path] | None:
-    ckpt_dir = step_out / "checkpoints"
-    if not ckpt_dir.is_dir():
-        return None
-    best: tuple[int, Path] | None = None
-    for path in sorted(ckpt_dir.iterdir()):
-        if path.is_symlink() or not path.is_file():
-            continue
-        match = CKPT_RE.fullmatch(path.name)
-        if match is None:
-            continue
-        step_num = int(match.group(1))
-        if best is None or step_num > best[0]:
-            best = (step_num, path)
-    return best
-
-
-def _target_updates_from_config(cfg: Record) -> int:
-    if "budget" in cfg:
-        return integer(record(cfg["budget"])["updates"])
-    return integer(cfg.get("updates", 1000))
-
-
 def _pin_ref_for_config(target: Path, config_dir: Path, work_root: Path) -> Record:
     resolved = target.resolve()
     if resolved.is_symlink() or not resolved.is_file():
@@ -291,8 +271,8 @@ def _prepare_train_config(
         durable_write_json(base_cfg_path, effective_base)
         step_state["base_config_sha256"] = sha256_file(base_cfg_path)
 
-    target_updates = _target_updates_from_config(effective_base)
-    ckpt_found = _latest_checkpoint(step_out)
+    target_updates = target_updates_from_config(effective_base)
+    ckpt_found = latest_checkpoint(step_out)
     recorded_ckpt = step_state.get("latest_checkpoint")
 
     if recorded_ckpt is not None:
@@ -337,8 +317,7 @@ def _verify_completed_step(work_root: Path, step: StepSpec, step_state: Record) 
     if step_state.get("status") != "completed":
         return False
     outputs = sequence(step_state.get("outputs", []))
-    if not outputs:
-        raise ValueError(f"completed step {step.id} has empty outputs receipt")
+    verify_completion(work_root, step, step_state)
     for raw in outputs:
         orec = record(raw)
         rel = safe_relpath(string(orec["path"]))
@@ -349,11 +328,6 @@ def _verify_completed_step(work_root: Path, step: StepSpec, step_state: Record) 
             target
         ) != validate_sha256(orec["sha256"]):
             raise ValueError(f"corrupted completed output for step {step.id}: {rel}")
-    if step.completion_check is not None:
-        chk_file = resolve_within(work_root, string(step.completion_check["file"]))
-        data = read_json(chk_file)
-        if data.get(string(step.completion_check["field"])) != step.completion_check["equals"]:
-            raise ValueError(f"completion_check failed for already-completed step {step.id}")
     if step.kind == "train":
         res_path = resolve_within(work_root, f"{step.output}/result.json")
         res = read_json(res_path)
@@ -464,7 +438,7 @@ def run_workspace(
                 integer(cur_prog_raw["completed_steps"]),
                 integer(cur_prog_raw["train_updates"]),
             )
-            work_prog = compute_progress(root)
+            work_prog = compute_progress(root, plan)
             if work_prog < cur_prog:
                 raise ValueError(
                     f"work root progress {work_prog} is behind backup store {cur_prog}; "
@@ -605,7 +579,7 @@ def run_workspace(
                 step_started = now()
                 logs_dir = root / "logs"
                 logs_dir.mkdir(parents=True, exist_ok=True)
-                log_path = logs_dir / f"{step.id}-attempt-{attempt:03d}.log"
+                log_path = root / step.log_path(attempt)
                 env_overrides = _step_env(plan, step)
 
                 if step.kind == "train":
@@ -696,7 +670,7 @@ def run_workspace(
                                     proc.wait()
                                 break
                             if step.kind == "train":
-                                found = _latest_checkpoint(step_out)
+                                found = latest_checkpoint(step_out)
                                 if found is not None and found[0] > last_seen_ckpt_step:
                                     ckpt_step, ckpt_path = found
                                     try:
@@ -736,6 +710,11 @@ def run_workspace(
                                                     step_id=step.id,
                                                     live_retry=3,
                                                 )
+                                            except MissingCompletionReceipt as exc:
+                                                _append_log(
+                                                    root,
+                                                    f"BACKUP_DEFERRED step={step.id} detail={exc}",
+                                                )
                                             except (FileNotFoundError, ValueError) as bk_exc:
                                                 is_transient = isinstance(
                                                     bk_exc, FileNotFoundError
@@ -766,7 +745,7 @@ def run_workspace(
 
                 # Check if a newer checkpoint landed right before child exit (e.g. signal-stop).
                 if step.kind == "train":
-                    found = _latest_checkpoint(step_out)
+                    found = latest_checkpoint(step_out)
                     if found is not None and found[0] > last_seen_ckpt_step:
                         ckpt_step, ckpt_path = found
                         if ckpt_path.stat().st_size > 0:
@@ -880,19 +859,12 @@ def run_workspace(
                         if string(pin["path"]) not in seen:
                             pins.append(pin)
                             seen.add(string(pin["path"]))
-                    if step.completion_check is not None:
-                        chk_file = resolve_within(root, string(step.completion_check["file"]))
-                        chk_data = read_json(chk_file)
-                        if (
-                            chk_data.get(string(step.completion_check["field"]))
-                            != step.completion_check["equals"]
-                        ):
-                            raise ValueError(f"completion_check failed for step {step.id}")
                     if not pins:
                         pins.append(_record_output_pin(root, log_path))
 
                 step_state["status"] = "completed"
                 step_state["outputs"] = cast(list[object], pins)
+                verify_completion(root, step, step_state)
                 step_state["elapsed_s"] = round(now() - step_started, 3)
                 durable_write_json(state_path, state)
                 completed_list.append(step.id)
@@ -990,12 +962,13 @@ def workspace_status(
         work = work_root.resolve()
         status_path = work / "ops" / "status.json"
         state_path = work / "ops" / "state.json"
+        completed, updates = compute_progress(work)
         out["work"] = {
             "work_root": str(work),
             "status": read_json(status_path) if status_path.is_file() else None,
             "progress": {
-                "completed_steps": compute_progress(work)[0],
-                "train_updates": compute_progress(work)[1],
+                "completed_steps": completed,
+                "train_updates": updates,
             },
             "state": read_json(state_path) if state_path.is_file() else None,
         }

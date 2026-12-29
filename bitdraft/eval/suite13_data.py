@@ -8,6 +8,7 @@ from bitdraft.data.bank import comparison_texts, text_fingerprints
 from bitdraft.data.protection import (
     ProtectedCode,
     canonical_identity,
+    has_heldout_record_identity,
     sensitive_text,
     source_names,
     tool_families,
@@ -65,12 +66,17 @@ def user(text: str) -> Row:
     return dict(role="user", content=text)
 
 
+def check_source_identity(row: Row) -> None:
+    require(not has_heldout_record_identity(row), "protected suite source")
+
+
 def conversations(root: Path) -> list[Row]:
     data: list[Row] = list(parquet_rows(root / QUAL))
     dialogues = []
     for kind, indices in TURNS.items():
         for j, i in enumerate(sorted(indices, key=lambda x: order(data[x]["question_id"]))):
             row = data[i]
+            check_source_identity(row)
             dialogues.append(
                 dict(
                     id=row["question_id"],
@@ -214,6 +220,7 @@ def raw_tools(root: Path, kind: str) -> list[Row]:
             or not valid_bfcl(tools, kind)
         ):
             continue
+        check_source_identity(item)
         rows.append(
             dict(
                 id="bfcl:" + string(item["id"]),
@@ -276,6 +283,7 @@ def retained(root: Path) -> tuple[set[str], list[Row]]:
 
 
 def speed_row(r: Row) -> Row:
+    check_source_identity(r)
     source = r["source"]
     family = source.split("/")[4] if "huggingface" in source else source.split("/")[3]
     subject = r["sub_category"] or (
@@ -292,6 +300,7 @@ def speed_row(r: Row) -> Row:
 
 
 def materialize(r: Row, tok: Tokenizer, scenario: str) -> Row:
+    require(not has_heldout_record_identity(r), "protected suite identity")
     messages = r["messages"]
     tools = r.get("tools", [])
     prompt = tok.render(messages, tools, scenario == "thinking")
@@ -342,7 +351,10 @@ def dev_rows(root: Path, tok: Tokenizer, banks: list[Row]) -> list[Row]:
         [
             r
             for r in banks
-            if r["role"] == "dev" and r["id"] not in reserved and r["convention"] == "native"
+            if r["role"] == "dev"
+            and r["id"] not in reserved
+            and r["convention"] == "native"
+            and not has_heldout_record_identity(r)
         ],
         key=lambda r: order(r["id"]),
     )
@@ -417,7 +429,7 @@ class Audit:
             names.update(text_fingerprints(dict(messages=[user(r["followup"])])))
         if scenario == "tools":
             names.update(tool_families(r["tools"]))
-        if names & self.denied:
+        if names & self.denied or has_heldout_record_identity(r):
             return reject("protected")
         if r["group"] in self.groups:
             return reject("family")
@@ -507,6 +519,8 @@ def long_pool(root: Path) -> list[Row]:
         t: Row = record(value)
         key = t["group"]
         source = info[key.split(":")[-1]]
+        check_source_identity(source)
+        require(not has_heldout_record_identity(t), "protected suite identity")
         long.append(
             t
             | dict(

@@ -17,7 +17,7 @@ from torch import Tensor
 
 from bitdraft.config import MAXIMUM_SLOTS, Grouping, Shape
 from bitdraft.data.protection import has_heldout_identity, has_heldout_record_identity
-from bitdraft.data.screen import ScreenGuard
+from bitdraft.data.screen import ScreenGuard, capture_source
 from bitdraft.io import (
     Record,
     integer,
@@ -526,7 +526,12 @@ class TrainingCorpus:
                 raise ValueError("record and corpus target_sha256 differ: " + record_id)
             prompt_hash = prompt_identity(metadata)
             guard.check(
-                row, prompt_hash, self.target_sha256, metadata, metadata_root=meta_path.parent
+                row,
+                prompt_hash,
+                self.target_sha256,
+                metadata,
+                source=capture_source(row, root),
+                metadata_root=meta_path.parent,
             )
             if prompt_hash in protected:
                 raise ValueError("protected tokenized prompt in training corpus: " + record_id)

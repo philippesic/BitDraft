@@ -11,7 +11,7 @@ from bitdraft.data.isolation import (
     SNAPSHOT,
     TEXTS,
     gate_link_entry,
-    identity_keys,
+    linked_identity_hits,
 )
 from bitdraft.data.overlap import aliases
 from bitdraft.data.protection import canonical_identity, protected_names
@@ -200,11 +200,8 @@ def gate_links(root: Path, workloads: list[Path], output: Path) -> Row:
             require(matched is not None, f"unmatched long import: {row_id}")
             assert matched is not None
             link = gate_link_entry(workload_sha, row, matched, "long-input")
-            keys = identity_keys(row) | identity_keys(matched)
             require(
-                not (keys & suite)
-                and not any("heldout24" in k for k in keys)
-                and string(link["content_sha256"]) not in suite_contents,
+                not linked_identity_hits(row, matched, set(), suite, suite_contents),
                 f"frozen gate link overlaps existing suite or heldout: {row_id}",
             )
             links.append(link)

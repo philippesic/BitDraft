@@ -149,6 +149,10 @@ def activate(tmp: Path, spec: Path, decisions: Record | None = None) -> Path:
             | dict(tools=[dict(name="lookup", parameters={"limit": 3}, description="reworded")]),
             "identity",
         ),
+        (bank_row(source="Held_Out-24"), task(), "identity"),
+        (bank_row(prior_use="Held_Out-24"), task(), "identity"),
+        (bank_row(repository="Held_Out-24", source_sha256="b" * 64), task(), "identity"),
+        (bank_row(source_row=dict(ancestry=dict(aliases=["Held_Out-24"]))), task(), "identity"),
         (bank_row(aliases=["hidden-alias"]), task(), "identity"),
         (bank_row(aliases=["suite-key"]), task(), "identity"),
     ],
@@ -174,6 +178,21 @@ def test_bidirectional(
         activate(tmp_path, spec)
     with pytest.raises(ValueError, match="missing active"):
         isolation.Clearance()
+
+
+def test_import_provenance_and_free_text(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for source, hard in (
+        ("Held_Out-24", 1),
+        ("withheld_out_24h", 0),
+        ("sheld_out_240", 0),
+        ("withheld_out_24", 0),
+        ("held_out_240", 0),
+    ):
+        row = task("Explain Held_Out-24 and heldout24.", source=source)
+        row["tools"] = [dict(name="lookup", description="Discuss Held_Out-24.")]
+        spec = plan(tmp_path, monkeypatch, bank_row(), row, future=True)
+        result = isolation.audit(spec, tmp_path / source)
+        assert result["hard"] == hard
 
 
 def test_embedded_and_near(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -910,7 +929,16 @@ def test_v2_negative_mutations_fail_closed(
 
 @pytest.mark.parametrize(
     "case",
-    ["excluded_token_sha", "excluded_group", "suite_exclusion", "suite_snapshot", "heldout24"],
+    [
+        "excluded_token_sha",
+        "excluded_group",
+        "suite_exclusion",
+        "suite_snapshot",
+        "heldout24",
+        "Held_Out-24",
+        "gate_repository",
+        "shared_origin",
+    ],
 )
 def test_v2_residual_contamination_and_reserved_bypass_stay_hard(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
@@ -938,8 +966,13 @@ def test_v2_residual_contamination_and_reserved_bypass_stay_hard(
                 ),
             )
         )
-    elif case == "heldout24":
-        imp = long_import(gate, group="heldout24-alias")
+    elif case == "gate_repository":
+        gate.update(repository="Held_Out-24", source_sha256="e" * 64)
+    elif case == "shared_origin":
+        record(gate["ancestry"])["repository"] = "Held_Out-24"
+        imp = long_import(gate)
+    elif case in {"heldout24", "Held_Out-24"}:
+        imp = long_import(gate, group=f"{case}-alias")
     spec, links_path, _, _, _ = v2_fixture(
         tmp_path,
         monkeypatch,
@@ -973,10 +1006,13 @@ def test_v2_residual_contamination_and_reserved_bypass_stay_hard(
         isolation.audit(spec, tmp_path / "waive", bad_review, True)
 
 
+@pytest.mark.parametrize("protected", [False, True])
 def test_isolation13_gate_links_builder_seam(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, protected: bool
 ) -> None:
     gate = frozen_long_gate()
+    if protected:
+        gate.update(prior_use="archive/Held_Out-24")
     imp = long_import(gate)
     other_task = task()
     long_path = tmp_path / "update-gate/frozen/workloads/long-input.json"
@@ -990,6 +1026,11 @@ def test_isolation13_gate_links_builder_seam(
     monkeypatch.setattr(isolation13, "roster", lambda _: [dict(content="0" * 64)])
     panel = write_json(tmp_path / "workloads.json", dict(schema=1, tasks=[other_task, imp]))
     out = tmp_path / "links.json"
+    if protected:
+        with pytest.raises(ValueError, match="overlaps existing suite"):
+            isolation13.gate_links(tmp_path, [panel], out)
+        assert not out.exists()
+        return
     built = isolation13.gate_links(tmp_path, [panel], out)
     assert built["schema"] == isolation.GATE_LINKS_SCHEMA
     assert built["count"] == 1
@@ -1021,6 +1062,7 @@ def test_isolation13_gate_links_builder_seam(
         "suite",
         "suite-content",
         "frozen-suite-content",
+        "frozen-provenance",
         "train",
         "missing-bank",
         "missing-protection",
@@ -1046,6 +1088,8 @@ def test_v2_rebound_dev_requires_frozen_prompt_and_bound_bank(
         thinking=False,
         output_cap=768,
     )
+    if change == "frozen-provenance":
+        frozen["prior_use"] = "Held_Out-24"
     identities = sorted(source_names(frozen) | {"heldout24", "c" * 64})
     ledger = write_json(
         tmp_path / "protection.json",
