@@ -134,12 +134,19 @@ of the chosen recipe.
 
 ## State
 
+2026-12-28 21:37 Pacific. Verified all four weighting fits, including
+checkpoint and export hashes. The 128-window prompt cap plus 32-window
+unfinished-reasoning cap reduced distinct supervised positions by
+9.5% and 9.6% at equal label budgets. Score general, thinking and
+agentic as primary on both draws. Sampled and long checks remain open.
+Next run the four independent boosted human multi-turn fits. Keep the
+12 core fits gated. About 130.7 GiB free after weighting.
+
 2026-12-28 21:13 Pacific. [Short DEV admission comparison](../results/local-qualification/recipe-admission.md)
 verified all six fits and all 1,472 measurements. Use min3 for the
 paired data screens. At equal exposure it improved agentic acceptance
 by 2.32 points with no reliable speed gain. Extra windows remain
-unresolved. Neon has the four weighting fits and separate CPU scoring
-preparation. Review the real outputs before the other 16 fits.
+unresolved.
 
 2026-12-28 21:06 Pacific. Storage work complete. Available space rose
 from 105.6 to 151.7 GiB. Root retains 18.6 GiB separately from the
