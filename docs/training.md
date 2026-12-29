@@ -45,7 +45,9 @@ group count for the matched comparison.
 
 ## BitDraft 1.3 isolation
 
-**The December bank is a proposal pending [review](../results/local-qualification/isolation.md).**
+The [fourth screening inventory](../results/local-qualification/isolation.md#december-28-generated-answers)
+has local replay clearance for 293 shards. The historical 52-case suite
+DEV panel remains quarantined. Production data needs a separate audit.
 Do not proceed from the older staging instructions to generation or fitting
 without clearance. Keep private inputs and the active inventory together in
 one checkout. All paths below use the project Python with the locked numerical

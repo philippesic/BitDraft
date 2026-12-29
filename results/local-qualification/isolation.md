@@ -134,11 +134,31 @@ confirmed 24 gate links. The parent verified these against the pinned
 inventory and activated prompt generation only. The receipt admits zero
 generated streams. Keep the historical suite DEV panel quarantined.
 
-Before replay, audit all canonical generated streams and revisit five
-borderline groups covering 16 fit and calibration views. Use stable IDs.
-Two old row numbers pointed at unrelated DEV records after filtering.
-The correction affects the PG19 follow-up list only. No clearance relied
-on those row numbers.
+### December 28 generated answers
+
+The local screen now admits 2,321 exact answer streams across 293 shards.
+The original seven TRAIN banks, five DEV banks and 28 workload files
+were unchanged. The review covered all 16,158 evaluation views in the
+declared inventory, including 24 verified gate links and 1,383 frozen
+DEV links. This covers the screening data only. Repeat the check on
+the eventual training and release manifests.
+
+The generated answers added 43 candidate pairs across 13 rows. Of
+those, 32 matched Markdown separators, eight matched common HTML
+or code templates, two matched number sequences and one matched
+generic shell terms. Another 5,585 existing pairs gained match reasons
+from shared agent and tool formatting. The reviewer rechecked all
+five borderline groups against the generated answers by ID. No
+substantive new overlap was found. The five historical groups,
+including all three hard matches, remain unresolved and the 52-case
+suite DEV panel remains quarantined.
+
+The parent verified all 18,542 decisions and five exclusions against
+the exact scan by ordinal, checked the additional pairs and preserved
+all old findings by content. The activation audit reproduced the
+report, then accepted all and only the expected stream identities.
+Changed screen and token probes failed. Job 1034 also verified
+replay admission for every shard, excluding the three diagnostic runs.
 
 ### December 27 inventory
 
@@ -235,6 +255,14 @@ Expect exit 2 pending [review and admission](../../docs/training.md#bitdraft-13-
 Never use a fresh digest to bless a changed source.
 
 ## Artifact disposition
+
+Keep the private independent review under
+`artifacts/foundation-1228/semantic-v4-generated/` and the reviewed
+spec, scan and approval under `artifacts/foundation-1228/lead/integrated-v4/`.
+The generated receipt SHA-256 is
+`7e450230f29802cf46ae45f818244d98065751da7754a6434a2f08baacaeb0dd`.
+With the repository on the Python path, use the sibling
+`replay-ver/admit_answers.py verify-active` to recheck it while current.
 
 Keep the isolated private plan, snapshot and report through the next dataset
 decision. Snapshot SHA-256 is

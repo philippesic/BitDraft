@@ -129,15 +129,21 @@ of the chosen recipe.
 
 ## State
 
-2026-12-28 17:34 Pacific. [Generation](../results/local-qualification/overnight-writer.md#seven-screening-banks)
-finished all 2,321 views. Parent verified all 293 shards, answer bindings
-and cap counts. Neon is reviewing the generated answers independently
-and preparing replay specifications separately. Prompt clearance alone
-does not authorize replay. Recheck the five watch groups, 43 new pairs,
-changed match reasons, all 24 gate links and the five historical
-quarantines against the exact review before activating. Verify all 2,321
-admissions, then pilot calibration on CUDA. Measure min3 and full15
-exposure by answer phase before interpreting any thinking comparison.
+2026-12-28 17:54 Pacific. [Answer review](../results/local-qualification/isolation.md#december-28-generated-answers)
+cleared local replay of 2,321 views. All 293 specifications match the
+active streams. Parent rechecked review coverage, unchanged links,
+historical quarantines, changed-token refusals and the 184-task recipe
+panel. Keep all five historical conflicts blocked. No production use.
+
+All 32 [calibration views](../results/local-qualification/overnight-writer.md#calibration-replay)
+passed CUDA replay, fusion and restart checks. All 10,011 greedy
+transitions matched. Neon owns the six remaining fit banks, starting
+with a control pilot. Verify control yields and exact skip behavior
+before using any fused corpus. Record the 11 agentic tool responses with
+unexpected markers separately in the exposure audit. Control shard 055
+contains a single-token response with no possible min3 window. Account
+for zero-yield rows by matched family, including stricter full15 losses,
+and verify actual thinking exposure before comparing fits.
 
 Local cleanup recovered 191.3 GiB. Both
 [December 26](../results/four-slot-screen/result.md#artifact-disposition)
@@ -150,10 +156,10 @@ passed nine CPU tests including seven synthetic fits. Its readiness
 check refused the prompt-only receipt. No real fit has run on these banks.
 
 Use the private `artifacts/foundation-1228/replay-v4-prep/replay_fuse_v4.py`
-for the replay pilot. The original launcher loaded calibration as fit.
+for replay. The original launcher loaded calibration as fit.
 The parent reproduced 38 CPU cases including 27 refusals, and confirmed
 that the first real calibration shard was rejected before Stage 2.
-Real CUDA replay remains open. The optional reserve in
+The optional reserve in
 `artifacts/foundation-1228/lead/replay-ver/retention-proposal.json`
 keeps all calibration separate and 192 control rows from 14 sources
 for later WSP work. Test restart and provenance with synthetic data
@@ -170,9 +176,8 @@ The fourth [inventory](../results/local-qualification/isolation.md#december-28-h
 excludes all 15 flagged DEV cases. Use 184 screening and 243 confirmation
 cases with 12 thinking and 23/33 agentic cases per round. The parent
 verified exposure, the exact retained pairs and all writer bindings.
-Independent review passed and the fourth prompt inventory is active.
-Recheck the five groups in `artifacts/foundation-1228/lead/integrated-v4/watchlist.json`
-when auditing generated answers. Replay requires separate clearance.
+Independent review passed. The answer review rechecked the five
+borderline groups from the fourth prompt inventory.
 Never use v1 through v3 for generation.
 
 2026-12-28 15:59 Pacific. Private drafter packing passed its throughput

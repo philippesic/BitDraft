@@ -1,8 +1,8 @@
 # NVFP4 writer throughput
 
 2026-12-28. Use eight slots for this local screening bank. Real calibration
-matched single-request generation on eight paired cases. Recheck all
-generated streams for isolation before replay. The initial synthetic
+matched single-request generation on eight paired cases. All 2,321 screening streams
+passed the [answer review](isolation.md#december-28-generated-answers). The initial synthetic
 measurements below used HTTP completion and replay directly.
 
 ## Matched runs
@@ -122,9 +122,42 @@ pair membership by original bank row ID. There were 43 additional pairs,
 zero removed pairs and 5,585 existing pairs with an additional match
 reason. The 24 gate links, 1,383 frozen DEV links and all non-generated
 findings matched the earlier scan. The only three hard matches remain
-historical. Semantic approval still requires independent review.
+historical. Job 1034 activated the independently reviewed answers.
+
+The parent found 30 unexpected chat-start markers in 11 of 239 agentic
+views. All 11 were SWE tool calls in fit streams. Ten used greedy
+generation. From the first marker to the end, these spans account for
+2,263 of 1,442,883 answer tokens. Retain the original streams and
+measure affected windows separately. A one-token control answer cannot
+supply even three labels including the next EOS position. Six control
+and two greedy replacement rows cannot supply 15 labels. Account for
+unusable windows across matched families before comparing fits.
+
+## Calibration replay
+
+Jobs 1035 and 1036 replayed 82,890 tokens across 32 calibration views
+with the NVFP4 teacher, eight FP16 layers and CUDA fusion. The first
+eight took 19.7 seconds for the replay and fusion command. A second
+invocation verified and skipped the first shard, preserving the corpus
+and result digests, then processed the remaining three. All raw and
+fused feature arrays were finite. Measured payloads matched the expected
+3,395,174,400 raw and 424,396,800 fused bytes.
+
+Every greedy transition (10,011) and all nine greedy natural stops matched
+the original writer. For sampled responses, 890 of 7,028 tokens differed
+from the greedy prediction. The original tokens were preserved as
+context. Independently reconstructing valid chains reproduced all
+15,417 min3 and 11,568 full15 windows. Every calibration view reached
+at least 12 min3 windows, above the required eight. One short response
+had no full15 windows. These are calibration yields only.
 
 ## Artifact disposition
+
+Keep the calibration replay, fusion and all approvals under the same
+private run root. The parent checks and logs are in
+`artifacts/foundation-1228/lead/replay-ver/`. With the repository on
+the Python path, use `check_calibration.py all` to check both eligibility
+thresholds and the array payloads against the active receipt.
 
 Keep the private bulk job logs under `artifacts/foundation-1228/bulk-v4/`.
 Under `artifacts/foundation-1228/lead/replay-ver/`, run `bind_answers.py all`
@@ -134,11 +167,10 @@ generated scan and exact input specification in the sibling
 
 The screening owner retains `artifacts/foundation-1228/runs/integrated-v4/`
 and `artifacts/foundation-1228/writer/integrated-v4-staging/` through
-the generated-answer audit, replay parity and restart checks. From the
-project root with `PYTHONPATH=.`, rerun `validate_pilot.py calibration`
-and `streams_v4.py calibration` under `artifacts/foundation-1228/lead/`
-with the project interpreter while the prompt-only receipt is current.
-Use `cap_audit.py calibration` there for the reasoning-span split.
+screening. From the project root with `PYTHONPATH=.`, rerun
+`validate_pilot.py calibration` and `cap_audit.py calibration` under
+`artifacts/foundation-1228/lead/`. The earlier `streams_v4.py` check
+requires the superseded prompt-only receipt. Keep the active receipt intact.
 
 Keep the short pilot in `artifacts/foundation-1228/writer/` with its
 synthetic-only isolation fixture. Parent verification of generated

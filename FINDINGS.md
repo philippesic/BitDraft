@@ -12,9 +12,9 @@ retrieval, including two in proposed confirmation. The rebuild replaced
 nine training families including precautionary cases. Historical reviews
 identified 15 private DEV prompts related to older runs or proposals.
 Five had counterparts in completed experimental fits. The fourth inventory
-passed independent review for prompt generation. Keep all 15 out of DEV,
+passed independent review for [2,321 answer streams](results/local-qualification/isolation.md#december-28-generated-answers). Keep all 15 out of DEV,
 preserve the public benchmarks and quarantine the historical suite DEV
-panel. Generated answers require a second review before replay.
+panel. Repeat the audit on the eventual production inventory.
 
 | ID | Status | Headline takeaway | Detail |
 | --- | --- | --- | --- |
