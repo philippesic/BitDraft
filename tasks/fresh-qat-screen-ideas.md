@@ -145,14 +145,22 @@ of the chosen recipe.
 
 ## State
 
-2026-12-29 02:17 Pacific. All [20 data fits](../results/local-qualification/fit-health.md)
-verified across two draws. Twelve core exports are in the 5,306-request
-short DEV comparison. Check sampled general and thinking separately.
+2026-12-29 03:30 Pacific. The [20 data fits](../results/local-qualification/fit-health.md)
+and all [5,306 short core requests](../results/local-qualification/core-data.md)
+verified. Keep mixed teaching and history as controls. A 60% thinking
+mix gained on thinking and lost on general. Nothing earned promotion.
 The [exposure audit](../results/local-qualification/training-exposure.md)
-shows that thinking at 30% of prompts already receives 59% of the
-windows. The history change reaches less than 1%. Control for the
-change in [tool formatting](../results/local-qualification/swe-format.md)
-before attributing a gain to conversational history.
+shows that 30% thinking prompts already receive 59% of the windows.
+History reaches less than 1% and also changes
+[tool formatting](../results/local-qualification/swe-format.md).
+
+The first 1,536 longer responses verified. Every agentic output
+ended before 512, so the pilot failed its required cap hit. Preserve
+the failed check. Both scheduled general panels verified 43 hard stops
+and 22 natural endings per arm under a disclosed amendment. The paired
+caps still helped tools. Their apparent cost on thinking shrank. Use
+spare time for a separately labelled sampled follow-up only after
+protecting all preplanned work. The core extension is running.
 
 The first three short comparisons verified 6,020 requests and 648
 timing repeats. Keep [min3](../results/local-qualification/recipe-admission.md)
@@ -166,9 +174,10 @@ and [allocation effects](../results/local-qualification/weighting-audit.md).
 Use up to 105 minutes for longer output, 45 for timing, 90 for runtime,
 75 for training and 60 for recovery. Reserve the last 45 minutes for
 verification and the report. Reprice from pilots. Keep longer input and
-output tests distinct. The allocator warnings and the last-checkpoint
-recovery race are under investigation. Stage provenance and backup
-fixes outside the pinned source until scoring and verification finish.
+output tests distinct. The allocator warnings remain under investigation. The third staged
+provenance and backup patches passed independent synthetic review.
+Recheck the full inventory and operational recovery on the integrated
+checkout after the pinned runs.
 
 2026-12-28. The [answer review](../results/local-qualification/isolation.md#december-28-generated-answers)
 and [replay](../results/local-qualification/overnight-writer.md#training-data-replay)

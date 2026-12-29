@@ -18,6 +18,7 @@ panel. Repeat the audit on the eventual production inventory.
 
 | ID | Status | Headline takeaway | Detail |
 | --- | --- | --- | --- |
+| F081 | active-caveat | At a 128-token cap, 60% thinking prompts gained 2.07 acceptance points on thinking and lost 0.97 on general. History, greedy-only teaching and 30% thinking remain inconclusive | [Core data screen](results/local-qualification/core-data.md) |
 | F080 | active-caveat | Raising thinking prompts from 7% to 30% or 60% moved their share of training windows from 22% to 59% or 84%. The history swap changed less than 1% of the windows | [Training exposure](results/local-qualification/training-exposure.md) |
 | F079 | active-caveat | All 20 fits matched their budgets. Clipping affected at least 97% of updates, and every fit logged an allocator warning near checkpoint completion | [Fit health](results/local-qualification/fit-health.md) |
 | F078 | active-caveat | At pilot lengths, 100K captures project to 976–1,182 GiB of fused features. Plan storage before production and test process reuse across eight-record replay shards | [Training capacity](results/local-qualification/training-capacity.md) |
