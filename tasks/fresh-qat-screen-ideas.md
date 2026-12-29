@@ -9,6 +9,13 @@ compact WSP candidate separately if neither dominates. Keep the FFN binary.
 
 ## Authorized
 
+2026-12-29 00:45 Pacific. Philip approved extending local work through
+11 a.m. Complete the current data screen first. Check longer outputs,
+benchmark repeatability, runtime isolation, trainer numerics and local
+recovery. Audit writer exposure, benchmark reliability and portable
+execution in parallel. Keep optimizations private and preserve all
+checkpoints. No cloud use, production QAT or release decisions.
+
 2026-12-29 00:18 Pacific. Philip requested Astra for new assignments,
 medium effort for routine checks and high for deeper analysis. Let
 existing work finish without interruption. Keep the current scope.
@@ -137,6 +144,15 @@ decision needs larger independent comparisons and a complete rehearsal
 of the chosen recipe.
 
 ## State
+
+2026-12-29 00:46 Pacific. The last eight fits have the 5080. Verify
+all 12 core exports before the 5,306-request comparison. Morning
+preparation is CPU only until the GPU handoff. Use the same short DEV
+families for longer generations. Protect confirmation and heldout
+panels. Budget up to 105 minutes for longer generations, 45 for timing,
+90 for runtime, 75 for training and 60 for recovery. Reserve the final
+45 minutes for independent checks and the report. Reprice after each
+pilot and reduce lower-priority scope if the earlier work runs late.
 
 2026-12-29 00:27 Pacific. [Human follow-ups](../results/local-qualification/human-followups.md)
 verified 2,274 initial requests and 648 timing repeats. Follow-up
