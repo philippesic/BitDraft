@@ -9,6 +9,11 @@ compact WSP candidate separately if neither dominates. Keep the FFN binary.
 
 ## Authorized
 
+2026-12-28 21:05 Pacific. Philip approved lowering the Ubuntu ext4
+root reserve from 5% to 2% and removing four Hugging Face model caches
+(Qwen3 14B GGUF, 4B and 0.6B, plus Qwen2.5 0.5B Instruct). Keep all
+screening checkpoints and raw layers. No repartitioning.
+
 2026-12-28 17:01 Pacific. Philip approved removing the two older
 screening runs' raw layer arrays and rebuildable dataset caches. This
 supersedes the retention instructions below for those arrays only.
@@ -129,12 +134,19 @@ of the chosen recipe.
 
 ## State
 
+2026-12-28 21:06 Pacific. Storage work complete. Available space rose
+from 105.6 to 151.7 GiB. Root retains 18.6 GiB separately from the
+30 GiB working floor. Verified the partition table, remaining cache
+entries, replay and checkpoint inventory, and 145 input hashes.
+The 20 primary data fits project to 105.1 GiB for final checkpoints
+and exports, leaving 46.6 GiB before logs and temporary files.
+Keep the per-fit disk checks. Receipts and budget are under
+`artifacts/foundation-1228/lead/storage-1228-2105/`.
+
 2026-12-28 20:44 Pacific. [All six draw-one recipe fits](../results/local-qualification/overnight-writer.md#first-complete-recipe-fit)
 passed independent GPU receipt and direct export checks. Short DEV scoring
 assigned to Neon. Use the two 516,660-label arms for the matched comparison
 on this draw. Keep the unrestricted interims for diagnostics only.
-105.7 GiB is available. Keep all new data and the 30 GiB working floor.
-No changes to either partition or cached models without Philip's approval.
 
 2026-12-28 20:00 Pacific. The [5080 restart pilot](../results/local-qualification/overnight-writer.md#recipe-restart-pilot)
 passed. Keep expandable CUDA allocator segments on for the six draw-one
