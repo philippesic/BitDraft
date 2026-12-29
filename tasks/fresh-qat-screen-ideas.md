@@ -123,15 +123,32 @@ of the chosen recipe.
 
 ## State
 
-2026-12-28 16:17 Pacific. Historical review cleared 24 gate links but
+2026-12-28 16:38 Pacific. [Real calibration](../results/local-qualification/overnight-writer.md#real-calibration)
+passed. Use B8 for the other 2,289 views. Neon owns the six remaining
+writes under `artifacts/foundation-1228/runs/integrated-v4/` and the
+nonactivating scan via `artifacts/foundation-1228/lead/streams_v4.py scan`.
+Require 293 canonical shards, independent semantic review of generated
+answers, unchanged gate links and a new receipt before replay. Reprice
+disk from actual lengths. Keep raw files. Three of four thinking calibration
+rows hit the cap before a final answer. Run `cap_audit.py` in the lead
+directory on every bank before judging exposures. The trainer and storage
+handoffs are under separate review. No recipe or data arm has won.
+
+The [matched batch screen](../results/local-qualification/batch-throughput.md)
+still favors target alone at four and eight requests. Keep the private
+patches, builds and response evidence through Philip's integration review
+and parity rerun. No promotion.
+
+2026-12-28 16:33 Pacific. Historical review cleared 24 gate links but
 found three more private DEV prompts related to earlier experimental fits.
 The fourth [inventory](../results/local-qualification/isolation.md#december-28-historical-exposure-and-fourth-inventory)
 excludes all 15 flagged DEV cases. Use 184 screening and 243 confirmation
 cases with 12 thinking and 23/33 agentic cases per round. The parent
 verified exposure, the exact retained pairs and all writer bindings.
-Require independent review of `artifacts/foundation-1228/lead/integrated-v4/`
-before activation. Recheck the five disclosed topic groups when auditing
-generated answers. Never use v1 through v3 for generation.
+Independent review passed and the fourth prompt inventory is active.
+Recheck the five groups in `artifacts/foundation-1228/lead/integrated-v4/watchlist.json`
+when auditing generated answers. Replay requires separate clearance.
+Never use v1 through v3 for generation.
 
 2026-12-28 15:59 Pacific. Private drafter packing passed its throughput
 screen on 64 exposed NVFP4 DEV prompts at depth three, cap 128, in two

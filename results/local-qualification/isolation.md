@@ -129,8 +129,16 @@ The new scan reproduced all 441,984 candidate pairs by content after
 adjusting the row numbers in 4,229 groups. None of the three additional
 cases appeared in the automatic findings. Leave all five historical
 suite DEV groups unresolved, including two non-identity matches to the
-same prompt. **Await independent review of the exact fourth inventory
-before generation.**
+same prompt. The independent reviewer cleared 13,653 other findings and
+confirmed 24 gate links. The parent verified these against the pinned
+inventory and activated prompt generation only. The receipt admits zero
+generated streams. Keep the historical suite DEV panel quarantined.
+
+Before replay, audit all canonical generated streams and revisit five
+borderline groups covering 16 fit and calibration views. Use stable IDs.
+Two old row numbers pointed at unrelated DEV records after filtering.
+The correction affects the PG19 follow-up list only. No clearance relied
+on those row numbers.
 
 ### December 27 inventory
 
@@ -267,3 +275,8 @@ The spec SHA-256 is
 `97f7256ed2f1707e9b0dc1aac570a9a34e4c493e81bddcbd56a106d6b339daec`.
 The report SHA-256 is
 `4f037a1bc91bd7786dd7438557ff0adbbd51d266ab5b1d9280f64d09c0a4e5c9`.
+Retain `artifacts/foundation-1228/semantic-v4/` and the fourth inventory's
+`approved/` receipts and `watchlist.json`. The decision SHA-256 is
+`249497220007a8f7e20e88c082e366f3627d547b4f038135771f6bfca5639b51`.
+The prompt receipt digest is
+`7c6e8d0c50c6c6210d38f262f411bb56bf541a332724309f6a923ccf08a94212`.

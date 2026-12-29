@@ -1,10 +1,9 @@
-# Synthetic writer throughput
+# NVFP4 writer throughput
 
-2026-12-28. Advance the eight-slot target writer to a real-data pilot
-after clearance. Use single-request W1_M as an alternative for greedy
-work. The screening program called HTTP completion and replay directly,
-so actual bank creation, persistence, resume and data quality still need
-qualification.
+2026-12-28. Use eight slots for this local screening bank. Real calibration
+matched single-request generation on eight paired cases. Recheck all
+generated streams for isolation before replay. The initial synthetic
+measurements below used HTTP completion and replay directly.
 
 ## Matched runs
 
@@ -71,9 +70,40 @@ stops. Direct capture and replay on four separate synthetic cases agreed
 on 657 labels and all 32 FP16 feature arrays. CUDA and CPU fusion on the
 short set differed at 59,658 of 14,638,080 values (0.408%, maximum absolute
 difference 0.0625). Keep the CUDA-fused files for exact reproduction.
-The real calibration pilot still needs prompt clearance.
+
+## Real calibration
+
+Jobs 1028 and 1029 used the fourth [reviewed inventory](isolation.md#december-28-historical-exposure-and-fourth-inventory)
+and maintained bank writer at BitDraft revision `a9bb92ce`. The fixed
+NVFP4 runtime ran separate KV with 18,432 tokens per slot. The same eight
+rows included four sampled answers, four greedy answers and two with
+thinking enabled. Four stopped naturally and four hit their cap.
+
+All 5,338 answer tokens and the complete stream records matched B1, at
+B4 and B8 and again as the second shard of canonical B8 calibration.
+Reconstructed slot lifetimes confirmed peak concurrency of 1, 4 and 8.
+The three fresh writer sessions delivered 176.9, 231.3 and 291.1 answer
+tokens/s respectively, including startup. Resident GPU memory readings
+were 3,736, 5,614 and 8,136 MiB. One run per width establishes feasibility.
+It leaves the best width for longer inputs open.
+
+Canonical calibration wrote 32 rows in four shards, 17,039 answer tokens
+in 48.7 seconds at 350.1 tokens/s. Sixteen answers reached their limit.
+Three of four thinking rows exhausted 1,536 tokens before closing the
+reasoning span. They contributed 4,608 tokens and no final answer. Audit
+this separately on the actual fits before judging the thinking mix. Only
+the canonical shards enter the next audit. No diagnostic duplicates,
+replay approval or evidence of training quality.
 
 ## Artifact disposition
+
+The screening owner retains `artifacts/foundation-1228/runs/integrated-v4/`
+and `artifacts/foundation-1228/writer/integrated-v4-staging/` through
+the generated-answer audit, replay parity and restart checks. From the
+project root with `PYTHONPATH=.`, rerun `validate_pilot.py calibration`
+and `streams_v4.py calibration` under `artifacts/foundation-1228/lead/`
+with the project interpreter while the prompt-only receipt is current.
+Use `cap_audit.py calibration` there for the reasoning-span split.
 
 Keep the short pilot in `artifacts/foundation-1228/writer/` with its
 synthetic-only isolation fixture. Parent verification of generated
@@ -86,5 +116,5 @@ in `artifacts/foundation-1228/lead/long_check.py` and `long-check.log`.
 Retain private scripts `proxy.py` and `proxyaudit.py` and runs
 `proxy-small/` and `proxy-long/` under `artifacts/overnight-1228/lead/`.
 Run `python "$D/proxyaudit.py" proxy-small proxy-long` after sourcing
-the lead environment to replay the HTTP and label checks. No TRAIN or
-protected benchmark inputs were used. No production artifacts changed.
+the lead environment to replay the HTTP and label checks. These synthetic
+runs used no TRAIN or protected benchmark inputs. No production artifacts changed.

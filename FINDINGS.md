@@ -11,15 +11,17 @@ blocked the first 1.3 screening bank. Five likely task rewrites escaped
 retrieval, including two in proposed confirmation. The rebuild replaced
 nine training families including precautionary cases. Historical reviews
 identified 15 private DEV prompts related to older runs or proposals.
-Five had counterparts in completed experimental fits. The reduced set
-awaits independent verification. Preserve the public benchmarks and
-keep the historically exposed suite DEV panel out of selection.
+Five had counterparts in completed experimental fits. The fourth inventory
+passed independent review for prompt generation. Keep all 15 out of DEV,
+preserve the public benchmarks and quarantine the historical suite DEV
+panel. Generated answers require a second review before replay.
 
 | ID | Status | Headline takeaway | Detail |
 | --- | --- | --- | --- |
+| F071 | active-caveat | Adaptive W1_M beat the earlier drafter by 18–23% at four and eight requests. The optimized target alone still won, including staggered B4 | [Matched throughput](results/local-qualification/batch-throughput.md) |
 | F070 | active-caveat | GPU token selection gained 7.4–9.4% at one request with drafters on short NVFP4 DEV. All 5,120 outputs and draft counts matched | [GPU token selection](results/local-qualification/gpu-token-selection.md) |
 | F069 | quarantined | Two interruptions at 6400 MT/s. Local screens resumed at 6000 MT/s. Cause unresolved | [December 28 restart](results/local-qualification/host-diagnosis.md#december-28-restart) |
-| F068 | active-caveat | The NVFP4 writer matched B1 on 16 short and 8 long synthetic rows at B8. B4 was slightly faster on long prompts. Real-data parity remains open | [Writer pilot](results/local-qualification/overnight-writer.md#short-writer-and-recovery-pilot) |
+| F068 | active-caveat | B4 and B8 matched B1 on eight real NVFP4 rows. Canonical B8 repeated the match and wrote 32 calibration rows at 350.1 answer tokens/s | [Writer pilot](results/local-qualification/overnight-writer.md#real-calibration) |
 | F067 | active-caveat | Native NVFP4 and IQ1_S exports ran. Q1_0 conversion trailed target alone. Price a fitted IQ1_S control before choosing | [Control feasibility](results/local-qualification/overnight-controls.md) |
 | F066 | active-caveat | On short NVFP4 DEV, test depth two at B2 and target-only above it. B8 depth five broke greedy parity. DFlash 2 trailed stock at B1 | [Depth by concurrency](results/local-qualification/overnight-depth.md) |
 | F065 | quarantined | Six proposed fit families overlap historical DEV or protected material. Twelve others need review. Both new suite ledgers must be included | [Source and overlap review](results/local-qualification/overnight-rights.md) |
