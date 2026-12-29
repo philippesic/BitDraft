@@ -145,6 +145,14 @@ of the chosen recipe.
 
 ## State
 
+2026-12-29 01:22 Pacific. [Weighting audit](../results/local-qualification/weighting-audit.md)
+verified all 20 frozen schedules. The equal-budget natural arm is a weak
+proxy for unthinned training. Keep both original scores and reconsider
+allocation before retesting caps. No new fit or replacement data.
+Prepared an optional 512-token sampled check on the same 65 DEV families
+if the primary runs leave 50 or 80 minutes before the review buffer.
+Choose solely by remaining time before seeing any of its results.
+
 2026-12-29 00:57 Pacific. [Tool formatting](../results/local-qualification/swe-format.md)
 and [short DEV sensitivity](../results/local-qualification/screen-sensitivity.md)
 verified. Keep the locked scores. Report sampled thinking and general

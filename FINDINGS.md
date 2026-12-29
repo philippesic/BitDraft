@@ -18,6 +18,7 @@ panel. Repeat the audit on the eventual production inventory.
 
 | ID | Status | Headline takeaway | Detail |
 | --- | --- | --- | --- |
+| F077 | active-caveat | Matching the reduced weighting budget left 314 control responses below 32 windows, versus 22 at full exposure. The tool gain and thinking loss apply to the two tested allocations | [Weighting audit](results/local-qualification/weighting-audit.md) |
 | F076 | active-caveat | The sampled aggregate hid a 2.24-point thinking loss under the caps. All 672 short thinking responses stopped at 128 tokens before reasoning closed | [Screen sensitivity](results/local-qualification/screen-sensitivity.md) |
 | F075 | active-caveat | On 16 paired SWE conversations using JSON or Markdown, 15 calls matched the requested format with history and none did without it. All 42 native pairs passed both ways | [SWE format](results/local-qualification/swe-format.md) |
 | F074 | active-caveat | Replacing opening turns with human follow-ups gave no clear acceptance gain. The 2.83% slowdown shrank to 0.37% in eight balanced repeats | [Human follow-ups](results/local-qualification/human-followups.md) |

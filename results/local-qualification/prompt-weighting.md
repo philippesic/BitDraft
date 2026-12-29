@@ -38,6 +38,11 @@ check open. Longer generations also remain untested.
 
 ## Interpretation
 
+The [allocation audit](weighting-audit.md) found that matching the
+reduced budget gave 314 control responses fewer than 32 windows each.
+Only 22 were that short with all eligible windows. The effect against
+the full uncapped recipe remains unknown.
+
 The cap cut thinking windows from 22.27% to 4.02% on draw one and
 21.74% to 4.20% on draw two. Tool windows rose from 977 to 3,161
 and 583 to 2,951. Each arm used three labels per window, but overlapping
