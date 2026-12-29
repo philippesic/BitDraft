@@ -301,9 +301,16 @@ The interim at step 1,693 crossed the planned 516,660 labels by 207.
 For an exact within-record comparison use the full15 and matched min3
 final fits, both planned for 1,770 updates and 516,660 labels.
 
+Both seeds completed all three fits. The parent verified all six direct
+exports, identical calibrated initialization and matched per-update
+record, window and label counts across the two restricted arms. Each
+full15 run used 2,046 pieces and each matched min3 run used 2,048.
+Across the six runs, updates took 35.7 minutes and peak reserved memory
+reached 14.79 GiB. Acceptance and serving speed still need the DEV runs.
+
 ## Artifact disposition
 
-Keep the first control under `recipe-live-v4/run/fits/p116_r050-8101/`
+Keep all six fits under `recipe-live-v4/run/fits/`
 in `artifacts/foundation-1228/`. The parent checks in `lead/score-review/`
 are `fitcheck.py p116_r050-8101` and `first-export.py`. The scorer
 and offline tests live in `recipe-score-v4/` under the same root.
