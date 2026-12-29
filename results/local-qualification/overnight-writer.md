@@ -151,7 +151,43 @@ context. Independently reconstructing valid chains reproduced all
 at least 12 min3 windows, above the required eight. One short response
 had no full15 windows. These are calibration yields only.
 
+## Matched window comparisons
+
+On the 32 real calibration records, selecting eight windows per record
+with seed 8100 yielded 256 windows at min3 and 248 at full15. Using
+the existing `fused-replay-min3-v1` wrapper on calibration only gave
+both settings the same 256 windows and selection digest. The private
+recipe runner already requests min3 calibration. Check each actual
+initializer before comparing fit results.
+
+Matching the total number of training windows alone allowed a different
+set of prompts and optimizer updates. A synthetic comparison assigned
+85 windows to eight records over eight updates on min3 and five records
+over seven updates on full15. The private recipe planner now samples
+the full15 window count separately for each record from its min3 pool.
+Both draws and two seeds reproduced the full15 record order, update
+sizes and learning rate schedule while still selecting shorter windows.
+A changed record assignment failed verification. Confirm this on the
+real draws before interpreting acceptance.
+
+Keep the original examples. If an example cannot produce three labels,
+omit its contribution symmetrically from the relevant comparison and
+report the effect on coverage. For min3 the only known unavoidable loss
+is the one-token control at slot 116 of the second draw. It does not
+enter the human follow-up comparison. Only the four-token sampled
+control at slot 35 of that draw may additionally yield zero under the
+current plan, subject to checking the replayed predictions. Any other
+loss requires review. Full15 eligibility for sampled answers depends on
+the observed lengths of greedy prediction streaks.
+
 ## Artifact disposition
+
+Keep the private short-answer policies under
+`artifacts/foundation-1228/shortfall-v4/`. In the neighboring `lead/`
+directory, `shortfall-check/` retains prior scripts, exact predeclared
+counts, calibration verification and the synthetic comparison test.
+`replay-ver/cal-inputs/` holds the matched calibration manifest and
+selection proof.
 
 Keep the calibration replay, fusion and all approvals under the same
 private run root. The parent checks and logs are in

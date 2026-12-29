@@ -129,6 +129,15 @@ of the chosen recipe.
 
 ## State
 
+2026-12-28 18:01 Pacific. [Matched eligibility](../results/local-qualification/overnight-writer.md#matched-window-comparisons)
+uses identical calibration, record order and windows per update for
+the equal-budget min3 and full15 pair. The unrestricted min3 arm
+measures the additional coverage separately. Recheck both real draws
+after control replay. Use the private `shortfall-v4` audit with
+`tight-watch` before accepting any fit. Require independent confirmation
+of every unusable row. Preserve all streams. No benchmark or training
+result has been selected.
+
 2026-12-28 17:54 Pacific. [Answer review](../results/local-qualification/isolation.md#december-28-generated-answers)
 cleared local replay of 2,321 views. All 293 specifications match the
 active streams. Parent rechecked review coverage, unchanged links,
