@@ -9,6 +9,10 @@ compact WSP candidate separately if neither dominates. Keep the FFN binary.
 
 ## Authorized
 
+2026-12-29 00:18 Pacific. Philip requested Astra for new assignments,
+medium effort for routine checks and high for deeper analysis. Let
+existing work finish without interruption. Keep the current scope.
+
 2026-12-28 21:05 Pacific. Philip approved lowering the Ubuntu ext4
 root reserve from 5% to 2% and removing four Hugging Face model caches
 (Qwen3 14B GGUF, 4B and 0.6B, plus Qwen2.5 0.5B Instruct). Keep all
@@ -134,15 +138,26 @@ of the chosen recipe.
 
 ## State
 
+2026-12-29 00:17 Pacific. Verified 12 of 20 data fits. Mixed and
+greedy matched at 617,655 and 610,338 labels on the two draws.
+Mixed used 93,251 sampled windows across both draws, greedy used
+zero. All four fits passed the checkpoint, export and training checks.
+Repeat human timings in balanced order, then finish the eight remaining
+fits before scoring all six core arms. Preserve all outputs. At 88.5 GiB
+free, the remaining fits should leave about 46 GiB before temporary
+files. Maintain the 30 GiB floor.
+
+The human follow-up screen passed verification on 2,274 requests.
+Acceptance on the 27 follow-up prompts changed by −0.19 percentage
+points, with opposite signs across draws. The initial 2.83% slowdown
+needs the timing repeat. Keep the current human share for now.
+
 2026-12-28 22:55 Pacific. [Weighting comparison](../results/local-qualification/prompt-weighting.md)
 verified 2,274 requests. Reject the combined 128/32 caps for general use.
 Keep natural weighting as the control. If revisiting caps, match reasoning
 exposure. Long checks remain open. Verified all four human fits with
 125 swapped pairs per draw, 359 unchanged records and matched learning
-rate exposure. Only four swapped pairs used thinking. Score human
-follow-ups next, then run the 12 core fits. Preserve all outputs.
-109.6 GiB free, about 63.1 GiB needed for remaining checkpoints and
-exports. Recheck the 30 GiB working floor and temporary headroom.
+rate exposure. Only four swapped pairs used thinking.
 
 2026-12-28 21:13 Pacific. [Short DEV admission comparison](../results/local-qualification/recipe-admission.md)
 verified all six fits and all 1,472 measurements. Use min3 for the
