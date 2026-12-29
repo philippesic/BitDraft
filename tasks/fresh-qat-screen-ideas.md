@@ -145,6 +145,13 @@ of the chosen recipe.
 
 ## State
 
+2026-12-29 01:38 Pacific. [Training capacity](../results/local-qualification/training-capacity.md)
+projects 976–1,182 GiB of fused features at 100K, above the full 916 GiB
+root filesystem. Production needs staging or larger storage. Recheck
+actual cold reads and replay setup time before choosing a host. No change
+to retention or the local screening budget. Verified all 11 scoring
+tests and both 11-test longer-generation rehearsals on CPU.
+
 2026-12-29 01:22 Pacific. [Weighting audit](../results/local-qualification/weighting-audit.md)
 verified all 20 frozen schedules. The equal-budget natural arm is a weak
 proxy for unthinned training. Keep both original scores and reconsider
