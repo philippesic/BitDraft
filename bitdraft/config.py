@@ -1,5 +1,6 @@
 import math
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, Protocol, cast
@@ -53,8 +54,49 @@ def project_root(start: Path | None = None) -> Path:
     return Path.cwd().resolve()
 
 
+def qualified_runtime_env(slots: int, *, speculative: bool = True) -> dict[str, str]:
+    if type(slots) is not int or slots < 1:
+        raise ValueError("positive slot count required")
+    env: dict[str, str] = {
+        "BITDRAFT_GPU_TOP1": "1",
+        "BITDRAFT_PREFILL": "1",
+        "BITDRAFT_VECTOR": "1",
+        "BITDRAFT_ADAPT_DEPTH": "0",
+        "BITDRAFT_FA_WIDE": "0",
+        "BITDRAFT_CG_CACHE": "0",
+    }
+    if slots > 1:
+        env.update(
+            {
+                "BITDRAFT_WIDE_MMVQ": "34",
+                "BITDRAFT_WIDE_MMVQ_MIN": "9",
+                "BITDRAFT_WIDE_Q6K": "3",
+                "BITDRAFT_WIDE_NVFP4_3W": "2",
+                "BITDRAFT_WIDE_SPLIT_SMALL": "1",
+                "BITDRAFT_Q8_REUSE": "1",
+                "BITDRAFT_BATCH_PACK": "1",
+                "BITDRAFT_RS_OPT": "1",
+            }
+        )
+        if speculative:
+            env.update(
+                {
+                    "BITDRAFT_PACK_DRAFT": "1",
+                    "BITDRAFT_PACK_PROCESS": "1",
+                    "BITDRAFT_PACK_W1WIDE": "2",
+                    "BITDRAFT_PACK_SHORTLIST": "1",
+                    "BITDRAFT_PACK_FA_CONSISTENT": "1",
+                    "BITDRAFT_PACK_WSP_CONSISTENT": "1",
+                }
+            )
+    return env
+
+
 def native_environment(
-    libraries: Path, device: str = "cuda", consistent: int = 32
+    libraries: Path,
+    device: str = "cuda",
+    consistent: int = 32,
+    extra_env: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
     if device not in {"cpu", "cuda"}:
         raise ValueError("native device must be cpu or cuda")
@@ -69,6 +111,8 @@ def native_environment(
     env["OMP_NUM_THREADS"] = "4"
     if consistent >= 0:
         env["GGML_CUDA_DECODE_CONSISTENT"] = str(consistent)
+    if extra_env is not None:
+        env.update(extra_env)
     return env
 
 

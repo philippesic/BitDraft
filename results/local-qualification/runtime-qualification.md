@@ -107,12 +107,44 @@ against its own control. Combined-build interactions, staggered/continuous
 batching, 512-cap batched decoding, WSP weights and release-gate prompts
 remain outside this screen.
 
+## Unified `runtime-v15` build validation
+
+On December 29 we merged the three qualified runtime winners (`fixedtop`
+GPU token selection + `native/stock-sampling.patch`, `packing.patch`
+with unsafe `p1f0` made unreachable by forcing `BITDRAFT_PACK_FA_CONSISTENT`
+and `BITDRAFT_PACK_WSP_CONSISTENT` active whenever draft/process packing
+is enabled, and the `throughput` exact verification kernel stack) into
+`artifacts/runtime-v15` (`fffc2848`, 2m30s Release CUDA build) and added
+`qualified_runtime_env()` in `bitdraft/config.py`.
+
+A serialized 5080 check (`v15-validate-2`, job 1085, 2m32s, standard
+`-b 512`, `--spec-draft-shortlist-request-rows 2048`, `--cont-batching
+--no-kv-unified` at B>1) verified **zero signature drift and zero draft
+count drift** across every B1, sampled, B2, B4, B8 and `p1f0`-lock cell:
+
+| Regime (validation subset) | Base → Combined `W1_M` | Gain | Combined `W1_M` vs opt. target-only | Drift |
+| --- | ---: | ---: | ---: | --- |
+| B1 mixed (9 × 512-cap + 3 long, d3) | 308.7 → 335.4 tok/s | **+8.64%** | **+55.98%** (335.4 vs 215.0) | 0 sig / 0 cnt |
+| B1 sampled (4 tasks × 2 seeds, d3) | 231.6 → 232.8 tok/s | +0.51% | — | 0 sig / 0 cnt |
+| B2 general (16 tasks @ 128-cap, d2) | 420.0 → 518.9 tok/s | **+23.54%** | **+21.82%** (518.9 vs 425.9) | 0 sig / 0 cnt |
+| B4 general (16 tasks @ 128-cap, d2) | 440.6 → 685.7 tok/s | **+55.64%** | **+1.26%** (685.7 vs 677.1) | 0 sig / 0 cnt |
+| B8 general (16 tasks @ 128-cap, d2) | 453.8 → 776.0 tok/s | **+70.99%** | −14.31% (776.0 vs 905.6) | 0 sig / 0 cnt |
+| B4 `p1f0` lock attempt (`PACK_FA=0`) | `PACK_FA` forced ON | — | 684.6 tok/s | 0 sig / 0 cnt |
+
+Because drafter packing and target verification kernels accelerate
+orthogonal halves of each step, combining them in `runtime-v15` lifted
+B2/B4/B8 W1_M throughput multiplicatively and closed the B4 gap to
+optimized target-only on this 16-prompt subset (full 40-prompt paired
+reverse-order confirmation at B4 remains open before changing B4 routing
+policy).
+
 ## Artifact disposition
 
-Philip retains `artifacts/foundation-1228/morning/runtime/` and
+Philip retains `artifacts/foundation-1228/morning/runtime/`,
 `artifacts/foundation-1228/morning/runtime-b2/` (plans, frozen pins,
-logs, sealed cell directories, `evidence.json` and `report.json`) through
-the 1.3 decision. Verify from the checkout root with:
+logs, sealed cell directories, `evidence.json` and `report.json`), and
+`artifacts/runtime-v15/` (`source/`, `build/`, `helpers/`, `validate/`)
+through the 1.3 decision. Verify from the checkout root with:
 
 ```sh
 (cd artifacts/foundation-1228/morning/runtime && sha256sum -c frozen.sha256)

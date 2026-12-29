@@ -106,16 +106,24 @@ def rms(value: Tensor, weight: Tensor, epsilon: float) -> Tensor:
     return value * torch.rsqrt(value.square().mean(-1, keepdim=True) + epsilon) * weight
 
 
-def rope(value: Tensor, positions: Tensor, theta: float) -> Tensor:
-    width = value.shape[-1]
-    frequency = torch.full((), theta, dtype=torch.float32, device=value.device).pow(
-        -torch.arange(0, width, 2, dtype=torch.float32, device=value.device) / width
+def _rope_tables(positions: Tensor, width: int, theta: float) -> tuple[Tensor, Tensor]:
+    frequency = torch.full((), theta, dtype=torch.float32, device=positions.device).pow(
+        -torch.arange(0, width, 2, dtype=torch.float32, device=positions.device) / width
     )
     angle = positions.float()[:, None] * frequency
     angle = torch.cat((angle, angle), -1)[:, None, :]
-    half = width // 2
+    return angle.cos(), angle.sin()
+
+
+def _apply_rope(value: Tensor, cos: Tensor, sin: Tensor) -> Tensor:
+    half = value.shape[-1] // 2
     rotated = torch.cat((-value[..., half:], value[..., :half]), -1)
-    return value * angle.cos() + rotated * angle.sin()
+    return value * cos + rotated * sin
+
+
+def rope(value: Tensor, positions: Tensor, theta: float) -> Tensor:
+    cos, sin = _rope_tables(positions, value.shape[-1], theta)
+    return _apply_rope(value, cos, sin)
 
 
 class Sign(torch.autograd.Function):
@@ -315,12 +323,19 @@ class Layer(nn.Module):
         )
 
     def context(
-        self, encoded: Tensor, positions: Tensor, update: BinaryUpdate | None = None
+        self,
+        encoded: Tensor,
+        positions: Tensor,
+        update: BinaryUpdate | None = None,
+        rope_tables: tuple[Tensor, Tensor] | None = None,
     ) -> tuple[Tensor, Tensor]:
         cfg = self.geometry
         key = self.key.forward(encoded).view(-1, cfg.kv_heads, cfg.head_dim)
         value = self.value.forward(encoded).view(-1, cfg.kv_heads, cfg.head_dim)
-        return _cache(rope(rms(key, self.k_norm, cfg.epsilon), positions, cfg.theta), update), (
+        cos, sin = (
+            _rope_tables(positions, cfg.head_dim, cfg.theta) if rope_tables is None else rope_tables
+        )
+        return _cache(_apply_rope(rms(key, self.k_norm, cfg.epsilon), cos, sin), update), (
             _cache(value, update)
         )
 
@@ -332,24 +347,28 @@ class Layer(nn.Module):
         allowed: Tensor,
         slot_allowed: Tensor | None,
         update: BinaryUpdate | None = None,
+        rope_tables: tuple[Tensor, Tensor] | None = None,
     ) -> Tensor:
         cfg = self.geometry
         count, slots, length = positions.shape[0], positions.shape[1], context[0].shape[0]
         groups, heads = cfg.heads // cfg.kv_heads, cfg.kv_heads
         flat = positions.reshape(-1)
+        cos, sin = (
+            _rope_tables(flat, cfg.head_dim, cfg.theta) if rope_tables is None else rope_tables
+        )
         norm = rms(state, self.attn_norm, cfg.epsilon)
-        query = rope(
+        query = _apply_rope(
             rms(
                 self.query.forward(norm).view(-1, cfg.heads, cfg.head_dim), self.q_norm, cfg.epsilon
             ),
-            flat,
-            cfg.theta,
+            cos,
+            sin,
         )
         key = _cache(
-            rope(
+            _apply_rope(
                 rms(self.key.forward(norm).view(-1, heads, cfg.head_dim), self.k_norm, cfg.epsilon),
-                flat,
-                cfg.theta,
+                cos,
+                sin,
             ),
             update,
         )
@@ -499,16 +518,19 @@ class W1M(nn.Module):
             (positions[:, :, None] - context_positions[None, None, :]).abs() < cfg.window
         )
         slot_local = (offsets[:, None] - offsets[None, :]).abs() < cfg.window
+        ctx_rope = _rope_tables(context_positions, cfg.head_dim, cfg.theta)
+        blk_rope = _rope_tables(positions.reshape(-1), cfg.head_dim, cfg.theta)
         for index, module in enumerate(self.blocks):
             block = cast(Layer, module)
             final = index == cfg.layers - 1
             state = block.group(
                 state,
-                block.context(encoded, context_positions, update),
+                block.context(encoded, context_positions, update, ctx_rope),
                 positions,
                 visible if final else local,
                 None if final else slot_local,
                 update,
+                blk_rope,
             )
         return rms(state, self.output_norm, cfg.epsilon).view(len(anchors), size, cfg.hidden)
 

@@ -177,3 +177,31 @@ def test_train_rejects_changed_file_pin(tmp_path: Path, key: str) -> None:
     blob.write_bytes(b"tampered")
     with pytest.raises(ValueError, match="sha256 mismatch"):
         TrainConfig.from_file(config)
+
+
+def test_qualified_runtime_env_profiles(tmp_path: Path) -> None:
+    from bitdraft.config import native_environment, qualified_runtime_env
+
+    b1 = qualified_runtime_env(1)
+    assert b1["BITDRAFT_GPU_TOP1"] == "1"
+    assert b1["BITDRAFT_ADAPT_DEPTH"] == "0"
+    assert b1["BITDRAFT_FA_WIDE"] == "0"
+    assert b1["BITDRAFT_CG_CACHE"] == "0"
+    assert "BITDRAFT_PACK_DRAFT" not in b1
+    assert "BITDRAFT_WIDE_MMVQ" not in b1
+
+    b4_draft = qualified_runtime_env(4, speculative=True)
+    assert b4_draft["BITDRAFT_WIDE_MMVQ"] == "34"
+    assert b4_draft["BITDRAFT_PACK_DRAFT"] == "1"
+    assert b4_draft["BITDRAFT_PACK_FA_CONSISTENT"] == "1"
+    assert b4_draft["BITDRAFT_PACK_WSP_CONSISTENT"] == "1"
+
+    b4_target = qualified_runtime_env(4, speculative=False)
+    assert b4_target["BITDRAFT_WIDE_MMVQ"] == "34"
+    assert "BITDRAFT_PACK_DRAFT" not in b4_target
+
+    env = native_environment(tmp_path, device="cpu", extra_env=b4_draft)
+    assert env["BITDRAFT_GPU_TOP1"] == "1"
+    assert env["BITDRAFT_PACK_FA_CONSISTENT"] == "1"
+    with pytest.raises(ValueError, match="positive slot count"):
+        qualified_runtime_env(0)

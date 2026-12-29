@@ -1,3 +1,4 @@
+import gc
 import hashlib
 import json
 from collections.abc import Sequence
@@ -173,8 +174,12 @@ def fusion_identity(operand: Tensor) -> str:
 
 
 def _decode_tensor(item: TensorRecord, shape: tuple[int, ...]) -> Tensor:
-    decoded = gguf_api().dequantize(item.data, item.tensor_type).reshape(shape).astype("float32")
-    operand = torch.tensor(decoded, dtype=torch.float32)
+    decoded = np.ascontiguousarray(
+        gguf_api().dequantize(item.data, item.tensor_type), dtype=np.float32
+    ).reshape(shape)
+    if not decoded.flags.writeable:
+        decoded = decoded.copy()
+    operand = torch.from_numpy(decoded)
     if not bool(torch.isfinite(operand).all()):
         raise ValueError("nonfinite tensor: " + item.name)
     return operand
@@ -201,8 +206,12 @@ def _check_k_table(
 def load_fc(baseline: Path, geometry: Geometry | None = None) -> tuple[Tensor, str]:
     cfg = Geometry() if geometry is None else geometry
     expected_shape = (cfg.hidden, cfg.hidden * cfg.taps)
-    records = _tensor_map(gguf_api().GGUFReader(str(baseline)), "Baseline")
+    reader = gguf_api().GGUFReader(str(baseline))
+    if isinstance(reader.fields, dict):
+        reader.fields.clear()
+    records = _tensor_map(reader, "Baseline")
     operand = _decode_tensor(_check_k_table(records, "fc.weight", expected_shape), expected_shape)
+    del records, reader
     return operand, fusion_identity(operand)
 
 
@@ -243,6 +252,8 @@ def load_w1m(
                 field.types[-1].value if len(field.types) > 1 else None,
             )
         )
+    if isinstance(source_reader.fields, dict):
+        source_reader.fields.clear()
     tensors: dict[str, Tensor] = {}
     for name, shape in expected.items():
         item = source_records[name]
@@ -252,7 +263,12 @@ def load_w1m(
             raise ValueError("FFN initialization requires original BF16 tensors: " + name)
         if not is_table(name):
             tensors[name] = _decode_tensor(item, shape)
-    baseline_records = _tensor_map(api.GGUFReader(str(baseline)), "Baseline")
+    del source_records, source_reader
+    gc.collect()
+    baseline_reader = api.GGUFReader(str(baseline))
+    if isinstance(baseline_reader.fields, dict):
+        baseline_reader.fields.clear()
+    baseline_records = _tensor_map(baseline_reader, "Baseline")
     native_codes: list[tuple[str, tuple[int, ...], str, bytes]] = []
     for name, shape in expected.items():
         if not is_table(name):
@@ -266,7 +282,12 @@ def load_w1m(
         for name in sorted(expected)
         if plain and is_ffn(name)
     ]
-    vocab_records = _tensor_map(api.GGUFReader(str(vocabulary)), "vocabulary")
+    del baseline_records, baseline_reader
+    gc.collect()
+    vocab_reader = api.GGUFReader(str(vocabulary))
+    if isinstance(vocab_reader.fields, dict):
+        vocab_reader.fields.clear()
+    vocab_records = _tensor_map(vocab_reader, "vocabulary")
     selected = vocab_records.get("output.weight", vocab_records.get("token_embd.weight"))
     allowed_vocab = {"Q4_K", "Q6_K"} if plain else {"Q4_K"}
     if selected is None or selected.tensor_type.name not in allowed_vocab:
@@ -279,7 +300,11 @@ def load_w1m(
     native_codes.append(
         ("output.weight", coded_head.shape, selected.tensor_type.name, coded_head.tobytes())
     )
+    del selected, vocab_records, vocab_reader
+    gc.collect()
     model = W1M(tensors, head, mask, cfg, plain=plain, features=features)
+    del tensors, head
+    gc.collect()
     model.source_sha256 = sha256_file(source)
     model.baseline_sha256 = sha256_file(baseline)
     model.vocabulary_sha256 = sha256_file(vocabulary)

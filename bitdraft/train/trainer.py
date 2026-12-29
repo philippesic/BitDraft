@@ -5,8 +5,9 @@ import tempfile
 from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, cast
+from typing import Literal, TypeAlias, cast
 
+import numpy as np
 import torch
 from torch import Tensor
 
@@ -35,6 +36,8 @@ from bitdraft.train.diagnostics import evaluate_dev
 HEAD_ROWS = 128
 FINITE_SCAN_UPDATES = 32
 CLIP_LIMIT = 1.0
+_U8Array: TypeAlias = "np.ndarray[tuple[int, ...], np.dtype[np.uint8]]"
+_POPCNT_CPU = torch.tensor([bin(i).count("1") for i in range(256)], dtype=torch.int64)
 
 
 def label_weights(count: int, device: torch.device | str | None = None) -> Tensor:
@@ -44,16 +47,41 @@ def label_weights(count: int, device: torch.device | str | None = None) -> Tenso
     return weights / weights.sum()
 
 
-def _batch_weights(lengths: tuple[int, ...], total_windows: int, device: torch.device) -> Tensor:
+def _batch_weights(
+    lengths: tuple[int, ...],
+    total_windows: int,
+    device: torch.device,
+    cache: dict[int, Tensor] | None = None,
+) -> Tensor:
+    if cache is not None:
+        for length in set(lengths):
+            if length not in cache:
+                cache[length] = label_weights(length, device)
+        return torch.cat([cache[length] for length in lengths]) / total_windows
     cached = {length: label_weights(length, device) / total_windows for length in set(lengths)}
     return torch.cat([cached[length] for length in lengths])
 
 
 def _packed_signs(value: Tensor) -> Tensor:
-    bits = (value.detach() >= 0).reshape(-1)
-    bits = torch.nn.functional.pad(bits, (0, (-bits.numel()) % 8)).view(-1, 8).to(torch.uint8)
-    shifts = torch.arange(8, dtype=torch.uint8, device=value.device)
-    return (bits << shifts).sum(-1, dtype=torch.uint8)
+    flat = value.detach().reshape(-1)
+    if flat.device.type == "cpu":
+        packed = cast(_U8Array, np.packbits((flat >= 0).numpy(), bitorder="little"))
+        return torch.from_numpy(np.ascontiguousarray(packed))
+    bits = flat >= 0
+    pad = (-bits.numel()) % 8
+    if pad:
+        bits = torch.nn.functional.pad(bits, (0, pad))
+    b = bits.view(-1, 8).to(torch.uint8)
+    return (
+        b[:, 0]
+        | (b[:, 1] << 1)
+        | (b[:, 2] << 2)
+        | (b[:, 3] << 3)
+        | (b[:, 4] << 4)
+        | (b[:, 5] << 5)
+        | (b[:, 6] << 6)
+        | (b[:, 7] << 7)
+    )
 
 
 def _unpacked_signs(value: Tensor, count: int) -> Tensor:
@@ -97,6 +125,7 @@ class Telemetry:
     def __init__(self, model: W1M) -> None:
         self.projections: tuple[tuple[str, Projection], ...] = tuple(model.named_projections())
         self.device = model.vocabulary.device
+        self._popcnt = _POPCNT_CPU.to(self.device)
         self.counts = {
             name: torch.zeros(2, dtype=torch.float64, device=self.device)
             for name, _ in self.projections
@@ -136,15 +165,23 @@ class Telemetry:
         for _, module in self.projections:
             module.statistics = None
 
+    def record_norms(self, family_norms: dict[str, Tensor]) -> None:
+        with torch.no_grad():
+            for family, norm in family_norms.items():
+                norm64 = norm.double()
+                self.norm_last[family] = norm64
+                previous = self.norm_sums.get(family)
+                self.norm_sums[family] = norm64 if previous is None else previous + norm64
+
     def gradients(self, families: dict[str, list[Tensor]]) -> None:
         with torch.no_grad():
+            family_norms: dict[str, Tensor] = {}
             for family, grads in families.items():
                 if not grads:
                     continue
-                norm = torch.stack([g.square().sum() for g in grads]).sum().sqrt().double()
-                self.norm_last[family] = norm
-                previous = self.norm_sums.get(family)
-                self.norm_sums[family] = norm if previous is None else previous + norm
+                norms = torch._foreach_norm(grads, 2.0)
+                family_norms[family] = torch.stack([n.square() for n in norms]).sum().sqrt()
+            self.record_norms(family_norms)
 
     def clipping(self, total: Tensor) -> None:
         with torch.no_grad():
@@ -165,11 +202,11 @@ class Telemetry:
         with torch.no_grad():
             for name, module in self.projections:
                 latent = module.latent_sign.detach()
-                previous = _unpacked_signs(self.signs[name], latent.numel())
-                flips[name] = int(((latent.reshape(-1) >= 0) != previous).sum())
+                cur_packed = _packed_signs(latent)
+                flips[name] = int(self._popcnt[(cur_packed ^ self.signs[name]).long()].sum())
                 bounded += int((latent.abs() >= 1).sum())
                 total += latent.numel()
-                current[name] = _packed_signs(latent)
+                current[name] = cur_packed
                 clipped, zero = float(self.counts[name][0]), float(self.counts[name][1])
                 observed = module.observed
                 inputs[name] = {
@@ -239,6 +276,8 @@ class Trainer:
         self.lineage: list[str] = []
         self.clocks = Clocks(dataset=corpus.dataset_sha256)
         self._projections = tuple(model.named_projections())
+        self._scales: list[Tensor] = [module.scale for _, module in self._projections]
+        self._weight_cache: dict[int, Tensor] = {}
         self.binary_counts = binary_counts()
         self._active_binary: BinaryUpdate | None = None
         self._binary = (
@@ -313,7 +352,7 @@ class Trainer:
         ]
         rows = torch.tensor(indices, device=device)
         labels = torch.tensor(targets, dtype=torch.int64, device=device)
-        return rows, labels, _batch_weights(lengths, total_windows, device)
+        return rows, labels, _batch_weights(lengths, total_windows, device, self._weight_cache)
 
     def group_loss(
         self,
@@ -390,18 +429,36 @@ class Trainer:
         if self._binary is not None:
             self._binary.verify()
         groups = cast(list[dict[str, object]], self.optimizer.param_groups)
+        all_params = list(self.model.parameters())
         if self.telemetry is not None:
-            self.telemetry.gradients(
-                {
-                    str(group["name"]): [
-                        p.grad for p in cast(list[Tensor], group["params"]) if p.grad is not None
-                    ]
-                    for group in groups
-                }
-            )
-        norm = torch.nn.utils.clip_grad_norm_(
-            self.model.parameters(), CLIP_LIMIT, error_if_nonfinite=True
-        )
+            # Share one _foreach_norm pass in parameter order so telemetry=True is bit-identical to clip_grad_norm_.
+            all_grads = [p.grad for p in all_params if p.grad is not None]
+            if all_grads:
+                grad_index = {id(g): idx for idx, g in enumerate(all_grads)}
+                with torch.no_grad():
+                    per_param = torch._foreach_norm(all_grads, 2.0)
+                    family_norms: dict[str, Tensor] = {}
+                    for group in groups:
+                        idxs = [
+                            grad_index[id(p.grad)]
+                            for p in cast(list[Tensor], group["params"])
+                            if p.grad is not None
+                        ]
+                        if idxs:
+                            family_norms[str(group["name"])] = (
+                                torch.stack([per_param[i].square() for i in idxs]).sum().sqrt()
+                            )
+                    self.telemetry.record_norms(family_norms)
+                    norm = cast(Tensor, torch.linalg.vector_norm(torch.stack(per_param), 2.0))
+                    if bool(torch.logical_or(norm.isnan(), norm.isinf())):
+                        raise RuntimeError(
+                            "The total norm of order 2.0 for gradients from `parameters` is non-finite, so it cannot be clipped."
+                        )
+                    torch.nn.utils.clip_grads_with_norm_(all_params, CLIP_LIMIT, norm)
+            else:
+                norm = torch.zeros((), device=self.model.vocabulary.device)
+        else:
+            norm = torch.nn.utils.clip_grad_norm_(all_params, CLIP_LIMIT, error_if_nonfinite=True)
         self.last_gradient_norm = float(norm)
         if self.telemetry is not None:
             self.telemetry.clipping(norm)
@@ -410,8 +467,8 @@ class Trainer:
             group["lr"] = rates[str(group["name"])] * multiplier
         self.optimizer.step()
         with torch.no_grad():
-            for _, module in self._projections:
-                module.scale.clamp_(min=0)
+            if self._scales:
+                torch._foreach_clamp_min_(self._scales, 0.0)
         if self.config.optimization.latent_multiple is not None:
             clamp_latents(self.model)
             if self._binary is not None:

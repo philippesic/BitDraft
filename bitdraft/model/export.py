@@ -1,4 +1,3 @@
-import hashlib
 import os
 import subprocess
 import tempfile
@@ -57,13 +56,16 @@ def write_gguf(writer: GGUFWriterProto, stream: BinaryIO, buffers: Sequence[Payl
     writer.write_padding(stream, stream.tell())
     for view in buffers:
         flat = cast(PayloadBytes, view.view(np.uint8).reshape(-1))
-        for offset in range(0, flat.nbytes, 1024 * 1024):
-            stream.write(flat[offset : offset + 1024 * 1024].tobytes())
-        writer.write_padding(stream, flat.nbytes)
+        raw = flat.data.cast("B")
+        for offset in range(0, raw.nbytes, 1024 * 1024):
+            stream.write(raw[offset : offset + 1024 * 1024])
+        writer.write_padding(stream, raw.nbytes)
 
 
-def _array_sha256(array: NativeArray) -> str:
-    return hashlib.sha256(np.ascontiguousarray(array).data.cast("B")).hexdigest()
+def _bytes_equal(left: NativeArray, right: NativeArray) -> bool:
+    a = np.ascontiguousarray(left).view(np.uint8).reshape(-1)
+    b = np.ascontiguousarray(right).view(np.uint8).reshape(-1)
+    return bool(np.array_equal(a, b))
 
 
 def _expected_shape(tensor: ExportTensor) -> tuple[int, ...]:
@@ -85,7 +87,7 @@ def verify_gguf(path: Path, expected: Sequence[ExportTensor]) -> None:
             item.name != wanted.name
             or item.tensor_type.name != wanted.kind_name
             or tuple(int(v) for v in item.shape) != _expected_shape(wanted)
-            or _array_sha256(cast(NativeArray, item.data)) != _array_sha256(wanted.data)
+            or not _bytes_equal(cast(NativeArray, item.data), wanted.data)
         ):
             raise ValueError("GGUF readback verification failed: " + wanted.name)
 
@@ -306,11 +308,25 @@ def export_w1m(model: W1M, output: Path, metadata: Record | None = None) -> Reco
         array = cast(NativeArray, np.frombuffer(raw_bytes, dtype=np.uint8).reshape(raw_shape))
         native_kind = quant_type(kind_name)
         operand = frozen[name]
-        restored = torch.tensor(
-            api.dequantize(array, native_kind).reshape(tuple(operand.shape)), dtype=torch.float32
-        )
-        if not torch.equal(restored, operand.detach().cpu()):
-            raise ValueError("frozen execution/export operands disagree: " + name)
+        if len(raw_shape) == 2 and operand.ndim == 2 and raw_shape[0] == operand.shape[0]:
+            # Verify large frozen tables (e.g. 248K x 2560 Q4_K vocab) in bounded row chunks
+            # to avoid a multi-GB peak RAM spike while keeping bit-exact verification.
+            rows_total = raw_shape[0]
+            cols_total = int(operand.shape[1])
+            for r0 in range(0, rows_total, 4096):
+                r1 = min(rows_total, r0 + 4096)
+                deq = np.ascontiguousarray(
+                    api.dequantize(array[r0:r1], native_kind).reshape((r1 - r0, cols_total)),
+                    dtype=np.float32,
+                )
+                if not torch.equal(torch.from_numpy(deq), operand[r0:r1].detach().cpu()):
+                    raise ValueError("frozen execution/export operands disagree: " + name)
+        else:
+            deq = np.ascontiguousarray(
+                api.dequantize(array, native_kind).reshape(tuple(operand.shape)), dtype=np.float32
+            )
+            if not torch.equal(torch.from_numpy(deq), operand.detach().cpu()):
+                raise ValueError("frozen execution/export operands disagree: " + name)
         tensors.append(ExportTensor(name, array, native_kind, kind_name))
     stream_gguf(output, writer, tensors)
     return {

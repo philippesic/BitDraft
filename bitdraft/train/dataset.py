@@ -45,6 +45,8 @@ FINITE_BLOCK = 128 * 1024
 TAP_SEMANTICS = "zero_based_pre_block_input_all_tokens"
 FUSED_SEMANTICS = "fused_pre_encoder_norm_v1"
 HEX64 = re.compile(r"[0-9a-f]{64}")
+_TOOL_FUNCTION_RE = re.compile(r"tool-function:[0-9a-f]{64}")
+_TOOL_SCHEMA_RE = re.compile(r"tool-schema:[0-9a-f]{64}")
 
 
 @overload
@@ -85,8 +87,8 @@ def _is_family_alias(source: str, alias: str, aliases: Sequence[str]) -> bool:
         return True
     return (
         source in {"hermes", "toolace", "glaive"}
-        and re.fullmatch(r"tool-function:[0-9a-f]{64}", alias) is not None
-        and any(re.fullmatch(r"tool-schema:[0-9a-f]{64}", a.strip()) for a in aliases)
+        and _TOOL_FUNCTION_RE.fullmatch(alias) is not None
+        and any(_TOOL_SCHEMA_RE.fullmatch(a.strip()) for a in aliases)
     )
 
 
@@ -114,16 +116,12 @@ def _finite_array(values: FeatureArray) -> bool:
     if values.dtype == np.float16:
         half = values.view(np.uint16).reshape(-1)
         for start in range(0, half.size, FINITE_BLOCK):
-            chunk16 = half[start : start + FINITE_BLOCK]
-            if bool((((chunk16 >= 0x7C00) & (chunk16 < 0x8000)) | (chunk16 >= 0xFC00)).any()):
+            if bool(((half[start : start + FINITE_BLOCK] & 0x7C00) == 0x7C00).any()):
                 return False
         return True
     single = values.view(np.uint32).reshape(-1)
     for start in range(0, single.size, FINITE_BLOCK):
-        chunk32 = single[start : start + FINITE_BLOCK]
-        if bool(
-            (((chunk32 >= 0x7F800000) & (chunk32 < 0x80000000)) | (chunk32 >= 0xFF800000)).any()
-        ):
+        if bool(((single[start : start + FINITE_BLOCK] & 0x7F800000) == 0x7F800000).any()):
             return False
     return True
 
@@ -573,7 +571,9 @@ class TrainingCorpus:
         self._ends = tuple(ends)
         self.count = self._ends[-1]
         self.unique_positions = sum(
-            position_count(
+            row.unique_positions
+            if self.slots - 1 >= 15
+            else position_count(
                 row.anchors,
                 tuple(min(self.slots - 1, length) for length in row.label_lengths),
             )

@@ -5,7 +5,7 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from http.client import HTTPResponse
 from pathlib import Path
@@ -250,8 +250,11 @@ def launch_server(
     device: str = "cuda",
     consistent: int = 32,
     startup_timeout: float = 180.0,
+    extra_env: Mapping[str, str] | None = None,
 ) -> Iterator[int]:
-    environment = native_environment(libraries, device=device, consistent=consistent)
+    environment = native_environment(
+        libraries, device=device, consistent=consistent, extra_env=extra_env
+    )
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with log_path.open("wb") as log:
         process: subprocess.Popen[bytes] = subprocess.Popen(

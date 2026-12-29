@@ -64,20 +64,21 @@ def span_supervision(
         raise ValueError("logit positions must cover the supervised spans exactly")
     if any(type(v) is not int or v < 0 for v in (*tokens, *labels)):
         raise ValueError("invalid token identity")
-    mapping = dict(zip(positions, labels, strict=True))
     selected: list[Window] = []
+    offset = 0
     for first, last in spans:
-        follows = [
-            mapping[position] == tokens[position + 1] and mapping[position] not in eog
-            for position in range(first, last)
-        ]
-        for anchor in range(first, last + 1):
-            end = anchor
-            while end - anchor < 14 and end < last and follows[end - first]:
-                end += 1
-            chain = tuple(mapping[position] for position in range(anchor, end + 1))
-            if len(chain) >= min_labels:
-                selected.append(Window(anchor, chain))
+        span_len = last - first + 1
+        span_labels = labels[offset : offset + span_len]
+        offset += span_len
+        runs = [1] * span_len
+        for i in range(span_len - 2, -1, -1):
+            lbl = span_labels[i]
+            if lbl == tokens[first + i + 1] and lbl not in eog:
+                nxt = runs[i + 1] + 1
+                runs[i] = 15 if nxt > 15 else nxt
+        for i, length in enumerate(runs):
+            if length >= min_labels:
+                selected.append(Window(first + i, span_labels[i : i + length]))
     return selected
 
 

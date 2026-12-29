@@ -11,6 +11,11 @@ Carry fast and compact WSP options separately if neither dominates.
 
 All dates are Pacific. Philip's latest decisions supersede earlier holds.
 
+- **2026-12-29, 13:12.** Philip approved validating and merging the
+  positive qualified speedups/improvements (0-ULP Python trainer/loader/
+  export/data speedups + unified `runtime-v15` combining `fixedtop`,
+  consistent `p1f1` packing with `p1f0` hard-locked off, and exact
+  verification kernels).
 - **2026-12-29, 12:30.** Use Neon agents for new work (supersedes the
   earlier Astra routing after Codex hit its usage limit).
 - **2026-12-29, 00:18 and 00:45.** Use Astra at medium or high effort

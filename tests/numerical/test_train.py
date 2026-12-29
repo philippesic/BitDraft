@@ -790,3 +790,49 @@ def test_resume_after_moving_fused_mixture(tmp_path: Path) -> None:
     assert record(resumed["clocks"])["dataset"] == record(spec["corpus"])["sha256"]
     assert record(resumed["binary_counts"])["adam"] == 1
     assert record(resumed["export"])["sha256"] == record(whole["export"])["sha256"]
+
+
+def test_telemetry_single_pass_norm_and_packed_signs_bit_exact(tmp_path: Path) -> None:
+    geom = tiny_geometry(layers=2)
+    inputs = make_tiny_inputs(tmp_path / "inputs", geometry=geom, records=2)
+    res_off = run_training(
+        replace(_cfg(tmp_path / "off", inputs, telemetry=False), geometry=geom.to_dict())
+    )
+    res_on = run_training(
+        replace(
+            _cfg(tmp_path / "on", inputs, telemetry=True),
+            geometry=geom.to_dict(),
+            log_every=3,
+        )
+    )
+    assert res_on["last_loss"] == res_off["last_loss"]
+    assert record(res_on["export"])["sha256"] == record(res_off["export"])["sha256"]
+    metrics = (tmp_path / "on" / "metrics.jsonl").read_text(encoding="utf-8")
+    assert '"flipped"' in metrics and '"gradient_norms"' in metrics
+
+
+def test_finite_array_exhaustive_fp16_and_span_supervision() -> None:
+    from bitdraft.supervision import span_supervision
+    from bitdraft.train.dataset import _finite_array
+
+    all_u16 = np.arange(65536, dtype=np.uint16)
+    all_f16 = all_u16.view(np.float16)
+    finite_mask = np.isfinite(all_f16)
+    assert _finite_array(all_f16[finite_mask])
+    for bad in all_f16[~finite_mask][:32]:
+        assert not _finite_array(np.array([0.0, bad, 1.0], dtype=np.float16))
+    assert _finite_array(np.array([0.0, -0.0, 1.5, -3.4e38], dtype=np.float32))
+    for bad32 in (np.float32("inf"), np.float32("-inf"), np.float32("nan")):
+        assert not _finite_array(np.array([1.0, bad32], dtype=np.float32))
+
+    tokens = tuple(range(40))
+    spans = ((2, 20), (24, 34))
+    positions = tuple(p for a, b in spans for p in range(a, b + 1))
+    labels = tuple(tokens[p + 1] if p not in (10, 30) else 999 for p in positions)
+    windows = span_supervision(
+        "r1", tokens, spans, positions, labels, frozenset({30}), min_labels=3
+    )
+    assert windows
+    assert all(len(w.labels) >= 3 and len(w.labels) <= 15 for w in windows)
+    assert any(w.anchor == 2 and len(w.labels) == 9 for w in windows)
+    assert all(w.anchor != 10 for w in windows)
