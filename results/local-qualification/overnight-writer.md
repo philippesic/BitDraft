@@ -95,7 +95,42 @@ this separately on the actual fits before judging the thinking mix. Only
 the canonical shards enter the next audit. No diagnostic duplicates,
 replay approval or evidence of training quality.
 
+## Seven screening banks
+
+2026-12-28. The seven canonical NVFP4 B8 sessions generated 1,442,883
+answer tokens in 2,734.3 summed launcher seconds (527.7 tokens/s).
+Each session used all eight slots and began with zero completed shards.
+This excludes the separate parity trials, review and replay. The six
+banks after calibration took 44m52s in job 1030. All 293 shards passed
+parent verification with 2,321 unique view IDs, 3,379,494 prompt tokens,
+983 natural stops and 1,338 length stops. Recomputed provenance,
+sampling, prompt, supervised span and cap checks passed. Each bank
+rejected changes to the seed, temperature, top-p and output cap.
+Only the paired pilot checks parity against B1.
+
+In the 968 control rows, thinking was enabled for 70 (7.2%) and produced
+96,074 of 443,355 answer tokens (21.7%). Of those 70, 47 reached the
+1,536-token limit before closing the reasoning span. Only 6,224 tokens
+(6.5% of thinking-mode output) followed the closing marker. Among 510
+thinking alternatives, 246 reached that limit before closing and nine
+ended naturally without a closing marker. Those nine were agentic tool
+or code responses. The alternatives are a pool for paired comparisons.
+Count scored windows after replay before judging the mixture.
+
+Job 1032 scanned the answers without activating them. The parent compared
+pair membership by original bank row ID. There were 43 additional pairs,
+zero removed pairs and 5,585 existing pairs with an additional match
+reason. The 24 gate links, 1,383 frozen DEV links and all non-generated
+findings matched the earlier scan. The only three hard matches remain
+historical. Semantic approval still requires independent review.
+
 ## Artifact disposition
+
+Keep the private bulk job logs under `artifacts/foundation-1228/bulk-v4/`.
+Under `artifacts/foundation-1228/lead/replay-ver/`, run `bind_answers.py all`
+and `phase_tokens.py all` for the binding and phase counts. Keep the
+generated scan and exact input specification in the sibling
+`integrated-v4/` directory. Retain all new outputs through review.
 
 The screening owner retains `artifacts/foundation-1228/runs/integrated-v4/`
 and `artifacts/foundation-1228/writer/integrated-v4-staging/` through
