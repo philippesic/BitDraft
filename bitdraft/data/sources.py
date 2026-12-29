@@ -446,18 +446,51 @@ def pii_flagged(value: object) -> bool:
     return number(value) > 0
 
 
+OASST2_BLOCKED_LABELS = frozenset(
+    {"pii", "spam", "hate_speech", "sexual_content", "not_appropriate", "lang_mismatch"}
+)
+OASST2_LIKERT_LABELS = frozenset({"toxicity", "violence"})
+OASST2_MIN_PII_VOTES = 2
+
+
+def _label_score(value: object) -> float | None:
+    if isinstance(value, dict):
+        raw = record(value).get("value")
+        return None if raw is None else number(raw)
+    if value is None:
+        return None
+    return number(value)
+
+
 def oasst2_flagged(row: Record) -> bool:
     if row.get("labels") is not None:
         labels = record(row["labels"])
         if "pii" in labels and pii_flagged(labels["pii"]):
             return True
+        for name in OASST2_BLOCKED_LABELS - {"pii"}:
+            if name in labels:
+                score = _label_score(labels[name])
+                if score is not None and score > 0:
+                    return True
+        for name in OASST2_LIKERT_LABELS:
+            if name in labels:
+                score = _label_score(labels[name])
+                if score is not None and score > 0.5:
+                    return True
         names, values = sequence(labels.get("name") or []), sequence(labels.get("value") or [])
         if len(names) != len(values) and "pii" in names:
             return pii_flagged(None)
-        if any(
-            name == "pii" and pii_flagged(value) for name, value in zip(names, values, strict=True)
-        ):
-            return True
+        for label_name, value in zip(names, values, strict=True):
+            if label_name == "pii" and pii_flagged(value):
+                return True
+            if label_name in OASST2_BLOCKED_LABELS - {"pii"}:
+                score = _label_score(value)
+                if score is not None and score > 0:
+                    return True
+            if label_name in OASST2_LIKERT_LABELS:
+                score = _label_score(value)
+                if score is not None and score > 0.5:
+                    return True
     if row.get("detoxify") is not None:
         toxicity = record(row["detoxify"]).get("toxicity")
         return toxicity is not None and number(toxicity) > 0.5
@@ -555,12 +588,22 @@ def flagged_tree(prompt: Record) -> bool:
     return False
 
 
+def _pii_consensus_clear(node: Record) -> bool:
+    pii = record(record(node.get("labels") or {}).get("pii") or {})
+    return pii.get("value") == 0 and number(pii.get("count", 0)) >= OASST2_MIN_PII_VOTES
+
+
 def oasst2_trees(path: Path) -> Iterator[Record]:
     with gzip.open(path, "rt", encoding="utf-8") as source:
         for line in source:
             tree = record(parse_json(line))
             prompt = record(tree["prompt"])
-            if flagged_tree(prompt):
+            if (
+                flagged_tree(prompt)
+                or prompt.get("review_result") is not True
+                or prompt.get("deleted") is True
+                or not _pii_consensus_clear(prompt)
+            ):
                 continue
             text = text_field(prompt.get("text")).strip()
             if not text:
@@ -584,7 +627,8 @@ def oasst_training(path: Path) -> Iterator[Record]:
 
 
 def _reviewed_human(node: Record, role: str, parent: str | None) -> bool:
-    pii = record(record(node.get("labels") or {}).get("pii") or {})
+    labels = record(node.get("labels") or {})
+    fails_score = _label_score(labels["fails_task"]) if "fails_task" in labels else None
     return (
         node.get("parent_id") == parent
         and node.get("role") == role
@@ -592,8 +636,8 @@ def _reviewed_human(node: Record, role: str, parent: str | None) -> bool:
         and node.get("model_name") is None
         and node.get("review_result") is True
         and node.get("deleted") is False
-        and pii.get("value") == 0
-        and number(pii.get("count", 0)) > 0
+        and _pii_consensus_clear(node)
+        and (fails_score is None or fails_score <= 0)
         and bool(text_field(node.get("text")).strip())
     )
 
@@ -848,7 +892,7 @@ def openhands_call(value: object) -> Record:
     }
 
 
-def swe_rebench(path: Path) -> Iterator[Record]:
+def swe_rebench(path: Path, *, require_history: bool = False) -> Iterator[Record]:
     tools = json_list(path.parent / "tools.json")
     for row in parquet_rows(path):
         repository = string(row["repo"])
@@ -860,7 +904,9 @@ def swe_rebench(path: Path) -> Iterator[Record]:
             role = string(step["role"])
             content = text_field(step.get("content"))
             if role == "assistant":
-                if AGENT_CONTEXT_CHARACTERS[0] <= size <= AGENT_CONTEXT_CHARACTERS[1]:
+                if AGENT_CONTEXT_CHARACTERS[0] <= size <= AGENT_CONTEXT_CHARACTERS[1] and (
+                    not require_history or len(messages) > 2
+                ):
                     cuts.append(len(messages))
                 message: Record = {"role": "assistant", "content": content}
                 calls = step.get("tool_calls")
@@ -888,6 +934,10 @@ def swe_rebench(path: Path) -> Iterator[Record]:
         candidate_row["aliases"] = ["repository:" + repository.lower()]
         candidate_row["split"] = "repository:" + repository.lower()
         yield candidate_row
+
+
+def swe_rebench_training(path: Path) -> Iterator[Record]:
+    yield from swe_rebench(path, require_history=True)
 
 
 ADAPTERS: dict[str, tuple[str, str, str, Callable[[Path], Iterator[Record]]]] = {
@@ -957,7 +1007,7 @@ ADAPTERS: dict[str, tuple[str, str, str, Callable[[Path], Iterator[Record]]]] = 
         "nebius/SWE-rebench-openhands-trajectories",
         "cc-by-4.0",
         "35455389ab51bf5e2306bfd436ef72d0f98bf882",
-        swe_rebench,
+        swe_rebench_training,
     ),
     "toolace": (
         "Team-ACE/ToolACE",

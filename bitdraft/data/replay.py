@@ -1,7 +1,7 @@
 import os
 import selectors
 import subprocess
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from io import BytesIO
@@ -753,7 +753,16 @@ def _writer_agreement(records: list[Record], root: Path) -> Record | None:
     }
 
 
-def replay_tokens(specification: Path, output: Path) -> Record:
+def replay_tokens(
+    specification: Path,
+    output: Path,
+    *,
+    publish_cell: Callable[[str, Path, Path, Record], Record] | None = None,
+    manifest_extra: Record | None = None,
+    manifest_schema: int | str = 1,
+    route: str = "token-replay-v1",
+    discard_raw_forecast: bool = False,
+) -> Record:
     raw = read_json(specification)
     if (
         not REPLAY_FIELDS <= set(raw) <= REPLAY_FIELDS | REPLAY_OPTIONAL
@@ -785,9 +794,15 @@ def replay_tokens(specification: Path, output: Path) -> Record:
         item.origin is None or "temperature" not in item.origin for item in streams.values()
     ):
         raise ValueError("strict_greedy requires classified writer streams")
-    forecast = sum(
-        len(streams[key].tokens) * 2560 * 8 * (2 if dtype == "float16" else 4) for key in selected
-    )
+    token_width = 2 if dtype == "float16" else 4
+    if discard_raw_forecast:
+        max_raw = max(
+            (len(streams[key].tokens) * 2560 * 8 * token_width for key in selected), default=0
+        )
+        total_fused = sum(len(streams[key].tokens) * 2560 * token_width for key in selected)
+        forecast = max_raw + total_fused
+    else:
+        forecast = sum(len(streams[key].tokens) * 2560 * 8 * token_width for key in selected)
     if forecast > limit:
         raise ValueError("replay payload exceeds the declared bound")
     if any(len(item.tokens) > context for item in streams.values()):
@@ -809,20 +824,34 @@ def replay_tokens(specification: Path, output: Path) -> Record:
                 resolve_ref(value, output, verify=True)
             meta_path = resolve_ref(row["metadata"], output, verify=True)
             metadata = read_json(meta_path)
-            source_ref = record(record(metadata["token_replay"])["source_metadata"])
-            directory = None if Path(string(source_ref["path"])).is_absolute() else meta_path.parent
-            if metadata != checked_metadata(
-                item,
-                metadata,
-                dtype,
-                chunk,
-                item.target,
-                record(metadata["raw_capture"]),
-                soft,
-                directory,
-                strict_greedy,
-            ):
-                raise ValueError("replay progress metadata differs from the selected record")
+            if manifest_schema == "fused-corpus-v1":
+                expected_fusion = record((manifest_extra or {}).get("fusion", {})).get("sha256")
+                if (
+                    metadata.get("feature_semantics") != "fused_pre_encoder_norm_v1"
+                    or metadata.get("fusion_sha256") != expected_fusion
+                    or tuple(integer(v) for v in sequence(metadata["input_tokens"])) != item.tokens
+                    or integer(metadata["prompt_tokens"]) != item.prompt_tokens
+                    or metadata.get("target_sha256") != item.target
+                    or record(metadata.get("fused_source", {})).get("feature_dtype") != dtype
+                ):
+                    raise ValueError("fused replay progress metadata differs from fusion pin")
+            else:
+                source_ref = record(record(metadata["token_replay"])["source_metadata"])
+                directory = (
+                    None if Path(string(source_ref["path"])).is_absolute() else meta_path.parent
+                )
+                if metadata != checked_metadata(
+                    item,
+                    metadata,
+                    dtype,
+                    chunk,
+                    item.target,
+                    record(metadata["raw_capture"]),
+                    soft,
+                    directory,
+                    strict_greedy,
+                ):
+                    raise ValueError("replay progress metadata differs from the selected record")
     else:
         atomic_write_bytes(output / "specification.json", canonical_json(raw))
     complete = {string(row["id"]) for row in prior}
@@ -890,23 +919,28 @@ def replay_tokens(specification: Path, output: Path) -> Record:
                         )
                     ),
                 )
-                cell = _publish_cell(key, output, destination, derived)
+                cell = (
+                    publish_cell(key, output, destination, derived)
+                    if publish_cell is not None
+                    else _publish_cell(key, output, destination, derived)
+                )
                 row = {k: v for k, v in item.row.items() if k not in {"metadata", "files"}}
                 progress.append(row | cell)
                 complete.add(key)
         progress.close()
         manifest: Record = {
-            "schema": 1,
+            "schema": manifest_schema,
             "target_sha256": target_sha,
             "protected": sorted(protected),
             "expected_train": len(progress.records),
+            **(manifest_extra or {}),
             "records": progress.records,
         }
         agreement = _writer_agreement(progress.records, output)
         atomic_write_bytes(output / "corpus.json", canonical_json(manifest))
         result: Record = {
             "status": "complete",
-            "route": "token-replay-v1",
+            "route": route,
             "records": len(progress.records),
             "chunk": chunk,
             "dtype": dtype,
@@ -927,3 +961,98 @@ def replay_tokens(specification: Path, output: Path) -> Record:
         )
         progress.close()
         raise
+
+
+def replay_and_fuse(
+    specification: Path,
+    baseline_path: Path,
+    output_dir: Path,
+    dtype: str = "f16",
+    rows: int = 1024,
+    device: str = "cuda",
+    geometry: object | None = None,
+    discard_raw: bool = True,
+) -> Record:
+    from bitdraft.model.w1m import Geometry
+    from bitdraft.model.weights import load_fc
+    from bitdraft.train.fusing import fuse_stream_cell
+
+    if dtype not in ("f16", "float16", "f32", "float32"):
+        raise ValueError("fused dtype must be f16/float16 or f32/float32")
+    if not 1 <= rows <= 8192 or device not in ("cpu", "cuda"):
+        raise ValueError("invalid chunk rows or device")
+    out_half = dtype in ("f16", "float16")
+    cfg = Geometry() if geometry is None else cast(Geometry, geometry)
+    operand, fusion_sha256 = load_fc(baseline_path, cfg)
+    operand = operand.to(device).float()
+    fusion_desc: Record = {
+        "sha256": fusion_sha256,
+        "operand": "fusion.operand",
+        "shape": list(operand.shape),
+        "frozen_format": "baseline-k",
+        "frozen_baseline": file_ref(baseline_path),
+    }
+    output_dir.mkdir(parents=True, exist_ok=True)
+    portable_fusion = fusion_desc | {
+        "frozen_baseline": rebase_ref(fusion_desc["frozen_baseline"], output_dir)
+    }
+
+    def publish(record_id: str, root: Path, raw_dir: Path, derived: Record) -> Record:
+        cell, _measurement = fuse_stream_cell(
+            record_id,
+            root,
+            raw_dir,
+            derived,
+            operand,
+            fusion_sha256,
+            cfg.hidden,
+            out_half,
+            rows,
+            discard_raw=discard_raw,
+        )
+        return cell
+
+    replayed = replay_tokens(
+        specification,
+        output_dir,
+        publish_cell=publish,
+        manifest_extra={"fusion": portable_fusion},
+        manifest_schema="fused-corpus-v1",
+        route="token-replay-fuse-v1",
+        discard_raw_forecast=discard_raw,
+    )
+    corpus = read_json(output_dir / "corpus.json")
+    expected_out_dtype = "float16" if out_half else "float32"
+    measurements: list[Record] = []
+    for item in sequence(corpus["records"]):
+        meta_path = resolve_ref(record(item)["metadata"], output_dir, verify=True)
+        if read_json(meta_path).get("feature_dtype") != expected_out_dtype:
+            raise ValueError("resumed fused record dtype differs from requested output dtype")
+        cell_dir = meta_path.parent
+        meas = read_json(cell_dir / "fusion-measurement.json")
+        measurements.append(
+            meas | {"converted": rebase_ref(meas["converted"], output_dir, source=cell_dir)}
+        )
+    write_json(output_dir / "measurements.json", {"arrays": measurements})
+    max_rel_l2 = max((float(cast(float, m["relative_l2"])) for m in measurements), default=0.0)
+    total_bytes = sum(int(cast(int, record(m["converted"])["bytes"])) for m in measurements)
+    summary: Record = replayed | {
+        "corpus_format": "fused-corpus-v1",
+        "fusion": fusion_desc,
+        "fused_dtype": expected_out_dtype,
+        "device": device,
+        "rows": rows,
+        "discard_raw": discard_raw,
+        "arrays": len(measurements),
+        "feature_bytes": total_bytes,
+        "maximum_relative_l2": max_rel_l2,
+    }
+    write_json(
+        output_dir / "result.json",
+        summary
+        | {
+            "corpus": rebase_ref(summary["corpus"], output_dir),
+            "fusion": portable_fusion,
+        },
+    )
+    return summary

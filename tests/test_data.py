@@ -1,7 +1,13 @@
+import gzip
+import json
+from collections import Counter
 from pathlib import Path
 
+import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 
+from bitdraft.data.bank import finalize
 from bitdraft.data.conventions import apply
 from bitdraft.data.protection import (
     ProtectedCode,
@@ -11,9 +17,21 @@ from bitdraft.data.protection import (
     sensitive_text,
     tool_families,
 )
-from bitdraft.data.sources import OASST2_AMBIGUOUS_PII, oasst2_flagged, tools_from_system
+from bitdraft.data.sources import (
+    COMPANIONS,
+    OASST2_AMBIGUOUS_PII,
+    TRAINING_FILES,
+    oasst2_flagged,
+    oasst2_trees,
+    oasst_training,
+    reviewed_branches,
+    swe_rebench,
+    swe_rebench_training,
+    tools_from_system,
+)
 from bitdraft.data.streams import answer_tokens, publish_shard, shard_binding, verified_shard
-from bitdraft.io import Record
+from bitdraft.data.tokenizer import Tokenizer
+from bitdraft.io import Record, record, sequence, sha256_file
 from bitdraft.train.dataset import Window, capture_supervision, check_train_record, position_count
 
 
@@ -188,8 +206,226 @@ def test_sources_tools_and_oasst2_pii() -> None:
             oasst2_flagged({"labels": {"pii": {"value": None}}}) and OASST2_AMBIGUOUS_PII.get() == 1
         )
         assert oasst2_flagged({"detoxify": {"toxicity": 0.8}})
+        for blocked in (
+            "spam",
+            "hate_speech",
+            "sexual_content",
+            "not_appropriate",
+            "lang_mismatch",
+        ):
+            assert oasst2_flagged({"labels": {blocked: {"value": 0.25, "count": 2}}})
+            assert oasst2_flagged({"labels": {"name": [blocked], "value": [0.25]}})
+            assert not oasst2_flagged({"labels": {blocked: {"value": 0.0, "count": 2}}})
+        for likert in ("toxicity", "violence"):
+            assert oasst2_flagged({"labels": {likert: {"value": 0.6, "count": 2}}})
+            assert oasst2_flagged({"labels": {"name": [likert], "value": [0.6]}})
+            assert not oasst2_flagged({"labels": {likert: {"value": 0.5, "count": 2}}})
     finally:
         OASST2_AMBIGUOUS_PII.reset(token)
+
+
+def test_oasst2_consensus_and_swe_history_native(
+    tmp_path: Path, fake_tokenizer: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def _node(
+        msg_id: str,
+        role: str,
+        parent_id: str | None,
+        text: str,
+        *,
+        pii_count: int = 2,
+        fails_task: float = 0.0,
+        review_result: bool = True,
+        deleted: bool = False,
+        rank: int | None = None,
+        replies: list[Record] | None = None,
+    ) -> Record:
+        node: Record = {
+            "message_id": msg_id,
+            "parent_id": parent_id,
+            "role": role,
+            "text": text,
+            "lang": "en",
+            "synthetic": False,
+            "model_name": None,
+            "review_result": review_result,
+            "deleted": deleted,
+            "labels": {
+                "pii": {"value": 0.0, "count": pii_count},
+                "fails_task": {"value": fails_task, "count": 2},
+            },
+            "replies": replies or [],
+        }
+        if rank is not None:
+            node["rank"] = rank
+        return node
+
+    trees_gz = tmp_path / "oasst2.jsonl.gz"
+    good_tree = {
+        "message_tree_id": "t-good",
+        "prompt": _node(
+            "p-good",
+            "prompter",
+            None,
+            "Explain sorting stability briefly.",
+            replies=[
+                _node(
+                    "a-good",
+                    "assistant",
+                    "p-good",
+                    "Stable sorts preserve relative order of equal keys.",
+                    rank=0,
+                    replies=[
+                        _node(
+                            "u-good",
+                            "prompter",
+                            "a-good",
+                            "Give one example algorithm.",
+                        ),
+                        _node(
+                            "u-fail",
+                            "prompter",
+                            "a-good",
+                            "Bad follow-up with fails_task.",
+                            fails_task=0.5,
+                        ),
+                        _node(
+                            "u-one-pii",
+                            "prompter",
+                            "a-good",
+                            "Single-annotator PII follow-up.",
+                            pii_count=1,
+                        ),
+                    ],
+                )
+            ],
+        ),
+    }
+    weak_root = {
+        "message_tree_id": "t-weak",
+        "prompt": _node("p-weak", "prompter", None, "Single-annotator root.", pii_count=1),
+    }
+    unreviewed = {
+        "message_tree_id": "t-unrev",
+        "prompt": _node("p-unrev", "prompter", None, "Unreviewed root.", review_result=False),
+    }
+    with gzip.open(trees_gz, "wt", encoding="utf-8") as sink:
+        for tree in (good_tree, weak_root, unreviewed):
+            sink.write(json.dumps(tree) + "\n")
+    train_pq = tmp_path / "train.parquet"
+    pq.write_table(
+        pa.table(
+            {
+                "message_id": [
+                    "p-good",
+                    "a-good",
+                    "u-good",
+                    "u-fail",
+                    "u-one-pii",
+                    "p-weak",
+                    "p-unrev",
+                ],
+                "message_tree_id": [
+                    "t-good",
+                    "t-good",
+                    "t-good",
+                    "t-good",
+                    "t-good",
+                    "t-weak",
+                    "t-unrev",
+                ],
+            }
+        ),
+        train_pq,
+    )
+
+    single = list(oasst2_trees(trees_gz))
+    assert [r["source_key"] for r in single] == ["t-good"]
+    trained = list(oasst_training(trees_gz))
+    assert [r["source_key"] for r in trained] == ["t-good"]
+    monkeypatch.setitem(TRAINING_FILES["oasst2-trees"], sha256_file(trees_gz), trees_gz.name)
+    monkeypatch.setitem(COMPANIONS, "oasst2-trees", ("train.parquet", sha256_file(train_pq)))
+    branches = list(reviewed_branches(trees_gz, {"t-good": trained[0]}))
+    assert [[record(m)["content"] for m in sequence(r["messages"])] for r in branches] == [
+        [
+            "Explain sorting stability briefly.",
+            "Stable sorts preserve relative order of equal keys.",
+            "Give one example algorithm.",
+        ]
+    ]
+
+    swe_path = tmp_path / "swe.parquet"
+    sys_text = "System instructions. " + ("x" * 9000)
+    tool_def = [
+        {
+            "type": "function",
+            "function": {"name": "bash", "description": "Run.", "parameters": {}},
+        }
+    ]
+    (tmp_path / "tools.json").write_text(json.dumps(tool_def), encoding="utf-8")
+    traj_open_only = [
+        {"role": "system", "content": sys_text, "tool_calls": None, "tool_call_id": None},
+        {"role": "user", "content": "Fix bug A in repo.", "tool_calls": None, "tool_call_id": None},
+        {
+            "role": "assistant",
+            "content": "Opening reply.",
+            "tool_calls": None,
+            "tool_call_id": None,
+        },
+    ]
+    traj_with_hist = [
+        {"role": "system", "content": sys_text, "tool_calls": None, "tool_call_id": None},
+        {"role": "user", "content": "Fix bug B in repo.", "tool_calls": None, "tool_call_id": None},
+        {
+            "role": "assistant",
+            "content": "Checking file.",
+            "tool_calls": [
+                {"id": "c1", "type": "function", "function": {"name": "bash", "arguments": "{}"}}
+            ],
+            "tool_call_id": None,
+        },
+        {"role": "tool", "content": "ok", "tool_calls": None, "tool_call_id": "c1"},
+        {
+            "role": "user",
+            "content": "Now write the patch.",
+            "tool_calls": None,
+            "tool_call_id": None,
+        },
+        {"role": "assistant", "content": "Patching now.", "tool_calls": None, "tool_call_id": None},
+    ]
+    pq.write_table(
+        pa.table(
+            {
+                "instance_id": ["inst-open", "inst-hist"],
+                "trajectory_id": ["tr-open", "tr-hist"],
+                "resolved": [True, True],
+                "repo": ["org/repo-a", "org/repo-b"],
+                "trajectory": [traj_open_only, traj_with_hist],
+            }
+        ),
+        swe_path,
+    )
+    eval_rows = list(swe_rebench(swe_path))
+    train_rows = list(swe_rebench_training(swe_path))
+    assert len(eval_rows) == 2
+    assert len(train_rows) == 1
+    assert train_rows[0]["source_key"] == "inst-hist"
+    assert len(sequence(train_rows[0]["messages"])) > 2
+
+    target = tmp_path / "target.gguf"
+    target.write_bytes(b"fake-target")
+    raw_spec: Record = {
+        "thinking": {"agentic": 0.0},
+        "output_caps": {"default": 64},
+        "conventions": ["json"],
+        "sampled": {"share": 0.0, "temperature": 0.7, "top_p": 0.9},
+    }
+    row = train_rows[0] | {"id": "swe-1", "group": "g-swe", "aliases": []}
+    with Tokenizer(fake_tokenizer, target, tmp_path / "tok.log") as tok:
+        final = finalize(row, raw_spec, 8101, tok, 16384, set(), set(), Counter())
+    assert final is not None
+    assert final["convention"] == "native"
+    assert len(sequence(final["tools"])) == 1
 
 
 def test_streams_shards_and_answer_tokens(tmp_path: Path) -> None:
@@ -203,10 +439,20 @@ def test_streams_shards_and_answer_tokens(tmp_path: Path) -> None:
 
     eog = frozenset({99})
     assert answer_tokens({"tokens": [4, 5, 99], "stop_type": "eos"}, eog, cap=5) == ((4, 5), True)
+    assert answer_tokens(
+        {"tokens": [4, 5, 99], "stop_type": "eos"}, eog, cap=5, forbidden=frozenset({248045})
+    ) == ((4, 5), True)
     assert answer_tokens({"tokens": [4, 5, 6], "stop_type": "limit"}, eog, cap=3) == (
         (4, 5, 6),
         False,
     )
+    with pytest.raises(ValueError, match="control token"):
+        answer_tokens(
+            {"tokens": [4, 248045, 99], "stop_type": "eos"},
+            eog,
+            cap=5,
+            forbidden=frozenset({248045}),
+        )
     bad_rows: tuple[Record, ...] = (
         {"tokens": [4, 99, 5], "stop_type": "eos"},
         {"tokens": [4, 5], "stop_type": "limit"},

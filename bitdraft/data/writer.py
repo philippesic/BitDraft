@@ -88,6 +88,7 @@ OPTIONAL = {
     "depth",
     "shortlist",
     "speculation",
+    "forbidden_ids",
 }
 BANDS = (2048, 8192)
 
@@ -300,10 +301,11 @@ def stream_row(
     eog: frozenset[int],
     target: str,
     draft_origin: Record | None = None,
+    forbidden: frozenset[int] = frozenset(),
 ) -> Record:
     bind_bank_role(item.row, {})
     validate_training_row(item.row)
-    answer, stopped = answer_tokens(response, eog, item.cap)
+    answer, stopped = answer_tokens(response, eog, item.cap, forbidden=forbidden)
     tokens = item.prompt + answer
     row = item.row
     source: Record = {
@@ -396,6 +398,7 @@ def write_bank(specification: Path, output: Path) -> Record:
     concurrency, slot_context = integer(raw["concurrency"]), integer(raw["slot_context"])
     shard_records = integer(raw["shard_records"])
     eog = frozenset(integer(v) for v in sequence(raw["eog_ids"]))
+    forbidden = frozenset(integer(v) for v in sequence(raw.get("forbidden_ids", [])))
     if (
         role != "train"
         or first < 0
@@ -405,6 +408,7 @@ def write_bank(specification: Path, output: Path) -> Record:
         or not 1 <= shard_records <= 4096
         or not eog
         or min(eog) < 0
+        or (forbidden and min(forbidden) < 0)
     ):
         raise ValueError("bank writing generates bounded TRAIN slices only")
     server_context = integer(raw.get("server_context", slot_context * concurrency))
@@ -601,7 +605,7 @@ def write_bank(specification: Path, output: Path) -> Record:
             ):
                 raise ValueError("missing native draft counters during bank writing")
             return (
-                stream_row(item, response, eog, target_sha, draft_origin),
+                stream_row(item, response, eog, target_sha, draft_origin, forbidden=forbidden),
                 integer(counts["proposed"]),
                 integer(counts["accepted"]),
             )

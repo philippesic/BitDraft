@@ -41,6 +41,7 @@ ALLOWED_COMMANDS: frozenset[str] = frozenset(
         "write-bank",
         "capture",
         "replay-tokens",
+        "replay-fuse",
         "fuse",
         "train",
         "eval-dev",

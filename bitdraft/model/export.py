@@ -188,8 +188,14 @@ def _model_norms(model: W1M) -> dict[str, Tensor]:
 
 
 def _verify_finite(model: W1M) -> None:
-    if any(not bool(torch.isfinite(t).all()) for t in (*model.parameters(), *model.buffers())):
-        raise ValueError("nonfinite model tensor before export")
+    for tensor in (*model.parameters(), *model.buffers()):
+        if tensor.ndim == 2 and tensor.shape[0] > 4096:
+            # Scan large 2D tables (e.g. 248K x 2560 vocab) in row chunks to avoid a ~3 GiB VRAM spike.
+            for start in range(0, tensor.shape[0], 4096):
+                if not bool(torch.isfinite(tensor[start : start + 4096]).all()):
+                    raise ValueError("nonfinite model tensor before export")
+        elif not bool(torch.isfinite(tensor).all()):
+            raise ValueError("nonfinite model tensor before export")
 
 
 def export_w1m(model: W1M, output: Path, metadata: Record | None = None) -> Record:

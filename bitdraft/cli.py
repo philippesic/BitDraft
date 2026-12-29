@@ -8,7 +8,7 @@ from typing import cast
 from bitdraft.config import TrainConfig
 from bitdraft.data.bank import select_retrain
 from bitdraft.data.isolation import audit
-from bitdraft.data.replay import capture, replay_tokens
+from bitdraft.data.replay import capture, replay_and_fuse, replay_tokens
 from bitdraft.data.writer import write_bank
 from bitdraft.eval.calibrate import calibrate_depth
 from bitdraft.eval.compare import run_comparison
@@ -100,6 +100,15 @@ def build_parser() -> argparse.ArgumentParser:
     fuse_p.add_argument("--dtype", choices=("f16", "f32"), default="f16")
     fuse_p.add_argument("--rows", type=int, default=1024)
     fuse_p.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
+
+    rf_p = sub.add_parser("replay-fuse")
+    rf_p.add_argument("spec", type=Path)
+    rf_p.add_argument("baseline", type=Path)
+    rf_p.add_argument("output", type=Path)
+    rf_p.add_argument("--dtype", choices=("f16", "f32"), default="f16")
+    rf_p.add_argument("--rows", type=int, default=1024)
+    rf_p.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
+    rf_p.add_argument("--keep-raw", action="store_true")
 
     short_p = sub.add_parser("shortlist")
     short_p.add_argument("export", type=Path)
@@ -249,6 +258,18 @@ def main(argv: Sequence[str] | None = None) -> int:
                 dtype=_str(args, "dtype"),
                 rows=_int(args, "rows"),
                 device=_str(args, "device"),
+            )
+        )
+    if cmd == "replay-fuse":
+        return _emit(
+            replay_and_fuse(
+                _path(args, "spec"),
+                _path(args, "baseline"),
+                _path(args, "output"),
+                dtype=_str(args, "dtype"),
+                rows=_int(args, "rows"),
+                device=_str(args, "device"),
+                discard_raw=not _bool(args, "keep_raw"),
             )
         )
     if cmd == "shortlist":

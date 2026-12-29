@@ -849,6 +849,7 @@ class Trainer:
                 dev_result = evaluate_dev(self.model, cfg.dev_corpus, device=cfg.device)
                 self._log({"event": "dev", "updates": self.updates, "result": dev_result})
             final_ckpt = self.save_checkpoint()
+            self.optimizer.zero_grad(set_to_none=True)
             final_export = self.export(cfg.output / "exports" / f"step-{self.updates:07d}.gguf")
             summary: Record = {
                 "event": "complete",

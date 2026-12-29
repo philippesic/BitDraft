@@ -16,7 +16,7 @@ import bitdraft.data.isolation as isolation
 from bitdraft.cli import main as cli_main
 from bitdraft.data.bank import select_retrain
 from bitdraft.data.protection import canonical_identity, protected_names
-from bitdraft.data.replay import capture, replay_tokens
+from bitdraft.data.replay import capture, replay_and_fuse, replay_tokens
 from bitdraft.data.sources import ADAPTERS, TRAINING_FILES
 from bitdraft.data.tokenizer import Tokenizer, json_rows
 from bitdraft.data.writer import load_bank, screen_row, write_bank
@@ -38,7 +38,9 @@ from bitdraft.io import (
 from bitdraft.model.shortlist import label_frequencies
 from bitdraft.runtime.server import launch_server, port_number, ready, server_argv
 from bitdraft.train.dataset import TrainingCorpus
+from bitdraft.train.fusing import fuse_corpus
 from bitdraft.wsp.quantize import load_wsp_capture
+from tests.numerical.fixtures import make_tiny_inputs, tiny_geometry
 
 
 def test_training_imports_without_cli_initialization() -> None:
@@ -224,6 +226,16 @@ def test_write_bank_end_to_end_and_tamper_refusal(
     assert result["status"] == "complete"
     assert sorted(str(x) for x in sequence(result["row_ids"])) == ["train-0", "train-1"]
     assert write_bank(spec_path, out) == result
+
+    forbid_ok = write_json(
+        tmp_path / "forbid-ok.json", read_json(spec_path) | {"forbidden_ids": [248045]}
+    )
+    assert write_bank(forbid_ok, tmp_path / "forbid-ok")["status"] == "complete"
+    forbid_hit = write_json(
+        tmp_path / "forbid-hit.json", read_json(spec_path) | {"forbidden_ids": [10]}
+    )
+    with pytest.raises(ValueError, match="control token"):
+        write_bank(forbid_hit, tmp_path / "forbid-hit")
 
     unpinned = write_json(
         tmp_path / "bare.json",
@@ -1065,3 +1077,255 @@ def test_write_bank_opt_in_drafter_guards_and_replay_agreement(
     assert integer(agreement["sampled_records"]) == 0
     assert integer(agreement["windows_full15"]) == 10
     assert integer(agreement["windows_min3"]) == 34
+
+
+def test_replay_and_fuse_matches_two_step_and_resumes(
+    tmp_path: Path, fake_llama_server: Path, fake_tokenizer: Path, fake_nvidia_smi: Path
+) -> None:
+    geom = tiny_geometry(layers=1)
+    inputs = make_tiny_inputs(tmp_path / "tiny", geometry=geom, records=1)
+    target = tmp_path / "target.gguf"
+    target.write_bytes(b"fake-target-weights")
+
+    tiny_capture = tmp_path / "tiny-capture"
+    tiny_capture.write_text(
+        "\n".join(
+            [
+                "#!/usr/bin/env python3",
+                "import json, struct, sys",
+                "from pathlib import Path",
+                "TAPS = (2, 6, 10, 14, 18, 22, 26, 30)",
+                f"HIDDEN = {geom.hidden}",
+                "print(json.dumps({'ready': True}), flush=True)",
+                "for raw in sys.stdin:",
+                "    if not raw.strip(): continue",
+                "    req = json.loads(raw)",
+                "    out = Path(req['output'])",
+                "    out.mkdir(parents=True, exist_ok=True)",
+                "    tokens = [int(t) for t in req['tokens']]",
+                "    spans = req['spans']",
+                "    positions = [p for a, b in spans for p in range(int(a), int(b) + 1)]",
+                "    greedy = [tokens[p + 1] if p + 1 < len(tokens) else 99 for p in positions]",
+                "    for idx, tap in enumerate(TAPS):",
+                "        vals = [((t + idx + c) % 17 - 8) * 0.125 for t in range(len(tokens)) for c in range(HIDDEN)]",
+                "        (out / f'layer-{tap}.f16').write_bytes(struct.pack(f'<{len(vals)}e', *vals))",
+                "    meta = {",
+                "        'input_tokens': tokens, 'prompt_tokens': int(spans[0][0]) + 1,",
+                "        'logit_positions': positions, 'greedy_ids': greedy, 'eog_ids': [99],",
+                "        'taps': list(TAPS), 'feature_semantics': 'zero_based_pre_block_input_all_tokens',",
+                "        'feature_dtype': 'float16', 'supervised_spans': spans, 'replay': req['replay'],",
+                "    }",
+                "    (out / 'capture.json').write_text(json.dumps(meta), encoding='utf-8')",
+                "    print(json.dumps({'status': 'complete', 'output': str(out)}), flush=True)",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    tiny_capture.chmod(0o700)
+
+    bank_dir = tmp_path / "bank"
+    bank_dir.mkdir()
+    write_json(
+        bank_dir / "protection.json", {"schema": "bank-protection-v1", "identities": ["heldout24"]}
+    )
+    repo, lic, rev, _adapter = ADAPTERS["wildchat"]
+    approved_sha = next(iter(TRAINING_FILES["wildchat"]))
+    rows: list[Record] = []
+    with Tokenizer(fake_tokenizer, target, tmp_path / "tok.log") as tok:
+        for i in range(2):
+            msgs: list[Record] = [{"role": "user", "content": f"Fuse parity item {i}."}]
+            toks = tok.tokenize(tok.render(msgs, [], thinking=False))
+            rows.append(
+                {
+                    "id": f"rf-{i}",
+                    "group": f"g-{i}",
+                    "source": "wildchat",
+                    "source_key": f"sk-rf-{i}",
+                    "source_sha256": approved_sha,
+                    "source_license": lic,
+                    "repository": repo,
+                    "license": lic,
+                    "revision": rev,
+                    "category": "general",
+                    "subtype": "conversation",
+                    "convention": "native",
+                    "role": "train",
+                    "ancestry": "verified",
+                    "split": f"sp-rf-{i}",
+                    "aliases": [f"al-rf-{i}"],
+                    "messages": msgs,
+                    "tools": [],
+                    "thinking": False,
+                    "sampling": None,
+                    "output_cap": 20,
+                    "input_tokens": len(toks),
+                    "token_sha256": canonical_identity({"tokens": list(toks)}),
+                    "template_sha256": tok.template_sha256,
+                }
+            )
+    (bank_dir / "bank.jsonl").write_text(
+        "".join(canonical_json(r).decode("utf-8") for r in rows), encoding="utf-8"
+    )
+    write_spec = write_json(
+        tmp_path / "write-rf.json",
+        {
+            "schema": "bank-writing-v1",
+            "binary": file_ref(fake_llama_server, base=tmp_path),
+            "tokenizer": file_ref(fake_tokenizer, base=tmp_path),
+            "target": file_ref(target, base=tmp_path),
+            "bank": file_ref(bank_dir / "bank.jsonl", base=tmp_path),
+            "eog_ids": [99],
+            "role": "train",
+            "first": 0,
+            "count": 2,
+            "seed": 8101,
+            "concurrency": 1,
+            "slot_context": 1024,
+            "shard_records": 2,
+            "context_checkpoints": False,
+        },
+    )
+    written_out = tmp_path / "written-rf"
+    write_bank(write_spec, written_out)
+
+    rf_spec = write_json(
+        tmp_path / "rf-spec.json",
+        {
+            "schema": "token-replay-v1",
+            "binary": file_ref(tiny_capture, base=tmp_path),
+            "target": file_ref(target, base=tmp_path),
+            "streams": [file_ref(written_out / "shards" / "streams-00000.json", base=tmp_path)],
+            "ids": ["rf-0", "rf-1"],
+            "feature_dtype": "float16",
+            "context": 1024,
+            "chunk": 32,
+            "capture_limit_bytes": 64 * 1024 * 1024,
+        },
+    )
+    kept_dir = tmp_path / "inline-kept"
+    replay_and_fuse(
+        rf_spec,
+        inputs.baseline,
+        kept_dir,
+        dtype="f16",
+        rows=8,
+        device="cpu",
+        geometry=geom,
+        discard_raw=False,
+    )
+    raw_records: list[Record] = []
+    for rid in ("rf-0", "rf-1"):
+        raw_cell = kept_dir / "attempt-0" / rid
+        raw_meta = read_json(raw_cell / "capture.json") | {
+            "window_policy": "full15",
+            "raw_capture": file_ref(raw_cell / "capture.json", raw_cell),
+            "target_sha256": sha256_file(target),
+        }
+        meta_path = raw_cell / "training-metadata.json"
+        write_json(meta_path, raw_meta)
+        raw_files = [
+            file_ref(p, kept_dir)
+            for p in sorted(raw_cell.iterdir())
+            if p.is_file() and p != meta_path
+        ]
+        raw_records.append(
+            {
+                "id": rid,
+                "source": "wildchat",
+                "group": f"g-{rid[-1]}",
+                "topic": "general",
+                "aliases": [f"al-{rid}"],
+                "role": "train",
+                "ancestry": "verified",
+                "metadata": file_ref(meta_path, kept_dir),
+                "files": raw_files,
+            }
+        )
+    raw_manifest = write_json(
+        kept_dir / "raw-corpus.json",
+        {
+            "schema": 1,
+            "target_sha256": sha256_file(target),
+            "protected": ["heldout24"],
+            "expected_train": 2,
+            "records": raw_records,
+        },
+    )
+    two_step_dir = tmp_path / "two-step-fused"
+    fuse_corpus(
+        raw_manifest,
+        inputs.baseline,
+        two_step_dir,
+        dtype="f16",
+        rows=8,
+        device="cpu",
+        geometry=geom,
+    )
+
+    fused_dir = tmp_path / "inline-fused"
+    summary = replay_and_fuse(
+        rf_spec,
+        inputs.baseline,
+        fused_dir,
+        dtype="f16",
+        rows=8,
+        device="cpu",
+        geometry=geom,
+        discard_raw=True,
+    )
+    assert summary["status"] == "complete"
+    assert summary["arrays"] == 2
+    assert not (fused_dir / "attempt-0" / "rf-0").exists()
+    assert not (fused_dir / "attempt-0" / "rf-1").exists()
+
+    two_rows = {
+        str(record(r)["id"]): record(r)
+        for r in sequence(read_json(two_step_dir / "corpus.json")["records"])
+    }
+    inline_rows = {
+        str(record(r)["id"]): record(r)
+        for r in sequence(read_json(fused_dir / "corpus.json")["records"])
+    }
+    assert set(two_rows) == set(inline_rows) == {"rf-0", "rf-1"}
+    for rid in ("rf-0", "rf-1"):
+        two_f = [
+            resolve_ref(f, two_step_dir, verify=True)
+            for f in sequence(two_rows[rid]["files"])
+            if resolve_ref(f, two_step_dir).name == "fused.f16"
+        ][0]
+        in_f = [
+            resolve_ref(f, fused_dir, verify=True)
+            for f in sequence(inline_rows[rid]["files"])
+            if resolve_ref(f, fused_dir).name == "fused.f16"
+        ][0]
+        assert two_f.read_bytes() == in_f.read_bytes()
+        meta_path = resolve_ref(inline_rows[rid]["metadata"], fused_dir, verify=True)
+        meta = read_json(meta_path)
+        resolve_ref(meta["raw_capture"], meta_path.parent, verify=True)
+
+    with TrainingCorpus(
+        fused_dir / "corpus.json", shape=geom, slots=4, min_labels=3, verify=True
+    ) as ds:
+        assert len(ds.rows) == 2
+        assert ds.load(0).fused and ds.load(1).fused
+
+    # Crash-resume from partial progress.json (only rf-0 completed) must reproduce exact corpus & measurements.
+    (fused_dir / "corpus.json").unlink()
+    (fused_dir / "measurements.json").unlink()
+    (fused_dir / "result.json").unlink()
+    prog = read_json(fused_dir / "progress.json")
+    write_json(fused_dir / "progress.json", {"records": [sequence(prog["records"])[0]]})
+    resumed = replay_and_fuse(
+        rf_spec,
+        inputs.baseline,
+        fused_dir,
+        dtype="f16",
+        rows=8,
+        device="cpu",
+        geometry=geom,
+        discard_raw=True,
+    )
+    assert resumed["arrays"] == 2
+    assert resumed["feature_bytes"] == summary["feature_bytes"]
+    assert len(sequence(read_json(fused_dir / "measurements.json")["arrays"])) == 2

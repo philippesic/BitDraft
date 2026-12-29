@@ -1,5 +1,7 @@
+import hashlib
 import math
 import os
+import shutil
 import tempfile
 from pathlib import Path
 from typing import cast
@@ -345,3 +347,140 @@ def fuse_corpus(
         result | {"corpus": rebase_ref(result["corpus"], output_dir), "fusion": portable_fusion},
     )
     return result
+
+
+def fuse_stream_cell(
+    record_id: str,
+    output_root: Path,
+    raw_dir: Path,
+    metadata: Record,
+    operand: Tensor,
+    fusion_sha256: str,
+    hidden: int,
+    out_half: bool,
+    chunk_rows: int,
+    *,
+    discard_raw: bool = True,
+) -> tuple[Record, Record]:
+    if metadata.get("taps") != list(TAPS) or metadata.get("feature_semantics") != TAP_SEMANTICS:
+        raise ValueError("fused conversion requires eight-tap source captures")
+    source_dtype = string(metadata.get("feature_dtype", "float32"))
+    if source_dtype not in ("float16", "float32"):
+        raise ValueError("unsupported source feature dtype")
+    source_half = source_dtype == "float16"
+    src_width = 2 if source_half else 4
+    suffix = "f16" if source_half else "f32"
+    tap_paths = [raw_dir / f"layer-{tap}.{suffix}" for tap in TAPS]
+    count = len(sequence(metadata["input_tokens"]))
+    for path in tap_paths:
+        if not path.is_file() or path.stat().st_size != count * hidden * src_width:
+            raise ValueError("eight-tap source missing or geometry mismatch: " + path.name)
+    cell_dir = output_root / sha256_bytes(record_id.encode("utf-8"))
+    cell_dir.mkdir(parents=True, exist_ok=True)
+    out_name = "fused.f16" if out_half else "fused.f32"
+    out_path = cell_dir / out_name
+    device = operand.device
+    error_sq = norm_sq = max_abs = 0.0
+    fd, tmp_name = tempfile.mkstemp(prefix=".tmp-", dir=cell_dir)
+    tmp_path = Path(tmp_name)
+    handles = [path.open("rb", buffering=0) for path in tap_paths]
+    hashers = [hashlib.sha256() for _ in tap_paths]
+    try:
+        with os.fdopen(fd, "wb") as sink, torch.no_grad():
+            for start in range(0, count, chunk_rows):
+                take = min(chunk_rows, count - start)
+                size = take * hidden * src_width
+                parts: list[Tensor] = []
+                for handle, hasher in zip(handles, hashers, strict=True):
+                    data = handle.read(size)
+                    if len(data) != size:
+                        raise ValueError("source feature file ended early")
+                    hasher.update(data)
+                    parts.append(
+                        torch.frombuffer(
+                            bytearray(data),
+                            dtype=torch.float16 if source_half else torch.float32,
+                        ).view(take, hidden)
+                    )
+                stacked = torch.stack(parts, dim=1).reshape(take, -1)
+                fused = torch.nn.functional.linear(stacked.to(device).float(), operand).cpu()
+                stored = fused.half() if out_half else fused
+                if not bool(torch.isfinite(fused).all()) or not bool(torch.isfinite(stored).all()):
+                    raise ValueError("nonfinite fused value or FP16 overflow")
+                delta = stored.double() - fused.double()
+                error_sq += float(delta.square().sum())
+                norm_sq += float(fused.double().square().sum())
+                max_abs = max(max_abs, float(delta.abs().max()))
+                encoded = cast(FeatureArray, stored.numpy())
+                sink.write(encoded.tobytes())
+            sink.flush()
+            os.fsync(sink.fileno())
+        os.replace(tmp_path, out_path)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+    finally:
+        for handle in handles:
+            handle.close()
+    relative_l2 = math.sqrt(error_sq / norm_sq) if norm_sq else 0.0
+    files: list[Record] = [file_ref(out_path, output_root)]
+    for path in sorted(raw_dir.iterdir()):
+        if not path.is_file() or path.name.startswith("layer-"):
+            continue
+        dest = cell_dir / path.name
+        if path.name == "token-stream.json":
+            stream = read_json(path)
+            origin = record(stream.get("origin", {}))
+            if "source_metadata" in origin:
+                origin["source_metadata"] = rebase_ref(
+                    origin["source_metadata"], cell_dir, source=raw_dir
+                )
+            payload = canonical_json(stream)
+        else:
+            payload = path.read_bytes()
+        atomic_write_bytes(dest, payload)
+        files.append(file_ref(dest, output_root))
+    updated = dict(metadata)
+    replay_meta = dict(record(updated.get("token_replay", {})))
+    if "source_metadata" in replay_meta:
+        replay_meta["source_metadata"] = rebase_ref(
+            replay_meta["source_metadata"], cell_dir, source=raw_dir
+        )
+        updated["token_replay"] = replay_meta
+    if "raw_capture" in updated:
+        if discard_raw and (cell_dir / "capture.json").is_file():
+            updated["raw_capture"] = file_ref(cell_dir / "capture.json", cell_dir)
+        else:
+            updated["raw_capture"] = rebase_ref(updated["raw_capture"], cell_dir, source=raw_dir)
+    raw_feature_refs: list[Record] = [
+        {
+            "path": os.path.relpath(path, cell_dir),
+            "sha256": hasher.hexdigest(),
+            "bytes": count * hidden * src_width,
+        }
+        for path, hasher in zip(tap_paths, hashers, strict=True)
+    ]
+    fused_meta = updated | {
+        "feature_semantics": FUSED_SEMANTICS,
+        "feature_dtype": "float16" if out_half else "float32",
+        "feature_shape": [count, hidden],
+        "fusion_sha256": fusion_sha256,
+        "fused_source": {
+            "features": raw_feature_refs,
+            "feature_dtype": source_dtype,
+            "discarded_raw": discard_raw,
+        },
+    }
+    fused_meta_path = cell_dir / "fused-metadata.json"
+    atomic_write_bytes(fused_meta_path, canonical_json(fused_meta))
+    measurement: Record = {
+        "id": record_id,
+        "tokens": count,
+        "relative_l2": relative_l2,
+        "max_absolute": max_abs,
+        "converted": file_ref(out_path, cell_dir),
+    }
+    atomic_write_bytes(cell_dir / "fusion-measurement.json", canonical_json(measurement))
+    if discard_raw:
+        shutil.rmtree(raw_dir)
+    return {"metadata": file_ref(fused_meta_path, output_root), "files": files}, measurement

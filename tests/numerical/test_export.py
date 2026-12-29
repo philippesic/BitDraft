@@ -8,7 +8,7 @@ import numpy as np
 import torch
 
 from bitdraft.io import read_json, record, sequence, write_json
-from bitdraft.model.export import export_plain, export_w1m, packed_signs
+from bitdraft.model.export import _verify_finite, export_plain, export_w1m, packed_signs
 from bitdraft.model.shortlist import (
     DERIVED_KEY,
     ROWS_ONLY_KEY,
@@ -55,6 +55,13 @@ class TestExportAndShortlist(unittest.TestCase):
                 (2, 4, 8),
             )
             self.assertIn("blk.0.ffn_gate.w1a1_packed", {t.name for t in reader.tensors})
+
+            big = torch.zeros((4200, 4), dtype=torch.float32)
+            model.register_buffer("_test_large_table", big, persistent=False)
+            _verify_finite(model)
+            big[4150, 2] = float("nan")
+            with self.assertRaisesRegex(ValueError, "nonfinite"):
+                _verify_finite(model)
 
     def test_export_plain_reproduces_baseline_byte_identically(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

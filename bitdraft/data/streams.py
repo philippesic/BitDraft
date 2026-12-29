@@ -151,7 +151,13 @@ def token_stream(
     }
 
 
-def answer_tokens(response: Record, eog: frozenset[int], cap: int) -> tuple[tuple[int, ...], bool]:
+def answer_tokens(
+    response: Record,
+    eog: frozenset[int],
+    cap: int,
+    *,
+    forbidden: frozenset[int] = frozenset(),
+) -> tuple[tuple[int, ...], bool]:
     tokens = tuple(integer(value) for value in sequence(response["tokens"]))
     stop = string(response.get("stop_type"))
     terminal = bool(tokens and tokens[-1] in eog)
@@ -169,4 +175,7 @@ def answer_tokens(response: Record, eog: frozenset[int], cap: int) -> tuple[tupl
         or not eog.isdisjoint(tokens[:-1])
     ):
         raise ValueError("invalid answer tokens, stop reason or truncation")
-    return (tokens[:-1] if terminal else tokens), stop == "eos"
+    answer = tokens[:-1] if terminal else tokens
+    if forbidden and not forbidden.isdisjoint(answer):
+        raise ValueError("unexpected control token in answer")
+    return answer, stop == "eos"

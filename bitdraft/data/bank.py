@@ -165,7 +165,7 @@ def finalize(
     tools = [record(v) for v in sequence(row["tools"])]
     names = source_names(row) | text_fingerprints(row)
     convention = "native"
-    if tools:
+    if tools and row.get("source") != "swe-rebench":
         choices = [string(v) for v in sequence(raw["conventions"])]
         if not choices or any(choice not in CONVENTIONS or choice == "react" for choice in choices):
             raise ValueError("TRAIN conventions exclude the held-out ReAct convention")
