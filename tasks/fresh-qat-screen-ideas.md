@@ -129,6 +129,13 @@ of the chosen recipe.
 
 ## State
 
+2026-12-28 20:00 Pacific. The [5080 restart pilot](../results/local-qualification/overnight-writer.md#recipe-restart-pilot)
+passed. Keep expandable CUDA allocator segments on for the six draw-one
+recipe fits. Verify each export and score the same DEV cases before
+ranking. A separate local copy restored at step 10 with its frozen plan.
+The GPU resumed from the working checkpoint. Off-host recovery remains
+unverified. Keep new checkpoints and raw layers while storage is pending.
+
 2026-12-28 19:46 Pacific. [All six fit banks](../results/local-qualification/overnight-writer.md#training-data-replay)
 passed replay and fusion. Parent verified all greedy transitions, phase
 counts, markers and both draws at seeds 8101 and 8102. Recipe pilot and

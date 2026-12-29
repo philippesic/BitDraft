@@ -254,7 +254,41 @@ preflight also passed for the fixed sidecar and qualified CUDA sampler
 on the existing 65 general-panel tasks at each cap. They reuse DEV
 families. Score them separately from the greedy runs.
 
+## Recipe restart pilot
+
+2026-12-28. On draw one, seed 8101, two fresh CUDA calibrations selected
+the same 256 windows and produced identical initial weights. The first
+uninterrupted attempt ran out of memory requesting 931 MiB. Retrying with
+`PYTORCH_ALLOC_CONF=expandable_segments:True` peaked at 14.06 GiB
+allocated and 14.59 GiB reserved under a 15 GiB limit. Keep this setting
+local to the training processes. Longer runs can still exceed the limit.
+
+A real SIGTERM stopped the control at update 10 with exit 75. Scoring
+refused the partial fit and five tamper checks passed. Resuming the
+working checkpoint on CUDA reached update 20 with byte-identical
+weights (116 tensors), AdamW state (312 tensors), CPU and CUDA random
+states, and matching losses, gradients and exposure against the fresh
+uninterrupted run. An independent CPU comparison checked the saved tensors
+and plan. The 20 updates used 27 pieces, 486 guarded sign calls, 486 TF32
+calls and zero recomputations. The uninterrupted updates processed 6,024
+labels in 4.80 seconds excluding initialization, export and scoring.
+This checks restart behavior only. The fit budget is 2,050 updates.
+
+The separate backup on the same disk contains the checkpoint and two
+metadata files. Restoring to an empty tree also requires the frozen plan
+at its original relative path and access to the pinned training inputs.
+The CPU restore drill copied the files, checked their hashes and loaded
+all 104 optimizer entries at step 10. A wrong plan and a bad digest both
+failed verification. The drill did not continue on GPU or test disk loss.
+
 ## Artifact disposition
+
+Keep `artifacts/foundation-1228/recipe-live-v4/pilot/`, the step-10
+backup and the pinned plan. Under `artifacts/foundation-1228/lead/pilot-review/`,
+`verified.json` records the independent comparison at step 20 and
+`backup-recovery.json` records the restored layout and external inputs.
+Rerun `restore.py` for the local copy drill. The step-20 comparison
+used the working resume metadata before continuation.
 
 Retain the replay evidence in `artifacts/foundation-1228/fit-replay-v4/`.
 Under `lead/shortfall-check/`, use `verify_all.py` for replay verification,
