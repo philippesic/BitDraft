@@ -34,7 +34,8 @@ general and thinking families at three sampling seeds and passed its
 regression checks. Tools, follow-ups and structured tasks are exploratory.
 The 13 overlapping cases with at least 8,192 input tokens gained 1.52
 points and 0.29% in speed. Their small number leaves the formal long
-check open. Longer generations also remain untested.
+check open. The subsequent [longer-output test](long-greedy.md)
+retained the tool gain and reduced the thinking deficit.
 
 ## Interpretation
 

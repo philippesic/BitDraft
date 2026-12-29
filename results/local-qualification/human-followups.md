@@ -52,6 +52,22 @@ slower in all eight sessions, by 0.06% to 0.76%. The losses averaged
 reached the 2% threshold set before the repeat. The original magnitude
 was sensitive to the run. The repeat adds timing evidence only.
 
+## Longer replies
+
+December 29. Two matched draws at a 512-token cap verified all 162
+requests on the same 27 families. Of those families, 23 extended beyond
+128 and 17 hit 512. The acceptance difference was −0.29 points on the
+first draw and +0.23 on the second. The mean was −0.03 points with a
+pointwise 95% interval of −0.52 to +0.49. The change from the short result
+was +0.17 points, with bounds −0.39 to +0.73. The throughput change
+averaged −0.18%. There is still no clear reason to prioritize later
+turns over openings at this mix.
+
+Both intervals used 100,000 paired family resamples. Fixing the counts
+at 13 conversation, 13 multilingual and one writing family gave the
+same longer interval to two decimals. The larger human test remains
+separate from the [legacy contrast](long-greedy.md).
+
 ## Artifact disposition
 
 Philip retains the four fits, exports and source replay through the 1.3
@@ -73,3 +89,7 @@ shortlist, `$B/mix-score-v4/{prepared,sessions}-human_boost/` and
 Run `.venv/bin/python "$V/verify_scores.py" human_boost` and
 `.venv/bin/python "$V/check_order_repeat.py"` to recompute the primary
 and timing results. No artifacts removed.
+
+Keep `$B/morning/long-human/` and the 512-token session receipts.
+`bash "$B/morning/long-human/env.sh" verify` rechecks the measurements
+and both resampling schemes on the pinned checkout at `ca8a46b2`.
