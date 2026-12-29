@@ -18,6 +18,7 @@ panel. Repeat the audit on the eventual production inventory.
 
 | ID | Status | Headline takeaway | Detail |
 | --- | --- | --- | --- |
+| F072 | active-caveat | Admitting three-label windows at equal exposure gained 2.32 points of agentic acceptance across two seeds on one training draw. Speed was flat | [Window admission](results/local-qualification/recipe-admission.md) |
 | F071 | active-caveat | Adaptive W1_M beat the earlier drafter by 18–23% at four and eight requests. The optimized target alone still won, including staggered B4 | [Matched throughput](results/local-qualification/batch-throughput.md) |
 | F070 | active-caveat | GPU token selection gained 7.4–9.4% at one request with drafters on short NVFP4 DEV. All 5,120 outputs and draft counts matched | [GPU token selection](results/local-qualification/gpu-token-selection.md) |
 | F069 | quarantined | Two interruptions at 6400 MT/s. Local screens resumed at 6000 MT/s. Cause unresolved | [December 28 restart](results/local-qualification/host-diagnosis.md#december-28-restart) |

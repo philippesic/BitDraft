@@ -306,7 +306,7 @@ exports, identical calibrated initialization and matched per-update
 record, window and label counts across the two restricted arms. Each
 full15 run used 2,046 pieces and each matched min3 run used 2,048.
 Across the six runs, updates took 35.7 minutes and peak reserved memory
-reached 14.79 GiB. Acceptance and serving speed still need the DEV runs.
+reached 14.79 GiB. [Short DEV results](recipe-admission.md) cover all six fits.
 
 ## Artifact disposition
 

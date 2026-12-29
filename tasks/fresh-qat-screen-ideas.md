@@ -134,6 +134,13 @@ of the chosen recipe.
 
 ## State
 
+2026-12-28 21:13 Pacific. [Short DEV admission comparison](../results/local-qualification/recipe-admission.md)
+verified all six fits and all 1,472 measurements. Use min3 for the
+paired data screens. At equal exposure it improved agentic acceptance
+by 2.32 points with no reliable speed gain. Extra windows remain
+unresolved. Neon has the four weighting fits and separate CPU scoring
+preparation. Review the real outputs before the other 16 fits.
+
 2026-12-28 21:06 Pacific. Storage work complete. Available space rose
 from 105.6 to 151.7 GiB. Root retains 18.6 GiB separately from the
 30 GiB working floor. Verified the partition table, remaining cache
@@ -143,17 +150,12 @@ and exports, leaving 46.6 GiB before logs and temporary files.
 Keep the per-fit disk checks. Receipts and budget are under
 `artifacts/foundation-1228/lead/storage-1228-2105/`.
 
-2026-12-28 20:44 Pacific. [All six draw-one recipe fits](../results/local-qualification/overnight-writer.md#first-complete-recipe-fit)
-passed independent GPU receipt and direct export checks. Short DEV scoring
-assigned to Neon. Use the two 516,660-label arms for the matched comparison
-on this draw. Keep the unrestricted interims for diagnostics only.
-
 2026-12-28 20:00 Pacific. The [5080 restart pilot](../results/local-qualification/overnight-writer.md#recipe-restart-pilot)
 passed. Keep expandable CUDA allocator segments on for the six draw-one
 recipe fits. Verify each export and score the same DEV cases before
 ranking. A separate local copy restored at step 10 with its frozen plan.
 The GPU resumed from the working checkpoint. Off-host recovery remains
-unverified. Keep new checkpoints and raw layers while storage is pending.
+unverified. Keep new checkpoints and raw layers.
 
 2026-12-28 19:46 Pacific. [All six fit banks](../results/local-qualification/overnight-writer.md#training-data-replay)
 passed replay and fusion. Parent verified all greedy transitions, phase
