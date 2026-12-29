@@ -129,14 +129,15 @@ of the chosen recipe.
 
 ## State
 
-2026-12-28 18:01 Pacific. [Matched eligibility](../results/local-qualification/overnight-writer.md#matched-window-comparisons)
-uses identical calibration, record order and windows per update for
-the equal-budget min3 and full15 pair. The unrestricted min3 arm
-measures the additional coverage separately. Recheck both real draws
-after control replay. Use the private `shortfall-v4` audit with
-`tight-watch` before accepting any fit. Require independent confirmation
-of every unusable row. Preserve all streams. No benchmark or training
-result has been selected.
+2026-12-28 18:43 Pacific. [Control replay and exposure](../results/local-qualification/overnight-writer.md#control-replay-and-training-exposure)
+passed restart, greedy agreement, strict eligibility, calibration and
+real plan checks for both draws and both seeds. Only the expected
+one-token control lost all min3 windows. Of the 20.6% extra windows
+under min3, 88% came from sampled responses. Use the paired plan to
+measure the admission change separately. Freeze the published 65,536
+token list across all local comparisons. Each draw alone yields about
+20–21K tokens. Check actual initialization, update and serving evidence
+before drawing conclusions. No candidate has been trained or selected.
 
 2026-12-28 17:54 Pacific. [Answer review](../results/local-qualification/isolation.md#december-28-generated-answers)
 cleared local replay of 2,321 views. All 293 specifications match the
@@ -146,9 +147,8 @@ panel. Keep all five historical conflicts blocked. No production use.
 
 All 32 [calibration views](../results/local-qualification/overnight-writer.md#calibration-replay)
 passed CUDA replay, fusion and restart checks. All 10,011 greedy
-transitions matched. Neon owns the six remaining fit banks, starting
-with a control pilot. Verify control yields and exact skip behavior
-before using any fused corpus. Record the 11 agentic tool responses with
+transitions matched. Neon owns the five contrast banks after control.
+Check paired retention across all banks before fitting. Record the 11 agentic tool responses with
 unexpected markers separately in the exposure audit. Control shard 055
 contains a single-token response with no possible min3 window. Account
 for zero-yield rows by matched family, including stricter full15 losses,

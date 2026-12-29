@@ -167,20 +167,58 @@ over seven updates on full15. The private recipe planner now samples
 the full15 window count separately for each record from its min3 pool.
 Both draws and two seeds reproduced the full15 record order, update
 sizes and learning rate schedule while still selecting shorter windows.
-A changed record assignment failed verification. Confirm this on the
-real draws before interpreting acceptance.
+A changed record assignment failed verification.
 
-Keep the original examples. If an example cannot produce three labels,
-omit its contribution symmetrically from the relevant comparison and
-report the effect on coverage. For min3 the only known unavoidable loss
-is the one-token control at slot 116 of the second draw. It does not
-enter the human follow-up comparison. Only the four-token sampled
-control at slot 35 of that draw may additionally yield zero under the
-current plan, subject to checking the replayed predictions. Any other
-loss requires review. Full15 eligibility for sampled answers depends on
-the observed lengths of greedy prediction streaks.
+## Control replay and training exposure
+
+2026-12-28. Resuming the eight-record GPU pilot preserved all 13 recorded
+hashes, skipped exactly one verified shard and processed the other 120.
+All 318,543 greedy predictions matched. Sampling differed from the greedy
+teacher on 15,785 of 124,812 tokens. All raw and fused values were finite.
+Independent checks reconstructed the eligible positions from token agreement.
+
+| Control draw | Records with min3 / full15 | Windows with min3 / full15 | Matched updates at 116 |
+| --- | ---: | ---: | ---: |
+| First | 484 / 481 | 208,293 / 172,220 | 1,770 |
+| Second | 483 / 475 | 205,744 / 171,175 | 1,754 |
+
+The one-token answer in slot 116 of the second draw cannot supply three
+labels. It contributes no updates and falls outside the human follow-up
+comparison. Slot 35 supplied two min3 windows. Full15 lost four greedy and
+eight sampled examples overall. All files remain available.
+
+The 52 plans cover 13 recipes, two draws and two seeds. Every selected
+window passed an independent admission check. Both matched arms used the
+full15 counts per record, identical update order, rates and 256 calibration
+windows. The unrestricted min3 arm added 70,642 windows (+20.6%). Sampled
+answers supplied 62,153 of those additions. They account for 23.2% of
+min3 windows and 9.9% of full15 windows. Use the matched contrast to
+separate within-record selection from this change in training mix.
+
+Thinking-enabled answers supplied 89,666 min3 windows and 816 of 4,075
+planned packed-116 updates. Of these windows, 66,896 came from answers that
+hit the token cap before closing their reasoning and 5,988 fell entirely
+after the closing marker. Five agentic answers exposed unexpected chat
+markers in the context or three scored positions of 1,054 windows (0.25%).
+Keep these effects visible when evaluating the alternative banks.
+
+The draw-specific shortlist builder requested 65,536 rows but found
+only 20,222 and 21,375 distinct tokens. For this local comparison, use
+the fixed 65,536 IDs shared by released W1_M and its trained control.
+The sidecar matched both release hashes and the embedded token IDs.
+All ten short and long DEV configurations passed offline verification
+with stock as the test drafter. The launcher rejected a missing or
+draw-specific list, and all five reserve panels stayed closed. Verify
+the loaded rows in server logs before interpreting any score. These
+checks cover planning and configuration only.
 
 ## Artifact disposition
+
+Keep the control replay under the same integrated run and the GPU
+checks in `artifacts/foundation-1228/fit-replay-v4/`. Parent evidence in
+`lead/shortfall-check/` includes `prove_control.py`, `control-proof.json`,
+the two live preflights and `fixed_serving.py`. Use the direct full
+exports plus the fixed sidecar for both recipes and data comparisons.
 
 Keep the private short-answer policies under
 `artifacts/foundation-1228/shortfall-v4/`. In the neighboring `lead/`
