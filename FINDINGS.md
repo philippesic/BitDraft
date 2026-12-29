@@ -18,6 +18,7 @@ panel. Repeat the audit on the eventual production inventory.
 
 | ID | Status | Headline takeaway | Detail |
 | --- | --- | --- | --- |
+| F074 | active-caveat | Replacing opening turns with human follow-ups gave no clear acceptance gain. The 2.83% slowdown shrank to 0.37% in eight balanced repeats | [Human follow-ups](results/local-qualification/human-followups.md) |
 | F073 | active-caveat | Capping prompts and unfinished reasoning gained 7.19 acceptance points on tools but lost 2.37 on thinking. Keep natural weighting as the control | [Prompt weighting](results/local-qualification/prompt-weighting.md) |
 | F072 | active-caveat | Admitting three-label windows at equal exposure gained 2.32 points of agentic acceptance across two seeds on one training draw. Speed was flat | [Window admission](results/local-qualification/recipe-admission.md) |
 | F071 | active-caveat | Adaptive W1_M beat the earlier drafter by 18–23% at four and eight requests. The optimized target alone still won, including staggered B4 | [Matched throughput](results/local-qualification/batch-throughput.md) |

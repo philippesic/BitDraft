@@ -138,19 +138,22 @@ of the chosen recipe.
 
 ## State
 
-2026-12-29 00:17 Pacific. Verified 12 of 20 data fits. Mixed and
+2026-12-29 00:27 Pacific. [Human follow-ups](../results/local-qualification/human-followups.md)
+verified 2,274 initial requests and 648 timing repeats. Follow-up
+acceptance changed by −0.19 points with opposite signs across draws.
+The 2.83% slowdown shrank to 0.37% with balanced launches. Keep the
+current human mix. Agentic and multilingual checks remain unresolved.
+
+Verified 12 of 20 data fits. Mixed and
 greedy matched at 617,655 and 610,338 labels on the two draws.
 Mixed used 93,251 sampled windows across both draws, greedy used
 zero. All four fits passed the checkpoint, export and training checks.
-Repeat human timings in balanced order, then finish the eight remaining
-fits before scoring all six core arms. Preserve all outputs. At 88.5 GiB
+All 1,934 training records matched their source tokens. Greedy covered
+more distinct positions and more unfinished reasoning on draw two.
+Finish the eight remaining fits before scoring all six core arms.
+Preserve all outputs. At 88.5 GiB
 free, the remaining fits should leave about 46 GiB before temporary
 files. Maintain the 30 GiB floor.
-
-The human follow-up screen passed verification on 2,274 requests.
-Acceptance on the 27 follow-up prompts changed by −0.19 percentage
-points, with opposite signs across draws. The initial 2.83% slowdown
-needs the timing repeat. Keep the current human share for now.
 
 2026-12-28 22:55 Pacific. [Weighting comparison](../results/local-qualification/prompt-weighting.md)
 verified 2,274 requests. Reject the combined 128/32 caps for general use.
