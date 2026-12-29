@@ -123,6 +123,34 @@ of the chosen recipe.
 
 ## State
 
+2026-12-28 16:56 Pacific. Preserve all existing files. Local disk has
+152.4 GiB free. At 94 written shards the seven banks projected to 199.9
+GiB for raw plus fused features before training. A real W1_M checkpoint
+weighs 4.75 GiB. Ignore the older plan's 1.125 GiB per arm. Keep a 30
+GiB working reserve and budget temporary saves, backups and exports.
+After independent Stage 2 clearance, calibration and control can run
+first. Reprice each comparison. Keep all files until Philip authorizes
+any retirement. Do not touch the Windows volume.
+
+Use the private `artifacts/foundation-1228/replay-v4-prep/replay_fuse_v4.py`
+for the replay pilot. The original launcher loaded calibration as fit.
+The parent reproduced 38 CPU cases including 27 refusals, and confirmed
+that the first real calibration shard was rejected before Stage 2.
+Real CUDA replay remains open. The optional reserve in
+`artifacts/foundation-1228/lead/replay-ver/retention-proposal.json`
+keeps all calibration separate and 192 control rows from 14 sources
+for later WSP work. Test restart and provenance with synthetic data
+first. No cleanup or recipe change follows from this proposal.
+
+Before Stage 2 approval, run `bind_answers.py all` and
+`phase_tokens.py all` under the same lead verification directory.
+All 32 calibration and first 720 control streams matched input pins,
+thinking mode, sampling parameters, seed, span and cap. Of 51 thinking
+control rows, 37 exhausted 1,536 tokens before closing the reasoning
+span. Just 2,311 of 69,919 thinking-mode output tokens followed the
+closing delimiter. This is a partial generation diagnostic. Measure
+actual min3 and full15 exposures after replay before choosing a mix.
+
 2026-12-28 16:38 Pacific. [Real calibration](../results/local-qualification/overnight-writer.md#real-calibration)
 passed. Use B8 for the other 2,289 views. Neon owns the six remaining
 writes under `artifacts/foundation-1228/runs/integrated-v4/` and the
@@ -131,8 +159,8 @@ Require 293 canonical shards, independent semantic review of generated
 answers, unchanged gate links and a new receipt before replay. Reprice
 disk from actual lengths. Keep raw files. Three of four thinking calibration
 rows hit the cap before a final answer. Run `cap_audit.py` in the lead
-directory on every bank before judging exposures. The trainer and storage
-handoffs are under separate review. No recipe or data arm has won.
+directory on every bank before judging exposures. The trainer handoff
+is under review. No recipe or data arm has won.
 
 The [matched batch screen](../results/local-qualification/batch-throughput.md)
 still favors target alone at four and eight requests. Keep the private
