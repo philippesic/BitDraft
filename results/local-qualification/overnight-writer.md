@@ -212,7 +212,55 @@ draw-specific list, and all five reserve panels stayed closed. Verify
 the loaded rows in server logs before interpreting any score. These
 checks cover planning and configuration only.
 
+## Training data replay
+
+2026-12-28. The RTX 5080 replayed and fused 4,739,487 tokens in 289
+training shards, separate from the four calibration shards. All 1,090,665
+greedy predictions and greedy stops matched. Sampled answers differed at
+45,218 of 335,179 transitions. The GPU run verified all raw and fused
+tensors for finite values. The parent rechecked file manifests, token
+agreement, supervision yields and all 11 unexpected chat markers.
+
+Of 2,289 training views, one had no min3 window and 19 had no full15
+window. They remain on disk. At min3 the first draw retains all 484
+families, the second retains 483, and the boosted human comparison
+retains 484 in each. The boosted pair changes 250 families. The smaller
+human comparison changes 56, the issue-only comparison 58 and the
+greedy comparison 259. The thinking variants switch 220 or 510 families.
+
+Training exposure below uses both draws at seed 8101. The first three
+plans each schedule 409,331 windows and 4,036 updates. The weighting
+pair separately schedules 108,270 windows and 1,717 updates per arm.
+Each share is a percentage of all selected windows in that arm.
+
+| Plan | Thinking enabled | Reasoning never closed | Entirely after close |
+| --- | ---: | ---: | ---: |
+| Control, about 7% thinking prompts | 21.81% | 16.34% | 1.44% |
+| 30% thinking prompts | 58.71% | 39.45% | 6.33% |
+| 60% thinking prompts | 84.09% | 52.84% | 10.28% |
+| Natural weighting at reduced budget | 22.01% | 16.56% | 1.41% |
+| Per-prompt cap and unfinished reasoning cap | 4.11% | 1.39% | 1.31% |
+
+The boosted human comparison raises the share of windows from prompts
+with conversation history from 0.98% to 23.17%. The thinking and
+weighting comparisons also change the relative contribution of other
+domains. Interpret them as whole recipes. No acceptance or speed effect
+can be inferred from these counts.
+
+Sorting calibration records by ID before drawing anchors kept just 14
+of the 256 original positions. Restoring the writer's order exactly
+reproduced the control selection digest. The sampled comparison
+preflight also passed for the fixed sidecar and qualified CUDA sampler
+on the existing 65 general-panel tasks at each cap. They reuse DEV
+families. Score them separately from the greedy runs.
+
 ## Artifact disposition
+
+Retain the replay evidence in `artifacts/foundation-1228/fit-replay-v4/`.
+Under `lead/shortfall-check/`, use `verify_all.py` for replay verification,
+`cal-order.py` for the ordering check, `paired-proof.py` for the corrected
+mix configs, `rollup.py` for the exposure table and `mix-sampled.py` for
+the separate sampled panel. Original builder configs are audit inputs only.
 
 Keep the control replay under the same integrated run and the GPU
 checks in `artifacts/foundation-1228/fit-replay-v4/`. Parent evidence in

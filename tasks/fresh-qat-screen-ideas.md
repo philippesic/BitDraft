@@ -129,6 +129,16 @@ of the chosen recipe.
 
 ## State
 
+2026-12-28 19:46 Pacific. [All six fit banks](../results/local-qualification/overnight-writer.md#training-data-replay)
+passed replay and fusion. Parent verified all greedy transitions, phase
+counts, markers and both draws at seeds 8101 and 8102. Recipe pilot and
+restart testing delegated to Neon. Score 184 approved DEV cases first
+with the fixed 65,536 IDs. Keep all 243 reserve cases out of selection.
+The mix builder sorts calibration IDs, changing the sampled positions.
+Use only the corrected configs after verifying the 256-window digest.
+Stage training in complete comparisons within available disk. No raw
+or checkpoint cleanup authorized for this run. No winner yet.
+
 2026-12-28 18:43 Pacific. [Control replay and exposure](../results/local-qualification/overnight-writer.md#control-replay-and-training-exposure)
 passed restart, greedy agreement, strict eligibility, calibration and
 real plan checks for both draws and both seeds. Only the expected
@@ -147,12 +157,9 @@ panel. Keep all five historical conflicts blocked. No production use.
 
 All 32 [calibration views](../results/local-qualification/overnight-writer.md#calibration-replay)
 passed CUDA replay, fusion and restart checks. All 10,011 greedy
-transitions matched. Neon owns the five contrast banks after control.
-Check paired retention across all banks before fitting. Record the 11 agentic tool responses with
-unexpected markers separately in the exposure audit. Control shard 055
-contains a single-token response with no possible min3 window. Account
-for zero-yield rows by matched family, including stricter full15 losses,
-and verify actual thinking exposure before comparing fits.
+transitions matched. All 11 agentic tool responses with unexpected chat
+markers remain visible in the exposure audit. Check the effect on
+scored windows before adopting a data mix.
 
 Local cleanup recovered 191.3 GiB. Both
 [December 26](../results/four-slot-screen/result.md#artifact-disposition)
