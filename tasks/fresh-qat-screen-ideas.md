@@ -145,126 +145,46 @@ of the chosen recipe.
 
 ## State
 
-2026-12-29 01:38 Pacific. [Training capacity](../results/local-qualification/training-capacity.md)
-projects 976–1,182 GiB of fused features at 100K, above the full 916 GiB
-root filesystem. Production needs staging or larger storage. Recheck
-actual cold reads and replay setup time before choosing a host. No change
-to retention or the local screening budget. Verified all 11 scoring
-tests and both 11-test longer-generation rehearsals on CPU.
+2026-12-29 02:17 Pacific. All [20 data fits](../results/local-qualification/fit-health.md)
+verified across two draws. Twelve core exports are in the 5,306-request
+short DEV comparison. Check sampled general and thinking separately.
+The [exposure audit](../results/local-qualification/training-exposure.md)
+shows that thinking at 30% of prompts already receives 59% of the
+windows. The history change reaches less than 1%. Control for the
+change in [tool formatting](../results/local-qualification/swe-format.md)
+before attributing a gain to conversational history.
 
-2026-12-29 01:22 Pacific. [Weighting audit](../results/local-qualification/weighting-audit.md)
-verified all 20 frozen schedules. The equal-budget natural arm is a weak
-proxy for unthinned training. Keep both original scores and reconsider
-allocation before retesting caps. No new fit or replacement data.
-Prepared an optional 512-token sampled check on the same 65 DEV families
-if the primary runs leave 50 or 80 minutes before the review buffer.
-Choose solely by remaining time before seeing any of its results.
+The first three short comparisons verified 6,020 requests and 648
+timing repeats. Keep [min3](../results/local-qualification/recipe-admission.md)
+as the admission control. Keep [natural weighting](../results/local-qualification/prompt-weighting.md)
+and retain human conversations. The combined caps traded thinking for
+tools, and the [human follow-up](../results/local-qualification/human-followups.md)
+slowdown shrank from 2.83% to 0.37% in balanced repeats. Account for
+[short output bias](../results/local-qualification/screen-sensitivity.md)
+and [allocation effects](../results/local-qualification/weighting-audit.md).
 
-2026-12-29 00:57 Pacific. [Tool formatting](../results/local-qualification/swe-format.md)
-and [short DEV sensitivity](../results/local-qualification/screen-sensitivity.md)
-verified. Keep the locked scores. Report sampled thinking and general
-separately as diagnostics. Removing history also removed examples of
-JSON and Markdown calls. Test isolated rendering before scaling. Staged
-the separator-aware identity guard privately. Five new synthetic
-regressions reproduced, then 344 checks passed. No hits in 2,321 bank
-views or 184 short tasks. Apply after pinned runs to preserve code identity.
+Use up to 105 minutes for longer output, 45 for timing, 90 for runtime,
+75 for training and 60 for recovery. Reserve the last 45 minutes for
+verification and the report. Reprice from pilots. Keep longer input and
+output tests distinct. The allocator warnings and the last-checkpoint
+recovery race are under investigation. Stage provenance and backup
+fixes outside the pinned source until scoring and verification finish.
 
-2026-12-29 00:46 Pacific. The last eight fits have the 5080. Verify
-all 12 core exports before the 5,306-request comparison. Morning
-preparation is CPU only until the GPU handoff. Use the same short DEV
-families for longer generations. Protect confirmation and heldout
-panels. Budget up to 105 minutes for longer generations, 45 for timing,
-90 for runtime, 75 for training and 60 for recovery. Reserve the final
-45 minutes for independent checks and the report. Reprice after each
-pilot and reduce lower-priority scope if the earlier work runs late.
+2026-12-28. The [answer review](../results/local-qualification/isolation.md#december-28-generated-answers)
+and [replay](../results/local-qualification/overnight-writer.md#training-data-replay)
+covered 2,321 views, 293 specifications, 32 calibration views and all
+six fit banks. Keep all five historical conflicts blocked and all 243
+reserve cases outside selection. Use the 184 approved DEV families,
+the verified 256-window calibration digest and the fixed 65,536 IDs.
+The [restart pilot](../results/local-qualification/overnight-writer.md#recipe-restart-pilot)
+verified a step-10 local restore. Cross-host recovery remains untested.
 
-2026-12-29 00:27 Pacific. [Human follow-ups](../results/local-qualification/human-followups.md)
-verified 2,274 initial requests and 648 timing repeats. Follow-up
-acceptance changed by −0.19 points with opposite signs across draws.
-The 2.83% slowdown shrank to 0.37% with balanced launches. Keep the
-current human mix. Agentic and multilingual checks remain unresolved.
-
-Verified 12 of 20 data fits. Mixed and
-greedy matched at 617,655 and 610,338 labels on the two draws.
-Mixed used 93,251 sampled windows across both draws, greedy used
-zero. All four fits passed the checkpoint, export and training checks.
-All 1,934 training records matched their source tokens. Greedy covered
-more distinct positions and more unfinished reasoning on draw two.
-Finish the eight remaining fits before scoring all six core arms.
-Preserve all outputs. At 88.5 GiB
-free, the remaining fits should leave about 46 GiB before temporary
-files. Maintain the 30 GiB floor.
-
-2026-12-28 22:55 Pacific. [Weighting comparison](../results/local-qualification/prompt-weighting.md)
-verified 2,274 requests. Reject the combined 128/32 caps for general use.
-Keep natural weighting as the control. If revisiting caps, match reasoning
-exposure. Long checks remain open. Verified all four human fits with
-125 swapped pairs per draw, 359 unchanged records and matched learning
-rate exposure. Only four swapped pairs used thinking.
-
-2026-12-28 21:13 Pacific. [Short DEV admission comparison](../results/local-qualification/recipe-admission.md)
-verified all six fits and all 1,472 measurements. Use min3 for the
-paired data screens. At equal exposure it improved agentic acceptance
-by 2.32 points with no reliable speed gain. Extra windows remain
-unresolved.
-
-2026-12-28 21:06 Pacific. Storage work complete. Available space rose
-from 105.6 to 151.7 GiB. Root retains 18.6 GiB separately from the
-30 GiB working floor. Verified the partition table, remaining cache
-entries, replay and checkpoint inventory, and 145 input hashes.
-The 20 primary data fits project to 105.1 GiB for final checkpoints
-and exports, leaving 46.6 GiB before logs and temporary files.
-Keep the per-fit disk checks. Receipts and budget are under
-`artifacts/foundation-1228/lead/storage-1228-2105/`.
-
-2026-12-28 20:00 Pacific. The [5080 restart pilot](../results/local-qualification/overnight-writer.md#recipe-restart-pilot)
-passed. Keep expandable CUDA allocator segments on for the six draw-one
-recipe fits. Verify each export and score the same DEV cases before
-ranking. A separate local copy restored at step 10 with its frozen plan.
-The GPU resumed from the working checkpoint. Off-host recovery remains
-unverified. Keep new checkpoints and raw layers.
-
-2026-12-28 19:46 Pacific. [All six fit banks](../results/local-qualification/overnight-writer.md#training-data-replay)
-passed replay and fusion. Parent verified all greedy transitions, phase
-counts, markers and both draws at seeds 8101 and 8102. Recipe pilot and
-restart testing delegated to Neon. Score 184 approved DEV cases first
-with the fixed 65,536 IDs. Keep all 243 reserve cases out of selection.
-The mix builder sorts calibration IDs, changing the sampled positions.
-Use only the corrected configs after verifying the 256-window digest.
-Stage training in complete comparisons within available disk. No raw
-or checkpoint cleanup authorized for this run. No winner yet.
-
-2026-12-28 18:43 Pacific. [Control replay and exposure](../results/local-qualification/overnight-writer.md#control-replay-and-training-exposure)
-passed restart, greedy agreement, strict eligibility, calibration and
-real plan checks for both draws and both seeds. Only the expected
-one-token control lost all min3 windows. Of the 20.6% extra windows
-under min3, 88% came from sampled responses. Use the paired plan to
-measure the admission change separately. Freeze the published 65,536
-token list across all local comparisons. Each draw alone yields about
-20–21K tokens. Check actual initialization, update and serving evidence
-before drawing conclusions. No candidate has been trained or selected.
-
-2026-12-28 17:54 Pacific. [Answer review](../results/local-qualification/isolation.md#december-28-generated-answers)
-cleared local replay of 2,321 views. All 293 specifications match the
-active streams. Parent rechecked review coverage, unchanged links,
-historical quarantines, changed-token refusals and the 184-task recipe
-panel. Keep all five historical conflicts blocked. No production use.
-
-All 32 [calibration views](../results/local-qualification/overnight-writer.md#calibration-replay)
-passed CUDA replay, fusion and restart checks. All 10,011 greedy
-transitions matched. All 11 agentic tool responses with unexpected chat
-markers remain visible in the exposure audit. Check the effect on
-scored windows before adopting a data mix.
-
-Local cleanup recovered 191.3 GiB. Both
-[December 26](../results/four-slot-screen/result.md#artifact-disposition)
-and [December 27](../results/binary-rehearsal/result.md#artifact-disposition)
-fused corpora reloaded fully. The seven banks require about 207.35 GiB
-for replay and fusion including overhead. Keep all new data and stage
-training by contrast. Reserve 30 GiB and budget 4.75 GiB per checkpoint,
-plus temporary saves, backups and exports. The private trainer bridge
-passed nine CPU tests including seven synthetic fits. Its readiness
-check refused the prompt-only receipt. No real fit has run on these banks.
+Cleanup recovered 191.3 GiB and then 46.1 GiB. Root retains 18.6 GiB
+separately from the 30 GiB working floor. Preserve new raw layers and
+checkpoints. See `artifacts/foundation-1228/lead/storage-1228-2105/`.
+The [100K projection](../results/local-qualification/training-capacity.md)
+exceeds the entire root filesystem. Plan durable storage before QAT.
+See revision `2bc97904` for the individual screening handoffs.
 
 Use the private `artifacts/foundation-1228/replay-v4-prep/replay_fuse_v4.py`
 for replay. The original launcher loaded calibration as fit.
@@ -683,11 +603,10 @@ and accepted tokens per verification at fixed depth, then tune depth
 on separate DEV by concurrency for finalists
 ([DFlash](https://arxiv.org/abs/2602.06036),
 [SPEED-Bench](https://arxiv.org/abs/2604.09557)).
-Reprice after measuring writer throughput, replay, fit rates and peak
-disk for a representative shard shared by three training runs. Only
-174 GiB free at planning time. No deletion or cloud transfer approved.
+Reprice production after measuring actual I/O on a bank larger than the
+host cache. The local screen does not authorize a cloud transfer.
 
-Review the paired screen and agree on evaluation criteria before generation.
+Review the paired screen before selecting production inputs.
 Do not run either original 1,000-row writer manifest. Keep the screening
 calibration set separate. Preserve the original Q4_K_M and NVFP4 inputs.
 Check real writer and replay streams before scaling. Qualify sampled
