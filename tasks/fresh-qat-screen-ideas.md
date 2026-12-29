@@ -123,11 +123,15 @@ of the chosen recipe.
 
 ## State
 
-2026-12-28 16:04 Pacific. Independent review cleared the third
-[prompt inventory](../results/local-qualification/isolation.md#december-28-screening-subset)
-for current fit and calibration inputs. Parent verified 6,148 decisions.
-Wait for separate historical and gate-link review before activation.
-Recheck the five disclosed topic groups when auditing generated answers.
+2026-12-28 16:17 Pacific. Historical review cleared 24 gate links but
+found three more private DEV prompts related to earlier experimental fits.
+The fourth [inventory](../results/local-qualification/isolation.md#december-28-historical-exposure-and-fourth-inventory)
+excludes all 15 flagged DEV cases. Use 184 screening and 243 confirmation
+cases with 12 thinking and 23/33 agentic cases per round. The parent
+verified exposure, the exact retained pairs and all writer bindings.
+Require independent review of `artifacts/foundation-1228/lead/integrated-v4/`
+before activation. Recheck the five disclosed topic groups when auditing
+generated answers. Never use v1 through v3 for generation.
 
 2026-12-28 15:59 Pacific. Private drafter packing passed its throughput
 screen on 64 exposed NVFP4 DEV prompts at depth three, cap 128, in two
@@ -158,13 +162,8 @@ prompts and historical exposure separately. Direct export checks passed
 a tiny two-update CPU fit. No real writes, scores, activation or recipe
 decision.
 
-Historical review also blocked the second inventory. The third
-[screening set](../results/local-qualification/isolation.md#december-28-screening-subset)
-omits 12 private DEV cases from all views before scoring. Preserve every
-training exclusion. Use 184 screening and 244 confirmation cases with
-12 thinking cases per round and 23/33 agentic cases grouped by template.
-Keep replacement diagnostics separate. Use only the new panel bindings in
-`artifacts/foundation-1228/lead/integrated-v3/` after review. Compare B1,
+Preserve every training exclusion and keep shared agent templates
+together. Keep replacement diagnostics separate. Compare B1,
 B4 and B8 on matched calibration prompts. Recheck storage before replay.
 Raw features alone could reach 202 GiB. Preserve original files.
 

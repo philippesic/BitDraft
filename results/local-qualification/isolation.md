@@ -89,7 +89,8 @@ All 24 gate links and the public, reference and concurrent inputs are
 unchanged. The original snapshots, exclusions and seven training banks
 are intact.
 
-**Current prompts cleared independently. Historical review pending.**
+**Current prompts cleared independently. Historical review blocked the
+third inventory.**
 The reviewer checked 2,289 fit and 32 calibration views. All 6,148
 current groups (178,737 candidate pairs) were incidental. Shared coding
 agent instructions and tool formatting account for 5,937 groups.
@@ -104,6 +105,32 @@ For 51 explanations a missing source label read as “none”. All 180
 affected pairs matched protected records with a text field alone. The
 parent recomputed the shared spans and clarified those labels in a
 separate copy. No decisions changed. No activation, generation or scoring.
+
+### December 28 historical exposure and fourth inventory
+
+Of the first 12 exclusions, two had related examples in completed fits,
+two had earlier generated streams only and eight were related to old
+proposals. Historical review confirmed all 24 gate links. It also
+identified three more private DEV cases outside retrieval. An earlier
+line-order problem used different numbers, a creative prompt reused a
+specific template, and an adjacent diary volume shared body passages.
+The parent confirmed supervised exposure of the related examples in
+completed experimental fits. This does not establish their use in the
+published model.
+
+Before scoring, the fourth inventory removed all 11 views of these
+three cases. Two cases appeared only in diagnostics. Confirmation lost
+one general prompt. The 554 remaining DEV inputs include 184 screening
+and 243 confirmation cases, with 12 thinking cases in each. All 15
+panel configurations loaded. The seven banks, exclusions, public suite,
+reference and concurrency inputs remain unchanged.
+
+The new scan reproduced all 441,984 candidate pairs by content after
+adjusting the row numbers in 4,229 groups. None of the three additional
+cases appeared in the automatic findings. Leave all five historical
+suite DEV groups unresolved, including two non-identity matches to the
+same prompt. **Await independent review of the exact fourth inventory
+before generation.**
 
 ### December 27 inventory
 
@@ -233,3 +260,10 @@ Retain the independent review in `artifacts/foundation-1228/semantic-v2-current/
 The decision SHA-256 is
 `50a7fddac8a56260decdc12d1eb0672d0efb595925f53b6bc052667f89e5b60d`.
 Keep the separate parent checks and revised labels beside the third spec.
+
+Retain historical evidence in `artifacts/foundation-1228/semantic-v2-history/v3/`
+and the fourth proposal in `artifacts/foundation-1228/lead/integrated-v4/`.
+The spec SHA-256 is
+`97f7256ed2f1707e9b0dc1aac570a9a34e4c493e81bddcbd56a106d6b339daec`.
+The report SHA-256 is
+`4f037a1bc91bd7786dd7438557ff0adbbd51d266ab5b1d9280f64d09c0a4e5c9`.
