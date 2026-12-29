@@ -18,6 +18,7 @@ panel. Repeat the audit on the eventual production inventory.
 
 | ID | Status | Headline takeaway | Detail |
 | --- | --- | --- | --- |
+| F073 | active-caveat | Capping prompts and unfinished reasoning gained 7.19 acceptance points on tools but lost 2.37 on thinking. Keep natural weighting as the control | [Prompt weighting](results/local-qualification/prompt-weighting.md) |
 | F072 | active-caveat | Admitting three-label windows at equal exposure gained 2.32 points of agentic acceptance across two seeds on one training draw. Speed was flat | [Window admission](results/local-qualification/recipe-admission.md) |
 | F071 | active-caveat | Adaptive W1_M beat the earlier drafter by 18–23% at four and eight requests. The optimized target alone still won, including staggered B4 | [Matched throughput](results/local-qualification/batch-throughput.md) |
 | F070 | active-caveat | GPU token selection gained 7.4–9.4% at one request with drafters on short NVFP4 DEV. All 5,120 outputs and draft counts matched | [GPU token selection](results/local-qualification/gpu-token-selection.md) |

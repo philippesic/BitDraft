@@ -134,13 +134,15 @@ of the chosen recipe.
 
 ## State
 
-2026-12-28 21:37 Pacific. Verified all four weighting fits, including
-checkpoint and export hashes. The 128-window prompt cap plus 32-window
-unfinished-reasoning cap reduced distinct supervised positions by
-9.5% and 9.6% at equal label budgets. Score general, thinking and
-agentic as primary on both draws. Sampled and long checks remain open.
-Next run the four independent boosted human multi-turn fits. Keep the
-12 core fits gated. About 130.7 GiB free after weighting.
+2026-12-28 22:55 Pacific. [Weighting comparison](../results/local-qualification/prompt-weighting.md)
+verified 2,274 requests. Reject the combined 128/32 caps for general use.
+Keep natural weighting as the control. If revisiting caps, match reasoning
+exposure. Long checks remain open. Verified all four human fits with
+125 swapped pairs per draw, 359 unchanged records and matched learning
+rate exposure. Only four swapped pairs used thinking. Score human
+follow-ups next, then run the 12 core fits. Preserve all outputs.
+109.6 GiB free, about 63.1 GiB needed for remaining checkpoints and
+exports. Recheck the 30 GiB working floor and temporary headroom.
 
 2026-12-28 21:13 Pacific. [Short DEV admission comparison](../results/local-qualification/recipe-admission.md)
 verified all six fits and all 1,472 measurements. Use min3 for the
