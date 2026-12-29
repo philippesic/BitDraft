@@ -145,6 +145,15 @@ of the chosen recipe.
 
 ## State
 
+2026-12-29 00:57 Pacific. [Tool formatting](../results/local-qualification/swe-format.md)
+and [short DEV sensitivity](../results/local-qualification/screen-sensitivity.md)
+verified. Keep the locked scores. Report sampled thinking and general
+separately as diagnostics. Removing history also removed examples of
+JSON and Markdown calls. Test isolated rendering before scaling. Staged
+the separator-aware identity guard privately. Five new synthetic
+regressions reproduced, then 344 checks passed. No hits in 2,321 bank
+views or 184 short tasks. Apply after pinned runs to preserve code identity.
+
 2026-12-29 00:46 Pacific. The last eight fits have the 5080. Verify
 all 12 core exports before the 5,306-request comparison. Morning
 preparation is CPU only until the GPU handoff. Use the same short DEV

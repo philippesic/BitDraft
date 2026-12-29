@@ -18,6 +18,8 @@ panel. Repeat the audit on the eventual production inventory.
 
 | ID | Status | Headline takeaway | Detail |
 | --- | --- | --- | --- |
+| F076 | active-caveat | The sampled aggregate hid a 2.24-point thinking loss under the caps. All 672 short thinking responses stopped at 128 tokens before reasoning closed | [Screen sensitivity](results/local-qualification/screen-sensitivity.md) |
+| F075 | active-caveat | On 16 paired SWE conversations using JSON or Markdown, 15 calls matched the requested format with history and none did without it. All 42 native pairs passed both ways | [SWE format](results/local-qualification/swe-format.md) |
 | F074 | active-caveat | Replacing opening turns with human follow-ups gave no clear acceptance gain. The 2.83% slowdown shrank to 0.37% in eight balanced repeats | [Human follow-ups](results/local-qualification/human-followups.md) |
 | F073 | active-caveat | Capping prompts and unfinished reasoning gained 7.19 acceptance points on tools but lost 2.37 on thinking. Keep natural weighting as the control | [Prompt weighting](results/local-qualification/prompt-weighting.md) |
 | F072 | active-caveat | Admitting three-label windows at equal exposure gained 2.32 points of agentic acceptance across two seeds on one training draw. Speed was flat | [Window admission](results/local-qualification/recipe-admission.md) |
