@@ -1,0 +1,331 @@
+--- a/src/llama-sampler.cpp
++++ b/src/llama-sampler.cpp
+@@ -8,19 +8,178 @@
+ 
+ #include <array>
+ #include <algorithm>
++#include <atomic>
+ #include <cassert>
+ #include <cfloat>
+ #include <chrono>
+ #include <cmath>
++#include <condition_variable>
++#include <cstdio>
+ #include <cstdlib>
+ #include <cstring>
+ #include <ctime>
++#include <mutex>
+ #include <numeric>
+ #include <random>
++#include <thread>
+ #include <unordered_map>
+ #include <unordered_set>
+ #include <stdexcept>
+ 
++namespace {
++
++struct bitdraft_fast_topp_state {
++    bool enabled   = false;
++    bool trace     = false;
++    int  n_threads = 1;
++
++    std::atomic<uint64_t> fast_rows                    {0};
++    std::atomic<uint64_t> fallback_tie_rows            {0};
++    std::atomic<uint64_t> fallback_tail_rows           {0};
++    std::atomic<uint64_t> fallback_tail_skip_sort_rows {0};
++    std::atomic<uint64_t> fallback_nonfinite_rows      {0};
++
++    std::mutex              dispatch_mu;
++    std::mutex              pool_mu;
++    std::condition_variable pool_cv;
++    std::condition_variable pool_done_cv;
++    std::vector<std::thread> workers;
++    std::atomic<bool>       pool_started  {false};
++    bool                    pool_stop     = false;
++    uint64_t                job_epoch     = 0;
++    int                     workers_left  = 0;
++    llama_token_data      * job_data      = nullptr;
++    size_t                  job_size      = 0;
++    float                   job_max_l     = 0.0f;
++
++    bitdraft_fast_topp_state() {
++        const char * e = std::getenv("BITDRAFT_FAST_TOPP");
++        const char * t = std::getenv("BITDRAFT_FAST_TOPP_THREADS");
++        const char * tr = std::getenv("BITDRAFT_PACK_TRACE");
++        const char * pr = std::getenv("BITDRAFT_PROF");
++        enabled = e != nullptr && std::atoi(e) > 0;
++        trace   = (tr != nullptr && std::atoi(tr) > 0) || (pr != nullptr && std::atoi(pr) > 0);
++        if (t != nullptr) {
++            n_threads = std::max(1, std::min(8, std::atoi(t)));
++        }
++    }
++
++    void ensure_pool() {
++        if (n_threads <= 1 || pool_started.load(std::memory_order_acquire)) {
++            return;
++        }
++        std::lock_guard<std::mutex> lk(pool_mu);
++        if (pool_started.load(std::memory_order_relaxed)) {
++            return;
++        }
++        const int n_workers = n_threads - 1;
++        workers.reserve((size_t) n_workers);
++        for (int wid = 0; wid < n_workers; ++wid) {
++            workers.emplace_back([this, wid, n_workers]() {
++                uint64_t seen = 0;
++                const int total_threads = n_workers + 1;
++                while (true) {
++                    llama_token_data * data = nullptr;
++                    size_t n = 0;
++                    float max_l = 0.0f;
++                    {
++                        std::unique_lock<std::mutex> ul(pool_mu);
++                        pool_cv.wait(ul, [&]() { return pool_stop || job_epoch != seen; });
++                        if (pool_stop) {
++                            return;
++                        }
++                        seen  = job_epoch;
++                        data  = job_data;
++                        n     = job_size;
++                        max_l = job_max_l;
++                    }
++                    const size_t beg = (n * (size_t) (wid + 1)) / (size_t) total_threads;
++                    const size_t end = (n * (size_t) (wid + 2)) / (size_t) total_threads;
++                    for (size_t i = beg; i < end; ++i) {
++                        data[i].p = expf(data[i].logit - max_l);
++                    }
++                    {
++                        std::lock_guard<std::mutex> dl(pool_mu);
++                        if (--workers_left == 0) {
++                            pool_done_cv.notify_one();
++                        }
++                    }
++                }
++            });
++        }
++        pool_started.store(true, std::memory_order_release);
++    }
++
++    void run_expf(llama_token_data * data, size_t n, float max_l) {
++        if (n_threads <= 1 || n < 4096) {
++            for (size_t i = 0; i < n; ++i) {
++                data[i].p = expf(data[i].logit - max_l);
++            }
++            return;
++        }
++        std::lock_guard<std::mutex> dlk(dispatch_mu);
++        ensure_pool();
++        const int total_threads = (int) workers.size() + 1;
++        {
++            std::lock_guard<std::mutex> lk(pool_mu);
++            job_data     = data;
++            job_size     = n;
++            job_max_l    = max_l;
++            workers_left = (int) workers.size();
++            ++job_epoch;
++        }
++        pool_cv.notify_all();
++        const size_t main_end = n / (size_t) total_threads;
++        for (size_t i = 0; i < main_end; ++i) {
++            data[i].p = expf(data[i].logit - max_l);
++        }
++        {
++            std::unique_lock<std::mutex> ul(pool_mu);
++            pool_done_cv.wait(ul, [&]() { return workers_left == 0; });
++        }
++    }
++
++    ~bitdraft_fast_topp_state() {
++        if (pool_started.load(std::memory_order_acquire)) {
++            std::lock_guard<std::mutex> dlk(dispatch_mu);
++            {
++                std::lock_guard<std::mutex> lk(pool_mu);
++                pool_stop = true;
++            }
++            pool_cv.notify_all();
++            for (auto & th : workers) {
++                if (th.joinable()) {
++                    th.join();
++                }
++            }
++        }
++        const uint64_t tot = fast_rows.load(std::memory_order_relaxed) +
++                             fallback_tie_rows.load(std::memory_order_relaxed) +
++                             fallback_tail_rows.load(std::memory_order_relaxed) +
++                             fallback_nonfinite_rows.load(std::memory_order_relaxed);
++        if ((enabled || trace) && tot > 0) {
++            std::fprintf(stderr,
++                "BITDRAFT_FAST_TOPP_WITNESS enabled=%d threads=%d fast_rows=%llu "
++                "fallback_tie_rows=%llu fallback_tail_rows=%llu fallback_nonfinite_rows=%llu "
++                "fallback_tail_skip_sort_rows=%llu\n",
++                enabled ? 1 : 0, n_threads,
++                (unsigned long long) fast_rows.load(std::memory_order_relaxed),
++                (unsigned long long) fallback_tie_rows.load(std::memory_order_relaxed),
++                (unsigned long long) fallback_tail_rows.load(std::memory_order_relaxed),
++                (unsigned long long) fallback_nonfinite_rows.load(std::memory_order_relaxed),
++                (unsigned long long) fallback_tail_skip_sort_rows.load(std::memory_order_relaxed));
++            std::fflush(stderr);
++        }
++    }
++};
++
++static bitdraft_fast_topp_state & get_bt_fast_topp() {
++    static bitdraft_fast_topp_state st;
++    return st;
++}
++
++} // namespace
++
+ // the ring buffer works similarly to std::deque, but with a fixed capacity
+ template<typename T>
+ struct ring_buffer {
+@@ -1567,6 +1726,149 @@
+         return;
+     }
+ 
++    auto & fast = get_bt_fast_topp();
++    if (fast.enabled && !cur_p->sorted && cur_p->size > 1024) {
++        const size_t n = cur_p->size;
++        auto * data = cur_p->data;
++
++        float max_l = data[0].logit;
++        bool all_finite = !std::isnan(max_l);
++        for (size_t i = 1; i < n; ++i) {
++            const float l = data[i].logit;
++            if (std::isnan(l)) {
++                all_finite = false;
++                break;
++            }
++            max_l = std::max(max_l, l);
++        }
++
++        if (!all_finite || !std::isfinite(max_l)) {
++            fast.fallback_nonfinite_rows.fetch_add(1, std::memory_order_relaxed);
++        } else {
++            // Pure element-wise expf is 0-ULP identical across threads.
++            fast.run_expf(data, n, max_l);
++
++            // Exact sequential float sum preserves 0-ULP identical cum_sum.
++            // Cap the pre-filter buffer so flat/high-temp rows bail out before O(M log M) sort.
++            constexpr size_t k_max_fast_buf = 4096;
++            const float thr = max_l - 12.0f;
++            float cum_sum = 0.0f;
++            double buf_sum = 0.0;
++            bool buf_overflow = ctx->min_keep > k_max_fast_buf;
++            auto & buf = ctx->buf_sort;
++            buf.clear();
++            size_t scan_i = 0;
++            if (!buf_overflow) {
++                for (; scan_i < n; ++scan_i) {
++                    const float p = data[scan_i].p;
++                    cum_sum += p;
++                    if (data[scan_i].logit >= thr) {
++                        if (buf.size() < k_max_fast_buf) {
++                            buf.push_back(data[scan_i]);
++                            buf_sum += (double) p;
++                        } else {
++                            buf_overflow = true;
++                            ++scan_i;
++                            break;
++                        }
++                    }
++                }
++            }
++            for (; scan_i < n; ++scan_i) {
++                cum_sum += data[scan_i].p;
++            }
++
++            if (!(cum_sum > 0.0f && std::isfinite(cum_sum))) {
++                fast.fallback_nonfinite_rows.fetch_add(1, std::memory_order_relaxed);
++            } else {
++                // Allow tiny FP32/FP64 rounding slack; any conservative skip still yields 0-ULP stock fallback.
++                const double min_buf_sum = ctx->p > 0.0f
++                    ? (double) ctx->p * (double) cum_sum * (1.0 - 1e-5)
++                    : 0.0;
++                if (buf_overflow || buf.empty() || buf.size() < ctx->min_keep || std::isnan(ctx->p) || buf_sum < min_buf_sum) {
++                    fast.fallback_tail_rows.fetch_add(1, std::memory_order_relaxed);
++                    fast.fallback_tail_skip_sort_rows.fetch_add(1, std::memory_order_relaxed);
++                } else {
++                    static const auto comp = [](const llama_token_data & a, const llama_token_data & b) {
++                        return a.logit > b.logit;
++                    };
++                    std::sort(buf.begin(), buf.end(), comp);
++
++                    float run_p = 0.0f;
++                    size_t last_idx = 0;
++                    bool reached = false;
++                    for (size_t i = 0; i < buf.size(); ++i) {
++                        buf[i].p = buf[i].p / cum_sum;
++                        run_p += buf[i].p;
++                        if (run_p >= ctx->p && i + 1 >= ctx->min_keep) {
++                            last_idx = i + 1;
++                            reached = true;
++                            break;
++                        }
++                    }
++
++                    if (reached) {
++                        // Verify strict uniqueness among kept tokens and at the boundary so permutation is unique (0-ULP).
++                        bool has_tie = false;
++                        for (size_t i = 0; i + 1 < last_idx; ++i) {
++                            if (buf[i].logit == buf[i + 1].logit) {
++                                has_tie = true;
++                                break;
++                            }
++                        }
++                        if (!has_tie) {
++                            if (last_idx < buf.size()) {
++                                if (buf[last_idx - 1].logit == buf[last_idx].logit) {
++                                    has_tie = true;
++                                }
++                            } else if (buf[last_idx - 1].logit == thr) {
++                                has_tie = true;
++                            }
++                        }
++                        if (!has_tie) {
++                            std::copy(buf.data(), buf.data() + last_idx, cur_p->data);
++                            cur_p->size = last_idx;
++                            cur_p->sorted = true;
++                            fast.fast_rows.fetch_add(1, std::memory_order_relaxed);
++                            return;
++                        }
++                        fast.fallback_tie_rows.fetch_add(1, std::memory_order_relaxed);
++                    } else {
++                        fast.fallback_tail_rows.fetch_add(1, std::memory_order_relaxed);
++                    }
++                }
++
++                // Exact fallback reusing already-computed unnormalized expf and cum_sum.
++                for (size_t i = 0; i < n; ++i) {
++                    data[i].p /= cum_sum;
++                }
++                // When min_keep > 256, stock always exhausts k=256 and overwrites buf_sort with k=n;
++                // since finite p is a pure function of logit, csum over [0..255] is bit-identical.
++                size_t k = (ctx->min_keep > 256) ? n : std::min<size_t>(256, n);
++                llama_token_data_array_partial_sort(*cur_p, (int) k, ctx->buf_sort);
++                auto * pdata = ctx->buf_sort.data();
++                float csum = 0.0f;
++                size_t last_idx = n;
++                for (size_t i = 0; i < n; ++i) {
++                    csum += pdata[i].p;
++                    if (csum >= ctx->p && i + 1 >= ctx->min_keep) {
++                        last_idx = i + 1;
++                        break;
++                    }
++                    if (i == k - 1 && k < n) {
++                        k = n;
++                        llama_token_data_array_partial_sort(*cur_p, (int) k, ctx->buf_sort);
++                        pdata = ctx->buf_sort.data();
++                    }
++                }
++                std::copy(ctx->buf_sort.data(), ctx->buf_sort.data() + last_idx, cur_p->data);
++                cur_p->sorted = true;
++                cur_p->size = last_idx;
++                return;
++            }
++        }
++    }
++
+     llama_sampler_softmax_impl(cur_p, false);
+ 
+     size_t k = cur_p->size;

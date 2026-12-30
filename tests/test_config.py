@@ -356,6 +356,77 @@ def test_qualified_runtime_env_profiles(tmp_path: Path) -> None:
         qualified_runtime_env(0)
 
 
+def test_exact_b1_greedy_runtime_env_and_sanitization(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from bitdraft.config import (
+        exact_b1_greedy_runtime_env,
+        native_environment,
+        qualified_runtime_env,
+    )
+
+    b1_default = qualified_runtime_env(1)
+    assert set(b1_default) == {
+        "BITDRAFT_GPU_TOP1",
+        "BITDRAFT_PREFILL",
+        "BITDRAFT_VECTOR",
+        "BITDRAFT_ADAPT_DEPTH",
+        "BITDRAFT_FA_WIDE",
+        "BITDRAFT_CG_CACHE",
+    }
+
+    exact_b1 = exact_b1_greedy_runtime_env()
+    assert exact_b1 == {
+        **b1_default,
+        "BITDRAFT_Q8_REUSE": "1",
+        "BITDRAFT_RS_OPT": "1",
+        "BITDRAFT_WIDE_MMVQ": "0",
+        "GGML_CUDA_GRAPH_CHUNK_SIZE": "0",
+    }
+
+    monkeypatch.setenv("BITDRAFT_WIDE_MMVQ", "34")
+    monkeypatch.setenv("BITDRAFT_WIDE_MMVQ_MIN", "4")
+    monkeypatch.setenv("BITDRAFT_PACK_DRAFT", "1")
+    monkeypatch.setenv("BITDRAFT_GPU_TOP1", "0")
+    monkeypatch.setenv("GGML_CUDA_GRAPH_CHUNK_SIZE", "512")
+    monkeypatch.setenv("GGML_CUDA_DISABLE_GRAPHS", "1")
+
+    on_env = native_environment(tmp_path, device="cpu", consistent=32, extra_env=exact_b1)
+    assert on_env["GGML_CUDA_DECODE_CONSISTENT"] == "32"
+    assert on_env["GGML_CUDA_GRAPH_CHUNK_SIZE"] == "0"
+    assert on_env["BITDRAFT_Q8_REUSE"] == "1"
+    assert on_env["BITDRAFT_RS_OPT"] == "1"
+    assert on_env["BITDRAFT_WIDE_MMVQ"] == "0"
+    assert on_env["BITDRAFT_GPU_TOP1"] == "1"
+    assert "BITDRAFT_WIDE_MMVQ_MIN" not in on_env
+    assert "BITDRAFT_PACK_DRAFT" not in on_env
+    assert "GGML_CUDA_DISABLE_GRAPHS" not in on_env
+
+    off_env = native_environment(tmp_path, device="cpu", consistent=32, extra_env=b1_default)
+    assert off_env["GGML_CUDA_DECODE_CONSISTENT"] == "32"
+    assert "GGML_CUDA_GRAPH_CHUNK_SIZE" not in off_env
+    assert "BITDRAFT_Q8_REUSE" not in off_env
+    assert "BITDRAFT_RS_OPT" not in off_env
+    assert "BITDRAFT_WIDE_MMVQ" not in off_env
+    assert "BITDRAFT_PACK_DRAFT" not in off_env
+
+    legacy_env = native_environment(tmp_path, device="cpu", consistent=32)
+    assert "GGML_CUDA_GRAPH_CHUNK_SIZE" not in legacy_env
+    assert "BITDRAFT_WIDE_MMVQ" not in legacy_env
+    assert legacy_env["GGML_CUDA_DECODE_CONSISTENT"] == "32"
+
+    for bad in (
+        {"GGML_CUDA_GRAPH_CHUNK_SIZE": "512"},
+        {"GGML_CUDA_GRAPH_CHUNK_SIZE": "1"},
+        {"GGML_CUDA_DECODE_CONSISTENT": "0"},
+        {"GGML_CUDA_DISABLE_GRAPHS": "1"},
+        {"LD_PRELOAD": "/tmp/fake.so"},
+        {"CUDA_VISIBLE_DEVICES": "1"},
+    ):
+        with pytest.raises(ValueError, match="extra_env"):
+            native_environment(tmp_path, device="cpu", consistent=32, extra_env=bad)
+
+
 def test_train_config_t07_validation_and_recipe_stability(tmp_path: Path) -> None:
     import stat
 

@@ -90,6 +90,19 @@ def process_owner(pid: int) -> Record:
     return {"pid": pid, "boot": boot, "birth": birth}
 
 
+def process_runtime_env(pid: int) -> dict[str, str]:
+    raw = Path(f"/proc/{pid}/environ").read_bytes()
+    observed: dict[str, str] = {}
+    for entry in raw.split(b"\x00"):
+        if b"=" not in entry:
+            continue
+        key_bytes, value_bytes = entry.split(b"=", 1)
+        key = key_bytes.decode("utf-8", errors="replace")
+        if key.startswith(("BITDRAFT_", "GGML_")):
+            observed[key] = value_bytes.decode("utf-8", errors="replace")
+    return observed
+
+
 def port_number() -> int:
     with socket.socket() as stream:
         stream.bind(("127.0.0.1", 0))
@@ -291,8 +304,9 @@ def launch_server(
     )
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with log_path.open("wb") as log:
+        child_script = str(Path(__file__).resolve().with_name("child.py"))
         process: subprocess.Popen[bytes] = subprocess.Popen(
-            [sys.executable, "-B", "-m", "bitdraft.runtime.child", str(os.getpid()), *argv],
+            [sys.executable, "-B", child_script, str(os.getpid()), *argv],
             env=environment,
             stdout=log,
             stderr=subprocess.STDOUT,

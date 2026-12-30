@@ -114,6 +114,23 @@ def qualified_runtime_env(
     return env
 
 
+EXACT_B1_GREEDY_PROFILE = "b1-greedy-q8-rs-cg0"
+QUALIFIED_RUNTIME_PROFILE = "qualified"
+ALLOWED_EXTRA_GGML_ENV: dict[str, frozenset[str]] = {
+    "GGML_CUDA_GRAPH_CHUNK_SIZE": frozenset({"0"}),
+}
+
+
+def exact_b1_greedy_runtime_env() -> dict[str, str]:
+    return {
+        **qualified_runtime_env(1, speculative=True),
+        "BITDRAFT_Q8_REUSE": "1",
+        "BITDRAFT_RS_OPT": "1",
+        "BITDRAFT_WIDE_MMVQ": "0",
+        "GGML_CUDA_GRAPH_CHUNK_SIZE": "0",
+    }
+
+
 def visible_cuda_device() -> str | None:
     if "CUDA_VISIBLE_DEVICES" not in os.environ:
         return "0"
@@ -149,11 +166,17 @@ def native_environment(
         env["GGML_CUDA_DECODE_CONSISTENT"] = str(consistent)
     if extra_env is not None:
         for key, value in extra_env.items():
-            if not isinstance(key, str) or not isinstance(value, str):
-                raise ValueError("extra_env keys and values must be strings")
-            if not key.startswith("BITDRAFT_"):
+            if type(key) is not str or not key.strip() or type(value) is not str:
+                raise ValueError("extra_env keys and values must be nonempty strings")
+            if key in ALLOWED_EXTRA_GGML_ENV:
+                if value not in ALLOWED_EXTRA_GGML_ENV[key]:
+                    raise ValueError(
+                        f"native_environment extra_env rejected value {value!r} for {key}"
+                    )
+            elif not key.startswith("BITDRAFT_"):
                 raise ValueError(
-                    f"native_environment extra_env only permits BITDRAFT_* variables, not {key!r}"
+                    "native_environment extra_env only permits BITDRAFT_* and allowlisted "
+                    f"GGML_* variables, not {key!r}"
                 )
             env[key] = value
     return env

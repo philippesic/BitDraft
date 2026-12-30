@@ -543,6 +543,8 @@ def run_live(spec_path: Path, output_dir: Path) -> Record:
         raise ValueError(
             "sampled live workflows require a separately qualified harness; this entry is greedy"
         )
+    if spec.uses_exact_b1_greedy():
+        raise ValueError("b1-greedy-q8-rs-cg0 is not permitted in live sandbox runs")
     if spec.tier not in LIVE_TIERS | {"pilot"} or output_dir.exists():
         raise ValueError("live tier or explicit pilot and a new output required")
     fixtures: dict[str, Record] = {}

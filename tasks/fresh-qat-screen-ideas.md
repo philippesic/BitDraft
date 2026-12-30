@@ -11,6 +11,17 @@ Carry fast and compact WSP options separately if neither dominates.
 
 All dates are Pacific. Philip's latest decisions supersede earlier holds.
 
+- **2026-12-30, 11:00.** Philip locked full-A8 training & shipping and approved
+  merging verified overnight wins:
+  1. **Train & ship full A8 (`col_gptq`):** Use `gate_up_bits=8` with
+     `calibration_policy: {"mode": "col_gptq"}` for 1.3 training (not just
+     post-train A8 flip), shipping unpacked `185.1 MB` `W1_A8` with guarded
+     `derived65k` shortlist as default (`130.7 MB` unpolished WSP size-only).
+  2. **Merged verified wins (F091):** Unified A8/compact export stack + fast
+     GGUF I/O, opt-in exact greedy B1 `b1-greedy-q8-rs-cg0` (`+1.02%..+2.95%`
+     across all 128 DEV families), tools-only B1 `depth=5` (`+14.17%`), and
+     verified C++ `native/target-table-guard.patch` + `native/fast-topp-v2.patch`
+     (`+21%..+33%` sampled, `0` parity diffs).
 - **2026-12-30.** Philip finalized the 1.3 100K dataset source policy and
   publication plan:
   1. **Option A locked:** Publish the exact 100K training dataset to a
@@ -108,7 +119,8 @@ requires independent comparisons, a complete rehearsal and a separate go.
 
 ## State
 
-2026-12-30. Datagen, base training recipe (`0.25×` LR + hard CE + `lw=116` + fast `w1m.py`), `suite13-v2` + `runtime-v15` wiring, GCP `bitdraft` billing kill-switch, and 100K permissive source pinning all complete (`~203 GiB` free).
+2026-12-30. Full-A8 (`col_gptq`) training, unified A8/guarded compact export + fast GGUF I/O, opt-in greedy B1 `q8_rs_cg0`, tools-only `d=5`, and verified C++ `target-table-guard` + `fast-topp-v2` patches are merged (F091). Datagen, base training recipe (`0.25×` LR + hard CE + `lw=116` + fast `w1m.py`), `suite13-v2` + `runtime-v15` wiring, GCP `bitdraft` billing kill-switch, and 100K permissive source pinning are complete.
+- **Overnight 1.3 R&D & qualification (F091):** Merged full-A8 `col_gptq` training (`44.36% / 61.87% / 65.10% / 87.39%` on 2-draw v4 DEV, `0%` latency overhead), unified A8/compact export stack (`185.1 MB` `W1_A8` default; `130.7 MB` unpolished WSP size-only), full 128-family greedy B1 `q8_rs_cg0` (`+2.64/+2.95/+1.02/+2.17%`, `0/128` diffs, `+4 MiB`), tools-only B1 `depth=5` (`+14.17%`), and verified C++ `native/target-table-guard.patch` + `native/fast-topp-v2.patch` (`+21.0%` normal, `+30.1%` `top_p=0.99`, `+33.0%` B4, `+6.4%` forced tail, `0` diffs on `verifier-test`/`post_sampling_probs`/B4). See [overnight-1230-integration.md](../results/local-qualification/overnight-1230-integration.md).
 - **100K permissive source pinning & audit:** Downloaded and pinned `nvidia/SWE-Hero-openhands-trajectories` (`150bc119e52c...`, 14 train shards + `tools.json`, `2.24 GiB`; all 34,269 rows verified permissive SPDX: BSD-3-Clause/MIT/Apache-2.0/BSD-2-Clause/MIT-0; `34,267` adapter-yielded / `28,999` PII-clean trajectories across `10,947` unique instances and `1,588` repos, `6,040` net-new instances vs SWE-rebench; backfilled missing `tool_call_id` on tool steps) and `OpenAssistant/oasst1` (`fdf72ae0827c...`, train parquet `37.7 MiB`; `4,471` clean human trees across `21` languages: `1,041` multi-turn, `3,430` single-turn). Recorded Option A publication plan, `commitpackft`/`WildChat-4.8M` exclusion from 1.3 TRAIN, and `orca-math` retention in `retrain-sources-v1.json` and `release/NOTICE.md`.
 - **LR floor & KL distillation screen (F090):** Replayed all 967 v4 records with `soft_targets=64` (`10m`, 0-ULP exact `fused.f16`, `227.5 MB` `soft.bin`) and trained 8 fits (`0` allocator warnings, `+3.3%` KL loop overhead), scored across `1,536` 512/384-cap DEV requests (`0` mismatches). `0.125×` LR lost on every slice (`−0.44` general, `−1.27` agentic), locking **`0.25×` LR (`sign=0.001`, others=`2.5e-6`)** as the clear peak. Top-64 KL at `T=1` was a wash (`+0.28` general, `−0.37` agentic, `−0.24` tools at `α=0.25`) and `T=2` crashed `−2.7` to `−3.8 pp` — **keep hard CE (`alpha=0`), skip `soft.bin` for 100K**. Opt-in `Distillation` support remains tested in `bitdraft/`. See [kl-and-lr-floor.md](../results/local-qualification/kl-and-lr-floor.md).
 - **GCP `bitdraft` billing safety & quota baseline:** Installed `gcloud` (`596.0.2`), verified approved quotas `CPUS_ALL_REGIONS = 64`, `HDB-TOTAL-GB = 8,000 GiB`, and `PREEMPTIBLE_NVIDIA_RTX_PRO_6000_GPUS = 1` + `GPUS_ALL_REGIONS = 1` (1 active Spot RTX PRO 6000 GPU; full `g4-standard-48` 96 GB VRAM in `us-central1-{b,c,f}`, fractional `g4-standard-24` 48 GB VRAM in `us-central1-b` only). Hardened & versioned the free-tier Gen2 `billing-killswitch` in `cloud/billing_killswitch/` (deploy with `--retry` / `RETRY_POLICY_RETRY`) wired to both live budgets (`$400` credit budget hard stop at `>= $390 / 97.5%`, `$350` NOOP; `$1/mo` uncovered fires at `>= $0.50 / 50%`) to delete active + `TERMINATED` Spot VMs, clean up detached `labels.bitdraft-disposable=true` disks, and keep billing unlink off on checkpoint-archive projects.
@@ -149,21 +161,18 @@ stratified super-shards) until right before production QAT.
 
 ## Next
 
-1. **Architecture & WSP v1 screening (ready for go):** Port `398a40c6` WSP v1
-   stack (clean merge with `main`), compare frozen/joint/polish WSP and
-   architecture/channel-gain candidates against our locked `0.25×` W1_M
-   control, and price matched 4-bit + `IQ1_S` release controls.
-2. **100K bank selection & isolation:** Run bidirectional isolation when
-   assembling the 100K production inventory from the pinned 1.3 sources
-   (including `SWE-Hero` and `oasst1`, excluding `commitpackft` and
-   `WildChat-4.8M`).
-3. **Cloud readiness & release verdict:** Confirm pending `$400` GCP credit
-   eligibility in Console (`Billing → Credits`), pass a ~$3 GCP Spot rehearsal
-   gate (validating launch specs offline via `bitdraft.ops validate-cloud`
-   before launch; `CPUS_ALL_REGIONS = 64` and `HDB-TOTAL-GB = 8,000 GiB` are
-   already approved, so only request a Spot GPU bump `1 → 4` if running
-   multi-GPU), finalize 1.3 release verdict rules, and run a 5-way rehearsal
-   on `runtime-v15`.
+1. **Remaining pre-100K screens (selective, 5080 + Colab `--auth=adc`):**
+   - Test calibrated full-A8 under unpolished WSP (`130.7 MB`) and diagnose
+     the `−1.15 pp` agentic baseline gap + `ffn_down` clip ablation (`documents`/`reasoning`).
+   - Qualify `gdn-replay` (`+5.48%` / `−146 MiB` early B1 general) across all
+     slices and against `q8_rs_cg0`; isolate `mmvq_glu` and GPU sampler V3.
+   - Explore untested architecture levers (depth/width, recurrent refinement,
+     shared layers, layer-split precision) using Colab L4 (`--auth=adc`) overflow.
+2. **100K bank selection & isolation:** Finish the 100K-in-500K production
+   prompt bank build and bidirectional isolation audit from the pinned 1.3 sources.
+3. **Cloud readiness & release verdict:** Promote `runtime-v16` (`v15` +
+   `target-table-guard` + `fast-topp-v2`), confirm `$400` GCP credit & Spot
+   rehearsal gate, lock 1.3 release verdict rules, and run the 5-way rehearsal.
 
 The full original trial designs, unapproved 25–40 GPU-hour proposal and
 superseded handoffs are preserved at `ca8a46b2:tasks/fresh-qat-screen-ideas.md`.

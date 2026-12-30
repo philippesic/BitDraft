@@ -6,6 +6,7 @@ import signal
 import subprocess
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import pyarrow as pa
@@ -14,14 +15,28 @@ import pytest
 
 import bitdraft.data.isolation as isolation
 from bitdraft.cli import main as cli_main
+from bitdraft.config import (
+    EXACT_B1_GREEDY_PROFILE,
+    QUALIFIED_RUNTIME_PROFILE,
+    exact_b1_greedy_runtime_env,
+    qualified_runtime_env,
+)
 from bitdraft.data.bank import select_retrain
 from bitdraft.data.protection import canonical_identity, protected_names
 from bitdraft.data.replay import capture, replay_and_fuse, replay_tokens
 from bitdraft.data.sources import ADAPTERS, TRAINING_FILES
 from bitdraft.data.tokenizer import Tokenizer, json_rows
 from bitdraft.data.writer import load_bank, screen_row, write_bank
-from bitdraft.eval.compare import Comparison, FilePin, run_comparison
-from bitdraft.eval.live import Sandbox, execute_task
+from bitdraft.eval.calibrate import Calibration
+from bitdraft.eval.compare import (
+    Comparison,
+    FilePin,
+    arm_session,
+    run_comparison,
+    verify_cuda_witness,
+)
+from bitdraft.eval.live import Sandbox, execute_task, run_live
+from bitdraft.eval.suite13 import validate_runtime_env
 from bitdraft.io import (
     Record,
     canonical_json,
@@ -373,6 +388,259 @@ def test_comparison_rechecks_target_after_successful_responses(
         run_comparison(spec, out)
     assert read_json(out / "failure.json")["completed_requests"] == 8
     assert not (out / "result.json").exists()
+
+
+def test_exact_b1_greedy_compare_path_witness_and_mode_isolation(
+    tmp_path: Path,
+    fake_llama_server: Path,
+    fake_nvidia_smi: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    lib_path = tmp_path / "libggml.so"
+    witness_server = tmp_path / "witness-bin" / "llama-server"
+    witness_server.parent.mkdir(exist_ok=True)
+    witness_server.write_text(
+        f"#!{sys.executable}\n"
+        "import json, mmap, os, runpy, sys\n"
+        "obs = {\n"
+        "    k: v for k, v in sorted(os.environ.items()) if k.startswith(('BITDRAFT_', 'GGML_'))\n"
+        "}\n"
+        "print('CHILD_ENV=' + json.dumps(obs, sort_keys=True), flush=True)\n"
+        f"_fh = open({str(lib_path)!r}, 'rb')\n"
+        "_mm = mmap.mmap(_fh.fileno(), 0, access=mmap.ACCESS_READ)\n"
+        "try:\n"
+        f"    sys.argv[0] = {str(fake_llama_server)!r}\n"
+        f"    runpy.run_path({str(fake_llama_server)!r}, run_name='__main__')\n"
+        "finally:\n"
+        "    _mm.close()\n"
+        "    _fh.close()\n",
+        encoding="utf-8",
+    )
+    witness_server.chmod(0o755)
+
+    def _child_logged_env(log_path: Path) -> dict[str, str]:
+        for line in log_path.read_text(encoding="utf-8").splitlines():
+            if line.startswith("CHILD_ENV="):
+                parsed = record(json.loads(line.removeprefix("CHILD_ENV=")))
+                return {k: str(v) for k, v in parsed.items()}
+        raise AssertionError(f"missing CHILD_ENV line in {log_path}")
+
+    base_spec_path = _comparison_spec(tmp_path, witness_server, "cand.gguf")
+    base_raw = read_json(base_spec_path)
+
+    # Verify child.py resolves from a non-repo cwd with no PYTHONPATH and hostile ambient env.
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("PYTHONPATH", raising=False)
+    monkeypatch.setenv("BITDRAFT_WIDE_MMVQ", "34")
+    monkeypatch.setenv("BITDRAFT_WIDE_MMVQ_MIN", "4")
+    monkeypatch.setenv("BITDRAFT_PACK_DRAFT", "1")
+    monkeypatch.setenv("BITDRAFT_GPU_TOP1", "0")
+    monkeypatch.setenv("GGML_CUDA_GRAPH_CHUNK_SIZE", "512")
+
+    exact_expected = {
+        **exact_b1_greedy_runtime_env(),
+        "GGML_CUDA_DECODE_CONSISTENT": "32",
+    }
+    qualified_expected = {
+        **qualified_runtime_env(1, speculative=True),
+        "GGML_CUDA_DECODE_CONSISTENT": "32",
+    }
+
+    on_spec = write_json(
+        tmp_path / "compare-b1-on.json",
+        base_raw | {"runtime_env": EXACT_B1_GREEDY_PROFILE},
+    )
+    on_out = tmp_path / "cmp-b1-on"
+    assert cli_main(["compare", str(on_spec), str(on_out)]) == 0
+    on_result = record(json.loads(capsys.readouterr().out))
+    assert on_result["status"] == "complete"
+    assert on_result["runtime_env"] == exact_b1_greedy_runtime_env()
+    assert record(on_result["protocol"])["runtime_env"] == exact_b1_greedy_runtime_env()
+    for launch in [record(item) for item in sequence(on_result["launches"])]:
+        cell = on_out / str(launch["cell"])
+        assert launch["observed_runtime_env"] == exact_expected
+        assert read_json(cell / "runtime-env.json") == exact_expected
+        assert read_json(cell / "command.json")["runtime_env"] == exact_b1_greedy_runtime_env()
+        assert _child_logged_env(cell / "server.log") == exact_expected
+
+    dict_spec = write_json(
+        tmp_path / "compare-b1-dict.json",
+        base_raw | {"runtime_env": exact_b1_greedy_runtime_env()},
+    )
+    assert Comparison.load(dict_spec).uses_exact_b1_greedy()
+
+    off_spec = write_json(
+        tmp_path / "compare-b1-off.json",
+        base_raw | {"runtime_env": QUALIFIED_RUNTIME_PROFILE},
+    )
+    off_out = tmp_path / "cmp-b1-off"
+    assert cli_main(["compare", str(off_spec), str(off_out)]) == 0
+    off_result = record(json.loads(capsys.readouterr().out))
+    assert off_result["runtime_env"] == qualified_runtime_env(1, speculative=True)
+    for launch in [record(item) for item in sequence(off_result["launches"])]:
+        cell = off_out / str(launch["cell"])
+        assert launch["observed_runtime_env"] == qualified_expected
+        assert read_json(cell / "runtime-env.json") == qualified_expected
+        assert _child_logged_env(cell / "server.log") == qualified_expected
+        assert "GGML_CUDA_GRAPH_CHUNK_SIZE" not in _child_logged_env(cell / "server.log")
+        assert "BITDRAFT_Q8_REUSE" not in _child_logged_env(cell / "server.log")
+        assert "BITDRAFT_RS_OPT" not in _child_logged_env(cell / "server.log")
+
+    default_out = tmp_path / "cmp-default"
+    default_result = run_comparison(base_spec_path, default_out)
+    assert "runtime_env" not in default_result
+    assert "runtime_env" not in record(default_result["protocol"])
+    for launch in [record(item) for item in sequence(default_result["launches"])]:
+        cell = default_out / str(launch["cell"])
+        assert "observed_runtime_env" not in launch
+        assert not (cell / "runtime-env.json").exists()
+        assert "runtime_env" not in read_json(cell / "command.json")
+        assert _child_logged_env(cell / "server.log") == {"GGML_CUDA_DECODE_CONSISTENT": "32"}
+
+    # Strict isolation of gate, sampled, live, inexact calibration, suite13, and bad switches.
+    gate_workload = write_json(
+        tmp_path / "gate-workload.json",
+        {
+            "schema": 1,
+            "tasks": [
+                {
+                    "id": "g0",
+                    "group": "g0",
+                    "role": "confirmation",
+                    "category": "code",
+                    "messages": [{"role": "user", "content": "Solve g0."}],
+                    "output_cap": 8,
+                }
+            ],
+        },
+    )
+    gate_base = base_raw | {
+        "role": "confirmation",
+        "tier": "gate",
+        "workload": FilePin.capture(gate_workload).to_record(),
+    }
+    for profile in (EXACT_B1_GREEDY_PROFILE, QUALIFIED_RUNTIME_PROFILE):
+        bad_gate = write_json(
+            tmp_path / f"gate-{profile}.json", gate_base | {"runtime_env": profile}
+        )
+        with pytest.raises(ValueError, match="frozen v1 gate"):
+            Comparison.load(bad_gate)
+
+    sampled_spec = write_json(
+        tmp_path / "sampled-b1.json",
+        base_raw
+        | {
+            "runtime_env": EXACT_B1_GREEDY_PROFILE,
+            "sampling": {
+                "temperature": 0.7,
+                "top_p": 0.9,
+                "top_k": 0,
+                "min_p": 0.0,
+                "seeds": [8101],
+                "qualification": None,
+            },
+        },
+    )
+    with pytest.raises(ValueError, match="exact greedy B1"):
+        Comparison.load(sampled_spec)
+
+    live_tier_spec = write_json(
+        tmp_path / "live-tier-b1.json",
+        base_raw | {"tier": "live", "runtime_env": EXACT_B1_GREEDY_PROFILE},
+    )
+    with pytest.raises(ValueError, match="live workflow"):
+        Comparison.load(live_tier_spec)
+
+    pilot_live_spec = write_json(
+        tmp_path / "pilot-live-b1.json",
+        base_raw | {"tier": "pilot", "runtime_env": EXACT_B1_GREEDY_PROFILE},
+    )
+    with pytest.raises(ValueError, match="live sandbox"):
+        run_live(pilot_live_spec, tmp_path / "pilot-live-out")
+
+    inexact_cal = write_json(
+        tmp_path / "inexact-cal.json",
+        {
+            "schema": "depth-calibration-v1",
+            "comparison": FilePin.capture(on_spec).to_record(),
+            "drafter": record(sequence(base_raw["arms"])[1])["drafter"],
+            "tasks": 2,
+            "cost_tasks": 1,
+            "survival_cap": 16,
+            "cost_cap": 32,
+            "max_depth": 3,
+            "exact": False,
+        },
+    )
+    with pytest.raises(ValueError, match="exact depth calibration"):
+        Calibration.load(inexact_cal)
+
+    loaded_on = Comparison.load(on_spec)
+    with pytest.raises(ValueError, match="consistent=32"):
+        with arm_session(loaded_on, loaded_on.arms[0], tmp_path / "bad-consistent", consistent=0):
+            pass
+
+    for idx, bad_env in enumerate(
+        (
+            exact_b1_greedy_runtime_env() | {"BITDRAFT_WIDE_MMVQ": "34"},
+            exact_b1_greedy_runtime_env() | {"BITDRAFT_WIDE_MMVQ_MIN": "4"},
+            exact_b1_greedy_runtime_env() | {"BITDRAFT_PACK_DRAFT": "1"},
+            exact_b1_greedy_runtime_env() | {"GGML_CUDA_GRAPH_CHUNK_SIZE": "512"},
+            {k: v for k, v in exact_b1_greedy_runtime_env().items() if k != "BITDRAFT_WIDE_MMVQ"},
+            {"BITDRAFT_WIDE_MMVQ": "34"},
+            {
+                "BITDRAFT_PACK_DRAFT": "1",
+                "BITDRAFT_PACK_FA_CONSISTENT": "1",
+                "BITDRAFT_PACK_WSP_CONSISTENT": "1",
+            },
+        )
+    ):
+        bad_spec = write_json(tmp_path / f"bad-env-{idx}.json", base_raw | {"runtime_env": bad_env})
+        with pytest.raises(ValueError, match="runtime_env"):
+            Comparison.load(bad_spec)
+
+    with pytest.raises(ValueError, match="runtime environment mismatch"):
+        validate_runtime_env(exact_b1_greedy_runtime_env(), 1, speculative=True)
+
+    # Verify real runtime-v15 pueue 1174 ON/OFF CUDA witness lines and wide-kernel rejection.
+    q8_rs_cg0_spec_log = (
+        "BITDRAFT_CUDA_WITNESS wide_nvfp4=0 wide_nvfp4_cols=0 wide_q6k=0 wide_q6k_cols=0 "
+        "q8_hits=17333 q8_misses=20406 q8_invalid=3548 fa_kv_strm=0 fa_wide4=0 gdn_direct=4008\n"
+    )
+    q8_rs_cg0_tgt_log = (
+        "BITDRAFT_CUDA_WITNESS wide_nvfp4=0 wide_nvfp4_cols=0 wide_q6k=0 wide_q6k_cols=0 "
+        "q8_hits=8100 q8_misses=9200 q8_invalid=1200 fa_kv_strm=0 fa_wide4=0 gdn_direct=0\n"
+    )
+    ex_m9_cg0_log = (
+        "BITDRAFT_CUDA_WITNESS wide_nvfp4=1225 wide_nvfp4_cols=2450 wide_q6k=10 wide_q6k_cols=20 "
+        "q8_hits=17872 q8_misses=18632 q8_invalid=3595 fa_kv_strm=0 fa_wide4=0 gdn_direct=4008\n"
+    )
+    ctrl_zero_log = (
+        "BITDRAFT_CUDA_WITNESS wide_nvfp4=0 wide_nvfp4_cols=0 wide_q6k=0 wide_q6k_cols=0 "
+        "q8_hits=0 q8_misses=0 q8_invalid=0 fa_kv_strm=0 fa_wide4=0 gdn_direct=0\n"
+    )
+    parsed = verify_cuda_witness(loaded_on, q8_rs_cg0_spec_log, speculative=True)
+    assert parsed is not None and parsed["q8_hits"] == 17333 and parsed["gdn_direct"] == 4008
+    assert verify_cuda_witness(loaded_on, q8_rs_cg0_tgt_log, speculative=False) is not None
+    with pytest.raises(ValueError, match="forbidden wide"):
+        verify_cuda_witness(loaded_on, ex_m9_cg0_log, speculative=True)
+    with pytest.raises(ValueError, match="q8_hits"):
+        verify_cuda_witness(loaded_on, ctrl_zero_log, speculative=True)
+    with pytest.raises(ValueError, match="gdn_direct"):
+        verify_cuda_witness(loaded_on, q8_rs_cg0_tgt_log, speculative=True)
+    with pytest.raises(ValueError, match="target-only gdn_direct"):
+        verify_cuda_witness(loaded_on, q8_rs_cg0_spec_log, speculative=False)
+    with pytest.raises(ValueError, match="missing BITDRAFT_CUDA_WITNESS"):
+        verify_cuda_witness(
+            replace(loaded_on, target_profile="bitdraft-1.3-nvfp4"),
+            "no witness line\n",
+            speculative=True,
+        )
+    loaded_off = Comparison.load(off_spec)
+    assert verify_cuda_witness(loaded_off, ctrl_zero_log, speculative=True) is not None
+    with pytest.raises(ValueError, match="unexpected optimization"):
+        verify_cuda_witness(loaded_off, q8_rs_cg0_spec_log, speculative=True)
 
 
 def test_live_execute_task_edits_sandbox_end_to_end(
@@ -1570,3 +1838,10 @@ def test_cli_frozen_shortlist_and_verify_seam(
                 str(sl_i32),
             ]
         )
+
+
+def test_fast_topp_runtime_env_keys_allowed() -> None:
+    from bitdraft.eval.compare import APPROVED_RUNTIME_ENV_KEYS
+
+    assert "BITDRAFT_FAST_TOPP" in APPROVED_RUNTIME_ENV_KEYS
+    assert "BITDRAFT_FAST_TOPP_THREADS" in APPROVED_RUNTIME_ENV_KEYS

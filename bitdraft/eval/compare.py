@@ -6,7 +6,13 @@ from pathlib import Path
 
 import bitdraft.data.isolation as isolation
 from bitdraft.clock import now
-from bitdraft.config import project_root, qualified_runtime_env
+from bitdraft.config import (
+    EXACT_B1_GREEDY_PROFILE,
+    QUALIFIED_RUNTIME_PROFILE,
+    exact_b1_greedy_runtime_env,
+    project_root,
+    qualified_runtime_env,
+)
 from bitdraft.data.protection import has_heldout_identity, has_heldout_record_identity
 from bitdraft.eval.metrics import (
     by_scenario,
@@ -47,6 +53,7 @@ from bitdraft.runtime.server import (
     parse_resident_memory,
     port_number,
     process_owner,
+    process_runtime_env,
     request,
     server_argv,
 )
@@ -59,6 +66,22 @@ APPROVED_RUNTIME_ENV_KEYS: frozenset[str] = frozenset(
         *qualified_runtime_env(2, speculative=True),
         "BITDRAFT_BATCH_TRACE",
         "BITDRAFT_GPU_TOP1_TRACE",
+        "BITDRAFT_FAST_TOPP",
+        "BITDRAFT_FAST_TOPP_THREADS",
+    }
+)
+B1_FORBIDDEN_ACTIVE_ENV_KEYS: frozenset[str] = frozenset(
+    {
+        "BITDRAFT_WIDE_MMVQ",
+        "BITDRAFT_WIDE_MMVQ_MIN",
+        "BITDRAFT_WIDE_Q6K",
+        "BITDRAFT_WIDE_NVFP4_3W",
+        "BITDRAFT_WIDE_SPLIT_SMALL",
+        "BITDRAFT_BATCH_PACK",
+        "BITDRAFT_PACK_DRAFT",
+        "BITDRAFT_PACK_PROCESS",
+        "BITDRAFT_PACK_W1WIDE",
+        "BITDRAFT_PACK_SHORTLIST",
     }
 )
 
@@ -415,30 +438,59 @@ class Comparison:
             raise ValueError("runtime_env is not permitted on the frozen v1 gate")
         if "runtime_env" in raw and raw["runtime_env"] is not None:
             raw_env = raw["runtime_env"]
-            if raw_env == "qualified":
+            exact_b1_env = exact_b1_greedy_runtime_env()
+            if raw_env == QUALIFIED_RUNTIME_PROFILE:
                 env_map = qualified_runtime_env(1, speculative=True)
+            elif raw_env == EXACT_B1_GREEDY_PROFILE:
+                env_map = exact_b1_env
             else:
                 env_rec = record(raw_env)
                 if not env_rec or any(
                     not k.strip() or not isinstance(v, str) for k, v in env_rec.items()
                 ):
                     raise ValueError("runtime_env must map nonempty names to string values")
-                bad_keys = sorted(k for k in env_rec if k not in APPROVED_RUNTIME_ENV_KEYS)
-                if bad_keys:
-                    raise ValueError(
-                        "runtime_env only permits approved BITDRAFT_* variables, rejected: "
-                        + ", ".join(bad_keys)
-                    )
                 env_map = {k: str(v) for k, v in env_rec.items()}
-                packing = any(
-                    env_map.get(key) not in (None, "", "0")
-                    for key in ("BITDRAFT_PACK_DRAFT", "BITDRAFT_PACK_PROCESS")
-                )
-                if packing and (
-                    env_map.get("BITDRAFT_PACK_FA_CONSISTENT") != "1"
-                    or env_map.get("BITDRAFT_PACK_WSP_CONSISTENT") != "1"
-                ):
-                    raise ValueError("unsafe p1f0 runtime_env rejected")
+                if "GGML_CUDA_GRAPH_CHUNK_SIZE" in env_map:
+                    if env_map != exact_b1_env:
+                        raise ValueError(
+                            "runtime_env with GGML_CUDA_GRAPH_CHUNK_SIZE must exactly match "
+                            f"{EXACT_B1_GREEDY_PROFILE!r}"
+                        )
+                else:
+                    bad_keys = sorted(k for k in env_map if k not in APPROVED_RUNTIME_ENV_KEYS)
+                    if bad_keys:
+                        raise ValueError(
+                            "runtime_env only permits approved BITDRAFT_* variables, rejected: "
+                            + ", ".join(bad_keys)
+                        )
+                    packing = any(
+                        env_map.get(key) not in (None, "", "0")
+                        for key in ("BITDRAFT_PACK_DRAFT", "BITDRAFT_PACK_PROCESS")
+                    )
+                    if packing and (
+                        env_map.get("BITDRAFT_PACK_FA_CONSISTENT") != "1"
+                        or env_map.get("BITDRAFT_PACK_WSP_CONSISTENT") != "1"
+                    ):
+                        raise ValueError("unsafe p1f0 runtime_env rejected")
+                    active_wide_packed = sorted(
+                        k
+                        for k in B1_FORBIDDEN_ACTIVE_ENV_KEYS
+                        if env_map.get(k) not in (None, "", "0")
+                    )
+                    if active_wide_packed:
+                        raise ValueError(
+                            "runtime_env forbids wide/packed B>1 flags on B1 comparisons: "
+                            + ", ".join(active_wide_packed)
+                        )
+            if env_map == exact_b1_env:
+                if sampling.temperature > 0:
+                    raise ValueError(
+                        f"{EXACT_B1_GREEDY_PROFILE} is restricted to exact greedy B1 comparisons"
+                    )
+                if tier in LIVE_TIERS:
+                    raise ValueError(
+                        f"{EXACT_B1_GREEDY_PROFILE} is not permitted on live workflow tiers"
+                    )
             runtime_env = tuple(sorted(env_map.items()))
         return cls(
             FilePin.parse(raw["source"], root),
@@ -467,6 +519,11 @@ class Comparison:
 
     def env_dict(self) -> dict[str, str] | None:
         return dict(self.runtime_env) if self.runtime_env is not None else None
+
+    def uses_exact_b1_greedy(self) -> bool:
+        return (
+            self.runtime_env is not None and dict(self.runtime_env) == exact_b1_greedy_runtime_env()
+        )
 
     def depth_of(self, name: str) -> int:
         return dict(self.depths).get(name, self.depth)
@@ -735,13 +792,16 @@ def launch_receipt(spec: Comparison, arm: Arm, folder: Path, port: int) -> Recor
         command_identity(spec, arm, port)
     ):
         raise ValueError("native launch differs from comparison")
-    return {
+    receipt: Record = {
         "arm": arm.name,
         "cell": folder.name,
         "port": port,
         "model_sha256": (arm.drafter or spec.target).sha256,
         "command_sha256": json_sha256(command),
     }
+    if spec.runtime_env is not None:
+        receipt["observed_runtime_env"] = read_json(folder / "runtime-env.json")
+    return receipt
 
 
 def measurement_receipt(position: int, index: int, query: Record, response: Record) -> Record:
@@ -820,14 +880,69 @@ def scientific_scope(sampling: Sampling) -> str:
     return "sampled throughput with qualified target distribution; fixed seeds do not require equal paths or establish response-quality equivalence"
 
 
+def parse_cuda_witness(log_text: str) -> dict[str, int] | None:
+    witness: dict[str, int] | None = None
+    for line in log_text.splitlines():
+        if "BITDRAFT_CUDA_WITNESS " not in line:
+            continue
+        parsed: dict[str, int] = {}
+        for item in line.split("BITDRAFT_CUDA_WITNESS ", 1)[1].split():
+            if "=" not in item:
+                continue
+            key, value = item.split("=", 1)
+            parsed[key] = int(value)
+        if parsed:
+            witness = parsed
+    return witness
+
+
+def verify_cuda_witness(
+    spec: Comparison, log_text: str, *, speculative: bool
+) -> dict[str, int] | None:
+    witness = parse_cuda_witness(log_text)
+    if spec.runtime_env is None:
+        return witness
+    if witness is None:
+        if spec.uses_exact_b1_greedy() and spec.target_profile is not None:
+            raise ValueError(f"{EXACT_B1_GREEDY_PROFILE} missing BITDRAFT_CUDA_WITNESS in log")
+        return None
+    if spec.uses_exact_b1_greedy():
+        if (
+            witness.get("wide_nvfp4", 0) != 0
+            or witness.get("wide_q6k", 0) != 0
+            or witness.get("fa_wide4", 0) != 0
+        ):
+            raise ValueError(
+                f"{EXACT_B1_GREEDY_PROFILE} observed forbidden wide CUDA kernel witness"
+            )
+        if witness.get("q8_hits", 0) <= 0:
+            raise ValueError(f"{EXACT_B1_GREEDY_PROFILE} expected positive q8_hits CUDA witness")
+        if speculative and witness.get("gdn_direct", 0) <= 0:
+            raise ValueError(f"{EXACT_B1_GREEDY_PROFILE} expected positive gdn_direct CUDA witness")
+        if not speculative and witness.get("gdn_direct", 0) != 0:
+            raise ValueError(f"{EXACT_B1_GREEDY_PROFILE} unexpected target-only gdn_direct witness")
+    elif dict(spec.runtime_env) == qualified_runtime_env(1, speculative=True):
+        if any(
+            witness.get(key, 0) != 0
+            for key in ("q8_hits", "gdn_direct", "wide_nvfp4", "wide_q6k", "fa_wide4")
+        ):
+            raise ValueError("qualified B1 runtime observed unexpected optimization witness")
+    return witness
+
+
 @contextmanager
 def arm_session(spec: Comparison, arm: Arm, cell_dir: Path, consistent: int = 32) -> Iterator[int]:
+    if spec.uses_exact_b1_greedy() and consistent != 32:
+        raise ValueError(
+            f"{EXACT_B1_GREEDY_PROFILE} requires exact decode consistency (consistent=32)"
+        )
     port = port_number()
     cell_dir.mkdir(parents=True, exist_ok=True)
     atomic_write_bytes(
         cell_dir / "command.json", compact_json(command_identity(spec, arm, port, consistent))
     )
     argv = spec.server_args(arm, port)
+    env = spec.env_dict()
     strict_runtime = spec.target_profile is not None or spec.runtime_env is not None
     with launch_server(
         argv,
@@ -836,12 +951,22 @@ def arm_session(spec: Comparison, arm: Arm, cell_dir: Path, consistent: int = 32
         port,
         device="cuda",
         consistent=consistent,
-        extra_env=spec.env_dict(),
+        extra_env=env,
     ) as active_port:
         if strict_runtime:
             loaded = mapped_files((cell_dir / "library-maps.txt").read_bytes())
             if any(ref.path not in loaded for ref in spec.libraries):
                 raise ValueError("native server did not map the pinned runtime libraries")
+        if env is not None:
+            owner = read_json(cell_dir / "server-owner.json")
+            observed = process_runtime_env(integer(owner["pid"]))
+            expected = {
+                **env,
+                **({"GGML_CUDA_DECODE_CONSISTENT": str(consistent)} if consistent >= 0 else {}),
+            }
+            if observed != expected:
+                raise ValueError("native server runtime environment differs from runtime_env")
+            atomic_write_bytes(cell_dir / "runtime-env.json", compact_json(observed))
         yield active_port
     if strict_runtime:
         release = read_json(cell_dir / "release.json")
@@ -981,12 +1106,15 @@ def _run_leased(spec_path: Path, output_dir: Path, spec: Comparison) -> Record:
                             )
                 measurements[cell_dir] = rows[start:]
                 arm_elapsed[arm.name] += now() - began_arm
-                if arm.drafter is not None:
-                    verified = reconcile(
-                        (cell_dir / "server.log").read_text(encoding="utf-8", errors="replace"),
-                        responses,
-                        spec.warmups,
+                log_text = (cell_dir / "server.log").read_text(encoding="utf-8", errors="replace")
+                if spec.runtime_env is not None:
+                    witness = verify_cuda_witness(
+                        spec, log_text, speculative=arm.drafter is not None
                     )
+                    if witness is not None:
+                        launches[-1]["cuda_witness"] = witness
+                if arm.drafter is not None:
+                    verified = reconcile(log_text, responses, spec.warmups)
                     for measurement, count in zip(measurements[cell_dir], verified, strict=True):
                         measurement["verification_rounds"] = count
         if pending:

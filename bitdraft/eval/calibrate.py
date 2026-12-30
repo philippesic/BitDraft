@@ -96,6 +96,8 @@ class Calibration:
         depth = integer(raw["max_depth"])
         if type(raw["exact"]) is not bool:
             raise ValueError("exact must be an explicit boolean")
+        if not raw["exact"] and spec.uses_exact_b1_greedy():
+            raise ValueError("b1-greedy-q8-rs-cg0 requires exact depth calibration")
         if (
             not 1 <= cost_count <= count <= len(spec.tasks)
             or not 2 <= depth <= 15

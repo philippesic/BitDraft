@@ -1,0 +1,399 @@
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+index a9b5809..741d2b6 100644
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -28,6 +28,10 @@
+ #include <thread>
+ #include <unordered_map>
+ 
++#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
++#include <immintrin.h>
++#endif
++
+ //
+ // llama_context
+ //
+@@ -1761,6 +1765,207 @@ bool llama_context::vocab_shortlist_init(const int32_t * ids, size_t n, uint32_t
+     return true;
+ }
+ 
++static constexpr uint32_t vocab_shortlist_sha256_k[64] = {
++    0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u, 0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u,
++    0xd807aa98u, 0x12835b01u, 0x243185beu, 0x550c7dc3u, 0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u, 0xc19bf174u,
++    0xe49b69c1u, 0xefbe4786u, 0x0fc19dc6u, 0x240ca1ccu, 0x2de92c6fu, 0x4a7484aau, 0x5cb0a9dcu, 0x76f988dau,
++    0x983e5152u, 0xa831c66du, 0xb00327c8u, 0xbf597fc7u, 0xc6e00bf3u, 0xd5a79147u, 0x06ca6351u, 0x14292967u,
++    0x27b70a85u, 0x2e1b2138u, 0x4d2c6dfcu, 0x53380d13u, 0x650a7354u, 0x766a0abbu, 0x81c2c92eu, 0x92722c85u,
++    0xa2bfe8a1u, 0xa81a664bu, 0xc24b8b70u, 0xc76c51a3u, 0xd192e819u, 0xd6990624u, 0xf40e3585u, 0x106aa070u,
++    0x19a4c116u, 0x1e376c08u, 0x2748774cu, 0x34b0bcb5u, 0x391c0cb3u, 0x4ed8aa4au, 0x5b9cca4fu, 0x682e6ff3u,
++    0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u, 0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u,
++};
++
++static inline uint32_t vocab_shortlist_sha256_rotr(uint32_t x, uint32_t n) {
++    return (x >> n) | (x << (32u - n));
++}
++
++static void vocab_shortlist_sha256_compress_scalar(uint32_t state[8], const uint8_t * data, size_t n_blocks) {
++    for (size_t blk = 0; blk < n_blocks; ++blk, data += 64) {
++        uint32_t w[64];
++        for (int i = 0; i < 16; ++i) {
++            w[i] = ((uint32_t) data[i * 4 + 0] << 24) |
++                   ((uint32_t) data[i * 4 + 1] << 16) |
++                   ((uint32_t) data[i * 4 + 2] <<  8) |
++                   ((uint32_t) data[i * 4 + 3]);
++        }
++        for (int i = 16; i < 64; ++i) {
++            const uint32_t s0 = vocab_shortlist_sha256_rotr(w[i - 15], 7) ^ vocab_shortlist_sha256_rotr(w[i - 15], 18) ^ (w[i - 15] >> 3);
++            const uint32_t s1 = vocab_shortlist_sha256_rotr(w[i -  2], 17) ^ vocab_shortlist_sha256_rotr(w[i -  2], 19) ^ (w[i -  2] >> 10);
++            w[i] = w[i - 16] + s0 + w[i - 7] + s1;
++        }
++        uint32_t a = state[0], b = state[1], c = state[2], d = state[3];
++        uint32_t e = state[4], f = state[5], g = state[6], h = state[7];
++        for (int i = 0; i < 64; ++i) {
++            const uint32_t S1 = vocab_shortlist_sha256_rotr(e, 6) ^ vocab_shortlist_sha256_rotr(e, 11) ^ vocab_shortlist_sha256_rotr(e, 25);
++            const uint32_t ch = (e & f) ^ (~e & g);
++            const uint32_t t1 = h + S1 + ch + vocab_shortlist_sha256_k[i] + w[i];
++            const uint32_t S0 = vocab_shortlist_sha256_rotr(a, 2) ^ vocab_shortlist_sha256_rotr(a, 13) ^ vocab_shortlist_sha256_rotr(a, 22);
++            const uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
++            const uint32_t t2 = S0 + maj;
++            h = g; g = f; f = e; e = d + t1;
++            d = c; c = b; b = a; a = t1 + t2;
++        }
++        state[0] += a; state[1] += b; state[2] += c; state[3] += d;
++        state[4] += e; state[5] += f; state[6] += g; state[7] += h;
++    }
++}
++
++#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
++__attribute__((target("sha,sse4.1")))
++static void vocab_shortlist_sha256_compress_shani(uint32_t state[8], const uint8_t * data, size_t n_blocks) {
++    const __m128i shuf = _mm_set_epi8(12, 13, 14, 15, 8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3);
++    __m128i state0 = _mm_set_epi32((int) state[0], (int) state[1], (int) state[4], (int) state[5]);
++    __m128i state1 = _mm_set_epi32((int) state[2], (int) state[3], (int) state[6], (int) state[7]);
++
++#define BITDRAFT_SHA256_ROUNDS4(m, k_off) do { \
++        __m128i msg = _mm_add_epi32((m), _mm_loadu_si128((const __m128i *) &vocab_shortlist_sha256_k[(k_off)])); \
++        state1 = _mm_sha256rnds2_epu32(state1, state0, msg); \
++        msg = _mm_shuffle_epi32(msg, 0x0E); \
++        state0 = _mm_sha256rnds2_epu32(state0, state1, msg); \
++    } while (0)
++
++#define BITDRAFT_SHA256_NEXT_MSG(m0, m1, m2, m3) do { \
++        (m0) = _mm_sha256msg1_epu32((m0), (m1)); \
++        (m0) = _mm_add_epi32((m0), _mm_alignr_epi8((m3), (m2), 4)); \
++        (m0) = _mm_sha256msg2_epu32((m0), (m3)); \
++    } while (0)
++
++    for (size_t blk = 0; blk < n_blocks; ++blk, data += 64) {
++        const __m128i abef_save = state0;
++        const __m128i cdgh_save = state1;
++
++        __m128i msg0 = _mm_shuffle_epi8(_mm_loadu_si128((const __m128i *) (data +  0)), shuf);
++        __m128i msg1 = _mm_shuffle_epi8(_mm_loadu_si128((const __m128i *) (data + 16)), shuf);
++        __m128i msg2 = _mm_shuffle_epi8(_mm_loadu_si128((const __m128i *) (data + 32)), shuf);
++        __m128i msg3 = _mm_shuffle_epi8(_mm_loadu_si128((const __m128i *) (data + 48)), shuf);
++
++        BITDRAFT_SHA256_ROUNDS4(msg0,  0);
++        BITDRAFT_SHA256_ROUNDS4(msg1,  4); BITDRAFT_SHA256_NEXT_MSG(msg0, msg1, msg2, msg3);
++        BITDRAFT_SHA256_ROUNDS4(msg2,  8); BITDRAFT_SHA256_NEXT_MSG(msg1, msg2, msg3, msg0);
++        BITDRAFT_SHA256_ROUNDS4(msg3, 12); BITDRAFT_SHA256_NEXT_MSG(msg2, msg3, msg0, msg1);
++        BITDRAFT_SHA256_ROUNDS4(msg0, 16); BITDRAFT_SHA256_NEXT_MSG(msg3, msg0, msg1, msg2);
++        BITDRAFT_SHA256_ROUNDS4(msg1, 20); BITDRAFT_SHA256_NEXT_MSG(msg0, msg1, msg2, msg3);
++        BITDRAFT_SHA256_ROUNDS4(msg2, 24); BITDRAFT_SHA256_NEXT_MSG(msg1, msg2, msg3, msg0);
++        BITDRAFT_SHA256_ROUNDS4(msg3, 28); BITDRAFT_SHA256_NEXT_MSG(msg2, msg3, msg0, msg1);
++        BITDRAFT_SHA256_ROUNDS4(msg0, 32); BITDRAFT_SHA256_NEXT_MSG(msg3, msg0, msg1, msg2);
++        BITDRAFT_SHA256_ROUNDS4(msg1, 36); BITDRAFT_SHA256_NEXT_MSG(msg0, msg1, msg2, msg3);
++        BITDRAFT_SHA256_ROUNDS4(msg2, 40); BITDRAFT_SHA256_NEXT_MSG(msg1, msg2, msg3, msg0);
++        BITDRAFT_SHA256_ROUNDS4(msg3, 44); BITDRAFT_SHA256_NEXT_MSG(msg2, msg3, msg0, msg1);
++        BITDRAFT_SHA256_ROUNDS4(msg0, 48); BITDRAFT_SHA256_NEXT_MSG(msg3, msg0, msg1, msg2);
++        BITDRAFT_SHA256_ROUNDS4(msg1, 52);
++        BITDRAFT_SHA256_ROUNDS4(msg2, 56);
++        BITDRAFT_SHA256_ROUNDS4(msg3, 60);
++
++        state0 = _mm_add_epi32(state0, abef_save);
++        state1 = _mm_add_epi32(state1, cdgh_save);
++    }
++
++#undef BITDRAFT_SHA256_ROUNDS4
++#undef BITDRAFT_SHA256_NEXT_MSG
++
++    state[0] = (uint32_t) _mm_extract_epi32(state0, 3);
++    state[1] = (uint32_t) _mm_extract_epi32(state0, 2);
++    state[4] = (uint32_t) _mm_extract_epi32(state0, 1);
++    state[5] = (uint32_t) _mm_extract_epi32(state0, 0);
++    state[2] = (uint32_t) _mm_extract_epi32(state1, 3);
++    state[3] = (uint32_t) _mm_extract_epi32(state1, 2);
++    state[6] = (uint32_t) _mm_extract_epi32(state1, 1);
++    state[7] = (uint32_t) _mm_extract_epi32(state1, 0);
++}
++#endif
++
++struct vocab_shortlist_sha256 {
++    uint32_t state[8] = {
++        0x6a09e667u, 0xbb67ae85u, 0x3c6ef372u, 0xa54ff53au,
++        0x510e527fu, 0x9b05688cu, 0x1f83d9abu, 0x5be0cd19u,
++    };
++    uint64_t total_bytes = 0;
++    uint8_t  buf[64] = {};
++    size_t   buf_len = 0;
++    bool     use_shani = false;
++
++    vocab_shortlist_sha256() {
++#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
++#if defined(__GNUC__) && !defined(__clang__)
++        __builtin_cpu_init();
++#endif
++        use_shani = __builtin_cpu_supports("sha") && __builtin_cpu_supports("sse4.1");
++#endif
++    }
++
++    void compress(const uint8_t * data, size_t n_blocks) {
++#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
++        if (use_shani) {
++            vocab_shortlist_sha256_compress_shani(state, data, n_blocks);
++            return;
++        }
++#endif
++        vocab_shortlist_sha256_compress_scalar(state, data, n_blocks);
++    }
++
++    void update(const uint8_t * data, size_t len) {
++        total_bytes += len;
++        if (buf_len > 0) {
++            const size_t take = std::min(len, (size_t) 64 - buf_len);
++            std::memcpy(buf + buf_len, data, take);
++            buf_len += take;
++            data += take;
++            len -= take;
++            if (buf_len == 64) {
++                compress(buf, 1);
++                buf_len = 0;
++            }
++        }
++        const size_t n_blocks = len / 64;
++        if (n_blocks > 0) {
++            compress(data, n_blocks);
++            data += n_blocks * 64;
++            len -= n_blocks * 64;
++        }
++        if (len > 0) {
++            std::memcpy(buf, data, len);
++            buf_len = len;
++        }
++    }
++
++    std::string final_hex() {
++        const uint64_t total_bits = total_bytes * 8u;
++        buf[buf_len++] = 0x80u;
++        if (buf_len > 56) {
++            std::memset(buf + buf_len, 0, 64 - buf_len);
++            compress(buf, 1);
++            buf_len = 0;
++        }
++        std::memset(buf + buf_len, 0, 56 - buf_len);
++        for (int i = 0; i < 8; ++i) {
++            buf[56 + i] = (uint8_t) (total_bits >> (56 - 8 * i));
++        }
++        compress(buf, 1);
++        static const char hex[] = "0123456789abcdef";
++        std::string out(64, '0');
++        for (int i = 0; i < 8; ++i) {
++            for (int j = 0; j < 8; ++j) {
++                out[i * 8 + j] = hex[(state[i] >> (28 - 4 * j)) & 0xfu];
++            }
++        }
++        return out;
++    }
++};
++
++static std::string vocab_shortlist_sha256_tensor(const ggml_tensor * tensor) {
++    const size_t total = ggml_nbytes(tensor);
++    vocab_shortlist_sha256 hasher;
++    constexpr size_t chunk_bytes = 4u * 1024u * 1024u;
++    std::vector<uint8_t> chunk(std::min(total, chunk_bytes));
++    for (size_t offset = 0; offset < total; offset += chunk.size()) {
++        const size_t n = std::min(chunk.size(), total - offset);
++        ggml_backend_tensor_get(tensor, chunk.data(), offset, n);
++        hasher.update(chunk.data(), n);
++    }
++    return hasher.final_hex();
++}
++
+ static void vocab_shortlist_quantize_raw(ggml_type src_type, ggml_type dst_type, int64_t columns, size_t src_width,
+         const uint8_t * raw, std::vector<float> & values, uint8_t * out, llama_token token) {
+     if (!ggml_validate_row_data(src_type, raw, src_width)) {
+@@ -1877,6 +2082,31 @@ bool llama_context::vocab_shortlist_init_rows(const int32_t * ids, size_t n, uin
+         LLAMA_LOG_ERROR("%s: the drafter has no placed output layer\n", __func__);
+         return false;
+     }
++    if (!model.dflash_shortlist_target_sha256.empty()) {
++        if (convert_source->type != model.dflash_shortlist_target_type) {
++            LLAMA_LOG_ERROR("%s: target %s type mismatch: expected %u (%s) for %u:%s, got %u (%s)\n",
++                    __func__, convert_source->name,
++                    (unsigned) model.dflash_shortlist_target_type, ggml_type_name(model.dflash_shortlist_target_type),
++                    (unsigned) model.dflash_shortlist_target_type, model.dflash_shortlist_target_sha256.c_str(),
++                    (unsigned) convert_source->type, ggml_type_name(convert_source->type));
++            return false;
++        }
++        const int64_t t_verify_us = ggml_time_us();
++        const std::string actual_sha256 = vocab_shortlist_sha256_tensor(convert_source);
++        const double verify_ms = (double) (ggml_time_us() - t_verify_us) / 1e3;
++        if (actual_sha256 != model.dflash_shortlist_target_sha256) {
++            LLAMA_LOG_ERROR("%s: target %s mismatch: expected %u:%s, got %u:%s (checked %.2f MiB in %.1f ms)\n",
++                    __func__, convert_source->name,
++                    (unsigned) model.dflash_shortlist_target_type, model.dflash_shortlist_target_sha256.c_str(),
++                    (unsigned) convert_source->type, actual_sha256.c_str(),
++                    (double) ggml_nbytes(convert_source) / 1048576.0, verify_ms);
++            return false;
++        }
++        LLAMA_LOG_INFO("%s: verified target %s %u:%s (%.2f MiB in %.1f ms)\n",
++                __func__, convert_source->name,
++                (unsigned) convert_source->type, actual_sha256.c_str(),
++                (double) ggml_nbytes(convert_source) / 1048576.0, verify_ms);
++    }
+     auto shortlist = std::make_unique<llama_vocab_shortlist>();
+     shortlist->fixed.assign((size_t) n_vocab, 0);
+     shortlist->row_of.assign((size_t) n_vocab, -1);
+diff --git a/src/llama-ext.h b/src/llama-ext.h
+index 4611687..2dd6229 100644
+--- a/src/llama-ext.h
++++ b/src/llama-ext.h
+@@ -186,6 +186,8 @@ LLAMA_API int32_t llama_model_dflash_selector_top_k(const struct llama_model * m
+ 
+ LLAMA_API const int32_t * llama_model_dflash_vocab_shortlist(const struct llama_model * model, size_t * n);
+ 
++LLAMA_API bool llama_model_dflash_shortlist_has_target_table(const struct llama_model * model);
++
+ LLAMA_API bool llama_vocab_shortlist_init(struct llama_context * ctx, const int32_t * ids, size_t n, uint32_t rows_per_seq);
+ 
+ LLAMA_API void llama_vocab_shortlist_reset(struct llama_context * ctx, llama_seq_id seq_id);
+diff --git a/src/llama-model.cpp b/src/llama-model.cpp
+index da2901e..648c4e9 100644
+--- a/src/llama-model.cpp
++++ b/src/llama-model.cpp
+@@ -3480,6 +3480,10 @@ const int32_t * llama_model_dflash_vocab_shortlist(const llama_model * model, si
+     return model->dflash_vocab_shortlist.empty() ? nullptr : model->dflash_vocab_shortlist.data();
+ }
+ 
++bool llama_model_dflash_shortlist_has_target_table(const llama_model * model) {
++    return model != nullptr && !model->dflash_shortlist_target_sha256.empty();
++}
++
+ bool llama_model_dflash_device_features(const llama_model * model) {
+     const auto & hparams = model->hparams;
+     return model->arch == LLM_ARCH_DFLASH && hparams.n_lora_kv == 0 && hparams.dsv4_hc_mult == 0 && hparams.lilicorr_candidate_topk == 0;
+diff --git a/src/llama-model.h b/src/llama-model.h
+index d4c0d6a..cb3ce9b 100644
+--- a/src/llama-model.h
++++ b/src/llama-model.h
+@@ -829,6 +829,8 @@ struct llama_model {
+     std::vector<int32_t> dflash_vocab_shortlist;
+     struct ggml_tensor * dflash_shortlist_rows = nullptr;
+     ggml_type dflash_shortlist_derived = GGML_TYPE_COUNT;
++    ggml_type dflash_shortlist_target_type = GGML_TYPE_COUNT;
++    std::string dflash_shortlist_target_sha256;
+ 
+     // dspark
+     struct ggml_tensor * dspark_markov_w1   = nullptr;
+diff --git a/src/models/dflash.cpp b/src/models/dflash.cpp
+index 1aa8c40..af11b3b 100644
+--- a/src/models/dflash.cpp
++++ b/src/models/dflash.cpp
+@@ -410,6 +410,56 @@ void llama_model_dflash::load_arch_tensors(llama_model_loader &) {
+         tok_embd = output;
+         LLAMA_LOG_INFO("COMPONENT tied head/embedding: same tensor=%p data=%p bytes=%zu type=%s\n", (void*)output, output->data, ggml_nbytes(output), ggml_type_name(output->type));
+     }
++    if (ml->kv_overrides.count("dflash.vocab_shortlist.target_table") > 0) {
++        throw std::runtime_error("dflash.vocab_shortlist.target_table cannot be overridden");
++    }
++    const int64_t target_table_key = gguf_find_key(ml->metadata, "dflash.vocab_shortlist.target_table");
++    if (target_table_key >= 0) {
++        if (dflash_shortlist_rows == nullptr && dflash_shortlist_derived == GGML_TYPE_COUNT) {
++            throw std::runtime_error("dflash.vocab_shortlist.target_table requires dflash.vocab_shortlist.rows_only = true");
++        }
++        if (gguf_get_kv_type(ml->metadata, target_table_key) != GGUF_TYPE_STRING) {
++            throw std::runtime_error("dflash.vocab_shortlist.target_table must be a string");
++        }
++        const std::string raw = gguf_get_val_str(ml->metadata, target_table_key);
++        const size_t colon = raw.find(':');
++        bool valid = colon != std::string::npos && colon >= 1 && raw.size() == colon + 1 + 64 &&
++                !(colon > 1 && raw[0] == '0');
++        uint64_t type_val = 0;
++        for (size_t i = 0; valid && i < colon; ++i) {
++            const char c = raw[i];
++            if (c < '0' || c > '9') {
++                valid = false;
++                break;
++            }
++            type_val = type_val * 10u + (uint64_t) (c - '0');
++            if (type_val >= (uint64_t) GGML_TYPE_COUNT) {
++                valid = false;
++                break;
++            }
++        }
++        if (valid) {
++            const ggml_type t = (ggml_type) type_val;
++            if (ggml_blck_size(t) == 0 || ggml_type_size(t) == 0) {
++                valid = false;
++            }
++        }
++        for (size_t i = colon + 1; valid && i < raw.size(); ++i) {
++            const char c = raw[i];
++            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) {
++                valid = false;
++                break;
++            }
++        }
++        if (!valid) {
++            throw std::runtime_error("invalid dflash.vocab_shortlist.target_table format (expected <ggml_type_u32>:<64_lowercase_hex_sha256>)");
++        }
++        dflash_shortlist_target_type   = (ggml_type) type_val;
++        dflash_shortlist_target_sha256 = raw.substr(colon + 1);
++        LLAMA_LOG_INFO("DFlash shortlist target-table guard: %u (%s) sha256=%s\n",
++                (unsigned) dflash_shortlist_target_type, ggml_type_name(dflash_shortlist_target_type),
++                dflash_shortlist_target_sha256.c_str());
++    }
+     if (hparams.n_lora_kv > 0) {
+         const int64_t kv_lora_rank      = hparams.n_lora_kv;
+         const int64_t n_embd_head_k_mla = hparams.n_embd_head_k_mla();
+diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
+index b5d415e..7c4739b 100644
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -17,6 +17,7 @@
+ #include "common.h"
+ #include "fit.h"
+ #include "llama.h"
++#include "../../src/llama-ext.h"
+ #include "log.h"
+ #include "sampling.h"
+ #include "speculative.h"
+@@ -1718,13 +1719,15 @@ private:
+             slots.emplace_back();
+         }
+ 
++        const bool require_spec_target_table = model_dft != nullptr && llama_model_dflash_shortlist_has_target_table(model_dft);
++
+         // try speculative decoding
+         if (ctx_tgt_seq_rm_type != COMMON_CONTEXT_SEQ_RM_TYPE_NO) {
+             try {
+                 spec.reset(common_speculative_init(params_base.speculative, params_base.n_parallel));
+             } catch (const std::exception & e) {
+                 SRV_ERR("failed to initialize speculative decoding context: %s\n", e.what());
+-                if (params_base.speculative.has_synth()) {
++                if (params_base.speculative.has_synth() || require_spec_target_table) {
+                     return false;
+                 }
+             }
+@@ -1742,8 +1745,10 @@ private:
+             model_dft = nullptr;
+         }
+ 
+-        if (!spec && params_base.speculative.has_synth()) {
+-            SRV_ERR("%s", "synthetic acceptance requires an initialized speculative decoding context\n");
++        if (!spec && (params_base.speculative.has_synth() || require_spec_target_table)) {
++            SRV_ERR("%s", require_spec_target_table
++                    ? "guarded shortlist drafter failed speculative decoding initialization\n"
++                    : "synthetic acceptance requires an initialized speculative decoding context\n");
+             return false;
+         }
+ 
