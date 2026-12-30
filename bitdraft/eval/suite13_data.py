@@ -405,6 +405,7 @@ class Audit:
         self.protected = ProtectedCode([])
         self.texts: list[str] = []
         self.tasks: list[Row] = []
+        self.sources: dict[str, Row] = {}
         for r in self.banks:
             for text in comparison_texts(r):
                 self.protect(text)
@@ -489,6 +490,7 @@ class Audit:
         self.texts.extend(texts)
         self.exclusions.update(names)
         self.tasks.append(t | dict(part=part, seed=seed))
+        self.sources[t["id"]] = r
         return True
 
     def fill(self, pool: list[Row], scenario: str, n: int, part: str, category: str) -> None:

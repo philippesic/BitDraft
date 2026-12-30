@@ -268,7 +268,7 @@ class TestTrainerAndPrefetch(unittest.TestCase):
                         self.assert_training_equal(reference, trainer)
                         counts = trainer.binary_counts
                         self.assertEqual(counts["sign"], 18)
-                        self.assertEqual(counts["checks"], 60)
+                        self.assertEqual(counts["checks"], 48)
                         self.assertEqual(counts["cache"], 24)
                         self.assertEqual(counts["clamps"], 1)
                         self.assertEqual(counts["adam"], 1)

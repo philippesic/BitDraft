@@ -126,6 +126,59 @@ def rope(value: Tensor, positions: Tensor, theta: float) -> Tensor:
     return _apply_rope(value, cos, sin)
 
 
+class _BinaryDot(torch.autograd.Function):
+    @staticmethod
+    def forward(
+        ctx: FunctionCtx,
+        codes: Tensor,
+        signs: Tensor,
+        dot: Tensor,
+        rounded_i8: Tensor,
+        master: Tensor | None,
+        update: BinaryUpdate | None,
+    ) -> Tensor:
+        recompute = update is not None and update.recompute and master is not None
+        if recompute:
+            assert update is not None and master is not None
+            update.counts["packs"] += 1
+            ctx.save_for_backward(rounded_i8)
+            ctx.master = master.detach()  # type: ignore[attr-defined]
+            ctx.master_version = master._version  # type: ignore[attr-defined]
+        else:
+            ctx.save_for_backward(rounded_i8, signs)
+            ctx.master = None  # type: ignore[attr-defined]
+            ctx.master_version = -1  # type: ignore[attr-defined]
+        ctx.recompute = recompute  # type: ignore[attr-defined]
+        ctx.update = update  # type: ignore[attr-defined]
+        return dot
+
+    @staticmethod
+    def backward(
+        ctx: FunctionCtx, grad_dot: Tensor
+    ) -> tuple[Tensor | None, Tensor | None, None, None, None, None]:
+        recompute = cast(bool, ctx.recompute)  # type: ignore[attr-defined]
+        if recompute:
+            (codes_i8,) = cast(tuple[Tensor], ctx.saved_tensors)  # type: ignore[attr-defined]
+            master = cast(Tensor, ctx.master)  # type: ignore[attr-defined]
+            if master._version != cast(int, ctx.master_version):  # type: ignore[attr-defined]
+                raise ValueError("rematerialized operand changed")
+            cast(BinaryUpdate, ctx.update).counts["recomputed"] += 1  # type: ignore[attr-defined]
+            signs = torch.where(master >= 0, 1.0, -1.0)
+        else:
+            codes_i8, signs = cast(tuple[Tensor, Tensor], ctx.saved_tensors)  # type: ignore[attr-defined]
+        need_codes, need_signs = cast(tuple[bool, ...], ctx.needs_input_grad)[:2]  # type: ignore[attr-defined]
+        grad_codes = torch.matmul(grad_dot, signs) if need_codes else None
+        grad_signs = (
+            torch.matmul(
+                grad_dot.reshape(-1, grad_dot.shape[-1]).t(),
+                codes_i8.to(grad_dot.dtype).reshape(-1, codes_i8.shape[-1]),
+            )
+            if need_signs
+            else None
+        )
+        return grad_codes, grad_signs, None, None, None, None
+
+
 class Sign(torch.autograd.Function):
     def __init__(self) -> None:
         raise RuntimeError("Sign cannot be instantiated")
@@ -197,7 +250,9 @@ class Projection(nn.Module):
     def maximum(self) -> int:
         return (1 << (self.bits - 1)) - 1
 
-    def quantize(self, value: Tensor, update: BinaryUpdate | None = None) -> tuple[Tensor, Tensor]:
+    def _quantize_detail(
+        self, value: Tensor, update: BinaryUpdate | None = None
+    ) -> tuple[Tensor, Tensor, Tensor, Tensor | None]:
         gained = value.float() * self.log_gain.exp()
         finite = torch.isfinite(gained).all()
         if update is not None:
@@ -214,34 +269,47 @@ class Projection(nn.Module):
         clipped = torch.maximum(torch.minimum(gained, bound), -bound)
         normalized = clipped * (maximum / bound)
         rounded = normalized.round().clamp(-maximum, maximum)
+        stats: Tensor | None = None
         if self.statistics is not None:
             with torch.no_grad():
-                counts = torch.stack(((gained.abs() > bound).sum(), (rounded == 0).sum()))
-                self.statistics.add_(counts.to(self.statistics.dtype))
+                stats = torch.stack(((gained.abs() > bound).sum(), (rounded == 0).sum()))
+                self.statistics.add_(stats.to(self.statistics.dtype))
                 self.observed += gained.numel()
-        return normalized + (rounded - normalized).detach(), bound / maximum
+        return normalized + (rounded - normalized).detach(), rounded, bound / maximum, stats
 
-    def forward(self, value: Tensor, update: BinaryUpdate | None = None) -> Tensor:
-        if self.recorded is not None:
-            self.recorded.append(value.detach())
-        codes, step = self.quantize(value, update)
+    def quantize(self, value: Tensor, update: BinaryUpdate | None = None) -> tuple[Tensor, Tensor]:
+        codes, _, step, _ = self._quantize_detail(value, update)
+        return codes, step
+
+    def _project_quantized(
+        self,
+        codes: Tensor,
+        rounded: Tensor,
+        step: Tensor,
+        update: BinaryUpdate | None = None,
+    ) -> Tensor:
         scale = self.scale.clamp_min(0)
         if update is None:
             signs = hard_sign(self.latent_sign)
-            dot = functional.linear(codes, signs)
+            with torch.no_grad():
+                dot = functional.linear(codes, signs)
         else:
             signs = update.signs(self.latent_sign, self.maximum)
             with torch.no_grad():
                 dot = update.native_dot(codes, signs)
-        native = (dot * scale) * step + (codes.sum(-1, keepdim=True) * step) * self.midpoint
-        values = codes * step
-        product = (
-            functional.linear(values, signs)
-            if update is None
-            else update.surrogate_dot(values, signs, self.latent_sign)
-        )
-        surrogate = product * scale + values.sum(-1, keepdim=True) * self.midpoint
-        return native.detach() + (surrogate - surrogate.detach())
+        if not torch.is_grad_enabled():
+            return (dot * scale) * step + (codes.sum(-1, keepdim=True) * step) * self.midpoint
+        dot_diff = cast(
+            Callable[[Tensor, Tensor, Tensor, Tensor, Tensor | None, BinaryUpdate | None], Tensor],
+            _BinaryDot.apply,
+        )(codes, signs, dot, rounded.detach().to(torch.int8), self.latent_sign, update)
+        return (dot_diff * scale) * step + (codes.sum(-1, keepdim=True) * step) * self.midpoint
+
+    def forward(self, value: Tensor, update: BinaryUpdate | None = None) -> Tensor:
+        if self.recorded is not None:
+            self.recorded.append(value.detach())
+        codes, rounded, step, _ = self._quantize_detail(value, update)
+        return self._project_quantized(codes, rounded, step, update)
 
 
 def bound_latents(model: nn.Module, multiple: float) -> None:
@@ -339,7 +407,7 @@ class Layer(nn.Module):
             _cache(value, update)
         )
 
-    def group(
+    def attend(
         self,
         state: Tensor,
         context: tuple[Tensor, Tensor],
@@ -352,9 +420,10 @@ class Layer(nn.Module):
         cfg = self.geometry
         count, slots, length = positions.shape[0], positions.shape[1], context[0].shape[0]
         groups, heads = cfg.heads // cfg.kv_heads, cfg.kv_heads
-        flat = positions.reshape(-1)
         cos, sin = (
-            _rope_tables(flat, cfg.head_dim, cfg.theta) if rope_tables is None else rope_tables
+            _rope_tables(positions.reshape(-1), cfg.head_dim, cfg.theta)
+            if rope_tables is None
+            else rope_tables
         )
         norm = rms(state, self.attn_norm, cfg.epsilon)
         query = _apply_rope(
@@ -398,12 +467,50 @@ class Layer(nn.Module):
             slot_weights.view(heads, count, groups * slots, slots),
             value.view(count, slots, heads, cfg.head_dim).permute(2, 0, 1, 3),
         ).view(heads, count, groups, slots, cfg.head_dim)
-        residual = state + self.output.forward(
+        return state + self.output.forward(
             attended.permute(1, 3, 0, 2, 4).reshape(count * slots, -1)
         )
-        norm = rms(residual, self.ffn_norm, cfg.epsilon)
-        gated = functional.silu(_project(self.gate, norm, update)) * _project(self.up, norm, update)
+
+    def feed_forward(self, residual: Tensor, update: BinaryUpdate | None = None) -> Tensor:
+        norm = rms(residual, self.ffn_norm, self.geometry.epsilon)
+        if (
+            isinstance(self.gate, Projection)
+            and isinstance(self.up, Projection)
+            and self.gate.log_gain is self.up.log_gain
+            and self.gate.log_clip is self.up.log_clip
+            and self.gate.bits == self.up.bits
+            and self.up.recorded is None
+            and (self.up.statistics is None or self.gate.statistics is not None)
+        ):
+            if self.gate.recorded is not None:
+                self.gate.recorded.append(norm.detach())
+            codes, rounded, step, stats = self.gate._quantize_detail(norm, update)
+            if self.up.statistics is not None and stats is not None:
+                self.up.statistics.add_(stats.to(self.up.statistics.dtype))
+                self.up.observed += norm.numel()
+            gated = functional.silu(
+                self.gate._project_quantized(codes, rounded, step, update)
+            ) * self.up._project_quantized(codes, rounded, step, update)
+        else:
+            gated = functional.silu(_project(self.gate, norm, update)) * _project(
+                self.up, norm, update
+            )
         return residual + _project(self.down, gated, update)
+
+    def group(
+        self,
+        state: Tensor,
+        context: tuple[Tensor, Tensor],
+        positions: Tensor,
+        allowed: Tensor,
+        slot_allowed: Tensor | None,
+        update: BinaryUpdate | None = None,
+        rope_tables: tuple[Tensor, Tensor] | None = None,
+    ) -> Tensor:
+        residual = self.attend(
+            state, context, positions, allowed, slot_allowed, update, rope_tables
+        )
+        return self.feed_forward(residual, update)
 
 
 class W1M(nn.Module):
@@ -520,14 +627,31 @@ class W1M(nn.Module):
         slot_local = (offsets[:, None] - offsets[None, :]).abs() < cfg.window
         ctx_rope = _rope_tables(context_positions, cfg.head_dim, cfg.theta)
         blk_rope = _rope_tables(positions.reshape(-1), cfg.head_dim, cfg.theta)
+        ctx_start = max(0, min(anchors) - cfg.window + 1)
+        recording = any(getattr(m, "recorded", None) is not None for m in self.modules())
+        if ctx_start > 0 and cfg.layers > 1 and not recording:
+            local_encoded = encoded[ctx_start:]
+            local_positions = context_positions[ctx_start:]
+            local_rope = (ctx_rope[0][ctx_start:], ctx_rope[1][ctx_start:])
+            local_mask = local[:, :, ctx_start:]
+        else:
+            local_encoded = encoded
+            local_positions = context_positions
+            local_rope = ctx_rope
+            local_mask = local
         for index, module in enumerate(self.blocks):
             block = cast(Layer, module)
             final = index == cfg.layers - 1
             state = block.group(
                 state,
-                block.context(encoded, context_positions, update, ctx_rope),
+                block.context(
+                    encoded if final else local_encoded,
+                    context_positions if final else local_positions,
+                    update,
+                    ctx_rope if final else local_rope,
+                ),
                 positions,
-                visible if final else local,
+                visible if final else local_mask,
                 None if final else slot_local,
                 update,
                 blk_rope,

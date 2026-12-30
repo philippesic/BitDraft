@@ -272,7 +272,13 @@ def _dev_bindings(
             required = source_names(row) | {"heldout24", string(row["token_sha256"])}
             if not required <= ledgers[ledger]:
                 raise ValueError("incomplete rebound DEV protection")
-            for view in (row, _dev_task(row, 128), _dev_task(row, 512)):
+            for view in (
+                row,
+                _dev_task(row, 128),
+                _dev_task(row, 512),
+                _dev_task(row, 1024),
+                _dev_task(row, 1536),
+            ):
                 if not linked_identity_hits(view, original, excluded, suite, suite_contents):
                     bindings[canonical_identity(view)] = canonical_identity(original)
     return bindings, pins

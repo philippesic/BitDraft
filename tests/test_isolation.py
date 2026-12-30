@@ -1162,3 +1162,51 @@ def test_v2_rebound_dev_requires_frozen_prompt_and_bound_bank(
     ledger.write_bytes(ledger.read_bytes() + b" ")
     with pytest.raises(ValueError, match="pin mismatch"):
         isolation.Clearance()
+
+
+@pytest.mark.parametrize("cap", [128, 512, 1024, 1536])
+def test_v2_rebound_dev_binds_extended_output_caps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cap: int
+) -> None:
+    frozen: Record = dict(
+        id="dev-long-cap",
+        group="cap-group",
+        split="cap-split",
+        role="dev",
+        source="issues",
+        source_key="cap-key",
+        category="reasoning",
+        subtype="thinking",
+        token_sha256="c" * 64,
+        template_sha256="d" * 64,
+        aliases=["cap-alias"],
+        messages=[dict(role="user", content=QUESTION)],
+        tools=[],
+        thinking=True,
+        output_cap=768,
+    )
+    identities = sorted(source_names(frozen) | {"heldout24", "c" * 64})
+    ledger = write_json(
+        tmp_path / "protection.json",
+        dict(schema="bank-protection-v1", identities=identities),
+    )
+    dev = frozen | dict(template_sha256=isolation.DEV_TEMPLATE, protection=file_ref(ledger))
+    ancestor: Record = {
+        k: dev[k]
+        for k in ("source", "source_key", "aliases", "subtype", "token_sha256", "template_sha256")
+    }
+    ancestor["bank_row"] = canonical_identity(dev)
+    task_row: Record = {
+        k: dev[k] for k in ("id", "category", "messages", "tools", "thinking", "role")
+    }
+    task_row.update(group=dev["split"], scenario="general", output_cap=cap, ancestry=ancestor)
+    spec, _, _, _, _ = v2_fixture(
+        tmp_path,
+        monkeypatch,
+        extra_snapshot_docs=[dict(role="dev", row=frozen)],
+        extra_excluded=["dev-long-cap"],
+        extra_workloads_rows=[task_row],
+        dev_rows=[dev],
+    )
+    result = isolation.audit(spec, tmp_path / f"audit-{cap}")
+    assert result["hard"] == 0

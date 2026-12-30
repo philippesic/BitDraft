@@ -1623,3 +1623,42 @@ def test_five_model_release_v2_negatives(
         replay_batch()
     stray.rmdir()
     assert replay_batch() == 0
+
+
+def test_audit_sources_retains_accepted_duplicate_id_trajectory(
+    tmp_path: Path, fake_tokenizer: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    retained_inputs(tmp_path, {}, monkeypatch)
+    first: Row = dict(
+        id="swe-rebench-dup",
+        group="repository:org/repo",
+        category="agentic",
+        family="openhands",
+        subject="repository",
+        source="swe-rebench",
+        source_key="org__repo-1",
+        split="repository:org/repo",
+        messages=[data.user("first trajectory " + ("a " * 6144))],
+    )
+    second: Row = dict(
+        id="swe-rebench-dup",
+        group="repository:org/repo",
+        category="agentic",
+        family="openhands",
+        subject="repository",
+        source="swe-rebench",
+        source_key="org__repo-1",
+        split="repository:org/repo",
+        messages=[data.user("second longer trajectory " + ("b " * 9000))],
+    )
+    with Tokenizer(fake_tokenizer, tmp_path / "model", tmp_path / "log") as tok:
+        audit = data.Audit(tmp_path, tok)
+        audit.fill([first, second], "agentic", 1, "public", "agentic")
+    assert len(audit.tasks) == 1
+    chosen = audit.sources["swe-rebench-dup"]
+    assert chosen["messages"] == first["messages"]
+    wl = candidate.workload(audit.tasks[0], chosen)
+    assert wl["messages"] == first["messages"]
+    assert wl["ancestry"]["token_sha256"] == canonical_identity(
+        dict(tokens=audit.tasks[0]["tokens"])
+    )

@@ -206,6 +206,32 @@ class TestModelGraph(unittest.TestCase):
         for n, expected in accum.items():
             self.assertTrue(torch.allclose(group_grads[n], expected, atol=1e-4), n)
 
+    def test_sliding_window_context_slice_matches_full_prefix_and_no_grad_parity(self) -> None:
+        model, features, tokens = self._small_six_layer()
+        anchors = (6, 8)
+        with torch.no_grad():
+            no_grad_out = model.group_hidden(features, tokens, anchors, slots=3)
+        grad_out = model.group_hidden(features, tokens, anchors, slots=3)
+        self.assertTrue(torch.equal(no_grad_out, grad_out.detach()))
+        for idx, anchor in enumerate(anchors):
+            single = model.forward(features, tokens, anchor, slots=3)
+            self.assertTrue(torch.allclose(model.scores(no_grad_out)[idx], single, atol=1e-5))
+        geom_w1 = Geometry(
+            hidden=16,
+            intermediate=32,
+            heads=2,
+            kv_heads=1,
+            head_dim=8,
+            layers=2,
+            slots=4,
+            taps=8,
+            window=1,
+        )
+        t1, v1 = build_tiny_w1m(geom_w1, vocab=32, seed=41)
+        m1 = W1M(t1, v1, mask=31, geometry=geom_w1)
+        out1 = m1.group_hidden(features, tokens, (5, 7), slots=3)
+        self.assertTrue(torch.isfinite(out1).all())
+
     def test_baseline_k_load_and_fusion_identity(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             geom = tiny_geometry(layers=2)

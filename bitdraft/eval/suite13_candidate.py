@@ -50,7 +50,7 @@ from bitdraft.io import (
 )
 
 CANDIDATE = Path(__file__).with_name("suite13-candidate.json")
-CANDIDATE_HASH = "05c62fcfcd3d99f8265efddcfc20e4372edba9aa221c5bda9f96510825c75cf6"
+CANDIDATE_HASH = "45f1ba46fc140f47dda425155f43b9838dc05f95fc50ce5faf616969b63bf898"
 WILDCHAT = "suite13-inputs/train-00000-of-00086.parquet"
 WILDCHAT_HASH = "6df660dca78dd92b865bef09b928992ceb6c913b4f06082315876a5997ad2eaa"
 REVISION = "c827c6df8fcf008219ffaffa4d1dd77491099367"
@@ -122,14 +122,11 @@ def reserve(audit: Audit, root: Path, base: list[Row]) -> set[str]:
 
 
 def additions(root: Path, audit: Audit) -> dict[str, Row]:
-    sources = {}
     for r in followups(root):
         require(audit.take(r, "history", "public"), f"excluded dialogue {r['id']} {audit.counts}")
-        sources[r["id"]] = r
     long = long_pool(root)
     for cat in sorted({r["category"] for r in long}):
         audit.fill(long, "long", 4, "public", cat)
-    sources.update({r["id"]: r for r in long})
     blocked = protected_names(root / "split-audit-1227/train-exclusions.json") | audit.denied
     blocked = {alias for key in blocked for alias in aliases(key)}
     agents = []
@@ -138,9 +135,8 @@ def additions(root: Path, audit: Audit) -> dict[str, Row]:
             continue
         agents.append(agent | dict(group=agent["split"], family="openhands", subject="repository"))
     audit.fill(agents, "agentic", 30, "public", "agentic")
-    sources.update({r["id"]: r for r in agents})
     return {
-        t["id"]: sources[t["id"]]
+        t["id"]: audit.sources[t["id"]]
         | dict(scenario="multi" if t["scenario"] == "history" else t["scenario"])
         for t in audit.tasks
     }

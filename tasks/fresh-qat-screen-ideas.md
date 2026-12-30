@@ -11,6 +11,26 @@ Carry fast and compact WSP options separately if neither dominates.
 
 All dates are Pacific. Philip's latest decisions supersede earlier holds.
 
+- **2026-12-29, 15:30.** Philip settled four core decisions and approved
+  benchmark activation:
+  1. **100K sources:** Keep the prompt loadout intact; add permissive new
+     sources (`nvidia/SWE-Hero-openhands-trajectories`, `OpenAssistant/oasst1`)
+     rather than shrinking `agentic`/`multi-turn` shares.
+  2. **KL / soft-target distillation:** Approved for a local screen before
+     100K replay (so `soft.bin` is captured in one pass if KL wins).
+  3. **100K cloud storage layout:** Defer single-2TB-NVMe vs stratified
+     super-shards until close to the production QAT run.
+  4. **Local disk cleanup:** Approved removing redundant 8-tap `raw`
+     binaries (`layer-*.f16/.f32`) in `artifacts/foundation-1228/runs/integrated-v4/*/raw/`
+     (executed: +185 GiB freed, ~219 GiB free).
+  5. **Benchmarks:** Approved completing `suite13-v2` histories, assembly,
+     `isolation-1.3-v2` activation, `runtime-v15` CUDA sampler qualification,
+     and DEV cap/slice readiness.
+- **2026-12-29, 14:40–15:10.** Philip approved datagen qualification
+  (persistent `replay-fuse` Check A, `B8_qual` long/sampled Check B,
+  tightened filters, full-budget prompt-cap screen) and Training #1–#4
+  screens & fixes (LR floor/clip, `lw=58`/unpacked batching, chunked export
+  VRAM fix, `dot+share+slice` qualification).
 - **2026-12-29, 13:12.** Philip approved validating and merging the
   positive qualified speedups/improvements (0-ULP Python trainer/loader/
   export/data speedups + unified `runtime-v15` combining `fixedtop`,
@@ -75,96 +95,60 @@ requires independent comparisons, a complete rehearsal and a separate go.
 
 ## State
 
-2026-12-29, 12:30. Local foundation qualification pass complete.
-- **Data & recipe screens (F072–F082):** All 20 fits and 11,326 short
-  plus 3,490 longer greedy requests verified. Keep [min3](../results/local-qualification/recipe-admission.md),
-  [mixed teaching](../results/local-qualification/core-data.md),
-  [natural weighting](../results/local-qualification/prompt-weighting.md)
-  and current [human mix](../results/local-qualification/human-followups.md)
-  as controls. Keep caps for a full-exposure retest (tools +6.34 at 384,
-  thinking −0.16 at 512) and 60% thinking out of default selection.
-- **Launch timing (F083):** 3,072 identical-model B1 greedy requests
-  stayed within 0.85% across all 32 scenario pairs (0/32 ≥ 1%, order
-  bias ≤ 0.19%). See [launch-timing.md](../results/local-qualification/launch-timing.md).
-- **Trainer numerics (F084):** On CUDA, `dot` + `share` caused all
-  10,846 sign diffs in private `398a40c6` while `clamp`/`norm`/`pack`/`rope`/`weights`
-  were bit-exact; FP64 gradients matched (<8e-7) and synthetic ABBA ran
-  1.14–1.15×. Real-shape step-2031 branch hit `probe.py`'s 15.0 GiB free
-  VRAM guard on 14.86 GiB CUDA free. Private build stays unintegrated.
-  See [trainer-numerics.md](../results/local-qualification/trainer-numerics.md).
-- **Runtime qualification (F085):** 5,896 matched NVFP4 requests across
-  B1/B2/B4/B8 verified GPU token selection (+10.3% general / +11.6%
-  thinking at B1 512-cap, clean sampled fallback), consistent packing
-  `p1f1` (+4.5%/+6.3%/+7.4% at B2/B4/B8; unsafe `p1f0` disqualified),
-  and the exact verification kernel stack (+23.5%/+29.2% at B4/B8, led
-  by wide NVFP4 MMVQ). Adaptive depth was flat vs fixed d2 and graph
-  caching ≤ +1.8%. W1_M beats optimized target-only at B1 and B2
-  (+14.5%); target-only wins at B4 and B8. Private builds stay
-  unintegrated. See [runtime-qualification.md](../results/local-qualification/runtime-qualification.md).
-- **Recovery & safety guards (F086):** Integrated `alias-v3` and
-  `checkpoint-v3` (19 files), re-audited the live v4 inventory, and
-  passed all three 5080 local recovery drills (`native-recovery` DEV +
-  writer, live integrated `recovery-fixed` training). See
-  [local-recovery.md](../results/local-qualification/local-recovery.md).
-- **Deferred (expired 10:00–11:00 PST window pins):** Four frozen
-  diagnostic packages (`pressure`, `pressure-early`, `sampled-length`,
-  `sampled-weighting`) had hardcoded morning window cutoffs and were
-  left untouched after the Codex quota pause; ready to re-pin if Philip
-  wants them run.
+2026-12-29, 20:45. Datagen qualification, Training #1–#4 screens, and `suite13-v2` end-to-end activation complete (`219 GiB` free after approved `-185 GiB` raw-tap cleanup).
+- **Datagen qualification & full-budget weighting (F088):** Persistent single-step `bitdraft replay-fuse` (`0a94c243`) verified 0-ULP byte-identical on 64 real NVFP4 records (`145,021` tokens, `3,208.4` tok/s → `17.7h`/100K on 5080, `<1.5 GiB` scratch). `B8_qual` writer verified `24/24` exact vs `B1_ref` across caps `384`–`1536` and seeded sampling (`403.7` tok/s, `2.20×` B1, `~31.5h`/100K on 5080). Full-budget prompt caps (`D_cap128_think384`, `D_cap128_all`, 1,024 512/384-cap DEV req) hurt general (`−0.56` to `−0.87 pp`) with no tool gain — **keep natural weighting (`C_core`)**. Vetted permissive 100K additions: `nvidia/SWE-Hero-openhands-trajectories` (CC-BY-4.0) and `OpenAssistant/oasst1` (Apache-2.0). See [datagen-qualification.md](../results/local-qualification/datagen-qualification.md).
+- **Training #1–#4 screens & fixes (F089):** 12 fits + 2,048 512/384-cap DEV req (`0` mismatches):
+  - **`0.25×` LR (`sign 0.001`, others `2.5e-6`)** beat `0.5×` on general (`+0.33 pp`), thinking (`+0.83 pp`) and agentic (`+1.32 pp`) across both draws with zero tool loss — still on the bottom edge (`0.125×`/`0.18×` next). Keep `clip=1.0` default.
+  - **`logical_windows=116` cleared:** `T_unpacked` (`lw=None`) tied `lw=116` dead even (`agentic −0.01 pp`); reject `lw=58` (`+23%` slower, `−0.43 pp` general).
+  - **Export VRAM fix (`0a94c243`):** **0/16** CUDA allocator warnings across Phase 1+2 (down from 20/20); bit-exact 5080 repro of `d1-s8101-C_core` GGUF (`058b6783...`).
+  - **Fast W1_M (`dot+share+slice`, unsliced cal):** **+17.5% train speed** (`330.1s` vs `387.9s`), **−504 MiB peak VRAM**, quality parity on all 4 slices — **promoted to `bitdraft/model/w1m.py`**.
+  See [training-recipe-screen.md](../results/local-qualification/training-recipe-screen.md).
+- **Benchmarks & `suite13-v2` activation:** Qualified `runtime-v15` CUDA `verify-sampler` (`10,000` trials, `8/8` cases, `returncode=0`). Extended `_dev_bindings` to caps `128/512/1024/1536`. Fixed duplicate-`instance_id` bug in `suite13_candidate.py`/`suite13_data.py` (7/30 `swe-rebench` rows; new `CANDIDATE_HASH = 45f1ba46fc14...`), sealed 32 NVFP4 first-turn histories (`16` cap hits), assembled `artifacts/suite13-428-v2-ready`, passed independent `isolation-1.3-v2` review (`96/96` frozen gate links clean, `0` hits on 32 WildChat follow-ups), and verified `expanded_roster()` end-to-end across `public`, `batch`, and `reference` (`1,144` tasks).
+- **Merged 0-ULP speedups & `runtime-v15` (F087):** Merged verified 0-ULP Python speedups and unified `runtime-v15` (`fixedtop` + consistent `p1f1` packing with `p1f0` hard-locked off + exact verification kernels), lifting B2/B4/B8 W1_M by `+23.5%/+55.6%/+71.0%` with zero drift.
+- **Earlier foundation screens (F072–F086):** Keep [min3](../results/local-qualification/recipe-admission.md), [mixed teaching](../results/local-qualification/core-data.md), [natural weighting](../results/local-qualification/prompt-weighting.md), and current [human mix](../results/local-qualification/human-followups.md). Launch timing noise `<0.85%` (F083). All three 5080 local recovery drills passed (F086).
 
 **Data boundary.** Use only [v4](../results/local-qualification/isolation.md#december-28-generated-answers)
-with clearance `7e450230f298`, 2,321 answer streams including 32 calibration
+with active `isolation-1.3-v2` clearance (`artifacts/isolation13/current.json`,
+`suite-dev` quarantined), 2,321 answer streams including 32 calibration
 views, six fit banks and 184 approved DEV families. Preserve 243 confirmation
-cases, the 256-window calibration digest and the 65,536 fixed IDs. Use
-[verified replay](../results/local-qualification/overnight-writer.md#training-data-replay).
-Older writer manifests and unrevised banks are ineligible. Five historical
-suite groups remain unresolved. Separately keep all 15 affected DEV cases,
-the 52-case suite DEV panel and the original F053 bank outside comparisons.
-Keep the 320 general groups reserved, including 24 still quarantined.
-The 60 diagnostic, 60 triage and 72 extra specialist families are seen.
+cases, the 256-window calibration digest and the 65,536 fixed IDs. Keep all
+15 affected DEV cases, the 52-case suite DEV panel and the original F053
+bank outside comparisons.
 
-**Release boundary.** [Candidate v2](../results/local-qualification/overnight-isolation.md)
-is inactive. Preserve its 24 exact public gate links and resolve lexical
-review, 32 histories and [rights](../results/local-qualification/overnight-rights.md)
-before activation. Re-audit both directions against actual TRAIN, generated
-answers, calibration, WSP, shortlists and historical exposures. Repeat on
-the final release files. Keep sensitive examples private.
+**Release boundary.** Candidate v2 (`CANDIDATE_HASH = 45f1ba46fc14...`,
+`artifacts/suite13-428-v2-ready`) is assembled and cleared for `public`,
+`batch`, and `reference` under `isolation-1.3-v2` (`96` exact gate links).
+Before final 5-way release runs on `runtime-v15`, add `runtime-v15` manifest
+support to `suite13.py`/`suite13_run.py`, lock 1.3 release verdict criteria,
+and re-audit isolation against the final 100K production inventory and
+release models.
 
-**Retention.** Preserve `artifacts/foundation-1228/`, `batch-1228/`,
-`overnight-1228/`, `broad-1227/`, `overnight-1226/` and `review-1226/`
-through Philip's decision. Keep historical Q4 and NVFP4 inputs. The
-[100K fused bank](../results/local-qualification/training-capacity.md)
-exceeds local disk capacity. Price durable storage and measure I/O beyond
-the page cache before committing to training.
+**Retention.** Preserve `artifacts/foundation-1228/`, `artifacts/screens-1229/`,
+`artifacts/datagen-qual-1229/`, `artifacts/suite13-428-v2-ready/`,
+`artifacts/runtime-v15/`, `batch-1228/`, `overnight-1228/`, `broad-1227/`,
+`overnight-1226/` and `review-1226/` through Philip's decision. Keep
+historical Q4 and NVFP4 inputs. The [100K fused bank](../results/local-qualification/training-capacity.md)
+projects to ~976–1,182 GiB; defer cloud storage layout (single 2 TB NVMe vs
+stratified super-shards) until right before production QAT.
 
 ## Next
 
-1. Review the training mix and controls with Philip. Distinguish prompt
-   share, optimized labels, completed reasoning and final-answer exposure.
-   Establish production rights and human-turn supply. Qualify a faster
-   writer against the B1 control on long outputs and seeded sampling.
-   The November 32-slot generator used different exactness settings.
-2. For further [binary recipe work](../results/binary-screen/result.md)
-   match exposure and elapsed time. Test rates around and below 0.5×,
-   a low-rate full15 control, 58 vs 116 windows and agentic coalescing.
-   Protect the 32 separate calibration records. Recheck the selected recipe
-   against four-bit, remove expensive changes individually and repeat the
-   16K restart. Keep original fused features for exact resume.
-3. Settle the feature shortlist. Test losses before channel gains and WSP.
-   Compare representative frozen, joint and polish WSP against ordinary
-   W1_M at fixed FC before trying refusion. Check native round cost,
-   export and residency. [DFlash 2](../results/local-qualification/overnight-depth.md)
-   trailed stock on 48 longer cases. Compare direct IQ1_S and Q1_0 before
-   selecting [control formats](../results/local-qualification/overnight-controls.md).
-4. Use paired family estimates with seeds kept together. Lock early
-   calls before longer tests and revisit borderline losses. Use learning
-   curves for architecture changes. Keep adjustments for multiple tests,
-   separate thinking, sampled, agentic and long inputs, and require fresh
-   launches for timing. Reserve unseen families for confirmation.
-5. Requalify the [fixed stock sampler](../results/local-qualification/stock-sampling.md)
-   and all arms together. Keep B1 primary, consistency 32, cache RAM zero
-   and verification blocks within 32 positions. Check B2 depth two and
-   matched target-only routing at B4/B8 on the intended serving runtime.
+1. **LR floor (`0.125×`/`0.18×`) + KL / soft-target distillation screen (pending go):**
+   Replay v4 `d1`+`d2` with `bitdraft replay-fuse --soft-targets 64` (~11 min,
+   227 MB `soft.bin`), add minimal `Distillation(alpha, temperature, top_k)` +
+   `soft.bin` verification checks, and screen `0.125×`/`0.18×` LR + KL alphas
+   against `T_lr025` on 512/384-cap DEV (plus `sampled-thinking` slice).
+2. **100K permissive source integration:** Add `nvidia/SWE-Hero-openhands-trajectories`
+   (CC-BY-4.0) and `OpenAssistant/oasst1` (Apache-2.0) + `toolace` multi-turn
+   hooks (generalizing the 6 hardcoded `swe-rebench` paths), update
+   `release/NOTICE.md`, and run license/rights + bidirectional isolation check.
+3. **Architecture & WSP v1 screening:** Port `398a40c6` WSP v1 stack (clean
+   merge with `main`), compare frozen/joint/polish WSP and channel-gain
+   candidates against the updated `0.25×` (or lower) W1_M control, and price
+   matched 4-bit + `IQ1_S` release controls.
+4. **Release benchmark plumbing:** Wire `runtime-v15` manifest support into
+   `suite13.py`/`suite13_run.py`, finalize 1.3 release verdict rules, and run
+   a complete 5-way release rehearsal before production QAT.
 
 The full original trial designs, unapproved 25–40 GPU-hour proposal and
 superseded handoffs are preserved at `ca8a46b2:tasks/fresh-qat-screen-ideas.md`.
