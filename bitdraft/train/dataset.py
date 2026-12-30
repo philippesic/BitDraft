@@ -142,10 +142,58 @@ class Capture:
     fused: bool
     fusion_sha256: str | None = None
     category: str = "unclassified"
+    soft_ids: Tensor | None = None
+    soft_logprobs: Tensor | None = None
+    soft_index: dict[int, int] | None = None
 
     @property
     def bytes(self) -> int:
         return self.features.numel() * self.features.element_size()
+
+
+def _load_soft(
+    metadata: Record,
+    files: dict[str, tuple[Path, str | None]],
+    verify: bool,
+    device: str | torch.device | None,
+) -> tuple[Tensor, Tensor, dict[int, int]]:
+    if "soft_targets" not in metadata:
+        raise ValueError("soft targets requested but missing soft_targets metadata")
+    meta = record(metadata["soft_targets"])
+    fname = string(meta.get("file", "soft.bin"))
+    k = integer(meta["k"])
+    n_pos = integer(meta["positions"])
+    if not 1 <= k <= 64 or n_pos < 1:
+        raise ValueError("invalid soft_targets geometry")
+    positions = [integer(v) for v in sequence(metadata["logit_positions"])]
+    greedy = [integer(v) for v in sequence(metadata["greedy_ids"])]
+    if len(positions) != n_pos or len(greedy) != n_pos:
+        raise ValueError("soft_targets positions disagree with logit_positions or greedy_ids")
+    if fname not in files:
+        raise ValueError("missing soft target file: " + fname)
+    spath, expected_sha = files[fname]
+    row_bytes = k * 8
+    if spath.stat().st_size != n_pos * row_bytes:
+        raise ValueError("soft target file size mismatch: " + fname)
+    raw = np.empty((n_pos, row_bytes), dtype=np.uint8)
+    _read_exact(spath, raw.data.cast("B"), expected_sha if verify else None)
+    ids = np.ascontiguousarray(raw[:, : k * 4].view(np.int32))
+    lps = np.ascontiguousarray(raw[:, k * 4 :].view(np.float32))
+    if not _finite_array(lps):
+        raise ValueError("nonfinite soft target log-probabilities")
+    if float(lps.max()) > 1e-4:
+        raise ValueError("positive soft target log-probability")
+    if k > 1 and not bool((lps[:, :-1] >= lps[:, 1:] - 1e-6).all()):
+        raise ValueError("soft target log-probabilities are not descending")
+    if not bool((ids[:, 0] == np.asarray(greedy, dtype=np.int32)).all()):
+        raise ValueError("soft target top-1 id disagrees with greedy_ids")
+    soft_ids = torch.from_numpy(ids)
+    soft_lps = torch.from_numpy(lps)
+    if device is not None:
+        soft_ids = soft_ids.to(device)
+        soft_lps = soft_lps.to(device)
+    soft_index = {pos: idx for idx, pos in enumerate(positions)}
+    return soft_ids, soft_lps, soft_index
 
 
 def _resolve_files(entry: Record, root: Path) -> dict[str, tuple[Path, str | None]]:
@@ -171,6 +219,7 @@ def load_capture(
     allow_tails: bool = False,
     readers: ThreadPoolExecutor | None = None,
     verify: bool = False,
+    load_soft: bool = False,
 ) -> Capture:
     record_id = string(entry["id"])
     meta_path = resolve_ref(entry["metadata"], root, verify=verify)
@@ -211,7 +260,21 @@ def load_capture(
         features = torch.from_numpy(values)
         if device is not None:
             features = features.to(device)
-        return Capture(record_id, tokens, features, selected, True, fusion_sha, category)
+        soft_ids, soft_lps, soft_index = (
+            _load_soft(metadata, files, verify, device) if load_soft else (None, None, None)
+        )
+        return Capture(
+            record_id,
+            tokens,
+            features,
+            selected,
+            True,
+            fusion_sha,
+            category,
+            soft_ids,
+            soft_lps,
+            soft_index,
+        )
     if semantics != TAP_SEMANTICS:
         raise ValueError("unsupported capture feature semantics: " + semantics)
     suffix = "f16" if half else "f32"
@@ -251,7 +314,21 @@ def load_capture(
     features = features.view(n, len(TAPS) * hidden)
     if device is not None:
         features = features.to(device)
-    return Capture(record_id, tokens, features, selected, False, None, category)
+    soft_ids, soft_lps, soft_index = (
+        _load_soft(metadata, files, verify, device) if load_soft else (None, None, None)
+    )
+    return Capture(
+        record_id,
+        tokens,
+        features,
+        selected,
+        False,
+        None,
+        category,
+        soft_ids,
+        soft_lps,
+        soft_index,
+    )
 
 
 class CaptureCache:
@@ -263,6 +340,7 @@ class CaptureCache:
         allow_tails: bool = False,
         verify: bool = False,
         max_entries: int = 1,
+        load_soft: bool = False,
     ) -> None:
         if max_entries < 1:
             raise ValueError("max_entries must be positive")
@@ -271,6 +349,7 @@ class CaptureCache:
         self.allow_tails = allow_tails
         self.verify = verify
         self.max_entries = max_entries
+        self.load_soft = load_soft
         self._entries: OrderedDict[str, Capture] = OrderedDict()
         self._loader: ThreadPoolExecutor | None = None
         self._readers: ThreadPoolExecutor | None = None
@@ -313,6 +392,7 @@ class CaptureCache:
             allow_tails=self.allow_tails,
             readers=self._readers,
             verify=self.verify,
+            load_soft=self.load_soft,
         )
 
     def get(self, key: str, entry: Record, root: Path) -> Capture:
@@ -381,8 +461,10 @@ class TrainingCorpus:
         allow_tails: bool = False,
         verify: bool = False,
         calibration_only: bool = False,
+        load_soft: bool = False,
     ) -> None:
         self.calibration_only = calibration_only
+        self.load_soft = load_soft
         if type(seed) is not int or seed < 0:
             raise ValueError("nonnegative seed required")
         if type(slots) is not int or not 2 <= slots <= MAXIMUM_SLOTS:
@@ -442,6 +524,7 @@ class TrainingCorpus:
             min_labels=self.min_labels,
             allow_tails=self.allow_tails,
             verify=self.verify,
+            load_soft=self.load_soft,
         )
         self._build_plan()
 
@@ -514,6 +597,12 @@ class TrainingCorpus:
                 raise ValueError("record and corpus fusion_sha256 differ: " + record_id)
             if metadata.get("target_sha256", self.target_sha256) != self.target_sha256:
                 raise ValueError("record and corpus target_sha256 differ: " + record_id)
+            if self.load_soft:
+                if "soft_targets" not in metadata:
+                    raise ValueError("missing soft_targets metadata: " + record_id)
+                st_file = string(record(metadata["soft_targets"]).get("file", "soft.bin"))
+                if st_file not in _resolve_files(row, root):
+                    raise ValueError("missing soft target file for record: " + record_id)
             prompt_hash = prompt_identity(metadata)
             guard.check(
                 row,

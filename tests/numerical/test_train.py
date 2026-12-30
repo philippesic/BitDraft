@@ -836,3 +836,151 @@ def test_finite_array_exhaustive_fp16_and_span_supervision() -> None:
     assert all(len(w.labels) >= 3 and len(w.labels) <= 15 for w in windows)
     assert any(w.anchor == 2 and len(w.labels) == 9 for w in windows)
     assert all(w.anchor != 10 for w in windows)
+
+
+def test_soft_target_kl_distillation_parity_gradients_and_validation(tmp_path: Path) -> None:
+    import pytest
+
+    from bitdraft.config import Distillation
+    from bitdraft.io import file_ref, integer, write_json
+
+    geom = tiny_geometry(layers=1)
+    inputs = make_tiny_inputs(tmp_path / "inputs", geometry=geom, records=1)
+
+    # 1. alpha=0.0 matches distillation=None bit-identically (recipe hash + export)
+    cfg_none = replace(_cfg(tmp_path / "none", inputs), updates=2, geometry=geom.to_dict())
+    cfg_zero = replace(
+        cfg_none, output=tmp_path / "zero", distillation=Distillation(alpha=0.0, temperature=2.0)
+    )
+    assert cfg_none.recipe_hash() == cfg_zero.recipe_hash()
+    res_none = run_training(cfg_none)
+    res_zero = run_training(cfg_zero)
+    assert res_none["last_loss"] == res_zero["last_loss"]
+    assert record(res_none["export"])["sha256"] == record(res_zero["export"])["sha256"]
+    assert "distillation" not in res_zero
+
+    # 2. Missing soft.bin fails closed when KL is active
+    cfg_kl_missing = replace(
+        cfg_none,
+        output=tmp_path / "missing",
+        distillation=Distillation(alpha=0.5, temperature=2.0, top_k=4),
+    )
+    assert cfg_kl_missing.recipe_hash() != cfg_none.recipe_hash()
+    with pytest.raises(ValueError, match="missing soft_targets metadata"):
+        run_training(cfg_kl_missing)
+
+    # 3. Attach a valid capture.cpp-layout soft.bin (k=4) to the corpus record
+    corpus_data = read_json(inputs.corpus)
+    row = record(sequence(corpus_data["records"])[0])
+    meta_path = Path(str(record(row["metadata"])["path"]))
+    meta = read_json(meta_path)
+    positions = [integer(x) for x in sequence(meta["logit_positions"])]
+    greedy = [integer(x) for x in sequence(meta["greedy_ids"])]
+    k = 4
+    soft_path = meta_path.parent / "soft.bin"
+
+    def write_soft(ids: np.ndarray, lps: np.ndarray) -> None:
+        buf = np.concatenate(
+            [ids.astype(np.int32).view(np.uint8), lps.astype(np.float32).view(np.uint8)], axis=1
+        )
+        soft_path.write_bytes(buf.tobytes())
+        files = [
+            record(f)
+            for f in sequence(row["files"])
+            if not str(record(f)["path"]).endswith("soft.bin")
+        ]
+        files.append(file_ref(soft_path, inputs.corpus.parent))
+        row["files"] = files
+        meta["soft_targets"] = {"file": "soft.bin", "k": k, "positions": len(positions)}
+        write_json(meta_path, meta)
+        row["metadata"] = file_ref(meta_path, inputs.corpus.parent)
+        write_json(inputs.corpus, corpus_data)
+
+    rng = np.random.default_rng(7)
+    n_pos = len(positions)
+    vocab_size = load_w1m(
+        inputs.source, inputs.baseline, inputs.vocabulary, geometry=geom
+    ).vocabulary.shape[0]
+    ids = np.zeros((n_pos, k), dtype=np.int32)
+    lps = np.zeros((n_pos, k), dtype=np.float32)
+    for i, g in enumerate(greedy):
+        others = [t for t in range(vocab_size) if t != g]
+        chosen = [g, *rng.choice(others, size=k - 1, replace=False).tolist()]
+        raw_logits = np.array([3.0, 2.0, 1.0, 0.2], dtype=np.float64) + rng.uniform(
+            -0.1, 0.1, size=k
+        )
+        raw_logits.sort()
+        raw_logits = raw_logits[::-1]
+        log_z = float(np.log(np.exp(raw_logits).sum() + 0.5))
+        ids[i] = chosen
+        lps[i] = (raw_logits - log_z).astype(np.float32)
+    write_soft(ids, lps)
+
+    # 4. Run active KL training and verify runtime witness + distinct weights
+    cfg_kl = replace(
+        cfg_none,
+        output=tmp_path / "kl",
+        distillation=Distillation(alpha=0.5, temperature=2.0, top_k=4),
+    )
+    res_kl = run_training(cfg_kl)
+    d_info = record(res_kl["distillation"])
+    assert d_info["soft_positions_used"] == record(res_kl["clocks"])["observed_labels"]
+    assert float(str(d_info["last_kl_loss"])) > 0.0
+    assert record(res_kl["export"])["sha256"] != record(res_none["export"])["sha256"]
+
+    # 5. Exact numerical check: group_loss matches explicit reference 0.5*CE + 0.5*T^2*KL
+    with TrainingCorpus(inputs.corpus, shape=geom, slots=4, load_soft=True, verify=True) as corpus:
+        model = load_w1m(inputs.source, inputs.baseline, inputs.vocabulary, geometry=geom)
+        trainer = Trainer(model, corpus, cfg_kl)
+        cap, windows, _ = corpus.sample(0)
+        got = trainer.group_loss(cap, windows[:2], slots=4)
+        # Explicit reference on same inputs
+        hidden = model.group_hidden(
+            cap.features, cap.tokens, tuple(w.anchor for w in windows[:2]), 4, cap.fused
+        )
+        rows_idx, labels_t, weights_t = trainer._label_tensors(windows[:2], 4, 2)
+        logits = model.scores(hidden.view(-1, hidden.shape[-1]).index_select(0, rows_idx))
+        ce = torch.nn.functional.cross_entropy(logits, labels_t, reduction="none")
+        assert (
+            cap.soft_index is not None
+            and cap.soft_ids is not None
+            and cap.soft_logprobs is not None
+        )
+        s_rows = [
+            cap.soft_index[w.anchor + off]
+            for w in windows[:2]
+            for off in range(min(len(w.labels), 3))
+        ]
+        t_ids = cap.soft_ids[s_rows].long()
+        t_lp = cap.soft_logprobs[s_rows].float() / 2.0
+        kl = (
+            torch.softmax(t_lp, dim=-1)
+            * (
+                torch.log_softmax(t_lp, dim=-1)
+                - torch.log_softmax(logits.float() / 2.0, dim=-1).gather(-1, t_ids)
+            )
+        ).sum(dim=-1) * 4.0
+        ref = ((0.5 * ce + 0.5 * kl) * weights_t).sum()
+        assert torch.allclose(got, ref.detach(), atol=1e-5)
+
+    # 6. Fail-closed validation checks on corrupt soft.bin
+    bad_ids = ids.copy()
+    bad_ids[0, 0] = (bad_ids[0, 0] + 1) % vocab_size
+    write_soft(bad_ids, lps)
+    with pytest.raises(ValueError, match="top-1 id disagrees"):
+        with TrainingCorpus(inputs.corpus, shape=geom, slots=4, load_soft=True, verify=True) as c:
+            c.sample(0)
+
+    bad_lps = lps.copy()
+    bad_lps[0, 0], bad_lps[0, 1] = bad_lps[0, 1], bad_lps[0, 0]
+    write_soft(ids, bad_lps)
+    with pytest.raises(ValueError, match="not descending"):
+        with TrainingCorpus(inputs.corpus, shape=geom, slots=4, load_soft=True, verify=True) as c:
+            c.sample(0)
+
+    pos_lps = lps.copy()
+    pos_lps[0, 0] = 0.5
+    write_soft(ids, pos_lps)
+    with pytest.raises(ValueError, match="positive soft target"):
+        with TrainingCorpus(inputs.corpus, shape=geom, slots=4, load_soft=True, verify=True) as c:
+            c.sample(0)

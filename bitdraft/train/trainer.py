@@ -269,6 +269,9 @@ class Trainer:
         self.updates = 0
         self.cursor = 0
         self.last_loss: float | None = None
+        self.last_ce_loss: float | None = None
+        self.last_kl_loss: float | None = None
+        self.soft_positions_used = 0
         self.last_gradient_norm = 0.0
         self.pieces = 0
         self.split_steps = 0
@@ -381,15 +384,70 @@ class Trainer:
         head = selected.detach().requires_grad_()
         total = torch.zeros((), device=hidden.device)
         targets = labels.shape[0]
+        distill = self.config.distillation
+        use_kl = distill is not None and distill.active
+        batch_soft_ids: Tensor | None = None
+        batch_soft_lps: Tensor | None = None
+        if use_kl:
+            assert distill is not None
+            if (
+                capture.soft_ids is None
+                or capture.soft_logprobs is None
+                or capture.soft_index is None
+            ):
+                raise ValueError("KL distillation enabled but capture lacks soft targets")
+            if capture.soft_ids.shape[1] < distill.top_k:
+                raise ValueError(
+                    "capture soft target top_k smaller than requested distillation top_k"
+                )
+            lengths = tuple(min(len(w.labels), size - 1) for w in windows)
+            soft_rows = [
+                capture.soft_index[w.anchor + offset]
+                for w, length in zip(windows, lengths, strict=True)
+                for offset in range(length)
+            ]
+            row_idx = torch.tensor(soft_rows, dtype=torch.int64, device=capture.soft_ids.device)
+            batch_soft_ids = capture.soft_ids.index_select(0, row_idx)[:, : distill.top_k].to(
+                hidden.device, non_blocking=True
+            )
+            batch_soft_lps = capture.soft_logprobs.index_select(0, row_idx)[:, : distill.top_k].to(
+                hidden.device, non_blocking=True
+            )
+        ce_total = torch.zeros((), device=hidden.device)
+        kl_total = torch.zeros((), device=hidden.device)
         for start in range(0, targets, HEAD_ROWS):
             end = start + HEAD_ROWS
             logits = self.model.scores(head[start:end])
-            losses = torch.nn.functional.cross_entropy(logits, labels[start:end], reduction="none")
+            ce = torch.nn.functional.cross_entropy(logits, labels[start:end], reduction="none")
+            if use_kl:
+                assert (
+                    distill is not None
+                    and batch_soft_ids is not None
+                    and batch_soft_lps is not None
+                )
+                t_ids = batch_soft_ids[start:end].long()
+                inv_temp = 1.0 / distill.temperature
+                t_scaled = batch_soft_lps[start:end].float() * inv_temp
+                t_log_probs = torch.log_softmax(t_scaled, dim=-1)
+                t_probs = torch.softmax(t_scaled, dim=-1)
+                s_log_probs = torch.log_softmax(logits.float() * inv_temp, dim=-1).gather(-1, t_ids)
+                kl = (t_probs * (t_log_probs - s_log_probs)).sum(dim=-1) * (
+                    distill.temperature * distill.temperature
+                )
+                losses = (1.0 - distill.alpha) * ce + distill.alpha * kl
+                ce_total = ce_total + (ce * weights[start:end]).sum().detach()
+                kl_total = kl_total + (kl * weights[start:end]).sum().detach()
+            else:
+                losses = ce
             loss = (losses * weights[start:end]).sum()
             torch.autograd.backward(loss)
             total = total + loss.detach()
         if not bool(torch.isfinite(total)) or head.grad is None:
             raise ValueError("nonfinite loss")
+        if use_kl:
+            self.soft_positions_used += int(targets)
+            self.last_ce_loss = float(ce_total)
+            self.last_kl_loss = float(kl_total)
         torch.autograd.backward(selected, head.grad)
         return total
 
@@ -808,6 +866,17 @@ class Trainer:
                             "gradient_norm": self.last_gradient_norm,
                             "binary_counts": self.binary_counts,
                             "clocks": self.clocks.encode(),
+                            **(
+                                {
+                                    "distillation": {
+                                        "soft_positions_used": self.soft_positions_used,
+                                        "ce_loss": self.last_ce_loss,
+                                        "kl_loss": self.last_kl_loss,
+                                    }
+                                }
+                                if cfg.distillation is not None and cfg.distillation.active
+                                else {}
+                            ),
                             **({"telemetry": telem} if telem is not None else {}),
                         }
                     )
@@ -866,6 +935,18 @@ class Trainer:
                 "pieces": self.pieces,
                 "split_steps": self.split_steps,
                 "max_pieces": self.max_pieces,
+                **(
+                    {
+                        "distillation": cfg.distillation.encode()
+                        | {
+                            "soft_positions_used": self.soft_positions_used,
+                            "last_ce_loss": self.last_ce_loss,
+                            "last_kl_loss": self.last_kl_loss,
+                        }
+                    }
+                    if cfg.distillation is not None and cfg.distillation.active
+                    else {}
+                ),
                 "peak_cuda_allocated_bytes": torch.cuda.max_memory_allocated()
                 if self.model.vocabulary.device.type == "cuda"
                 else None,
@@ -897,6 +978,7 @@ def run_training(config: TrainConfig) -> Record:
         min_labels=config.min_labels,
         allow_tails=config.allow_tails,
         verify=True,
+        load_soft=bool(config.distillation is not None and config.distillation.active),
     ) as corpus:
         will_calibrate = config.mode == "fresh" and config.calibration is not None
         model = load_w1m(

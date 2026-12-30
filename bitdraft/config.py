@@ -314,6 +314,40 @@ class Features:
 
 
 @dataclass(frozen=True)
+class Distillation:
+    alpha: float = 0.0
+    temperature: float = 1.0
+    top_k: int = 64
+
+    def __post_init__(self) -> None:
+        if (
+            type(self.alpha) is not float
+            or not math.isfinite(self.alpha)
+            or not 0.0 <= self.alpha <= 1.0
+        ):
+            raise ValueError("distillation alpha must be finite in [0, 1]")
+        if (
+            type(self.temperature) is not float
+            or not math.isfinite(self.temperature)
+            or self.temperature <= 0.0
+        ):
+            raise ValueError("distillation temperature must be positive and finite")
+        if type(self.top_k) is not int or not 1 <= self.top_k <= 64:
+            raise ValueError("distillation top_k must be between 1 and 64")
+
+    @property
+    def active(self) -> bool:
+        return self.alpha > 0.0
+
+    def encode(self) -> Record:
+        return {
+            "alpha": self.alpha,
+            "temperature": self.temperature,
+            "top_k": self.top_k,
+        }
+
+
+@dataclass(frozen=True)
 class Sample:
     sequences: int
     windows: int
@@ -365,6 +399,7 @@ class TrainConfig:
     geometry: Record | None = None
     binary_update: BinaryMode = "reference"
     calibration_corpus: Path | None = None
+    distillation: Distillation | None = None
 
     def __post_init__(self) -> None:
         if self.mode not in ("fresh", "resume", "continue", "branch"):
@@ -405,6 +440,8 @@ class TrainConfig:
             payload["calibration_corpus"] = sha256_file(self.calibration_corpus)
         if self.binary_update != "reference":
             payload["binary_update"] = self.binary_update
+        if self.distillation is not None and self.distillation.active:
+            payload["distillation"] = self.distillation.encode()
         return sha256_bytes(canonical_json(payload))
 
     @classmethod
@@ -511,6 +548,14 @@ class TrainConfig:
             if "output" in raw
             else (base / "run-output").resolve()
         )
+        distillation: Distillation | None = None
+        if raw.get("distillation") is not None:
+            d_raw = record(raw["distillation"])
+            distillation = Distillation(
+                alpha=number(d_raw.get("alpha", 0.0)),
+                temperature=number(d_raw.get("temperature", 1.0)),
+                top_k=integer(d_raw.get("top_k", 64)),
+            )
         return cls(
             source=resolve_ref(raw["source"], base, verify=True),
             baseline=resolve_ref(baseline_raw, base, verify=True),
@@ -549,6 +594,7 @@ class TrainConfig:
             initial_export=boolean(raw["initial_export"]) if "initial_export" in raw else False,
             geometry=record(raw["geometry"]) if raw.get("geometry") is not None else None,
             binary_update=cast(BinaryMode, string(raw.get("binary_update", "reference"))),
+            distillation=distillation,
         )
 
 

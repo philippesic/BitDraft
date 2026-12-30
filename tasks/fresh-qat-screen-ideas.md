@@ -95,7 +95,9 @@ requires independent comparisons, a complete rehearsal and a separate go.
 
 ## State
 
-2026-12-29, 20:45. Datagen qualification, Training #1–#4 screens, and `suite13-v2` end-to-end activation complete (`219 GiB` free after approved `-185 GiB` raw-tap cleanup).
+2026-12-30, 00:05. Datagen, base training recipe (`0.25×` LR + hard CE + `lw=116` + fast `w1m.py`), `suite13-v2` + `runtime-v15` wiring, and GCP `bitdraft` billing kill-switch all complete (`205 GiB` free).
+- **LR floor & KL distillation screen (F090):** Replayed all 967 v4 records with `soft_targets=64` (`10m`, 0-ULP exact `fused.f16`, `227.5 MB` `soft.bin`) and trained 8 fits (`0` allocator warnings, `+3.3%` KL loop overhead), scored across `1,536` 512/384-cap DEV requests (`0` mismatches). `0.125×` LR lost on every slice (`−0.44` general, `−1.27` agentic), locking **`0.25×` LR (`sign=0.001`, others=`2.5e-6`)** as the clear peak. Top-64 KL at `T=1` was a wash (`+0.28` general, `−0.37` agentic, `−0.24` tools at `α=0.25`) and `T=2` crashed `−2.7` to `−3.8 pp` — **keep hard CE (`alpha=0`), skip `soft.bin` for 100K**. Opt-in `Distillation` support remains tested in `bitdraft/`. See [kl-and-lr-floor.md](../results/local-qualification/kl-and-lr-floor.md).
+- **GCP `bitdraft` billing safety:** Installed `gcloud` (`596.0.2`), verified `PREEMPTIBLE_NVIDIA_RTX_PRO_6000_GPUS = 1` + `GPUS_ALL_REGIONS = 1`, deployed & dry-run verified free-tier `billing-killswitch` Cloud Function wired to both existing budgets (`$390` gross credit fires at `>= $350 / 90%`; `$1/mo` uncovered fires at `>= $0.50 / 50%`) to stop/delete VMs and unlink billing.
 - **Datagen qualification & full-budget weighting (F088):** Persistent single-step `bitdraft replay-fuse` (`0a94c243`) verified 0-ULP byte-identical on 64 real NVFP4 records (`145,021` tokens, `3,208.4` tok/s → `17.7h`/100K on 5080, `<1.5 GiB` scratch). `B8_qual` writer verified `24/24` exact vs `B1_ref` across caps `384`–`1536` and seeded sampling (`403.7` tok/s, `2.20×` B1, `~31.5h`/100K on 5080). Full-budget prompt caps (`D_cap128_think384`, `D_cap128_all`, 1,024 512/384-cap DEV req) hurt general (`−0.56` to `−0.87 pp`) with no tool gain — **keep natural weighting (`C_core`)**. Vetted permissive 100K additions: `nvidia/SWE-Hero-openhands-trajectories` (CC-BY-4.0) and `OpenAssistant/oasst1` (Apache-2.0). See [datagen-qualification.md](../results/local-qualification/datagen-qualification.md).
 - **Training #1–#4 screens & fixes (F089):** 12 fits + 2,048 512/384-cap DEV req (`0` mismatches):
   - **`0.25×` LR (`sign 0.001`, others `2.5e-6`)** beat `0.5×` on general (`+0.33 pp`), thinking (`+0.83 pp`) and agentic (`+1.32 pp`) across both draws with zero tool loss — still on the bottom edge (`0.125×`/`0.18×` next). Keep `clip=1.0` default.
@@ -133,24 +135,18 @@ stratified super-shards) until right before production QAT.
 
 ## Next
 
-1. **LR floor (`0.125×`) + KL / soft-target distillation screen (pending go):**
-   Replay v4 `d1`+`d2` with `bitdraft replay-fuse --soft-targets 64` (~11 min,
-   227 MB `soft.bin`), add minimal `Distillation(alpha, temperature, top_k)` +
-   `soft.bin` verification checks, and screen KL alphas (and optionally
-   `0.125×` LR) against `T_lr025` on 512/384-cap DEV (plus `sampled-thinking`).
-2. **100K permissive source pinning (adapters landed):** `swe-hero`, `oasst1`,
-   and `toolace-multiturn` adapters, generalized agentic repo/issue guards,
-   and `release/NOTICE.md` updates are merged; once HF parquet shards for
-   `SWE-Hero` and `OASST1` are downloaded, pin real commit/shard SHA-256s and
-   run bidirectional isolation.
-3. **Architecture & WSP v1 screening:** Port `398a40c6` WSP v1 stack (clean
-   merge with `main`), compare frozen/joint/polish WSP and channel-gain
-   candidates against the updated W1_M control, and price matched 4-bit +
-   `IQ1_S` release controls.
-4. **Release benchmark readiness (`runtime-v15` wiring landed):** `suite13-v2`
-   now supports manifest-bound `--runtime` (`artifacts/runtime-v15/manifest/runtime.json`)
-   with full fail-closed verification; finalize 1.3 release verdict rules and
-   run a complete 5-way release rehearsal before production QAT.
+1. **Architecture & WSP v1 screening (ready for go):** Port `398a40c6` WSP v1
+   stack (clean merge with `main`), compare frozen/joint/polish WSP and
+   architecture/channel-gain candidates against our locked `0.25×` W1_M
+   control, and price matched 4-bit + `IQ1_S` release controls.
+2. **100K permissive source pinning:** Download HF shards for
+   `nvidia/SWE-Hero-openhands-trajectories` (CC-BY-4.0) and
+   `OpenAssistant/oasst1` (Apache-2.0), pin real commit/shard SHA-256s in
+   `sources.py` + `retrain-sources-v1.json`, and run bidirectional isolation.
+3. **Cloud readiness & release verdict:** Confirm exact `$400` GCP credit
+   eligibility in Console (`Billing → Credits`), request quota bump (`1 → 4`
+   Spot G4 GPUs + `2,500 GB` SSD in `us-central1` if running multi-GPU),
+   finalize 1.3 release verdict rules, and run a 5-way rehearsal on `runtime-v15`.
 
 The full original trial designs, unapproved 25–40 GPU-hour proposal and
 superseded handoffs are preserved at `ca8a46b2:tasks/fresh-qat-screen-ideas.md`.
