@@ -7,6 +7,7 @@ import pytest
 
 from bitdraft.cli import build_parser
 from bitdraft.config import (
+    BinaryCalibration,
     Features,
     Grouping,
     Optimization,
@@ -158,6 +159,25 @@ def test_cli_parser_all_subcommands() -> None:
             "shortlist",
             ["shortlist", "exp.gguf", "corpus.json", "out", "--min-labels", "3", "--slots", "4"],
         ),
+        (
+            "shortlist",
+            [
+                "shortlist",
+                "exp.gguf",
+                "out",
+                "--shortlist-i32",
+                "sl.i32",
+                "--derived",
+                "--no-full",
+                "--no-rows-only",
+            ],
+        ),
+        (
+            "shortlist-verify",
+            ["shortlist-verify", "compact.gguf", "--require-target-table"],
+        ),
+        ("a8-export", ["a8-export", "src.gguf", "dst.gguf"]),
+        ("a8-verify", ["a8-verify", "dst.gguf", "--source", "src.gguf"]),
         (
             "eval-dev",
             ["eval-dev", "cfg.json", "dev.json", "--checkpoint", "ckpt.pt", "--slots", "4"],
@@ -759,4 +779,127 @@ def test_train_config_calibration_clearance_bundle_validation(tmp_path: Path) ->
             output=tmp_path / "out",
             calibration_clearance_bundle=cal_bundle,
             calibration_clearance_bundle_sha256=str(cal_ref["sha256"]),
+        )
+
+
+def test_gate_up_bits_and_col_gptq_config_validation(tmp_path: Path) -> None:
+    for name in ("source.gguf", "base.gguf", "vocab.gguf", "corpus.json"):
+        (tmp_path / name).write_bytes(b"ok")
+    base_spec: Record = {
+        "source": "source.gguf",
+        "baseline": "base.gguf",
+        "vocabulary": "vocab.gguf",
+        "corpus": "corpus.json",
+        "output": "out",
+        "device": "cpu",
+        "calibration": {"sequences": 4, "windows": 2, "seed": 7},
+    }
+    cfg_default = TrainConfig.from_file(write_json(tmp_path / "default.json", base_spec))
+    cfg_ref = TrainConfig.from_file(
+        write_json(
+            tmp_path / "ref.json",
+            base_spec
+            | {
+                "gate_up_bits": 4,
+                "calibration": {"sequences": 4, "windows": 2, "seed": 7, "mode": "reference"},
+            },
+        )
+    )
+    assert cfg_default.gate_up_bits == 4
+    assert cfg_default.recipe_hash() == cfg_ref.recipe_hash()
+
+    cfg_a8 = TrainConfig.from_file(
+        write_json(tmp_path / "a8.json", base_spec | {"gate_up_bits": 8})
+    )
+    assert cfg_a8.gate_up_bits == 8
+    assert cfg_a8.recipe_hash() != cfg_default.recipe_hash()
+
+    cfg_gptq = TrainConfig.from_file(
+        write_json(
+            tmp_path / "gptq.json",
+            base_spec
+            | {
+                "gate_up_bits": 8,
+                "calibration": {
+                    "sequences": 4,
+                    "windows": 2,
+                    "seed": 7,
+                    "mode": "col_gptq",
+                    "damp_gate_up": 0.25,
+                    "damp_down": 0.5,
+                    "passes_gate_up": 3,
+                    "passes_down": 2,
+                    "match_source_path": True,
+                },
+            },
+        )
+    )
+    assert cfg_gptq.calibration_policy == BinaryCalibration(mode="col_gptq")
+    assert cfg_gptq.recipe_hash() != cfg_a8.recipe_hash()
+
+    with pytest.raises(ValueError, match="gate_up_bits"):
+        TrainConfig.from_file(
+            write_json(tmp_path / "bad_bits.json", base_spec | {"gate_up_bits": 2})
+        )
+    with pytest.raises(ValueError, match="plain"):
+        TrainConfig.from_file(
+            write_json(
+                tmp_path / "bad_plain.json",
+                {
+                    "source": "source.gguf",
+                    "baseline": "base.gguf",
+                    "vocabulary": "vocab.gguf",
+                    "corpus": "corpus.json",
+                    "device": "cpu",
+                    "plain": True,
+                    "gate_up_bits": 8,
+                },
+            )
+        )
+    with pytest.raises(ValueError, match="calibration sample"):
+        TrainConfig(
+            source=tmp_path / "source.gguf",
+            baseline=tmp_path / "base.gguf",
+            vocabulary=tmp_path / "vocab.gguf",
+            corpus=tmp_path / "corpus.json",
+            output=tmp_path / "o",
+            device="cpu",
+            calibration_policy=BinaryCalibration(mode="col_gptq"),
+        )
+    with pytest.raises(ValueError, match="learned input gains"):
+        TrainConfig(
+            source=tmp_path / "source.gguf",
+            baseline=tmp_path / "base.gguf",
+            vocabulary=tmp_path / "vocab.gguf",
+            corpus=tmp_path / "corpus.json",
+            output=tmp_path / "o",
+            device="cpu",
+            calibration=Sample(4, 2, 7),
+            features=Features(gain="off"),
+            calibration_policy=BinaryCalibration(mode="col_gptq"),
+        )
+    with pytest.raises(ValueError, match="damping"):
+        BinaryCalibration(mode="col_gptq", damp_gate_up=0.0)
+    with pytest.raises(ValueError, match="gain bounds"):
+        BinaryCalibration(mode="col_gptq", min_gain=2.0, max_gain=5.0)
+    with pytest.raises(ValueError, match="passes"):
+        BinaryCalibration(mode="col_gptq", passes_gate_up=0)
+    with pytest.raises(ValueError, match="explicit calibration.mode"):
+        TrainConfig.from_file(
+            write_json(
+                tmp_path / "implicit_mode.json",
+                base_spec
+                | {"calibration": {"sequences": 4, "windows": 2, "seed": 7, "damp_gate_up": 0.2}},
+            )
+        )
+    with pytest.raises(ValueError, match="not both"):
+        TrainConfig.from_file(
+            write_json(
+                tmp_path / "dual_policy.json",
+                base_spec
+                | {
+                    "calibration": {"sequences": 4, "windows": 2, "seed": 7, "mode": "col_gptq"},
+                    "calibration_policy": {"mode": "reference"},
+                },
+            )
         )

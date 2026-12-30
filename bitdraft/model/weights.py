@@ -12,13 +12,16 @@ from torch import Tensor
 
 from bitdraft.config import Features
 from bitdraft.io import sha256_file
+from bitdraft.model.gguf_io import FastGGUFReader, FastTensor, open_gguf
 from bitdraft.model.w1m import W1M, Geometry, bound_latents
 
 TAPS = (2, 6, 10, 14, 18, 22, 26, 30)
 TABLE_SUFFIXES = (".attn_q.weight", ".attn_k.weight", ".attn_v.weight", ".attn_output.weight")
 SKIPPED_METADATA_PREFIXES = ("GGUF.", "dflash.w1ax.", "dflash.component.")
 
-NativeArray: TypeAlias = "np.ndarray[tuple[int, ...], np.dtype[np.uint8 | np.int32 | np.float32]]"
+NativeArray: TypeAlias = (
+    "np.ndarray[tuple[int, ...], np.dtype[np.uint8 | np.int8 | np.int32 | np.float16 | np.float32]]"
+)
 PayloadBytes: TypeAlias = "np.ndarray[tuple[int, ...], np.dtype[np.uint8]]"
 FloatArray: TypeAlias = "np.ndarray[tuple[int, ...], np.dtype[np.float32]]"
 
@@ -38,30 +41,6 @@ class QuantType(Protocol):
     def value(self) -> int: ...
 
 
-class TensorRecord(Protocol):
-    @property
-    def name(self) -> str: ...
-    @property
-    def shape(self) -> Sequence[int]: ...
-    @property
-    def data(self) -> object: ...
-    @property
-    def tensor_type(self) -> QuantType: ...
-
-
-class Field(Protocol):
-    @property
-    def types(self) -> Sequence[QuantType]: ...
-    def contents(self) -> object: ...
-
-
-class Reader(Protocol):
-    @property
-    def tensors(self) -> list[TensorRecord]: ...
-    @property
-    def fields(self) -> dict[str, Field]: ...
-
-
 class GGUFWriterProto(Protocol):
     fout: list[BinaryIO] | None
     state: object
@@ -74,7 +53,14 @@ class GGUFWriterProto(Protocol):
     def add_string(self, key: str, value: str) -> None: ...
     def add_bool(self, key: str, value: bool) -> None: ...
     def add_array(self, key: str, value: Sequence[object]) -> None: ...
-    def add_tensor(self, key: str, value: NativeArray, raw_dtype: object) -> None: ...
+    def add_tensor(
+        self,
+        _key: str,
+        _value: NativeArray,
+        /,
+        raw_shape: Sequence[int] | None = None,
+        raw_dtype: object = None,
+    ) -> None: ...
     def write_header_to_file(self) -> None: ...
     def write_kv_data_to_file(self) -> None: ...
     def write_ti_data_to_file(self) -> None: ...
@@ -104,7 +90,6 @@ class GGUFApi(Protocol):
     def GGMLQuantizationType(self) -> QuantTypes: ...
     @property
     def WriterState(self) -> WriterStates: ...
-    def GGUFReader(self, path: str) -> Reader: ...
     def GGUFWriter(self, path: None, kind: str) -> GGUFWriterProto: ...
     def GGUFValueType(self, value: int) -> object: ...
     def dequantize(self, data: object, kind: object) -> ArrayLike: ...
@@ -173,7 +158,7 @@ def fusion_identity(operand: Tensor) -> str:
     return digest.hexdigest()
 
 
-def _decode_tensor(item: TensorRecord, shape: tuple[int, ...]) -> Tensor:
+def _decode_tensor(item: FastTensor, shape: tuple[int, ...]) -> Tensor:
     decoded = np.ascontiguousarray(
         gguf_api().dequantize(item.data, item.tensor_type), dtype=np.float32
     ).reshape(shape)
@@ -185,20 +170,18 @@ def _decode_tensor(item: TensorRecord, shape: tuple[int, ...]) -> Tensor:
     return operand
 
 
-def _tensor_map(reader: Reader, label: str) -> dict[str, TensorRecord]:
+def _tensor_map(reader: FastGGUFReader, label: str) -> dict[str, FastTensor]:
     records = {item.name: item for item in reader.tensors}
     if len(records) != len(reader.tensors):
         raise ValueError("duplicate tensors in " + label)
     return records
 
 
-def _check_k_table(
-    records: dict[str, TensorRecord], name: str, shape: tuple[int, ...]
-) -> TensorRecord:
+def _check_k_table(records: dict[str, FastTensor], name: str, shape: tuple[int, ...]) -> FastTensor:
     item = records.get(name)
     if item is None or item.tensor_type.name not in {"Q4_K", "Q6_K"}:
         raise ValueError("Baseline table must be Q4_K or Q6_K: " + name)
-    if tuple(int(v) for v in reversed(item.shape)) != shape:
+    if tuple(int(v) for v in reversed(item.shape.tolist())) != shape:
         raise ValueError("Baseline table geometry mismatch: " + name)
     return item
 
@@ -206,12 +189,11 @@ def _check_k_table(
 def load_fc(baseline: Path, geometry: Geometry | None = None) -> tuple[Tensor, str]:
     cfg = Geometry() if geometry is None else geometry
     expected_shape = (cfg.hidden, cfg.hidden * cfg.taps)
-    reader = gguf_api().GGUFReader(str(baseline))
-    if isinstance(reader.fields, dict):
-        reader.fields.clear()
-    records = _tensor_map(reader, "Baseline")
-    operand = _decode_tensor(_check_k_table(records, "fc.weight", expected_shape), expected_shape)
-    del records, reader
+    with open_gguf(baseline) as reader:
+        records = _tensor_map(reader, "Baseline")
+        operand = _decode_tensor(
+            _check_k_table(records, "fc.weight", expected_shape), expected_shape
+        )
     return operand, fusion_identity(operand)
 
 
@@ -223,92 +205,93 @@ def load_w1m(
     plain: bool = False,
     features: Features | None = None,
     latent_multiple: float | None = 3.0,
+    gate_up_bits: int = 4,
 ) -> W1M:
     cfg = Geometry() if geometry is None else geometry
     expected = shapes(cfg)
-    api = gguf_api()
-    source_reader = api.GGUFReader(str(source))
-    source_records = _tensor_map(source_reader, "source")
-    if set(source_records) != set(expected):
-        raise ValueError("source tensor coverage mismatch")
-    taps = source_reader.fields.get("dflash.target_layers")
-    if taps is None or taps.contents() != list(TAPS):
-        raise ValueError("target tap semantics mismatch")
-    mask_field = source_reader.fields.get("tokenizer.ggml.mask_token_id")
-    mask = None if mask_field is None else mask_field.contents()
-    if type(mask) is not int:
-        raise ValueError("invalid mask identity")
     gguf_meta: list[tuple[str, object, int, int | None]] = []
-    for key, field in source_reader.fields.items():
-        if key.startswith(SKIPPED_METADATA_PREFIXES) or key == "general.architecture":
-            continue
-        if not field.types:
-            raise ValueError("source metadata has no declared type: " + key)
-        gguf_meta.append(
-            (
-                key,
-                field.contents(),
-                field.types[0].value,
-                field.types[-1].value if len(field.types) > 1 else None,
-            )
-        )
-    if isinstance(source_reader.fields, dict):
-        source_reader.fields.clear()
+    gguf_raw_meta: list[tuple[str, bytes]] = []
     tensors: dict[str, Tensor] = {}
-    for name, shape in expected.items():
-        item = source_records[name]
-        if tuple(int(v) for v in reversed(item.shape)) != shape:
-            raise ValueError("source tensor shape mismatch: " + name)
-        if is_ffn(name) and item.tensor_type.name != "BF16":
-            raise ValueError("FFN initialization requires original BF16 tensors: " + name)
-        if not is_table(name):
-            tensors[name] = _decode_tensor(item, shape)
-    del source_records, source_reader
+    with open_gguf(source) as source_reader:
+        source_records = _tensor_map(source_reader, "source")
+        if set(source_records) != set(expected):
+            raise ValueError("source tensor coverage mismatch")
+        taps = source_reader.fields.get("dflash.target_layers")
+        if taps is None or taps.contents() != list(TAPS):
+            raise ValueError("target tap semantics mismatch")
+        mask_field = source_reader.fields.get("tokenizer.ggml.mask_token_id")
+        mask = None if mask_field is None else mask_field.contents()
+        if type(mask) is not int:
+            raise ValueError("invalid mask identity")
+        for key, field in source_reader.fields.items():
+            if key.startswith(SKIPPED_METADATA_PREFIXES) or key == "general.architecture":
+                continue
+            if not field.types:
+                raise ValueError("source metadata has no declared type: " + key)
+            if source_reader.endian == "<" and field.raw_kv is not None:
+                gguf_raw_meta.append((key, bytes(field.raw_kv)))
+            else:
+                gguf_meta.append(
+                    (
+                        key,
+                        field.contents(),
+                        field.types[0].value,
+                        field.types[-1].value if len(field.types) > 1 else None,
+                    )
+                )
+        for name, shape in expected.items():
+            item = source_records[name]
+            if tuple(int(v) for v in reversed(item.shape.tolist())) != shape:
+                raise ValueError("source tensor shape mismatch: " + name)
+            if is_ffn(name) and item.tensor_type.name != "BF16":
+                raise ValueError("FFN initialization requires original BF16 tensors: " + name)
+            if not is_table(name):
+                tensors[name] = _decode_tensor(item, shape)
+        del source_records
     gc.collect()
-    baseline_reader = api.GGUFReader(str(baseline))
-    if isinstance(baseline_reader.fields, dict):
-        baseline_reader.fields.clear()
-    baseline_records = _tensor_map(baseline_reader, "Baseline")
     native_codes: list[tuple[str, tuple[int, ...], str, bytes]] = []
-    for name, shape in expected.items():
-        if not is_table(name):
-            continue
-        item = _check_k_table(baseline_records, name, shape)
-        tensors[name] = _decode_tensor(item, shape)
-        coded = cast(ArrayLike, item.data)
-        native_codes.append((name, coded.shape, item.tensor_type.name, coded.tobytes()))
-    feed_forward_types = [
-        (name, _check_k_table(baseline_records, name, expected[name]).tensor_type.name)
-        for name in sorted(expected)
-        if plain and is_ffn(name)
-    ]
-    del baseline_records, baseline_reader
+    with open_gguf(baseline) as baseline_reader:
+        baseline_records = _tensor_map(baseline_reader, "Baseline")
+        for name, shape in expected.items():
+            if not is_table(name):
+                continue
+            item = _check_k_table(baseline_records, name, shape)
+            tensors[name] = _decode_tensor(item, shape)
+            coded = cast(ArrayLike, item.data)
+            native_codes.append((name, coded.shape, item.tensor_type.name, coded.tobytes()))
+        feed_forward_types = [
+            (name, _check_k_table(baseline_records, name, expected[name]).tensor_type.name)
+            for name in sorted(expected)
+            if plain and is_ffn(name)
+        ]
+        del baseline_records
     gc.collect()
-    vocab_reader = api.GGUFReader(str(vocabulary))
-    if isinstance(vocab_reader.fields, dict):
-        vocab_reader.fields.clear()
-    vocab_records = _tensor_map(vocab_reader, "vocabulary")
-    selected = vocab_records.get("output.weight", vocab_records.get("token_embd.weight"))
-    allowed_vocab = {"Q4_K", "Q6_K"} if plain else {"Q4_K"}
-    if selected is None or selected.tensor_type.name not in allowed_vocab:
-        raise ValueError("explicit " + "/".join(sorted(allowed_vocab)) + " vocabulary required")
-    vocab_shape = tuple(int(v) for v in reversed(selected.shape))
-    if len(vocab_shape) != 2 or vocab_shape[1] != cfg.hidden or not 0 <= mask < vocab_shape[0]:
-        raise ValueError("vocabulary geometry mismatch")
-    head = _decode_tensor(selected, vocab_shape)
-    coded_head = cast(ArrayLike, selected.data)
-    native_codes.append(
-        ("output.weight", coded_head.shape, selected.tensor_type.name, coded_head.tobytes())
-    )
-    del selected, vocab_records, vocab_reader
+    with open_gguf(vocabulary) as vocab_reader:
+        vocab_records = _tensor_map(vocab_reader, "vocabulary")
+        selected = vocab_records.get("output.weight", vocab_records.get("token_embd.weight"))
+        allowed_vocab = {"Q4_K", "Q6_K"} if plain else {"Q4_K"}
+        if selected is None or selected.tensor_type.name not in allowed_vocab:
+            raise ValueError("explicit " + "/".join(sorted(allowed_vocab)) + " vocabulary required")
+        vocab_shape = tuple(int(v) for v in reversed(selected.shape.tolist()))
+        if len(vocab_shape) != 2 or vocab_shape[1] != cfg.hidden or not 0 <= mask < vocab_shape[0]:
+            raise ValueError("vocabulary geometry mismatch")
+        head = _decode_tensor(selected, vocab_shape)
+        coded_head = cast(ArrayLike, selected.data)
+        native_codes.append(
+            ("output.weight", coded_head.shape, selected.tensor_type.name, coded_head.tobytes())
+        )
+        del selected, vocab_records
     gc.collect()
-    model = W1M(tensors, head, mask, cfg, plain=plain, features=features)
+    model = W1M(tensors, head, mask, cfg, plain=plain, features=features, gate_up_bits=gate_up_bits)
     del tensors, head
     gc.collect()
     model.source_sha256 = sha256_file(source)
     model.baseline_sha256 = sha256_file(baseline)
     model.vocabulary_sha256 = sha256_file(vocabulary)
-    model.gguf_metadata = tuple(gguf_meta)
+    if gguf_raw_meta:
+        model.gguf_raw_metadata = tuple(gguf_raw_meta)
+    else:
+        model.gguf_metadata = tuple(gguf_meta)
     model.native_codes = tuple(native_codes)
     model.feed_forward_types = tuple(feed_forward_types)
     if not plain and latent_multiple is not None:

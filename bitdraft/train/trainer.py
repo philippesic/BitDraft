@@ -593,6 +593,7 @@ class Trainer:
             "geometry": self.model.geometry.to_dict(),
             "mask": self.model.mask,
             "plain": self.model.plain,
+            "gate_up_bits": self.model.gate_up_bits,
             "device": device,
             "clocks": self.clocks.encode(),
             "lineage": list(self.lineage),
@@ -686,8 +687,9 @@ class Trainer:
         if (
             state.get("geometry") != self.model.geometry.to_dict()
             or state.get("mask") != self.model.mask
+            or integer(state.get("gate_up_bits", 4)) != self.model.gate_up_bits
         ):
-            raise ValueError("checkpoint geometry or mask mismatch")
+            raise ValueError("checkpoint geometry, mask, or gate_up_bits mismatch")
         if type(state.get("plain")) is not bool or state.get("plain") != self.model.plain:
             raise ValueError("checkpoint plain mode mismatch")
         current_inputs = self._resume_inputs()
@@ -1090,6 +1092,7 @@ def run_training(config: TrainConfig) -> Record:
             plain=config.plain,
             features=None if config.plain else config.features,
             latent_multiple=None if will_calibrate else config.optimization.latent_multiple,
+            gate_up_bits=config.gate_up_bits,
         )
         model.to(config.device)
         if config.device == "cuda":
@@ -1149,6 +1152,7 @@ def run_training(config: TrainConfig) -> Record:
                     features=config.features,
                     slots=config.slots,
                     device_search=config.binary_update != "reference" and config.device == "cuda",
+                    policy=config.calibration_policy,
                 )
                 if calibration is not corpus:
                     cal_record["corpus_sha256"] = calibration.dataset_sha256

@@ -3172,17 +3172,33 @@ def _build_e04_wsp_base_and_package(
 
     from bitdraft.wsp.formats import encode_int_group, save_package
 
+    n_embd = 256
+    n_ff = 64
+    groups = n_embd // 128
     base_gguf.parent.mkdir(parents=True, exist_ok=True)
     writer = gguf.GGUFWriter(str(base_gguf), "dflash")
     writer.add_string("general.name", "bitdraft")
     writer.add_uint32("dflash.block_count", 1)
-    writer.add_uint32("dflash.embedding_length", 256)
+    writer.add_uint32("dflash.embedding_length", n_embd)
+    writer.add_uint32("dflash.feed_forward_length", n_ff)
     writer.add_uint32("dflash.vocab_size", vocab_size)
+    writer.add_uint32("tokenizer.ggml.mask_token_id", vocab_size - 1)
     writer.add_uint32("dflash.w1ax.version", 2)
+    writer.add_uint32("dflash.w1ax.activation_bits", 8)
+    writer.add_string("dflash.w1ax.profile", "ffn3")
+    writer.add_string("dflash.w1ax.bit_order", "little")
+    writer.add_string("dflash.w1ax.sign_rule", "nonnegative_is_one")
+    writer.add_string("dflash.w1ax.scale_rule", "f32_learned_nonnegative")
+    writer.add_string("dflash.w1ax.config_hash", "a" * 64)
     writer.add_array(
         "dflash.w1ax.tensors",
         ["blk.0.ffn_gate.weight", "blk.0.ffn_up.weight", "blk.0.ffn_down.weight"],
     )
+    for proj in ("gate", "up", "down"):
+        stem = f"blk.0.ffn_{proj}"
+        writer.add_uint32(f"{stem}.w1ax.bits", 8 if proj == "down" else 4)
+        writer.add_uint32(f"{stem}.w1ax.mode", 2)
+        writer.add_float32(f"{stem}.w1ax.clip", 1.0)
     writer.add_bool("dflash.component.tied", True)
     writer.add_array("dflash.vocab_shortlist", list(range(12)))
     writer.add_uint32("dflash.vocab_shortlist.size", 12)
@@ -3208,31 +3224,32 @@ def _build_e04_wsp_base_and_package(
 
     for proj in ("gate", "up", "down"):
         stem = f"blk.0.ffn_{proj}"
+        in_dim, rows = (n_ff, n_embd) if proj == "down" else (n_embd, n_ff)
         writer.add_tensor(
             f"{stem}.w1a1_packed",
-            np.zeros((2, 1), dtype=np.int32),
+            np.zeros((rows, in_dim // 32), dtype=np.int32),
             raw_dtype=gguf.GGMLQuantizationType.I32,
         )
         writer.add_tensor(
             f"{stem}.w1a1_scale",
-            np.ones((2,), dtype=np.float32),
+            np.ones((rows,), dtype=np.float32),
             raw_dtype=gguf.GGMLQuantizationType.F32,
         )
         writer.add_tensor(
             f"{stem}.w1ax_midpoint",
-            np.zeros((2,), dtype=np.float32),
+            np.zeros((rows,), dtype=np.float32),
             raw_dtype=gguf.GGMLQuantizationType.F32,
         )
         if proj != "up":
             writer.add_tensor(
                 f"{stem}.w1ax_gain",
-                np.ones((2,), dtype=np.float32),
+                np.ones((in_dim,), dtype=np.float32),
                 raw_dtype=gguf.GGMLQuantizationType.F32,
             )
 
     writer.add_tensor(
         "fc.weight",
-        np.zeros((2560, 1440), dtype=np.uint8),
+        np.zeros((n_embd, (n_embd * 8 // 256) * q4_w), dtype=np.uint8),
         raw_dtype=gguf.GGMLQuantizationType.Q4_K,
     )
     attn_names = (
@@ -3253,33 +3270,35 @@ def _build_e04_wsp_base_and_package(
     writer.close()
 
     gen = torch.Generator().manual_seed(seed)
-    pkg_matrices: dict[str, object] = {"fc.weight": {"format": "fc_mixed", "shape": [2560, 20480]}}
+    pkg_matrices: dict[str, object] = {
+        "fc.weight": {"format": "fc_mixed", "shape": [n_embd, n_embd * 8]}
+    }
     pkg_tensors: dict[str, torch.Tensor] = {}
 
     for idx in range(7):
         key = f"fc.weight__c{idx}_"
         cols = (0,) if idx < 6 else (0, 1)
         pkg_tensors[key + "sparse_rows"] = (
-            torch.arange(2560, dtype=torch.int32)[:, None].expand(2560, len(cols)).contiguous()
+            torch.arange(n_embd, dtype=torch.int32)[:, None].expand(n_embd, len(cols)).contiguous()
         )
         pkg_tensors[key + "sparse_cols"] = (
-            torch.tensor(cols, dtype=torch.int16)[None, :].expand(2560, len(cols)).contiguous()
+            torch.tensor(cols, dtype=torch.int16)[None, :].expand(n_embd, len(cols)).contiguous()
         )
-        pkg_tensors[key + "sparse_vals"] = torch.zeros((2560, len(cols)), dtype=torch.float16)
+        pkg_tensors[key + "sparse_vals"] = torch.zeros((n_embd, len(cols)), dtype=torch.float16)
         if idx < 4:
-            pkg_tensors[key + "scale"] = torch.ones((2560, 20), dtype=torch.float16)
-            pkg_tensors[key + "mid"] = torch.zeros((2560, 20), dtype=torch.float16)
-            pkg_tensors[key + "packed"] = torch.zeros((2560, 20, 16), dtype=torch.uint8)
+            pkg_tensors[key + "scale"] = torch.ones((n_embd, groups), dtype=torch.float16)
+            pkg_tensors[key + "mid"] = torch.zeros((n_embd, groups), dtype=torch.float16)
+            pkg_tensors[key + "packed"] = torch.zeros((n_embd, groups, 16), dtype=torch.uint8)
         elif idx == 4:
-            pkg_tensors[key + "scale1"] = torch.ones((2560, 20), dtype=torch.float16)
-            pkg_tensors[key + "scale2"] = torch.ones((2560, 20), dtype=torch.float16)
-            pkg_tensors[key + "mid"] = torch.zeros((2560, 20), dtype=torch.float16)
-            pkg_tensors[key + "packed1"] = torch.zeros((2560, 20, 16), dtype=torch.uint8)
-            pkg_tensors[key + "packed2"] = torch.zeros((2560, 20, 16), dtype=torch.uint8)
+            pkg_tensors[key + "scale1"] = torch.ones((n_embd, groups), dtype=torch.float16)
+            pkg_tensors[key + "scale2"] = torch.ones((n_embd, groups), dtype=torch.float16)
+            pkg_tensors[key + "mid"] = torch.zeros((n_embd, groups), dtype=torch.float16)
+            pkg_tensors[key + "packed1"] = torch.zeros((n_embd, groups, 16), dtype=torch.uint8)
+            pkg_tensors[key + "packed2"] = torch.zeros((n_embd, groups, 16), dtype=torch.uint8)
         else:
-            pkg_tensors[key + "scale"] = torch.ones((2560, 20), dtype=torch.float16)
-            pkg_tensors[key + "zero"] = torch.zeros((2560, 20), dtype=torch.float16)
-            pkg_tensors[key + "packed"] = torch.zeros((2560, 20, 48), dtype=torch.uint8)
+            pkg_tensors[key + "scale"] = torch.ones((n_embd, groups), dtype=torch.float16)
+            pkg_tensors[key + "zero"] = torch.zeros((n_embd, groups), dtype=torch.float16)
+            pkg_tensors[key + "packed"] = torch.zeros((n_embd, groups, 48), dtype=torch.uint8)
 
     for name in attn_names:
         w = torch.randn((16, 1024), generator=gen) * 0.1

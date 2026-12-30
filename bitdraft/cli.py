@@ -28,7 +28,8 @@ from bitdraft.eval.suite13_run import STAGES, prepare_suite, runtime_scope, stag
 from bitdraft.eval.suite13_verdict import verdict_v2
 from bitdraft.eval.verifier import verify_greedy, verify_sampler
 from bitdraft.io import Record
-from bitdraft.model.shortlist import build_shortlist
+from bitdraft.model.a8 import export_a8_gguf, verify_a8_gguf
+from bitdraft.model.shortlist import build_shortlist, verify_shortlist_gguf
 from bitdraft.runtime.build import build_helpers, local_runtime
 from bitdraft.train.diagnostics import evaluate_dev_checkpoint, replay_agreement
 from bitdraft.train.fusing import fuse_corpus
@@ -140,12 +141,36 @@ def build_parser() -> argparse.ArgumentParser:
 
     short_p = sub.add_parser("shortlist")
     short_p.add_argument("export", type=Path)
-    short_p.add_argument("corpus", type=Path)
-    short_p.add_argument("output", type=Path)
-    short_p.add_argument("--size", type=int, default=65536)
+    short_p.add_argument("corpus", type=Path, nargs="?")
+    short_p.add_argument("output", type=Path, nargs="?")
+    short_p.add_argument("--size", type=int, default=None)
     short_p.add_argument("--derived", action="store_true")
     short_p.add_argument("--min-labels", type=int, default=None)
     short_p.add_argument("--slots", type=int, default=None)
+    short_p.add_argument("--shortlist-i32", type=Path, default=None)
+    short_p.add_argument("--no-full", action="store_true")
+    short_p.add_argument("--no-rows-only", action="store_true")
+    short_p.add_argument("--target", type=Path, default=None)
+    short_p.add_argument("--quantizer", type=Path, default=None)
+
+    short_ver = sub.add_parser("shortlist-verify")
+    short_ver.add_argument("compact_gguf", type=Path)
+    short_ver.add_argument("--source", type=Path, default=None)
+    short_ver.add_argument("--shortlist-i32", type=Path, default=None)
+    short_ver.add_argument("--target", type=Path, default=None)
+    short_ver.add_argument("--quantizer", type=Path, default=None)
+    short_ver.add_argument("--require-target-table", action="store_true")
+
+    a8_exp = sub.add_parser("a8-export")
+    a8_exp.add_argument("source_gguf", type=Path)
+    a8_exp.add_argument("output_gguf", type=Path)
+    a8_exp.add_argument("--expand-binary", type=Path, default=None)
+    a8_exp.add_argument("--overwrite", action="store_true")
+
+    a8_ver = sub.add_parser("a8-verify")
+    a8_ver.add_argument("candidate_gguf", type=Path)
+    a8_ver.add_argument("--source", type=Path, default=None)
+    a8_ver.add_argument("--expand-binary", type=Path, default=None)
 
     eval_p = sub.add_parser("eval-dev")
     eval_p.add_argument("config", type=Path)
@@ -169,6 +194,7 @@ def build_parser() -> argparse.ArgumentParser:
     wsp_ver.add_argument("base_gguf", type=Path)
     wsp_ver.add_argument("package_dir", type=Path)
     wsp_ver.add_argument("--expand-binary", type=Path, default=None)
+    wsp_ver.add_argument("--target-vocab-size", type=int, default=None)
 
     wsp_pol = sub.add_parser("wsp-polish")
     wsp_pol.add_argument("init_pkg", type=Path)
@@ -468,16 +494,67 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         )
     if cmd == "shortlist":
+        frozen_i32 = _opt_path(args, "shortlist_i32")
+        pos_corpus = _opt_path(args, "corpus")
+        pos_output = _opt_path(args, "output")
+        if frozen_i32 is not None:
+            if pos_corpus is not None and pos_output is not None:
+                raise ValueError("cannot combine corpus ranking with --shortlist-i32")
+            if pos_corpus is None:
+                raise ValueError("shortlist with --shortlist-i32 requires EXPORT OUTPUT")
+            corpus_arg: Path | None = None
+            output_arg = pos_corpus
+            raw_size = args["size"]
+            size_arg: int | None = None if raw_size is None else _int(args, "size")
+        else:
+            if pos_corpus is None or pos_output is None:
+                raise ValueError("shortlist requires EXPORT CORPUS OUTPUT (or --shortlist-i32)")
+            corpus_arg = pos_corpus
+            output_arg = pos_output
+            raw_size = args["size"]
+            size_arg = 65536 if raw_size is None else _int(args, "size")
         return _emit(
             build_shortlist(
                 _path(args, "export"),
-                _path(args, "corpus"),
-                _path(args, "output"),
-                size=_int(args, "size"),
-                rows_only=True,
+                corpus_arg,
+                output_arg,
+                size=size_arg,
+                rows_only=not _bool(args, "no_rows_only"),
                 derived=_bool(args, "derived"),
                 min_labels=_opt_int(args, "min_labels"),
                 slots=_opt_int(args, "slots"),
+                shortlist_i32=frozen_i32,
+                full=not _bool(args, "no_full"),
+                target_path=_opt_path(args, "target"),
+                quantizer_path=_opt_path(args, "quantizer"),
+            )
+        )
+    if cmd == "shortlist-verify":
+        return _emit(
+            verify_shortlist_gguf(
+                _path(args, "compact_gguf"),
+                source_path=_opt_path(args, "source"),
+                shortlist_i32=_opt_path(args, "shortlist_i32"),
+                target_path=_opt_path(args, "target"),
+                quantizer_path=_opt_path(args, "quantizer"),
+                require_target_table=_bool(args, "require_target_table"),
+            )
+        )
+    if cmd == "a8-export":
+        return _emit(
+            export_a8_gguf(
+                _path(args, "source_gguf"),
+                _path(args, "output_gguf"),
+                expand_binary=_opt_path(args, "expand_binary"),
+                overwrite=_bool(args, "overwrite"),
+            )
+        )
+    if cmd == "a8-verify":
+        return _emit(
+            verify_a8_gguf(
+                _path(args, "candidate_gguf"),
+                source_gguf=_opt_path(args, "source"),
+                expand_binary=_opt_path(args, "expand_binary"),
             )
         )
     if cmd == "eval-dev":
@@ -509,6 +586,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 _path(args, "base_gguf"),
                 _path(args, "package_dir"),
                 expand_binary=_opt_path(args, "expand_binary"),
+                target_vocab_size=_opt_int(args, "target_vocab_size"),
             )
         )
     if cmd == "wsp-polish":

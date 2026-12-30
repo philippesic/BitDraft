@@ -27,6 +27,19 @@ ROW_COPIES = 15.0
 ROW_TOKEN_COPIES = 1.25
 CONTEXT_COPIES = 1.0
 BinaryMode = Literal["reference", "guarded", "recompute"]
+CalibrationMode = Literal["reference", "col_gptq"]
+ActivationBits = Literal[4, 8]
+CALIBRATION_POLICY_KEYS = frozenset(
+    {
+        "damp_gate_up",
+        "damp_down",
+        "passes_gate_up",
+        "passes_down",
+        "match_source_path",
+        "min_gain",
+        "max_gain",
+    }
+)
 
 
 class Shape(Protocol):
@@ -378,6 +391,54 @@ class Distillation:
 
 
 @dataclass(frozen=True)
+class BinaryCalibration:
+    mode: CalibrationMode = "reference"
+    damp_gate_up: float = 0.25
+    damp_down: float = 0.50
+    passes_gate_up: int = 3
+    passes_down: int = 2
+    match_source_path: bool = True
+    min_gain: float = 0.05
+    max_gain: float = 10.0
+
+    def __post_init__(self) -> None:
+        if self.mode not in ("reference", "col_gptq"):
+            raise ValueError("calibration mode must be reference or col_gptq")
+        for value in (self.damp_gate_up, self.damp_down, self.min_gain, self.max_gain):
+            if type(value) is not float or not math.isfinite(value) or value <= 0.0:
+                raise ValueError("calibration damping and gain bounds must be positive and finite")
+        if self.min_gain >= self.max_gain or self.min_gain > 1.0 or self.max_gain < 1.0:
+            raise ValueError("calibration gain bounds must bracket 1.0 with min_gain < max_gain")
+        if (
+            type(self.passes_gate_up) is not int
+            or not 1 <= self.passes_gate_up <= 8
+            or type(self.passes_down) is not int
+            or not 1 <= self.passes_down <= 8
+        ):
+            raise ValueError("calibration GPTQ passes must be integers between 1 and 8")
+        if type(self.match_source_path) is not bool:
+            raise ValueError("match_source_path must be a boolean")
+
+    @property
+    def active(self) -> bool:
+        return self.mode != "reference"
+
+    def encode(self) -> Record:
+        if not self.active:
+            return {"mode": self.mode}
+        return {
+            "mode": self.mode,
+            "damp_gate_up": self.damp_gate_up,
+            "damp_down": self.damp_down,
+            "passes_gate_up": self.passes_gate_up,
+            "passes_down": self.passes_down,
+            "match_source_path": self.match_source_path,
+            "min_gain": self.min_gain,
+            "max_gain": self.max_gain,
+        }
+
+
+@dataclass(frozen=True)
 class Sample:
     sequences: int
     windows: int
@@ -434,6 +495,8 @@ class TrainConfig:
     clearance_bundle_sha256: str | None = None
     calibration_clearance_bundle: Path | None = None
     calibration_clearance_bundle_sha256: str | None = None
+    gate_up_bits: ActivationBits = 4
+    calibration_policy: BinaryCalibration | None = None
 
     def __post_init__(self) -> None:
         if (self.clearance_bundle is None) != (self.clearance_bundle_sha256 is None):
@@ -502,6 +565,17 @@ class TrainConfig:
             raise ValueError("binary_update must be reference, guarded, or recompute")
         if self.binary_update != "reference" and self.optimization.latent_multiple is None:
             raise ValueError("accelerated updates require bounded binary latents")
+        if self.gate_up_bits not in (4, 8):
+            raise ValueError("gate_up_bits must be 4 or 8")
+        if self.plain and self.gate_up_bits != 4:
+            raise ValueError("plain 4-bit control does not use binary activation bit widths")
+        if self.calibration_policy is not None and self.calibration_policy.active:
+            if self.plain:
+                raise ValueError("plain 4-bit control does not use binary calibration")
+            if self.calibration is None:
+                raise ValueError("active calibration_policy requires a calibration sample")
+            if self.features.gain == "off":
+                raise ValueError("col_gptq calibration requires learned input gains (gain != off)")
         if any(
             v < 0
             for v in (
@@ -532,6 +606,10 @@ class TrainConfig:
             payload["binary_update"] = self.binary_update
         if self.distillation is not None and self.distillation.active:
             payload["distillation"] = self.distillation.encode()
+        if self.gate_up_bits != 4:
+            payload["gate_up_bits"] = self.gate_up_bits
+        if self.calibration_policy is not None and self.calibration_policy.active:
+            payload["calibration_policy"] = self.calibration_policy.encode()
         return sha256_bytes(canonical_json(payload))
 
     @classmethod
@@ -576,6 +654,8 @@ class TrainConfig:
             "distillation",
             "clearance_bundle",
             "calibration_clearance_bundle",
+            "gate_up_bits",
+            "calibration_policy",
         }
         unknown = sorted(set(raw) - allowed_top)
         if unknown:
@@ -700,16 +780,22 @@ class TrainConfig:
             midpoint="off" if mid_val == "off" else "learned",
         )
         cal: Sample | None = None
+        cal_policy: BinaryCalibration | None = None
+        has_inline_policy = False
         if raw.get("calibration") is not None:
             cal_raw = record(raw["calibration"])
             if "sample" in cal_raw:
-                unknown_cal = sorted(set(cal_raw) - {"sample"})
+                unknown_cal = sorted(set(cal_raw) - ({"sample", "mode"} | CALIBRATION_POLICY_KEYS))
                 if unknown_cal:
                     raise ValueError("unknown calibration keys: " + ", ".join(unknown_cal))
                 s_raw = record(cal_raw["sample"])
+                unknown_sample = sorted(set(s_raw) - {"sequences", "windows", "seed"})
             else:
                 s_raw = cal_raw
-            unknown_sample = sorted(set(s_raw) - {"sequences", "windows", "seed"})
+                unknown_sample = sorted(
+                    set(s_raw)
+                    - ({"sequences", "windows", "seed", "mode"} | CALIBRATION_POLICY_KEYS)
+                )
             if unknown_sample:
                 raise ValueError("unknown calibration sample keys: " + ", ".join(unknown_sample))
             cal = Sample(
@@ -717,6 +803,50 @@ class TrainConfig:
                 windows=integer(s_raw["windows"]),
                 seed=integer(s_raw["seed"]),
             )
+            inline_policy_keys = CALIBRATION_POLICY_KEYS.intersection(cal_raw)
+            if inline_policy_keys and "mode" not in cal_raw:
+                raise ValueError("calibration policy options require an explicit calibration.mode")
+            if "mode" in cal_raw:
+                has_inline_policy = True
+                cal_mode = string(cal_raw["mode"])
+                if cal_mode not in ("reference", "col_gptq"):
+                    raise ValueError("unsupported calibration mode: " + cal_mode)
+                cal_policy = BinaryCalibration(
+                    mode=cast(CalibrationMode, cal_mode),
+                    damp_gate_up=number(cal_raw.get("damp_gate_up", 0.25)),
+                    damp_down=number(cal_raw.get("damp_down", 0.50)),
+                    passes_gate_up=integer(cal_raw.get("passes_gate_up", 3)),
+                    passes_down=integer(cal_raw.get("passes_down", 2)),
+                    match_source_path=boolean(cal_raw.get("match_source_path", True)),
+                    min_gain=number(cal_raw.get("min_gain", 0.05)),
+                    max_gain=number(cal_raw.get("max_gain", 10.0)),
+                )
+        if raw.get("calibration_policy") is not None:
+            if has_inline_policy:
+                raise ValueError(
+                    "specify calibration policy in either calibration or calibration_policy, not both"
+                )
+            cp_raw = record(raw["calibration_policy"])
+            unknown_cp = sorted(set(cp_raw) - ({"mode"} | CALIBRATION_POLICY_KEYS))
+            if unknown_cp:
+                raise ValueError("unknown calibration_policy keys: " + ", ".join(unknown_cp))
+            cp_mode = string(cp_raw.get("mode", "reference"))
+            if cp_mode not in ("reference", "col_gptq"):
+                raise ValueError("unsupported calibration mode: " + cp_mode)
+            cal_policy = BinaryCalibration(
+                mode=cast(CalibrationMode, cp_mode),
+                damp_gate_up=number(cp_raw.get("damp_gate_up", 0.25)),
+                damp_down=number(cp_raw.get("damp_down", 0.50)),
+                passes_gate_up=integer(cp_raw.get("passes_gate_up", 3)),
+                passes_down=integer(cp_raw.get("passes_down", 2)),
+                match_source_path=boolean(cp_raw.get("match_source_path", True)),
+                min_gain=number(cp_raw.get("min_gain", 0.05)),
+                max_gain=number(cp_raw.get("max_gain", 10.0)),
+            )
+        gu_bits_int = integer(raw.get("gate_up_bits", 4))
+        if gu_bits_int not in (4, 8):
+            raise ValueError("gate_up_bits must be 4 or 8")
+        gate_up_bits: ActivationBits = 8 if gu_bits_int == 8 else 4
         if "blocks" in raw and raw["blocks"] is not None:
             blocks_raw = record(raw["blocks"])
             unknown_blocks = sorted(set(blocks_raw) - {"slots"})
@@ -873,6 +1003,8 @@ class TrainConfig:
             clearance_bundle_sha256=clearance_bundle_sha256,
             calibration_clearance_bundle=calibration_clearance_bundle,
             calibration_clearance_bundle_sha256=calibration_clearance_bundle_sha256,
+            gate_up_bits=gate_up_bits,
+            calibration_policy=cal_policy,
         )
 
 

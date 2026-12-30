@@ -306,7 +306,7 @@ def verify_runtime_files(runtime: RuntimeBundle) -> None:
 
 
 def gguf_witness(path: Path, witness: str, *, target_vocab_size: int | None = None) -> Row:
-    from bitdraft.model.weights import gguf_api
+    from bitdraft.model.gguf_io import open_gguf
 
     require(witness in WITNESSES, f"unknown draft witness: {witness}")
     if target_vocab_size is not None:
@@ -318,10 +318,15 @@ def gguf_witness(path: Path, witness: str, *, target_vocab_size: int | None = No
     with path.open("rb") as handle:
         require(handle.read(4) == b"GGUF", f"model is not a GGUF file: {path}")
     try:
-        reader = gguf_api().GGUFReader(str(path))
-        fields = reader.fields
+        reader = open_gguf(path)
     except Exception as exc:
         raise ValueError(f"unreadable GGUF model: {path}") from exc
+    with reader:
+        return _gguf_witness_loaded(reader, witness, target_vocab_size=target_vocab_size)
+
+
+def _gguf_witness_loaded(reader: Any, witness: str, *, target_vocab_size: int | None) -> Row:
+    fields = reader.fields
     arch = (
         string(fields["general.architecture"].contents())
         if "general.architecture" in fields

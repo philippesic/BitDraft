@@ -3,8 +3,6 @@ from collections.abc import Iterator
 from itertools import islice
 from pathlib import Path
 
-import gguf
-
 from bitdraft.data.isolation import (
     GATE_ARCHIVE,
     GATE_LINKS_SCHEMA,
@@ -22,6 +20,7 @@ from bitdraft.eval.suite13 import MODELS, Row, pins, require, verify_files
 from bitdraft.eval.suite13_data import KINDS, QUAL, REVIEW_PINS, raw_tools, retained, speed_row
 from bitdraft.eval.suite13_roster import roster
 from bitdraft.io import canonical_json, parse_json, read_json, record, sequence, sha256_file, string
+from bitdraft.model.gguf_io import open_gguf
 
 ARCHIVE = WORKLOADS | {
     "general-0": "eb663ebf973d14397a3bbc9c8c59028200a83ab1a33d057c5c32dcec8bd98262",
@@ -33,9 +32,10 @@ PILOT_SHARDS = "020fd5467cf1e39d21a5cecdeff288d38f80b905210fb8a6e5df7c93ef9b8751
 
 
 def vocabulary(path: Path) -> list[str]:
-    fields = gguf.GGUFReader(str(path)).fields
-    require(fields["tokenizer.ggml.model"].contents() == "gpt2", "expected byte BPE")
-    return [string(v) for v in sequence(fields["tokenizer.ggml.tokens"].contents())]
+    with open_gguf(path) as reader:
+        fields = reader.fields
+        require(fields["tokenizer.ggml.model"].contents() == "gpt2", "expected byte BPE")
+        return [string(v) for v in sequence(fields["tokenizer.ggml.tokens"].contents())]
 
 
 def suite_sources(root: Path, banks: list[Row], gate: list[Row]) -> Iterator[Row]:

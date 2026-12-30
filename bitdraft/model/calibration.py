@@ -9,14 +9,15 @@ import torch
 from torch import Tensor
 from torch.nn import functional as functional
 
-from bitdraft.config import Features, Sample
+from bitdraft.config import BinaryCalibration, Features, Sample
 from bitdraft.io import Record, canonical_json, sha256_bytes
-from bitdraft.model.w1m import W1M, Layer, Projection
+from bitdraft.model.w1m import W1M, Layer, Projection, _rope_tables, rms
 from bitdraft.model.weights import ArrayLike
 
 BOUND_CANDIDATES = 240
 BOUND_DECADES = 3.0
 TRUST_MULTIPLE = 16.0
+GPTQ_BLOCKSIZE = 128
 
 
 @dataclass(frozen=True)
@@ -242,6 +243,489 @@ def fit_rows(
     }
 
 
+def _cholesky(matrix: Tensor, *, upper: bool = False) -> Tensor:
+    return cast(Tensor, torch.linalg.cholesky(matrix, upper=upper))
+
+
+def _solve_lower_triangular(lower: Tensor, rhs: Tensor) -> Tensor:
+    return cast(Tensor, torch.linalg.solve_triangular(lower, rhs, upper=False))
+
+
+def _column_abs_gain(weights: Tensor, min_gain: float, max_gain: float) -> Tensor:
+    col_abs = weights.detach().float().abs().mean(0)
+    median = col_abs.median().clamp_min(1e-12)
+    return (col_abs / median).clamp(min_gain, max_gain)
+
+
+def _fit_rows_target(
+    flat: Tensor,
+    signs: Tensor,
+    expected: Tensor,
+    initial_scale: Tensor,
+    fit_midpoint: bool,
+) -> tuple[Tensor, Tensor, Record]:
+    product = functional.linear(flat, signs).double()
+    total = flat.sum(-1, keepdim=True).double()
+    target_d = expected.double()
+    aa = product.square().sum(0)
+    ac = (product * total).sum(0)
+    cc = total.square().sum()
+    ay = (product * target_d).sum(0)
+    cy = (total * target_d).sum(0)
+    target_energy = target_d.square().sum()
+    initial = initial_scale.detach().double().clamp_min(0)
+    scale = torch.where(aa > 0, ay / torch.where(aa > 0, aa, 1.0), initial)
+    midpoint = torch.zeros_like(scale)
+    if fit_midpoint:
+        determinant = aa * cc - ac.square()
+        solvable = determinant > 1e-12 * aa * cc
+        safe = torch.where(solvable, determinant, 1.0)
+        scale = torch.where(solvable, (ay * cc - ac * cy) / safe, scale)
+        midpoint = torch.where(solvable, (aa * cy - ac * ay) / safe, midpoint)
+    limit = TRUST_MULTIPLE * initial
+    kept = ~torch.isfinite(scale) | (scale <= 0) | (scale > limit)
+    scale = torch.where(kept, initial, scale)
+    if fit_midpoint:
+        refit = (cy - scale * ac) / torch.where(cc > 0, cc, 1.0)
+        midpoint = torch.where(kept & (cc > 0), refit, midpoint)
+    zeroed = ~torch.isfinite(midpoint) | (midpoint.abs() > limit)
+    midpoint = torch.where(zeroed, 0.0, midpoint)
+    residual = (
+        target_energy
+        - 2 * (scale * ay + midpoint * cy).sum()
+        + (scale.square() * aa + 2 * scale * midpoint * ac + midpoint.square() * cc).sum()
+    )
+    stats: Record = {
+        "relative_residual": float(residual.clamp_min(0) / target_energy)
+        if float(target_energy) > 0
+        else None,
+        "mean_scale": float(scale.mean()),
+        "mean_abs_midpoint": float(midpoint.abs().mean()),
+        "kept_initial_scale_rows": int(kept.sum()),
+        "zeroed_midpoint_rows": int(zeroed.sum()),
+    }
+    return scale.float(), midpoint.float(), stats
+
+
+def _gptq_hinv_upper(x_q: Tensor, damp: float) -> tuple[Tensor, Tensor, Tensor, Tensor]:
+    n, k = int(x_q.shape[0]), int(x_q.shape[1])
+    diag = x_q.float().square().mean(0).double()
+    perm = torch.argsort(diag, descending=True)
+    invperm = torch.argsort(perm)
+    d_perm = diag[perm].float()
+    lam = damp * max(float(d_perm.mean()), 1e-8)
+
+    if n < k:
+        # Woodbury identity computes H^{-1} via an n x n Cholesky instead of k x k.
+        scaled = x_q[:, perm].float() / math.sqrt(float(n))
+        gram = (scaled @ scaled.t()).double() / lam
+        gram.diagonal().add_(1.0)
+        lower_m = _cholesky(gram)
+        z = _solve_lower_triangular(lower_m, scaled.double()).float()
+        del scaled, gram, lower_m
+        hinv = torch.empty((k, k), dtype=torch.float32, device=x_q.device)
+        torch.mm(z.t(), z, out=hinv)
+        del z
+        hinv.mul_(-1.0 / (lam * lam))
+        hinv.diagonal().add_(1.0 / lam)
+        info = torch.empty((), dtype=torch.int32, device=x_q.device)
+        torch.linalg.cholesky_ex(hinv, upper=True, out=(hinv, info))
+        if int(info.item()) == 0:
+            hinv.triu_()
+            return hinv, perm, invperm, d_perm
+        del hinv
+
+    xp = x_q[:, perm].double()
+    hessian = (xp.t() @ xp) / float(n)
+    del xp
+    hessian.diagonal().add_(lam)
+    lower = _cholesky(hessian)
+    del hessian
+    inv_d = torch.cholesky_inverse(lower)
+    del lower
+    hinv = _cholesky(inv_d, upper=True).float()
+    del inv_d
+    return hinv, perm, invperm, d_perm
+
+
+def _gptq_multipass(
+    w_eff: Tensor,
+    x_q: Tensor,
+    y_target: Tensor,
+    init_scale: Tensor,
+    *,
+    hinv_pack: tuple[Tensor, Tensor, Tensor, Tensor],
+    fit_midpoint: bool,
+    passes: int,
+    blocksize: int = GPTQ_BLOCKSIZE,
+) -> tuple[Tensor, Tensor, Tensor, Tensor, Record]:
+    hinv, perm, invperm, d_perm = hinv_pack
+    k = int(w_eff.shape[1])
+    w_perm0 = w_eff[:, perm].float()
+    wt = d_perm.clamp_min(1e-12)
+    wt = wt / wt.sum()
+    mu = (w_perm0 * wt).sum(1, keepdim=True) if fit_midpoint else torch.zeros_like(w_perm0[:, :1])
+    alpha = ((w_perm0 - mu).abs() * wt).sum(1, keepdim=True).clamp_min(1e-8)
+    for _ in range(2):
+        s_tmp = torch.where(w_perm0 >= mu, 1.0, -1.0)
+        ws = (w_perm0 * s_tmp * wt).sum(1, keepdim=True)
+        if fit_midpoint:
+            sw = (s_tmp * wt).sum(1, keepdim=True)
+            ww = (w_perm0 * wt).sum(1, keepdim=True)
+            det = (1.0 - sw.square()).clamp_min(1e-8)
+            alpha = ((ws - sw * ww) / det).clamp_min(1e-8)
+            mu = ww - sw * alpha
+        else:
+            alpha = ws.clamp_min(1e-8)
+
+    signs = torch.empty_like(w_eff, dtype=torch.float32)
+    residual_latents = torch.empty_like(w_eff, dtype=torch.float32)
+    fitted_scale = init_scale.float()
+    fitted_mid = torch.zeros_like(fitted_scale)
+    stats: Record = {}
+    for pass_idx in range(passes):
+        is_last = pass_idx + 1 == passes
+        working = w_perm0.clone()
+        s_perm = torch.empty_like(working)
+        r_perm = torch.empty_like(working) if is_last else None
+        alpha0 = alpha[:, 0]
+        mu0 = mu[:, 0]
+        eps = (alpha0 * 1e-6).clamp_min(1e-12)
+        for i1 in range(0, k, blocksize):
+            i2 = min(i1 + blocksize, k)
+            cnt = i2 - i1
+            w_block = working[:, i1:i2].clone()
+            s_block = torch.empty_like(w_block)
+            r_block = torch.empty_like(w_block) if is_last else None
+            err_block = torch.zeros_like(w_block)
+            h_block = hinv[i1:i2, i1:i2]
+            for j in range(cnt):
+                wc = w_block[:, j]
+                dd = h_block[j, j]
+                diff = wc - mu0
+                sc = torch.where(diff >= 0.0, 1.0, -1.0)
+                s_block[:, j] = sc
+                if r_block is not None:
+                    # Keep residuals strictly away from +-0.0 so bound_latents never flips a sign.
+                    r_block[:, j] = torch.where(
+                        diff >= 0.0, diff.clamp_min(eps), diff.clamp_max(-eps)
+                    )
+                qc = alpha0 * sc + mu0
+                er = (wc - qc) / dd
+                err_block[:, j] = er
+                if j + 1 < cnt:
+                    w_block[:, j + 1 :] -= er.unsqueeze(1) * h_block[j, j + 1 :].unsqueeze(0)
+            s_perm[:, i1:i2] = s_block
+            if r_perm is not None and r_block is not None:
+                r_perm[:, i1:i2] = r_block
+            if i2 < k:
+                working[:, i2:] -= err_block @ hinv[i1:i2, i2:]
+        signs = s_perm[:, invperm]
+        if r_perm is not None:
+            residual_latents = r_perm[:, invperm]
+        del working, s_perm, r_perm
+        fitted_scale, fitted_mid, stats = _fit_rows_target(
+            x_q, signs, y_target, init_scale, fit_midpoint
+        )
+        if not is_last:
+            alpha = fitted_scale.unsqueeze(1).clamp_min(1e-8)
+            mu = fitted_mid.unsqueeze(1) if fit_midpoint else torch.zeros_like(alpha)
+    return signs, residual_latents, fitted_scale, fitted_mid, stats
+
+
+def _prepare_calibration_streams(
+    model: W1M, selection: Selection, slots: int
+) -> tuple[
+    list[Tensor],
+    list[
+        tuple[
+            Tensor,
+            Tensor,
+            Tensor,
+            Tensor,
+            Tensor,
+            Tensor,
+            tuple[Tensor, Tensor],
+            tuple[Tensor, Tensor],
+        ]
+    ],
+]:
+    cfg = model.geometry
+    size = model.block(slots)
+    device = model.vocabulary.device
+    offsets = torch.arange(size, device=device)
+    slot_local = (offsets[:, None] - offsets[None, :]).abs() < cfg.window
+    states: list[Tensor] = []
+    meta: list[
+        tuple[
+            Tensor,
+            Tensor,
+            Tensor,
+            Tensor,
+            Tensor,
+            Tensor,
+            tuple[Tensor, Tensor],
+            tuple[Tensor, Tensor],
+        ]
+    ] = []
+    for item in selection.sequences:
+        starts = torch.tensor(item.anchors, device=device)
+        positions = starts[:, None] + offsets[None, :]
+        last = max(item.anchors)
+        ctx_pos = torch.arange(last, device=device)
+        identifiers = torch.full((len(item.anchors), size), model.mask, device=device)
+        identifiers[:, 0] = torch.tensor([item.tokens[a] for a in item.anchors], device=device)
+        state = functional.embedding(identifiers.reshape(-1), model.vocabulary)
+        values = item.features[:last].to(device).float()
+        encoded = rms(
+            values if item.fused else model.fusion.forward(values),
+            model.encoder_norm,
+            cfg.epsilon,
+        )
+        visible = ctx_pos[None, None, :] < starts[:, None, None]
+        local = visible & ((positions[:, :, None] - ctx_pos[None, None, :]).abs() < cfg.window)
+        ctx_rope = _rope_tables(ctx_pos, cfg.head_dim, cfg.theta)
+        blk_rope = _rope_tables(positions.reshape(-1), cfg.head_dim, cfg.theta)
+        states.append(state)
+        meta.append((encoded, ctx_pos, positions, visible, local, slot_local, ctx_rope, blk_rope))
+    return states, meta
+
+
+def _calibrate_col_gptq(
+    model: W1M,
+    selection: Selection,
+    policy: BinaryCalibration,
+    *,
+    fit_midpoint: bool,
+    slots: int,
+    device_search: bool,
+) -> Record:
+    cfg = model.geometry
+    search = _device_bound if device_search else choose_bound
+    tables: Record = {}
+    with torch.no_grad():
+        cal_states, meta = _prepare_calibration_streams(model, selection, slots)
+        src_states = [s.clone() for s in cal_states] if policy.match_source_path else None
+        for index, module in enumerate(model.blocks):
+            block = cast(Layer, module)
+            gate, up, down = block.gate, block.up, block.down
+            if not (
+                isinstance(gate, Projection)
+                and isinstance(up, Projection)
+                and isinstance(down, Projection)
+            ):
+                raise ValueError("calibration needs one-bit feed-forward projections")
+            final = index == cfg.layers - 1
+            cal_res: list[Tensor] = []
+            src_res: list[Tensor] | None = [] if src_states is not None else None
+            for seq_idx, (
+                encoded,
+                ctx_pos,
+                positions,
+                visible,
+                local,
+                slot_local,
+                ctx_rope,
+                blk_rope,
+            ) in enumerate(meta):
+                ctx_start = (
+                    0
+                    if final or cfg.layers <= 1
+                    else max(0, min(selection.sequences[seq_idx].anchors) - cfg.window + 1)
+                )
+                if ctx_start > 0:
+                    ctx_enc = encoded[ctx_start:]
+                    ctx_p = ctx_pos[ctx_start:]
+                    ctx_r = (ctx_rope[0][ctx_start:], ctx_rope[1][ctx_start:])
+                    mask_use = local[:, :, ctx_start:]
+                else:
+                    ctx_enc = encoded
+                    ctx_p = ctx_pos
+                    ctx_r = ctx_rope
+                    mask_use = visible if final else local
+                ctx = block.context(ctx_enc, ctx_p, None, ctx_r)
+                slot_use = None if final else slot_local
+                cal_res.append(
+                    block.attend(
+                        cal_states[seq_idx], ctx, positions, mask_use, slot_use, None, blk_rope
+                    )
+                )
+                if src_states is not None and src_res is not None:
+                    src_res.append(
+                        block.attend(
+                            src_states[seq_idx], ctx, positions, mask_use, slot_use, None, blk_rope
+                        )
+                    )
+                del ctx
+
+            wg_orig = gate.latent_sign.detach().float().clone()
+            wu_orig = up.latent_sign.detach().float().clone()
+            wd_orig = down.latent_sign.detach().float().clone()
+            h_cal_list = [rms(r, block.ffn_norm, cfg.epsilon) for r in cal_res]
+            x_gu = torch.cat(h_cal_list, dim=0)
+
+            yg_src: Tensor | None = None
+            yu_src: Tensor | None = None
+            yd_src: Tensor | None = None
+            if src_res is not None and src_states is not None:
+                x_src = torch.cat([rms(r, block.ffn_norm, cfg.epsilon) for r in src_res], dim=0)
+                yg_src = functional.linear(x_src, wg_orig)
+                yu_src = functional.linear(x_src, wu_orig)
+                yd_src = functional.linear(functional.silu(yg_src) * yu_src, wd_orig)
+                offset = 0
+                next_src: list[Tensor] = []
+                for r in src_res:
+                    n_tok = int(r.shape[0])
+                    next_src.append(r + yd_src[offset : offset + n_tok])
+                    offset += n_tok
+                src_states = next_src
+                del x_src, src_res
+
+            # Stage 1: gate & up (shared column-abs gain, gain-aware clip, shared Hessian GPTQ)
+            w_gu = torch.cat([wg_orig, wu_orig], dim=0)
+            g_gu = _column_abs_gain(w_gu, policy.min_gain, policy.max_gain)
+            gate.log_gain.copy_(g_gu.log())
+            w_gu_eff = w_gu / g_gu
+            bound_gu = search(gate, [x_gu], w_gu_eff)
+            gate.log_clip.fill_(math.log(bound_gu))
+            del w_gu, w_gu_eff
+
+            codes_gu, step_gu = gate.quantize(x_gu)
+            x_q_gu = (codes_gu * step_gu).detach()
+            hinv_gu = _gptq_hinv_upper(x_q_gu, policy.damp_gate_up)
+            prefix = f"blocks.{index}."
+            for part_name, proj, w_orig, y_src in (
+                (prefix + "gate", gate, wg_orig, yg_src),
+                (prefix + "up", up, wu_orig, yu_src),
+            ):
+                w_eff = w_orig / g_gu
+                y_tgt = y_src if y_src is not None else functional.linear(x_gu, w_orig)
+                signs, res_latents, sc_fit, mid_fit, stats = _gptq_multipass(
+                    w_eff,
+                    x_q_gu,
+                    y_tgt,
+                    w_eff.abs().mean(-1),
+                    hinv_pack=hinv_gu,
+                    fit_midpoint=fit_midpoint,
+                    passes=policy.passes_gate_up,
+                )
+                flip_share = float(((res_latents >= 0) != (w_orig >= 0)).float().mean())
+                proj.latent_sign.copy_(res_latents)
+                proj.scale.copy_(sc_fit)
+                proj.midpoint.copy_(mid_fit)
+                tables[part_name] = {
+                    "clip_bound": float(proj.log_clip.detach().exp()),
+                    "gain_min": float(g_gu.min()),
+                    "gain_max": float(g_gu.max()),
+                    "sign_flip_share": flip_share,
+                    **stats,
+                }
+                del w_eff, signs, res_latents
+            del hinv_gu, yg_src, yu_src
+
+            # Stage 2: down (using actual quantized gate/up intermediate activations)
+            s_xq = x_q_gu.sum(-1, keepdim=True)
+            yg_hat = (
+                functional.linear(x_q_gu, torch.where(gate.latent_sign >= 0, 1.0, -1.0))
+                * gate.scale
+                + s_xq * gate.midpoint
+            )
+            yu_hat = (
+                functional.linear(x_q_gu, torch.where(up.latent_sign >= 0, 1.0, -1.0)) * up.scale
+                + s_xq * up.midpoint
+            )
+            x_dn = functional.silu(yg_hat) * yu_hat
+            del x_gu, x_q_gu, s_xq, yg_hat, yu_hat, h_cal_list
+
+            g_dn = _column_abs_gain(wd_orig, policy.min_gain, policy.max_gain)
+            down.log_gain.copy_(g_dn.log())
+            wd_eff = wd_orig / g_dn
+            bound_dn = search(down, [x_dn], wd_eff)
+            down.log_clip.fill_(math.log(bound_dn))
+
+            codes_dn, step_dn = down.quantize(x_dn)
+            x_q_dn = (codes_dn * step_dn).detach()
+            hinv_dn = _gptq_hinv_upper(x_q_dn, policy.damp_down)
+            y_dn_tgt = yd_src if yd_src is not None else functional.linear(x_dn, wd_orig)
+            sd, res_dn, sd_scale, sd_mid, dn_stats = _gptq_multipass(
+                wd_eff,
+                x_q_dn,
+                y_dn_tgt,
+                wd_eff.abs().mean(-1),
+                hinv_pack=hinv_dn,
+                fit_midpoint=fit_midpoint,
+                passes=policy.passes_down,
+            )
+            dn_flip_share = float(((res_dn >= 0) != (wd_orig >= 0)).float().mean())
+            down.latent_sign.copy_(res_dn)
+            down.scale.copy_(sd_scale)
+            down.midpoint.copy_(sd_mid)
+            tables[prefix + "down"] = {
+                "clip_bound": float(down.log_clip.detach().exp()),
+                "gain_min": float(g_dn.min()),
+                "gain_max": float(g_dn.max()),
+                "sign_flip_share": dn_flip_share,
+                **dn_stats,
+            }
+
+            yd_hat = (
+                functional.linear(x_q_dn, sd) * sd_scale + x_q_dn.sum(-1, keepdim=True) * sd_mid
+            )
+            offset = 0
+            next_cal: list[Tensor] = []
+            for r in cal_res:
+                n_tok = int(r.shape[0])
+                next_cal.append(r + yd_hat[offset : offset + n_tok])
+                offset += n_tok
+            cal_states = next_cal
+            del (
+                hinv_dn,
+                wd_eff,
+                sd,
+                res_dn,
+                x_dn,
+                x_q_dn,
+                yd_src,
+                yd_hat,
+                cal_res,
+                wg_orig,
+                wu_orig,
+                wd_orig,
+            )
+        del cal_states, src_states, meta
+        if model.vocabulary.device.type == "cuda":
+            torch.cuda.empty_cache()
+
+    digest = hashlib.sha256()
+    for name, projection in model.named_projections():
+        for part, value in (
+            ("scale", projection.scale),
+            ("midpoint", projection.midpoint),
+            ("log_clip", projection.log_clip),
+            ("log_gain", projection.log_gain),
+            ("latent_sign", projection.latent_sign),
+        ):
+            data = value.detach().float().cpu().contiguous()
+            digest.update(canonical_json([name, part, [int(d) for d in data.shape]]))
+            digest.update(cast(ArrayLike, data.numpy()).tobytes())
+    return {
+        "mode": policy.mode,
+        "policy": policy.encode(),
+        "sample": selection.record,
+        "bound_search": "device" if device_search else "reference",
+        "slots": slots,
+        "fitted": {
+            "clip": "bound minimizing gain-scaled input rounding MSE on a geometric grid",
+            "scale": True,
+            "midpoint": fit_midpoint,
+            "gain": "column_abs_ratio",
+            "signs": "hessian_gptq",
+        },
+        "values_sha256": digest.hexdigest(),
+        "tables": tables,
+    }
+
+
 def calibrate(
     model: W1M,
     source: CalibrationCorpus | Selection | Sequence[SampledSequence],
@@ -251,6 +735,7 @@ def calibrate(
     byte_budget: int | None = None,
     *,
     device_search: bool = False,
+    policy: BinaryCalibration | None = None,
 ) -> Record:
     if isinstance(source, Selection):
         selection = source
@@ -260,7 +745,19 @@ def calibrate(
         if sample is None:
             raise ValueError("calibrating from a corpus requires an explicit Sample")
         selection = select(source, sample, byte_budget)
-    fit_midpoint = (model.features if features is None else features).midpoint == "learned"
+    active_features = model.features if features is None else features
+    fit_midpoint = active_features.midpoint == "learned"
+    if policy is not None and policy.active:
+        if active_features.gain == "off":
+            raise ValueError("col_gptq calibration requires learned input gains (gain != off)")
+        return _calibrate_col_gptq(
+            model,
+            selection,
+            policy,
+            fit_midpoint=fit_midpoint,
+            slots=slots,
+            device_search=device_search,
+        )
     tables: Record = {}
     search = _device_bound if device_search else choose_bound
     for index, module in enumerate(model.blocks):

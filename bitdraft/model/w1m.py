@@ -11,6 +11,7 @@ from torch.nn import functional as functional
 from bitdraft.config import FEED_FORWARD_GROUP, PARAMETER_GROUPS, PLAIN_GROUPS, Features
 from bitdraft.io import Record, integer, number
 from bitdraft.model.binary_update import BinaryUpdate
+from bitdraft.model.gguf_io import decode_raw_kv
 
 FEATURE_ATTRIBUTES = {
     "scale": "scale",
@@ -359,7 +360,12 @@ def _project(
 
 class Layer(nn.Module):
     def __init__(
-        self, tensors: dict[str, Tensor], prefix: str, geometry: Geometry, plain: bool = False
+        self,
+        tensors: dict[str, Tensor],
+        prefix: str,
+        geometry: Geometry,
+        plain: bool = False,
+        gate_up_bits: int = 4,
     ) -> None:
         super().__init__()
         self.geometry = geometry
@@ -381,8 +387,8 @@ class Layer(nn.Module):
             return
         gain = nn.Parameter(torch.zeros(geometry.hidden))
         clip = nn.Parameter(torch.tensor(0.0))
-        self.gate = Projection(tensors[prefix + "ffn_gate.weight"], 4, gain, clip)
-        self.up = Projection(tensors[prefix + "ffn_up.weight"], 4, gain, clip)
+        self.gate = Projection(tensors[prefix + "ffn_gate.weight"], gate_up_bits, gain, clip)
+        self.up = Projection(tensors[prefix + "ffn_up.weight"], gate_up_bits, gain, clip)
         self.down = Projection(
             tensors[prefix + "ffn_down.weight"],
             8,
@@ -524,11 +530,16 @@ class W1M(nn.Module):
         geometry: Geometry | None = None,
         plain: bool = False,
         features: Features | None = None,
+        gate_up_bits: int = 4,
     ) -> None:
         super().__init__()
         cfg = Geometry() if geometry is None else geometry
         if plain and features is not None and features != Features():
             raise ValueError("plain feed-forward tables do not use binary feature switches")
+        if gate_up_bits not in (4, 8):
+            raise ValueError("gate_up_bits must be 4 or 8")
+        if plain and gate_up_bits != 4:
+            raise ValueError("plain feed-forward tables do not use binary activation bit widths")
         if (
             vocabulary.ndim != 2
             or vocabulary.shape[1] != cfg.hidden
@@ -539,12 +550,14 @@ class W1M(nn.Module):
             raise ValueError("invalid frozen vocabulary geometry or mask")
         self.geometry = cfg
         self.plain = plain
+        self.gate_up_bits = gate_up_bits
         self.features = Features() if features is None else features
         self.mask = mask
         self.source_sha256: str | None = None
         self.baseline_sha256: str | None = None
         self.vocabulary_sha256: str | None = None
-        self.gguf_metadata: tuple[tuple[str, object, int, int | None], ...] = ()
+        self._gguf_metadata: tuple[tuple[str, object, int, int | None], ...] = ()
+        self._gguf_raw_metadata: tuple[tuple[str, bytes], ...] = ()
         self.native_codes: tuple[tuple[str, tuple[int, ...], str, bytes], ...] = ()
         self.feed_forward_types: tuple[tuple[str, str], ...] = ()
         self.register_buffer("vocabulary", vocabulary.detach().float().clone())
@@ -552,10 +565,30 @@ class W1M(nn.Module):
         self.encoder_norm = nn.Parameter(tensors["enc.output_norm.weight"].clone())
         self.output_norm = nn.Parameter(tensors["output_norm.weight"].clone())
         self.blocks = nn.ModuleList(
-            [Layer(tensors, f"blk.{i}.", cfg, plain) for i in range(cfg.layers)]
+            [Layer(tensors, f"blk.{i}.", cfg, plain, gate_up_bits) for i in range(cfg.layers)]
         )
         if not plain:
             self.apply_features(self.features)
+
+    @property
+    def gguf_metadata(self) -> tuple[tuple[str, object, int, int | None], ...]:
+        if self._gguf_raw_metadata:
+            return tuple(decode_raw_kv(key, raw_kv) for key, raw_kv in self._gguf_raw_metadata)
+        return self._gguf_metadata
+
+    @gguf_metadata.setter
+    def gguf_metadata(self, value: tuple[tuple[str, object, int, int | None], ...]) -> None:
+        self._gguf_metadata = value
+        self._gguf_raw_metadata = ()
+
+    @property
+    def gguf_raw_metadata(self) -> tuple[tuple[str, bytes], ...]:
+        return self._gguf_raw_metadata
+
+    @gguf_raw_metadata.setter
+    def gguf_raw_metadata(self, value: tuple[tuple[str, bytes], ...]) -> None:
+        self._gguf_raw_metadata = value
+        self._gguf_metadata = ()
 
     def apply_features(self, features: Features) -> None:
         if self.plain:

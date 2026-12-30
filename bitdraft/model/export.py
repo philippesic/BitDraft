@@ -12,6 +12,7 @@ import torch
 from torch import Tensor
 
 from bitdraft.io import Record, canonical_json, sha256_bytes, sha256_file, string
+from bitdraft.model.gguf_io import FastGGUFWriter, open_gguf
 from bitdraft.model.w1m import W1M, FeedForwardTable, Layer, Projection
 from bitdraft.model.weights import (
     FloatArray,
@@ -79,17 +80,17 @@ def _expected_shape(tensor: ExportTensor) -> tuple[int, ...]:
 
 
 def verify_gguf(path: Path, expected: Sequence[ExportTensor]) -> None:
-    reader = gguf_api().GGUFReader(str(path))
-    if len(reader.tensors) != len(expected):
-        raise ValueError("GGUF readback tensor count mismatch")
-    for item, wanted in zip(reader.tensors, expected, strict=True):
-        if (
-            item.name != wanted.name
-            or item.tensor_type.name != wanted.kind_name
-            or tuple(int(v) for v in item.shape) != _expected_shape(wanted)
-            or not _bytes_equal(cast(NativeArray, item.data), wanted.data)
-        ):
-            raise ValueError("GGUF readback verification failed: " + wanted.name)
+    with open_gguf(path) as reader:
+        if len(reader.tensors) != len(expected):
+            raise ValueError("GGUF readback tensor count mismatch")
+        for item, wanted in zip(reader.tensors, expected, strict=True):
+            if (
+                item.name != wanted.name
+                or item.tensor_type.name != wanted.kind_name
+                or tuple(int(v) for v in item.shape.tolist()) != _expected_shape(wanted)
+                or not _bytes_equal(cast(NativeArray, item.data), wanted.data)
+            ):
+                raise ValueError("GGUF readback verification failed: " + wanted.name)
 
 
 def stream_gguf(output: Path, writer: GGUFWriterProto, tensors: Sequence[ExportTensor]) -> None:
@@ -257,15 +258,20 @@ def export_w1m(model: W1M, output: Path, metadata: Record | None = None) -> Reco
     _verify_finite(model)
     api = gguf_api()
     kinds = api.GGMLQuantizationType
-    writer = api.GGUFWriter(None, "dflash")
-    for key, value, kind, subtype in model.gguf_metadata:
-        if not key.startswith(SKIPPED_META) and key != "general.architecture":
-            writer.add_key_value(
-                key,
-                value,
-                api.GGUFValueType(kind),
-                api.GGUFValueType(subtype) if subtype is not None else None,
-            )
+    writer = FastGGUFWriter(None, "dflash")
+    if model.gguf_raw_metadata:
+        for key, raw_kv in model.gguf_raw_metadata:
+            if not key.startswith(SKIPPED_META) and key != "general.architecture":
+                writer.add_raw_field(key, raw_kv)
+    else:
+        for key, value, kind, subtype in model.gguf_metadata:
+            if not key.startswith(SKIPPED_META) and key != "general.architecture":
+                writer.add_key_value(
+                    key,
+                    value,
+                    api.GGUFValueType(kind),
+                    api.GGUFValueType(subtype) if subtype is not None else None,
+                )
     writer.add_string("dflash.w1ax.frozen_format", "baseline-k")
     if model.baseline_sha256 is not None:
         writer.add_string("dflash.w1ax.frozen_baseline", model.baseline_sha256)
@@ -377,68 +383,66 @@ def export_plain(model: W1M, baseline: Path, quantizer: Path, output: Path) -> R
     if model.baseline_sha256 is not None and model.baseline_sha256 != baseline_hash:
         raise ValueError("Baseline file differs from the loaded model")
     api = gguf_api()
-    reader = api.GGUFReader(str(baseline))
-    writer = api.GGUFWriter(None, "dflash")
-    for key, field in reader.fields.items():
-        if key.startswith("GGUF.") or key == "general.architecture":
-            continue
-        if not field.types:
-            raise ValueError("Baseline metadata has no declared type: " + key)
-        writer.add_key_value(
-            key, field.contents(), field.types[0], field.types[-1] if len(field.types) > 1 else None
-        )
+    with open_gguf(baseline) as reader:
+        writer = FastGGUFWriter(None, "dflash")
+        writer.copy_fields(reader, skip={"general.architecture"})
 
-    def encode_ffn(entry: tuple[str, str]) -> tuple[str, tuple[str, NativeArray]]:
-        name, kind_name = entry
-        _, index_text, part, _ = name.split(".")
-        block = cast(Layer, model.blocks[int(index_text)])
-        module = block.gate if part == "ffn_gate" else block.up if part == "ffn_up" else block.down
-        if not isinstance(module, FeedForwardTable):
-            raise ValueError("plain export requires FeedForwardTable modules")
-        raw = quantize_table(quantizer, module.operand, kind_name)
-        coded = cast(
-            NativeArray,
-            np.frombuffer(raw, dtype=np.uint8).reshape(int(module.operand.shape[0]), -1),
-        )
-        return name, (kind_name, coded)
+        def encode_ffn(entry: tuple[str, str]) -> tuple[str, tuple[str, NativeArray]]:
+            name, kind_name = entry
+            _, index_text, part, _ = name.split(".")
+            block = cast(Layer, model.blocks[int(index_text)])
+            module = (
+                block.gate if part == "ffn_gate" else block.up if part == "ffn_up" else block.down
+            )
+            if not isinstance(module, FeedForwardTable):
+                raise ValueError("plain export requires FeedForwardTable modules")
+            raw = quantize_table(quantizer, module.operand, kind_name)
+            coded = cast(
+                NativeArray,
+                np.frombuffer(raw, dtype=np.uint8).reshape(int(module.operand.shape[0]), -1),
+            )
+            return name, (kind_name, coded)
 
-    with ThreadPoolExecutor(max_workers=6) as pool:
-        coded_ffn = dict(pool.map(encode_ffn, model.feed_forward_types))
-    norms = _model_norms(model)
-    live_frozen = _frozen_tables(model, include_vocabulary=False)
-    cached_frozen = {
-        name: (shape, kind, data)
-        for name, shape, kind, data in model.native_codes
-        if name != "output.weight"
-    }
-    if set(cached_frozen) != set(live_frozen):
-        raise ValueError("native frozen code coverage differs")
-    for name, (raw_shape, kind_name, raw_bytes) in cached_frozen.items():
-        _verify_frozen_operand(name, raw_shape, kind_name, raw_bytes, live_frozen[name])
-    frozen = {name: data for name, (_, _, data) in cached_frozen.items()}
-    kinds = api.GGMLQuantizationType
-    tensors: list[ExportTensor] = []
-    for item in reader.tensors:
-        kind_name = item.tensor_type.name
-        raw = cast(NativeArray, np.ascontiguousarray(cast(NativeArray, item.data)))
-        if item.name in coded_ffn:
-            coded_kind, coded = coded_ffn.pop(item.name)
-            if coded_kind != kind_name or coded.shape != raw.view(np.uint8).shape:
-                raise ValueError("plain table type or geometry differs: " + item.name)
-            tensors.append(ExportTensor(item.name, coded, quant_type(kind_name), kind_name))
-        elif item.name in norms:
-            if kind_name != "F32":
-                raise ValueError("Baseline normalization weight is not F32: " + item.name)
-            tensors.append(ExportTensor(item.name, _f32(norms.pop(item.name)), kinds.F32, "F32"))
-        elif item.name in frozen:
-            if raw.view(np.uint8).tobytes() != frozen.pop(item.name):
-                raise ValueError("frozen Baseline table differs from execution: " + item.name)
-            tensors.append(ExportTensor(item.name, raw, quant_type(kind_name), kind_name))
-        else:
-            raise ValueError("unexpected Baseline tensor: " + item.name)
-    if coded_ffn or norms or frozen:
-        raise ValueError("plain export coverage differs from the Baseline file")
-    stream_gguf(output, writer, tensors)
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            coded_ffn = dict(pool.map(encode_ffn, model.feed_forward_types))
+        norms = _model_norms(model)
+        live_frozen = _frozen_tables(model, include_vocabulary=False)
+        cached_frozen = {
+            name: (shape, kind, data)
+            for name, shape, kind, data in model.native_codes
+            if name != "output.weight"
+        }
+        if set(cached_frozen) != set(live_frozen):
+            raise ValueError("native frozen code coverage differs")
+        for name, (raw_shape, kind_name, raw_bytes) in cached_frozen.items():
+            _verify_frozen_operand(name, raw_shape, kind_name, raw_bytes, live_frozen[name])
+        frozen = {name: data for name, (_, _, data) in cached_frozen.items()}
+        kinds = api.GGMLQuantizationType
+        tensors: list[ExportTensor] = []
+        for item in reader.tensors:
+            kind_name = item.tensor_type.name
+            raw = cast(NativeArray, np.ascontiguousarray(cast(NativeArray, item.data)))
+            if item.name in coded_ffn:
+                coded_kind, coded = coded_ffn.pop(item.name)
+                if coded_kind != kind_name or coded.shape != raw.view(np.uint8).shape:
+                    raise ValueError("plain table type or geometry differs: " + item.name)
+                tensors.append(ExportTensor(item.name, coded, quant_type(kind_name), kind_name))
+            elif item.name in norms:
+                if kind_name != "F32":
+                    raise ValueError("Baseline normalization weight is not F32: " + item.name)
+                tensors.append(
+                    ExportTensor(item.name, _f32(norms.pop(item.name)), kinds.F32, "F32")
+                )
+            elif item.name in frozen:
+                expected_raw = np.frombuffer(frozen.pop(item.name), dtype=np.uint8)
+                if not np.array_equal(raw.view(np.uint8).reshape(-1), expected_raw):
+                    raise ValueError("frozen Baseline table differs from execution: " + item.name)
+                tensors.append(ExportTensor(item.name, raw, quant_type(kind_name), kind_name))
+            else:
+                raise ValueError("unexpected Baseline tensor: " + item.name)
+        if coded_ffn or norms or frozen:
+            raise ValueError("plain export coverage differs from the Baseline file")
+        stream_gguf(output, writer, tensors)
     return {
         "path": str(output.resolve()),
         "sha256": sha256_file(output),

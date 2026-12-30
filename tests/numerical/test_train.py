@@ -14,6 +14,7 @@ import numpy as np
 import torch
 
 from bitdraft.config import (
+    BinaryCalibration,
     BinaryMode,
     Features,
     Grouping,
@@ -36,7 +37,7 @@ from bitdraft.io import (
     write_json,
 )
 from bitdraft.model.calibration import TRUST_MULTIPLE, calibrate, choose_bound, fit_rows
-from bitdraft.model.w1m import Projection, bound_latents, clamp_latents, feature_parameters
+from bitdraft.model.w1m import Layer, Projection, bound_latents, clamp_latents, feature_parameters
 from bitdraft.model.weights import load_fc, load_w1m
 from bitdraft.train.dataset import Capture, CaptureCache, TrainingCorpus, Window
 from bitdraft.train.diagnostics import evaluate_dev, replay_agreement
@@ -2259,3 +2260,218 @@ def test_wave4_load_capture_verify_replay_provenance_and_measurement(tmp_path: P
         load_capture(row_meta_meas, fused_root, hidden=geom.hidden, verify=True)
     alt_meas_path.unlink()
     meas_path.write_bytes(orig_meas_bytes)
+
+
+def test_col_gptq_calibration_woodbury_parity_outlier_recovery_and_guarded_resume(
+    tmp_path: Path,
+) -> None:
+    import gguf
+    import pytest
+
+    from bitdraft.model.calibration import _gptq_hinv_upper
+
+    # 1. Woodbury (n < k) matches direct Cholesky inverse to tight tolerance.
+    gen = torch.Generator().manual_seed(41)
+    x_rect = torch.randn((12, 32), generator=gen)
+    hinv_w, perm_w, invperm_w, d_w = _gptq_hinv_upper(x_rect, damp=0.25)
+    xp = x_rect[:, perm_w].double()
+    h_ref = (xp.t() @ xp) / float(x_rect.shape[0])
+    h_ref.diagonal().add_(0.25 * float(d_w.mean()))
+    hinv_ref = torch.linalg.cholesky(
+        torch.cholesky_inverse(torch.linalg.cholesky(h_ref)), upper=True
+    ).float()
+    assert torch.allclose(hinv_w, hinv_ref, atol=1e-4, rtol=1e-4)
+    assert torch.equal(perm_w[invperm_w], torch.arange(32))
+
+    # 2. Outlier-channel oracle: A8 + col_gptq slashes FFN error vs A4 + reference.
+    geom = tiny_geometry(layers=2)
+    inputs = make_tiny_inputs(tmp_path, geometry=geom, records=2)
+    with TrainingCorpus(inputs.corpus, seed=8101, shape=geom, slots=4) as corpus:
+        m_ref = load_w1m(
+            inputs.source,
+            inputs.baseline,
+            inputs.vocabulary,
+            geometry=geom,
+            latent_multiple=None,
+            gate_up_bits=4,
+        )
+        # Inject Qwen-like systematic channel-0/3 outlier structure (large x, small W col).
+        with torch.no_grad():
+            for blk in m_ref.blocks:
+                assert isinstance(blk, Layer)
+                blk.ffn_norm[0] = 35.0
+                blk.ffn_norm[3] = -35.0
+                assert isinstance(blk.gate, Projection) and isinstance(blk.up, Projection)
+                blk.gate.latent_sign[:, [0, 3]] *= 0.2
+                blk.up.latent_sign[:, [0, 3]] *= 0.2
+        m_bf16 = copy.deepcopy(m_ref)
+        m_cand = load_w1m(
+            inputs.source,
+            inputs.baseline,
+            inputs.vocabulary,
+            geometry=geom,
+            latent_multiple=None,
+            gate_up_bits=8,
+        )
+        with torch.no_grad():
+            for src_p, dst_p in zip(m_bf16.parameters(), m_cand.parameters(), strict=True):
+                dst_p.copy_(src_p)
+        m_cand_dev = copy.deepcopy(m_cand)
+
+        sample = Sample(2, 2, 13)
+        policy = BinaryCalibration(mode="col_gptq", damp_gate_up=0.25, damp_down=0.50)
+        cal_ref = calibrate(m_ref, corpus, sample=sample, slots=4)
+        cal_cand = calibrate(m_cand, corpus, sample=sample, slots=4, policy=policy)
+        cal_dev = calibrate(
+            m_cand_dev, corpus, sample=sample, slots=4, device_search=True, policy=policy
+        )
+        assert cal_cand["mode"] == "col_gptq"
+        assert cal_cand["values_sha256"] == cal_dev["values_sha256"]
+        assert record(cal_cand["fitted"])["gain"] == "column_abs_ratio"
+        assert record(cal_cand["fitted"])["signs"] == "hessian_gptq"
+        assert record(cal_ref["fitted"])["gain"] is False
+
+        # Column gains for outlier channels 0 and 3 must drop well below 1.0.
+        g0 = m_cand.named_projections()[0][1].log_gain.detach().exp()
+        assert float(g0[0]) < 0.5 and float(g0[3]) < 0.5
+
+        # bound_latents must preserve 100% of GPTQ signs without raising.
+        signs_before = [p.latent_sign.detach().ge(0).clone() for _, p in m_cand.named_projections()]
+        bound_latents(m_cand, 3.0)
+        for (_, proj), s_before in zip(m_cand.named_projections(), signs_before, strict=True):
+            assert torch.equal(proj.latent_sign.detach().ge(0), s_before)
+            assert float(proj.latent_sign.detach().abs().max()) <= 1.0
+
+        # Compare hidden-state reconstruction against exact BF16 FFN on all corpus sequences.
+        def exact_bf16_hidden(
+            model_src: object, cap: Capture, anchors: tuple[int, ...]
+        ) -> torch.Tensor:
+            from bitdraft.model.w1m import W1M
+
+            assert isinstance(model_src, W1M)
+            # Temporarily evaluate exact FFN weights via FeedForwardTable-like forward.
+            plain_t = {
+                "fc.weight": model_src.fusion.operand,
+                "enc.output_norm.weight": model_src.encoder_norm,
+                "output_norm.weight": model_src.output_norm,
+            }
+            for i, blk in enumerate(model_src.blocks):
+                assert isinstance(blk, Layer)
+                assert isinstance(blk.gate, Projection)
+                assert isinstance(blk.up, Projection)
+                assert isinstance(blk.down, Projection)
+                plain_t[f"blk.{i}.attn_norm.weight"] = blk.attn_norm
+                plain_t[f"blk.{i}.attn_q_norm.weight"] = blk.q_norm
+                plain_t[f"blk.{i}.attn_k_norm.weight"] = blk.k_norm
+                plain_t[f"blk.{i}.ffn_norm.weight"] = blk.ffn_norm
+                plain_t[f"blk.{i}.attn_q.weight"] = blk.query.operand
+                plain_t[f"blk.{i}.attn_k.weight"] = blk.key.operand
+                plain_t[f"blk.{i}.attn_v.weight"] = blk.value.operand
+                plain_t[f"blk.{i}.attn_output.weight"] = blk.output.operand
+                plain_t[f"blk.{i}.ffn_gate.weight"] = blk.gate.latent_sign
+                plain_t[f"blk.{i}.ffn_up.weight"] = blk.up.latent_sign
+                plain_t[f"blk.{i}.ffn_down.weight"] = blk.down.latent_sign
+            plain_m = W1M(
+                plain_t, model_src.vocabulary, model_src.mask, model_src.geometry, plain=True
+            )
+            return plain_m.group_hidden(cap.features, cap.tokens, anchors, 4, cap.fused)
+
+        with torch.no_grad():
+            cap, windows, _ = corpus.sample(0)
+            anchors = tuple(w.anchor for w in windows[:4])
+            h_exact = exact_bf16_hidden(m_bf16, cap, anchors)
+            h_ref = m_ref.group_hidden(cap.features, cap.tokens, anchors, 4, cap.fused)
+            h_cand = m_cand.group_hidden(cap.features, cap.tokens, anchors, 4, cap.fused)
+            err_ref = float((h_ref - h_exact).square().sum())
+            err_cand = float((h_cand - h_exact).square().sum())
+            assert err_cand < 0.4 * err_ref, (
+                f"expected >60% MSE drop: cand={err_cand} ref={err_ref}"
+            )
+
+    # 3. Full run_training -> guarded updates -> checkpoint -> exact resume -> w1ax-v2 export seam!
+    cfg_a8 = TrainConfig(
+        source=inputs.source,
+        baseline=inputs.baseline,
+        vocabulary=inputs.vocabulary,
+        corpus=inputs.corpus,
+        output=tmp_path / "run-a8-gptq",
+        device="cpu",
+        seed=8101,
+        updates=3,
+        slots=4,
+        grouping=Grouping(max_windows=8, activation_bytes=1024**3, device_bytes=2 * 1024**3),
+        optimization=Optimization(
+            step_sizes=default_step_sizes(),
+            schedule=Schedule(decay="cosine", warmup_updates=1, start_update=0, final_update=5),
+            latent_multiple=3.0,
+        ),
+        calibration=Sample(2, 2, 13),
+        calibration_policy=BinaryCalibration(mode="col_gptq", passes_gate_up=2, passes_down=1),
+        gate_up_bits=8,
+        binary_update="guarded",
+        checkpoint_every=0,
+        log_every=1,
+        telemetry=True,
+        geometry=geom.to_dict(),
+    )
+    res1 = run_training(cfg_a8)
+    assert record(res1["binary_counts"])["adam"] == 3
+    cal_disk = read_json(cfg_a8.output / "calibration.json")
+    assert cal_disk["mode"] == "col_gptq"
+    exp_path = Path(str(record(res1["export"])["path"]))
+    reader = gguf.GGUFReader(str(exp_path))
+    assert reader.fields["blk.0.ffn_gate.w1ax.bits"].contents() == 8
+    assert reader.fields["blk.0.ffn_up.w1ax.bits"].contents() == 8
+    assert reader.fields["blk.0.ffn_down.w1ax.bits"].contents() == 8
+
+    # Exact resume from step 3 to step 5 must match an uninterrupted 5-step run byte-for-byte.
+    ckpt_3 = Path(str(res1["checkpoint"]))
+    cfg_resume = replace(
+        cfg_a8,
+        output=tmp_path / "run-a8-resume",
+        mode="resume",
+        parent=ckpt_3,
+        updates=5,
+    )
+    res_resume = run_training(cfg_resume)
+    cfg_full = replace(cfg_a8, output=tmp_path / "run-a8-full", updates=5)
+    res_full = run_training(cfg_full)
+    assert record(res_resume["export"])["sha256"] == record(res_full["export"])["sha256"]
+
+    # Refusal: restoring an 8-bit checkpoint into a 4-bit model must fail closed!
+    with TrainingCorpus(inputs.corpus, seed=8101, shape=geom, slots=4) as corpus:
+        m_a4 = load_w1m(
+            inputs.source, inputs.baseline, inputs.vocabulary, geometry=geom, gate_up_bits=4
+        )
+        t_a4 = Trainer(m_a4, corpus, replace(cfg_a8, gate_up_bits=4, calibration_policy=None))
+        with pytest.raises(ValueError, match="gate_up_bits"):
+            t_a4.restore(ckpt_3, mode="continue")
+
+    # 4. Midpoint-off, local-target (match_source_path=False), and recompute/reference parity.
+    cfg_recomp = replace(cfg_a8, output=tmp_path / "run-a8-recomp", binary_update="recompute")
+    cfg_ref_upd = replace(cfg_a8, output=tmp_path / "run-a8-refupd", binary_update="reference")
+    res_recomp = run_training(cfg_recomp)
+    res_ref_upd = run_training(cfg_ref_upd)
+    assert res_recomp["last_loss"] == res1["last_loss"] == res_ref_upd["last_loss"]
+    r_guard = gguf.GGUFReader(str(record(res1["export"])["path"]))
+    for other_res in (res_recomp, res_ref_upd):
+        r_other = gguf.GGUFReader(str(record(other_res["export"])["path"]))
+        assert len(r_guard.tensors) == len(r_other.tensors)
+        for t_a, t_b in zip(r_guard.tensors, r_other.tensors, strict=True):
+            assert t_a.name == t_b.name and np.array_equal(t_a.data, t_b.data)
+
+    cfg_nomid = replace(
+        cfg_a8,
+        output=tmp_path / "run-a8-nomid",
+        updates=2,
+        features=Features(midpoint="off"),
+        calibration_policy=BinaryCalibration(
+            mode="col_gptq", passes_gate_up=2, passes_down=1, match_source_path=False
+        ),
+    )
+    res_nomid = run_training(cfg_nomid)
+    cal_nomid = read_json(cfg_nomid.output / "calibration.json")
+    assert record(cal_nomid["fitted"])["midpoint"] is False
+    for table in record(cal_nomid["tables"]).values():
+        assert float(str(record(table)["mean_abs_midpoint"])) == 0.0
+    assert record(res_nomid["binary_counts"])["adam"] == 2

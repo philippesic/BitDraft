@@ -1,15 +1,30 @@
+import json
+import os
+import stat
 import struct
+import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 
 import gguf
 import numpy as np
 import torch
+from gguf.constants import GGUFValueType
 
-from bitdraft.io import Record, integer, read_json, record, sequence, write_json
+from bitdraft.io import Record, atomic_write_bytes, integer, read_json, record, sequence, write_json
 from bitdraft.model.export import export_w1m
-from bitdraft.model.shortlist import build_shortlist
+from bitdraft.model.gguf_io import open_gguf
+from bitdraft.model.shortlist import (
+    SHORTLIST_FROZEN_KEY,
+    SHORTLIST_KEY,
+    SHORTLIST_TARGET_TABLE_KEY,
+    build_shortlist,
+    pack_shortlist_i32,
+    verify_shortlist_gguf,
+)
 from bitdraft.model.weights import load_w1m
 from bitdraft.train.fusing import fuse_corpus
 from bitdraft.wsp.export import export_wsp_gguf, verify_wsp_gguf
@@ -178,6 +193,10 @@ class TestWspPipeline(unittest.TestCase):
             base_gguf = root / "sl" / "drafter-shortlist-only.gguf"
             bundle = load_release_bundle(base_gguf, target_gguf=inputs.vocabulary)
             raw_meta = _first_meta(inputs.corpus)
+            hessians, _ = collect_hessians(bundle, [raw_meta], cpu, max_tokens_per_capture=32)
+            fc_pkg = build_fc_package(
+                root / "fc", bundle, hessians, cpu, raw_captures=[raw_meta], name="fc"
+            )
             act_stats, _ = collect_activations(
                 bundle, [raw_meta], [raw_meta], cpu, simulate_q8_1=False, slots=4
             )
@@ -188,7 +207,7 @@ class TestWspPipeline(unittest.TestCase):
                 act_stats,
                 [raw_meta],
                 cpu,
-                fc_package=None,
+                fc_package=fc_pkg,
                 vocab_trim_indices=torch.arange(keep, dtype=torch.int32),
                 v0_head5_int4=False,
                 slots=4,
@@ -215,7 +234,8 @@ class TestWspPipeline(unittest.TestCase):
             for mname, raw_spec in record(manifest["matrices"]).items():
                 spec = record(raw_spec)
                 shape = tuple(integer(v) for v in sequence(spec["shape"]))
-                dec, _ = decode_matrix(spec, pkg_t, f"{mname}__", torch.zeros(shape), 0, cpu)
+                source_mat = bundle.fc_weight if mname == "fc.weight" else torch.zeros(shape)
+                dec, _ = decode_matrix(spec, pkg_t, f"{mname}__", source_mat, 0, cpu)
                 self.assertTrue(
                     torch.equal(
                         dec,
@@ -246,6 +266,10 @@ class TestWspPipeline(unittest.TestCase):
 
             bundle = load_release_bundle(rows_base, target_gguf=inputs.vocabulary)
             raw_meta = _first_meta(inputs.corpus)
+            hessians, _ = collect_hessians(bundle, [raw_meta], cpu, max_tokens_per_capture=32)
+            fc_pkg = build_fc_package(
+                root / "fc-w3", bundle, hessians, cpu, raw_captures=[raw_meta], name="fc"
+            )
             act_stats, _ = collect_activations(
                 bundle, [raw_meta], [raw_meta], cpu, simulate_q8_1=False, slots=4
             )
@@ -256,7 +280,7 @@ class TestWspPipeline(unittest.TestCase):
                 act_stats,
                 [raw_meta],
                 cpu,
-                fc_package=None,
+                fc_package=fc_pkg,
                 vocab_trim_indices=torch.arange(keep, dtype=torch.int32),
                 v0_head5_int4=False,
                 slots=4,
@@ -268,7 +292,7 @@ class TestWspPipeline(unittest.TestCase):
                 act_stats,
                 [raw_meta],
                 cpu,
-                fc_package=None,
+                fc_package=fc_pkg,
                 vocab_trim_indices=None,
                 v0_head5_int4=False,
                 slots=4,
@@ -424,6 +448,10 @@ class TestWspPipeline(unittest.TestCase):
 
             bundle = load_release_bundle(rows_base, target_gguf=inputs.vocabulary)
             raw_meta = _first_meta(inputs.corpus)
+            hessians, _ = collect_hessians(bundle, [raw_meta], cpu, max_tokens_per_capture=32)
+            fc_pkg = build_fc_package(
+                root / "fc-w4", bundle, hessians, cpu, raw_captures=[raw_meta], name="fc"
+            )
             act_stats, _ = collect_activations(
                 bundle, [raw_meta], [raw_meta], cpu, simulate_q8_1=False, slots=4
             )
@@ -433,7 +461,7 @@ class TestWspPipeline(unittest.TestCase):
                 act_stats,
                 [raw_meta],
                 cpu,
-                fc_package=None,
+                fc_package=fc_pkg,
                 vocab_trim_indices=None,
                 v0_head5_int4=False,
                 slots=4,
@@ -857,6 +885,10 @@ class TestWspPipeline(unittest.TestCase):
 
             bundle = load_release_bundle(rows_base, target_gguf=inputs.vocabulary)
             raw_meta = _first_meta(inputs.corpus)
+            hessians, _ = collect_hessians(bundle, [raw_meta], cpu, max_tokens_per_capture=32)
+            fc_pkg = build_fc_package(
+                root / "fc-w5", bundle, hessians, cpu, raw_captures=[raw_meta], name="fc"
+            )
             act_stats, _ = collect_activations(
                 bundle, [raw_meta], [raw_meta], cpu, simulate_q8_1=False, slots=4
             )
@@ -866,7 +898,7 @@ class TestWspPipeline(unittest.TestCase):
                 act_stats,
                 [raw_meta],
                 cpu,
-                fc_package=None,
+                fc_package=fc_pkg,
                 vocab_trim_indices=None,
                 v0_head5_int4=False,
                 slots=4,
@@ -1097,3 +1129,197 @@ class TestWspPipeline(unittest.TestCase):
                     pkg_norm,
                     target_vocab_size=vocab,
                 )
+
+    def test_wsp_export_and_verify_derived_base_and_guards(self) -> None:
+        cpu = torch.device("cpu")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            geom = tiny_geometry(
+                layers=1, hidden=1024, intermediate=256, heads=2, kv_heads=1, head_dim=128
+            )
+            inputs = make_tiny_inputs(root, geometry=geom, vocab=32, mask=31, records=1)
+            exp_gguf = root / "drafter.gguf"
+            export_w1m(
+                load_w1m(inputs.source, inputs.baseline, inputs.vocabulary, geometry=geom), exp_gguf
+            )
+            frozen_ids = (0, 2, 4, 6, 8, 10, 12, 14)
+            sl_i32 = root / "frozen.i32"
+            atomic_write_bytes(sl_i32, pack_shortlist_i32(frozen_ids))
+
+            der_dir = root / "w1m-derived"
+            build_shortlist(
+                exp_gguf,
+                None,
+                der_dir,
+                rows_only=False,
+                derived=True,
+                shortlist_i32=sl_i32,
+                full=False,
+                target_path=inputs.vocabulary,
+            )
+            derived_base = der_dir / "drafter-shortlist-derived.gguf"
+
+            with self.assertRaisesRegex(ValueError, "derived shortlist drafter"):
+                load_release_bundle(derived_base)
+
+            full_bundle = load_release_bundle(exp_gguf, target_gguf=inputs.vocabulary)
+            raw_meta = _first_meta(inputs.corpus)
+            hessians, _ = collect_hessians(full_bundle, [raw_meta], cpu, max_tokens_per_capture=32)
+            fc_pkg = build_fc_package(
+                root / "fc-der", full_bundle, hessians, cpu, raw_captures=[raw_meta], name="fc"
+            )
+            act_stats, _ = collect_activations(
+                full_bundle, [raw_meta], [raw_meta], cpu, simulate_q8_1=False, slots=4
+            )
+            pkg_untrimmed = build_joint_package(
+                root / "pkg-untrimmed",
+                full_bundle,
+                act_stats,
+                [raw_meta],
+                cpu,
+                fc_package=fc_pkg,
+                vocab_trim_indices=None,
+                v0_head5_int4=False,
+                slots=4,
+                name="untrimmed",
+            )
+            # Partial WSP package (missing fc.weight) must fail closed in export_wsp_gguf.
+            pkg_partial = build_joint_package(
+                root / "pkg-partial",
+                full_bundle,
+                act_stats,
+                [raw_meta],
+                cpu,
+                fc_package=None,
+                vocab_trim_indices=None,
+                v0_head5_int4=False,
+                slots=4,
+                name="partial",
+            )
+            with self.assertRaisesRegex(ValueError, "incomplete or invalid WSP v1 package"):
+                export_wsp_gguf(derived_base, pkg_partial, root / "partial-blocked.gguf")
+            # Path A: derived W1_M -> wsp-export -> derived WSP
+            wsp_path_a = root / "wsp-derived-a.gguf"
+            exp_f32 = root / "wsp-derived-a-f32.gguf"
+            exp_receipt = export_wsp_gguf(
+                derived_base, pkg_untrimmed, wsp_path_a, expand_f32=exp_f32
+            )
+            self.assertEqual(exp_receipt["vocab_mode"], "derived")
+            ver_a = verify_wsp_gguf(wsp_path_a, derived_base, pkg_untrimmed, target_vocab_size=32)
+            self.assertEqual(ver_a["vocab_mode"], "derived")
+            self.assertTrue(ver_a["packed_bytes_verified"])
+            self.assertIn("target_table", ver_a)
+            with open_gguf(wsp_path_a) as r:
+                self.assertEqual(
+                    r.fields[SHORTLIST_KEY].types, [GGUFValueType.ARRAY, GGUFValueType.INT32]
+                )
+                self.assertIn(SHORTLIST_TARGET_TABLE_KEY, r.fields)
+
+            # Verify CLI wsp-verify --expand-binary keeps stdout valid JSON when expand prints a banner.
+            from bitdraft.cli import main as cli_main
+
+            fake_expand = root / "fake-expand"
+            atomic_write_bytes(
+                fake_expand,
+                (
+                    f"#!{sys.executable}\nimport shutil, sys\nfrom pathlib import Path\n"
+                    "import gguf\n"
+                    "src, dst = Path(sys.argv[1]), Path(sys.argv[2])\n"
+                    "if dst.exists(): sys.exit(1)\n"
+                    "r = gguf.GGUFReader(str(src))\n"
+                    "if 'dflash.wsp.version' not in r.fields: sys.exit(1)\n"
+                    f"shutil.copyfile({str(exp_f32)!r}, dst)\n"
+                    "print('25 matrices expanded, 209715200 coefficients')\n"
+                ).encode(),
+            )
+            os.chmod(fake_expand, stat.S_IRWXU)
+            buf = StringIO()
+            with redirect_stdout(buf):
+                rc_cli = cli_main(
+                    [
+                        "wsp-verify",
+                        str(wsp_path_a),
+                        str(derived_base),
+                        str(pkg_untrimmed),
+                        "--expand-binary",
+                        str(fake_expand),
+                        "--target-vocab-size",
+                        "32",
+                    ]
+                )
+            self.assertEqual(rc_cli, 0)
+            cli_ver = json.loads(buf.getvalue())
+            self.assertTrue(cli_ver["cpp_expansion_matches"])
+            self.assertEqual(
+                cli_ver["expand_stdout"], "25 matrices expanded, 209715200 coefficients"
+            )
+
+            # Path B: full W1_M -> wsp-export -> full WSP -> frozen shortlist --derived -> derived WSP
+            wsp_full = root / "wsp-full.gguf"
+            export_wsp_gguf(exp_gguf, pkg_untrimmed, wsp_full)
+            wsp_der_dir = root / "wsp-derived-b"
+            build_shortlist(
+                wsp_full,
+                None,
+                wsp_der_dir,
+                rows_only=False,
+                derived=True,
+                shortlist_i32=sl_i32,
+                full=False,
+                target_path=inputs.vocabulary,
+            )
+            wsp_path_b = wsp_der_dir / "drafter-shortlist-derived.gguf"
+            ver_b_wsp = verify_wsp_gguf(
+                wsp_path_b, derived_base, pkg_untrimmed, target_vocab_size=32
+            )
+            self.assertEqual(ver_b_wsp["vocab_mode"], "derived")
+            ver_b_sl = verify_shortlist_gguf(
+                wsp_path_b,
+                source_path=wsp_full,
+                shortlist_i32=sl_i32,
+                target_path=inputs.vocabulary,
+                require_target_table=True,
+            )
+            self.assertTrue(ver_b_sl["is_wsp"])
+
+            # Trimmed WSP on a derived base drops stale frozen_sha256 and preserves target_table.
+            pkg_trimmed = build_joint_package(
+                root / "pkg-trimmed",
+                full_bundle,
+                act_stats,
+                [raw_meta],
+                cpu,
+                fc_package=fc_pkg,
+                vocab_trim_indices=torch.tensor([0, 2, 5, 7], dtype=torch.int32),
+                v0_head5_int4=False,
+                slots=4,
+                name="trimmed",
+            )
+            wsp_trimmed = root / "wsp-derived-trimmed.gguf"
+            export_wsp_gguf(derived_base, pkg_trimmed, wsp_trimmed)
+            with open_gguf(wsp_trimmed) as r:
+                self.assertEqual(r.fields[SHORTLIST_KEY].contents(), [0, 4, 10, 14])
+                self.assertNotIn(SHORTLIST_FROZEN_KEY, r.fields)
+                self.assertIn(SHORTLIST_TARGET_TABLE_KEY, r.fields)
+            self.assertEqual(
+                verify_wsp_gguf(wsp_trimmed, derived_base, pkg_trimmed, target_vocab_size=32)[
+                    "vocab_mode"
+                ],
+                "derived",
+            )
+
+            # Negative guards: already-WSP base, WSP into load_release_bundle, trim on unshortlisted base, and 1-byte I8 tamper.
+            with self.assertRaisesRegex(ValueError, "already a WSP export"):
+                export_wsp_gguf(wsp_full, pkg_untrimmed, root / "double-wsp.gguf")
+            with self.assertRaisesRegex(ValueError, "not a WSP v1 export"):
+                load_release_bundle(wsp_full)
+            with self.assertRaisesRegex(ValueError, "no dflash.vocab_shortlist"):
+                export_wsp_gguf(exp_gguf, pkg_trimmed, root / "trim-no-sl.gguf")
+            tampered = bytearray(wsp_path_a.read_bytes())
+            with open_gguf(wsp_path_a) as r:
+                packed_t = next(t for t in r.tensors if t.tensor_type.name == "I8")
+                tampered[packed_t.data_offset + 7] ^= 0x01
+            bad_wsp = root / "tampered-wsp.gguf"
+            bad_wsp.write_bytes(bytes(tampered))
+            with self.assertRaisesRegex(ValueError, "packed WSP matrix payload mismatch"):
+                verify_wsp_gguf(bad_wsp, derived_base, pkg_untrimmed, target_vocab_size=32)

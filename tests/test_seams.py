@@ -1499,3 +1499,74 @@ def test_swe_hero_and_rebench_cross_source_selection_isolation(
     assert train_repos.isdisjoint(dev_repos)
     shared_count = sum(1 for r in all_rows if r["source_key"] == "org__shared-1")
     assert shared_count <= 1
+
+
+def test_cli_frozen_shortlist_and_verify_seam(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from bitdraft.cli import main as cli_main
+    from bitdraft.io import atomic_write_bytes
+    from bitdraft.model.export import export_w1m
+    from bitdraft.model.shortlist import pack_shortlist_i32
+    from bitdraft.model.weights import load_w1m
+    from tests.numerical.fixtures import make_tiny_inputs, tiny_geometry
+
+    geom = tiny_geometry(layers=1)
+    inputs = make_tiny_inputs(tmp_path, geometry=geom, vocab=32, mask=31, records=1)
+    exp = tmp_path / "w1m.gguf"
+    export_w1m(load_w1m(inputs.source, inputs.baseline, inputs.vocabulary, geometry=geom), exp)
+    sl_i32 = tmp_path / "frozen.i32"
+    atomic_write_bytes(sl_i32, pack_shortlist_i32([0, 3, 7, 15, 20]))
+
+    out_dir = tmp_path / "compact-out"
+    rc = cli_main(
+        [
+            "shortlist",
+            str(exp),
+            str(out_dir),
+            "--shortlist-i32",
+            str(sl_i32),
+            "--derived",
+            "--no-full",
+            "--no-rows-only",
+            "--target",
+            str(inputs.vocabulary),
+        ]
+    )
+    assert rc == 0
+    build_payload = json.loads(capsys.readouterr().out)
+    assert build_payload["mode"] == "frozen"
+    assert "drafter" not in build_payload and "rows_only" not in build_payload
+    derived = out_dir / "drafter-shortlist-derived.gguf"
+    assert derived.is_file()
+
+    rc_v = cli_main(
+        [
+            "shortlist-verify",
+            str(derived),
+            "--source",
+            str(exp),
+            "--shortlist-i32",
+            str(sl_i32),
+            "--target",
+            str(inputs.vocabulary),
+            "--require-target-table",
+        ]
+    )
+    assert rc_v == 0
+    ver_payload = json.loads(capsys.readouterr().out)
+    assert ver_payload["mode"] == "derived"
+    assert ver_payload["rows"] == 5
+    assert ver_payload["provenance"]["target_table"] is not None
+
+    with pytest.raises(ValueError, match="cannot combine corpus ranking"):
+        cli_main(
+            [
+                "shortlist",
+                str(exp),
+                str(inputs.corpus),
+                str(tmp_path / "bad"),
+                "--shortlist-i32",
+                str(sl_i32),
+            ]
+        )

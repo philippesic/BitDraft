@@ -415,8 +415,12 @@ def _restore_eval_checkpoint(model: W1M, checkpoint: Path, *, bounded_latents: b
     schema = state.get("schema")
     if schema not in ("checkpoint-v2", 3, 4, 5):
         raise ValueError("unsupported checkpoint schema: " + str(schema))
-    if state.get("geometry") != model.geometry.to_dict() or state.get("mask") != model.mask:
-        raise ValueError("checkpoint geometry or mask mismatch")
+    if (
+        state.get("geometry") != model.geometry.to_dict()
+        or state.get("mask") != model.mask
+        or integer(state.get("gate_up_bits", 4)) != model.gate_up_bits
+    ):
+        raise ValueError("checkpoint geometry, mask, or gate_up_bits mismatch")
     if type(state.get("plain")) is not bool or state.get("plain") != model.plain:
         raise ValueError("checkpoint plain mode mismatch")
     if not isinstance(state.get("resume_inputs"), dict):
@@ -501,6 +505,7 @@ def evaluate_dev_checkpoint(
         plain=config.plain,
         features=None if config.plain else config.features,
         latent_multiple=config.optimization.latent_multiple,
+        gate_up_bits=config.gate_up_bits,
     )
     if checkpoint is not None:
         ckpt_path = checkpoint.resolve()

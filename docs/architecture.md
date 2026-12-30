@@ -41,6 +41,7 @@ Enforced mechanically by [tools/check.py](../tools/check.py):
 | weights | active | bitdraft/model/weights.py | load_w1m | Weight loading and `load_fc` |
 | calibration | active | bitdraft/model/calibration.py | calibrate | Calibrated binary start |
 | export | active | bitdraft/model/export.py | export_w1m | W1_M and 4-bit control GGUF export |
+| a8 | active | bitdraft/model/a8.py | export_a8_gguf | Inference-only A8 GGUF export, verification, and shared W1Ax/shortlist contract |
 | shortlist | active | bitdraft/model/shortlist.py | build_shortlist | Shortlist and derived-row GGUFs |
 | wsp | active | bitdraft/wsp/export.py | export_wsp_gguf | WSP v1 quantization, polish, export |
 | train | active | bitdraft/train/trainer.py | run_training | Single-process QAT training loop |

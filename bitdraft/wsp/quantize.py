@@ -16,6 +16,8 @@ from torch.nn import functional as F
 import bitdraft.data.isolation as isolation
 from bitdraft.clock import now
 from bitdraft.io import Record, integer, number, read_json, record, sequence, string
+from bitdraft.model.a8 import validate_w1ax_v2_contract
+from bitdraft.model.gguf_io import open_gguf
 from bitdraft.wsp.formats import (
     decode_matrix,
     encode_sparse_residuals,
@@ -48,26 +50,8 @@ class _GgufKind(Protocol):
     def name(self) -> str: ...
 
 
-class _GgufTensor(Protocol):
-    @property
-    def name(self) -> str: ...
-    @property
-    def data(self) -> object: ...
-    @property
-    def n_bytes(self) -> int: ...
-    @property
-    def tensor_type(self) -> _GgufKind: ...
-
-
 class _GgufField(Protocol):
     def contents(self) -> object: ...
-
-
-class _GgufReader(Protocol):
-    @property
-    def tensors(self) -> list[_GgufTensor]: ...
-    @property
-    def fields(self) -> dict[str, _GgufField]: ...
 
 
 class _GgufTypes(Protocol):
@@ -78,7 +62,6 @@ class _GgufTypes(Protocol):
 class _GgufAPI(Protocol):
     @property
     def GGMLQuantizationType(self) -> _GgufTypes: ...
-    def GGUFReader(self, path: str, /) -> _GgufReader: ...
     def dequantize(self, data: object, _kind: object, /) -> F32Array: ...
 
 
@@ -286,123 +269,148 @@ def _field_float(fields: Mapping[str, _GgufField], key: str) -> float:
 
 def load_release_bundle(drafter_gguf: Path, target_gguf: Path | None = None) -> ReleaseBundle:
     api = cast(_GgufAPI, gguf)
-    reader = api.GGUFReader(str(drafter_gguf))
-    by_name = {t.name: t for t in reader.tensors}
-    fields = reader.fields
-    geometry = WspGeometry(
-        hidden=_field_int(fields, "dflash.embedding_length"),
-        intermediate=_field_int(fields, "dflash.feed_forward_length"),
-        heads=_field_int(fields, "dflash.attention.head_count"),
-        kv_heads=_field_int(fields, "dflash.attention.head_count_kv"),
-        head_dim=_field_int(fields, "dflash.attention.key_length"),
-        layers=_field_int(fields, "dflash.block_count"),
-        slots=_field_int(fields, "dflash.block_size"),
-        taps=len(sequence(fields["dflash.target_layers"].contents())),
-        window=_field_int(fields, "dflash.attention.sliding_window"),
-        epsilon=_field_float(fields, "dflash.attention.layer_norm_rms_epsilon"),
-        theta=_field_float(fields, "dflash.rope.freq_base"),
-    )
-    mask_token_id = (
-        _field_int(fields, "tokenizer.ggml.mask_token_id")
-        if "tokenizer.ggml.mask_token_id" in fields
-        else DEFAULT_MASK_TOKEN_ID
-    )
-    gguf_bytes = {t.name: int(t.n_bytes) for t in reader.tensors}
+    with open_gguf(drafter_gguf) as reader:
+        w1ax = validate_w1ax_v2_contract(
+            reader,
+            require_all_wsp_projections=True,
+            require_config_hash=False,
+            require_tied=False,
+        )
+        if w1ax.package_kind == "wsp":
+            raise ValueError(
+                "load_release_bundle requires an uncompressed W1_M drafter GGUF, not a WSP v1 export"
+            )
+        by_name = {t.name: t for t in reader.tensors}
+        fields = reader.fields
+        geometry = WspGeometry(
+            hidden=_field_int(fields, "dflash.embedding_length"),
+            intermediate=_field_int(fields, "dflash.feed_forward_length"),
+            heads=_field_int(fields, "dflash.attention.head_count"),
+            kv_heads=_field_int(fields, "dflash.attention.head_count_kv"),
+            head_dim=_field_int(fields, "dflash.attention.key_length"),
+            layers=_field_int(fields, "dflash.block_count"),
+            slots=_field_int(fields, "dflash.block_size"),
+            taps=len(sequence(fields["dflash.target_layers"].contents())),
+            window=_field_int(fields, "dflash.attention.sliding_window"),
+            epsilon=_field_float(fields, "dflash.attention.layer_norm_rms_epsilon"),
+            theta=_field_float(fields, "dflash.rope.freq_base"),
+        )
+        mask_token_id = (
+            _field_int(fields, "tokenizer.ggml.mask_token_id")
+            if "tokenizer.ggml.mask_token_id" in fields
+            else DEFAULT_MASK_TOKEN_ID
+        )
+        gguf_bytes = {t.name: int(t.n_bytes) for t in reader.tensors}
 
-    def decode_f32(name: str, shape: tuple[int, ...]) -> Tensor:
-        item = by_name[name]
-        if item.tensor_type == api.GGMLQuantizationType.F32:
-            raw_u8 = np.array(cast(U8Array, item.data), copy=True)
-            tensor = torch.from_numpy(raw_u8).view(torch.float32).reshape(shape)
+        def decode_f32(name: str, shape: tuple[int, ...]) -> Tensor:
+            item = by_name[name]
+            if item.tensor_type == api.GGMLQuantizationType.F32:
+                raw_u8 = np.array(cast(U8Array, item.data), copy=True)
+                tensor = torch.from_numpy(raw_u8).view(torch.float32).reshape(shape)
+            else:
+                arr = api.dequantize(item.data, item.tensor_type).reshape(shape).astype(np.float32)
+                tensor = torch.from_numpy(arr)
+            if not bool(torch.isfinite(tensor).all()):
+                raise ValueError(f"nonfinite decoded tensor: {name}")
+            return tensor
+
+        fc_weight = decode_f32("fc.weight", (geometry.hidden, geometry.hidden * geometry.taps))
+        enc_norm = decode_f32("enc.output_norm.weight", (geometry.hidden,))
+        out_norm = decode_f32("output_norm.weight", (geometry.hidden,))
+        if "token_embd.shortlist" in by_name and "dflash.vocab_shortlist" in fields:
+            shortlist_ids = tuple(
+                integer(v) for v in sequence(fields["dflash.vocab_shortlist"].contents())
+            )
+            shortlist_rows = decode_f32(
+                "token_embd.shortlist", (len(shortlist_ids), geometry.hidden)
+            )
+        elif "dflash.vocab_shortlist.derived_type" in fields:
+            raise ValueError(
+                "derived shortlist drafter carries no embedded vocabulary rows; "
+                "pass a full-vocab or stored-shortlist drafter GGUF"
+            )
         else:
-            arr = api.dequantize(item.data, item.tensor_type).reshape(shape).astype(np.float32)
-            tensor = torch.from_numpy(arr)
-        if not bool(torch.isfinite(tensor).all()):
-            raise ValueError(f"nonfinite decoded tensor: {name}")
-        return tensor
-
-    fc_weight = decode_f32("fc.weight", (geometry.hidden, geometry.hidden * geometry.taps))
-    enc_norm = decode_f32("enc.output_norm.weight", (geometry.hidden,))
-    out_norm = decode_f32("output_norm.weight", (geometry.hidden,))
-    if "token_embd.shortlist" in by_name and "dflash.vocab_shortlist" in fields:
-        shortlist_ids = tuple(
-            integer(v) for v in sequence(fields["dflash.vocab_shortlist"].contents())
-        )
-        shortlist_rows = decode_f32("token_embd.shortlist", (len(shortlist_ids), geometry.hidden))
-    else:
-        head_name = "output.weight" if "output.weight" in by_name else "token_embd.weight"
-        head_item = by_name[head_name]
-        raw_deq = api.dequantize(head_item.data, head_item.tensor_type).astype(np.float32)
-        vocab_rows = raw_deq.size // geometry.hidden
-        shortlist_rows = torch.from_numpy(raw_deq.reshape(vocab_rows, geometry.hidden))
-        shortlist_ids = tuple(range(vocab_rows))
-    shortlist_map = {tid: idx for idx, tid in enumerate(shortlist_ids)}
-    attn_layers: list[AttnLayerWeights] = []
-    ffn_layers: list[FFNLayerWeights] = []
-    for i in range(geometry.layers):
-        p = f"blk.{i}."
-        attn_layers.append(
-            AttnLayerWeights(
-                attn_norm=decode_f32(p + "attn_norm.weight", (geometry.hidden,)),
-                q_norm=decode_f32(p + "attn_q_norm.weight", (geometry.head_dim,)),
-                k_norm=decode_f32(p + "attn_k_norm.weight", (geometry.head_dim,)),
-                ffn_norm=decode_f32(p + "ffn_norm.weight", (geometry.hidden,)),
-                q_weight=decode_f32(
-                    p + "attn_q.weight", (geometry.heads * geometry.head_dim, geometry.hidden)
-                ),
-                k_weight=decode_f32(
-                    p + "attn_k.weight", (geometry.kv_heads * geometry.head_dim, geometry.hidden)
-                ),
-                v_weight=decode_f32(
-                    p + "attn_v.weight", (geometry.kv_heads * geometry.head_dim, geometry.hidden)
-                ),
-                o_weight=decode_f32(
-                    p + "attn_output.weight", (geometry.hidden, geometry.heads * geometry.head_dim)
-                ),
+            head_name = "output.weight" if "output.weight" in by_name else "token_embd.weight"
+            head_item = by_name[head_name]
+            raw_deq = api.dequantize(head_item.data, head_item.tensor_type).astype(np.float32)
+            vocab_rows = raw_deq.size // geometry.hidden
+            shortlist_rows = torch.from_numpy(raw_deq.reshape(vocab_rows, geometry.hidden))
+            shortlist_ids = tuple(range(vocab_rows))
+        shortlist_map = {tid: idx for idx, tid in enumerate(shortlist_ids)}
+        attn_layers: list[AttnLayerWeights] = []
+        ffn_layers: list[FFNLayerWeights] = []
+        for i in range(geometry.layers):
+            p = f"blk.{i}."
+            attn_layers.append(
+                AttnLayerWeights(
+                    attn_norm=decode_f32(p + "attn_norm.weight", (geometry.hidden,)),
+                    q_norm=decode_f32(p + "attn_q_norm.weight", (geometry.head_dim,)),
+                    k_norm=decode_f32(p + "attn_k_norm.weight", (geometry.head_dim,)),
+                    ffn_norm=decode_f32(p + "ffn_norm.weight", (geometry.hidden,)),
+                    q_weight=decode_f32(
+                        p + "attn_q.weight", (geometry.heads * geometry.head_dim, geometry.hidden)
+                    ),
+                    k_weight=decode_f32(
+                        p + "attn_k.weight",
+                        (geometry.kv_heads * geometry.head_dim, geometry.hidden),
+                    ),
+                    v_weight=decode_f32(
+                        p + "attn_v.weight",
+                        (geometry.kv_heads * geometry.head_dim, geometry.hidden),
+                    ),
+                    o_weight=decode_f32(
+                        p + "attn_output.weight",
+                        (geometry.hidden, geometry.heads * geometry.head_dim),
+                    ),
+                )
             )
-        )
-        ffn_layers.append(
-            FFNLayerWeights(
-                gate_signs=_unpack_w1a1(
-                    cast(U8Array, by_name[p + "ffn_gate.w1a1_packed"].data),
-                    geometry.intermediate,
-                    geometry.hidden,
-                ),
-                gate_scale=decode_f32(p + "ffn_gate.w1a1_scale", (geometry.intermediate,)),
-                gate_mid=decode_f32(p + "ffn_gate.w1ax_midpoint", (geometry.intermediate,)),
-                up_signs=_unpack_w1a1(
-                    cast(U8Array, by_name[p + "ffn_up.w1a1_packed"].data),
-                    geometry.intermediate,
-                    geometry.hidden,
-                ),
-                up_scale=decode_f32(p + "ffn_up.w1a1_scale", (geometry.intermediate,)),
-                up_mid=decode_f32(p + "ffn_up.w1ax_midpoint", (geometry.intermediate,)),
-                gu_gain=decode_f32(p + "ffn_gate.w1ax_gain", (geometry.hidden,)),
-                gu_clip=_field_float(fields, p + "ffn_gate.w1ax.clip"),
-                gu_bits=_field_int(fields, p + "ffn_gate.w1ax.bits"),
-                down_signs=_unpack_w1a1(
-                    cast(U8Array, by_name[p + "ffn_down.w1a1_packed"].data),
-                    geometry.hidden,
-                    geometry.intermediate,
-                ),
-                down_scale=decode_f32(p + "ffn_down.w1a1_scale", (geometry.hidden,)),
-                down_mid=decode_f32(p + "ffn_down.w1ax_midpoint", (geometry.hidden,)),
-                down_gain=decode_f32(p + "ffn_down.w1ax_gain", (geometry.intermediate,)),
-                down_clip=_field_float(fields, p + "ffn_down.w1ax.clip"),
-                down_bits=_field_int(fields, p + "ffn_down.w1ax.bits"),
+            lp = w1ax.layer_params[i]
+            ffn_layers.append(
+                FFNLayerWeights(
+                    gate_signs=_unpack_w1a1(
+                        cast(U8Array, by_name[p + "ffn_gate.w1a1_packed"].data),
+                        geometry.intermediate,
+                        geometry.hidden,
+                    ),
+                    gate_scale=decode_f32(p + "ffn_gate.w1a1_scale", (geometry.intermediate,)),
+                    gate_mid=decode_f32(p + "ffn_gate.w1ax_midpoint", (geometry.intermediate,)),
+                    up_signs=_unpack_w1a1(
+                        cast(U8Array, by_name[p + "ffn_up.w1a1_packed"].data),
+                        geometry.intermediate,
+                        geometry.hidden,
+                    ),
+                    up_scale=decode_f32(p + "ffn_up.w1a1_scale", (geometry.intermediate,)),
+                    up_mid=decode_f32(p + "ffn_up.w1ax_midpoint", (geometry.intermediate,)),
+                    gu_gain=decode_f32(p + "ffn_gate.w1ax_gain", (geometry.hidden,)),
+                    gu_clip=lp.gu_clip,
+                    gu_bits=lp.gu_bits,
+                    down_signs=_unpack_w1a1(
+                        cast(U8Array, by_name[p + "ffn_down.w1a1_packed"].data),
+                        geometry.hidden,
+                        geometry.intermediate,
+                    ),
+                    down_scale=decode_f32(p + "ffn_down.w1a1_scale", (geometry.hidden,)),
+                    down_mid=decode_f32(p + "ffn_down.w1ax_midpoint", (geometry.hidden,)),
+                    down_gain=decode_f32(p + "ffn_down.w1ax_gain", (geometry.intermediate,)),
+                    down_clip=lp.down_clip,
+                    down_bits=lp.down_bits,
+                )
             )
-        )
     target_embd_raw: U8Array | None = None
     target_embd_kind: _GgufKind | None = None
     if target_gguf is not None:
-        tgt_reader = api.GGUFReader(str(target_gguf))
-        tgt_matches = [t for t in tgt_reader.tensors if t.name == "token_embd.weight"]
-        if not tgt_matches:
-            raise ValueError("target GGUF missing token_embd.weight")
-        tgt_embd = tgt_matches[0]
-        raw_u8 = np.array(cast(U8Array, tgt_embd.data), copy=False).view(np.uint8)
-        target_embd_raw = raw_u8.reshape(raw_u8.shape[0], -1)
-        target_embd_kind = tgt_embd.tensor_type
+        tgt_reader = open_gguf(target_gguf)
+        try:
+            tgt_matches = [t for t in tgt_reader.tensors if t.name == "token_embd.weight"]
+            if not tgt_matches:
+                raise ValueError("target GGUF missing token_embd.weight")
+            tgt_embd = tgt_matches[0]
+            raw_u8 = np.array(cast(U8Array, tgt_embd.data), copy=False).view(np.uint8)
+            target_embd_raw = raw_u8.reshape(raw_u8.shape[0], -1)
+            target_embd_kind = tgt_embd.tensor_type
+        except BaseException:
+            tgt_reader.close()
+            raise
     ref_digests: dict[str, str] = {
         "fc.weight": tensor_sha256(fc_weight),
         "enc.output_norm.weight": tensor_sha256(enc_norm),
