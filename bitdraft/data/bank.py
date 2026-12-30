@@ -69,7 +69,13 @@ FIELDS_V2 = FIELDS | {"production"}
 PRODUCTION_FIELDS = {"stages", "stage_size", "thinking_per_stage", "calibration_quotas"}
 PRODUCTION_OPTIONAL = {"thinking_output_cap", "reserve_per_quota", "max_total_tokens"}
 SOURCE_FIELDS = {"kind", "artifact", "repository", "revision", "license", "limit"}
-AMBIGUOUS_LICENSES = frozenset({"cc-by-4.0/odc-by rows"})
+AMBIGUOUS_LICENSES = frozenset(
+    {
+        "cc-by-4.0/odc-by rows",
+        "cc-by-4.0/odc-by-1.0 rows",
+        "per-row permissive (cc-by/cc0/pd)",
+    }
+)
 
 
 def text_of(row: Record) -> str:
@@ -89,11 +95,55 @@ def user_turns(row: Record) -> list[str]:
     ]
 
 
+def _extract_issue_body(content: str) -> str:
+    _, start, remainder = content.partition("<issue_description>")
+    issue, end, _ = remainder.partition("</issue_description>")
+    if start and end and issue.strip():
+        return issue.strip()
+    _, b_start, b_rem = content.partition("--- BEGIN ISSUE ---")
+    b_issue, b_end, _ = b_rem.partition("--- END ISSUE ---")
+    if b_start and b_end and b_issue.strip():
+        return b_issue.strip()
+    return content
+
+
 def comparison_texts(row: Record) -> set[str]:
-    if not is_agentic_repo_source(row.get("source")):
+    source = row.get("source")
+    if source == "nemotron-terminal":
+        parts: list[str] = []
+        turns: set[str] = set()
+        first_user = True
+        for item in sequence(row["messages"]):
+            message = record(item)
+            if message["role"] == "system":
+                continue
+            content = message["content"]
+            if not isinstance(content, str) or not content.strip():
+                continue
+            if message["role"] == "user":
+                if first_user:
+                    first_user = False
+                    _, t_start, t_rem = content.partition("Task Description:")
+                    if t_start:
+                        body, _, _ = t_rem.partition("Current terminal state:")
+                        extracted = _extract_issue_body(body.strip())
+                        if extracted:
+                            content = extracted
+                    turns.add(content)
+                    parts.append(content)
+                else:
+                    cleaned = content.split("Are you sure you want to mark the task as complete?")[
+                        0
+                    ].strip()
+                    if cleaned:
+                        parts.append(cleaned)
+            else:
+                parts.append(content)
+        return {"\n".join(parts), *turns} if parts else {text_of(row)}
+    if not is_agentic_repo_source(source):
         return {text_of(row), *user_turns(row)}
-    parts: list[str] = []
-    turns: set[str] = set()
+    parts = []
+    turns = set()
     for item in sequence(row["messages"]):
         message = record(item)
         if message["role"] == "system":
@@ -102,10 +152,7 @@ def comparison_texts(row: Record) -> set[str]:
         if not isinstance(content, str) or not content.strip():
             continue
         if message["role"] == "user":
-            _, start, remainder = content.partition("<issue_description>")
-            issue, end, _ = remainder.partition("</issue_description>")
-            if start and end and issue.strip():
-                content = issue.strip()
+            content = _extract_issue_body(content)
             turns.add(content)
         parts.append(content)
     return {"\n".join(parts), *turns}

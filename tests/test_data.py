@@ -5094,3 +5094,403 @@ def test_wave7_fused_row_identity_clearance_bundle_and_pinned_libraries(
         assert (
             assemble_fused_mixture([standalone_dir], tmp_path / "w7-final-exp.json")["records"] == 2
         )
+
+
+def test_permissive_500k_source_adapters_license_and_schema(tmp_path: Path) -> None:
+    from bitdraft.data import sources
+
+    def _write_pq(path: Path, rows: list[dict[str, object]]) -> None:
+        pq.write_table(pa.table({col: [r[col] for r in rows] for col in rows[0]}), path)
+
+    # 1. open-swe-traces: Anthropic input_schema + OpenAI function schema, permissive SPDX filter,
+    # closed-model rejection, and tool_call_id backfill
+    filler = "x" * 4500
+    swe_path = tmp_path / "open_swe.parquet"
+    _write_pq(
+        swe_path,
+        [
+            {
+                "instance_id": "org_repo_pr1",
+                "repo": "Org/Repo",
+                "license": "MIT",
+                "messages": [
+                    {"role": "system", "content": "sys"},
+                    {"role": "user", "content": "Fix bug " + filler},
+                    {
+                        "role": "assistant",
+                        "content": "",
+                        "reasoning_content": "secret",
+                        "tool_calls": [
+                            {
+                                "id": "call_1",
+                                "type": "function",
+                                "function": {"name": "Bash", "arguments": '{"cmd":"ls"}'},
+                            }
+                        ],
+                    },
+                    {"role": "tool", "content": "out " + filler},
+                    {"role": "assistant", "content": "done"},
+                ],
+                "tools": [
+                    json.dumps(
+                        {
+                            "name": "Bash",
+                            "description": "shell",
+                            "input_schema": {"type": "object", "properties": {}},
+                        }
+                    )
+                ],
+                "metadata": {"teacher_model": {"name": "Qwen3.8-27B"}},
+            },
+            {
+                "instance_id": "org_gpl_pr2",
+                "repo": "Org/GplRepo",
+                "license": "GPL-3.0",
+                "messages": [
+                    {"role": "user", "content": filler * 2},
+                    {"role": "assistant", "content": "a"},
+                    {"role": "user", "content": "b"},
+                    {"role": "assistant", "content": "c"},
+                ],
+                "tools": [
+                    json.dumps({"type": "function", "function": {"name": "bash", "parameters": {}}})
+                ],
+                "metadata": {"teacher_model": {"name": "Qwen3.8-27B"}},
+            },
+            {
+                "instance_id": "org_closed_pr3",
+                "repo": "Org/ClosedRepo",
+                "license": "Apache-2.0",
+                "messages": [
+                    {"role": "user", "content": filler * 2},
+                    {"role": "assistant", "content": "a"},
+                    {"role": "user", "content": "b"},
+                    {"role": "assistant", "content": "c"},
+                ],
+                "tools": [
+                    json.dumps({"type": "function", "function": {"name": "bash", "parameters": {}}})
+                ],
+                "metadata": {"teacher_model": {"name": "Claude-3.7-Sonnet"}},
+            },
+        ],
+    )
+    swe_rows = list(sources.open_swe_traces(swe_path))
+    assert len(swe_rows) == 1
+    assert swe_rows[0]["source"] == "open-swe-traces"
+    assert swe_rows[0]["source_license"] == "cc-by-4.0"
+    assert swe_rows[0]["repository_license"] == "MIT"
+    assert swe_rows[0]["split"] == "repository:org/repo"
+    assert "issue:org_repo_pr1" in sequence(swe_rows[0]["aliases"])
+    norm_tool = record(sequence(swe_rows[0]["tools"])[0])
+    assert norm_tool["type"] == "function"
+    assert record(norm_tool["function"])["name"] == "Bash"
+    assert record(sequence(swe_rows[0]["messages"])[-1])["tool_call_id"] == "call_1"
+
+    # 2. nemotron-terminal: <think> stripping, SWE repo alias extraction, closed-model rejection
+    term_path = tmp_path / "term.parquet"
+    _write_pq(
+        term_path,
+        [
+            {
+                "task": "ansible-collections__community.general-2233",
+                "model": "deepseek-ai/DeepSeek-V3.2",
+                "conversations": [
+                    {"role": "user", "content": "Solve " + filler},
+                    {"role": "assistant", "content": "<think>\nplan\n</think>\nls -la"},
+                    {"role": "user", "content": "New Terminal Output:\n" + filler},
+                    {"role": "assistant", "content": "<think>\nnext\n</think>\ndone"},
+                ],
+            },
+            {
+                "task": "closed_task_1",
+                "model": "gpt-4o",
+                "conversations": [
+                    {"role": "user", "content": filler * 2},
+                    {"role": "assistant", "content": "a"},
+                    {"role": "user", "content": filler},
+                    {"role": "assistant", "content": "b"},
+                ],
+            },
+        ],
+    )
+    term_rows = list(sources.nemotron_terminal(term_path))
+    assert len(term_rows) == 1
+    assert term_rows[0]["source"] == "nemotron-terminal"
+    assert term_rows[0]["split"] == "repository:ansible-collections/community.general"
+    assert "issue:ansible-collections__community.general-2233" in sequence(term_rows[0]["aliases"])
+    asst_msg = record(sequence(term_rows[0]["messages"])[1])
+    assert "<think>" not in string(asst_msg["content"])
+    assert string(asst_msg["content"]) == "ls -la"
+
+    # 3. nemotron-if-chat: odc-by-1.0 -> odc-by, multi-turn cut, structured_outputs, reject cc-by-sa
+    chat_if = tmp_path / "chat_if.jsonl"
+    chat_if.write_text(
+        "\n".join(
+            [
+                json.dumps(
+                    {
+                        "uuid": "u1",
+                        "license": "odc-by-1.0",
+                        "messages": [
+                            {"role": "system", "content": ""},
+                            {"role": "user", "content": "Tell me about bicycles."},
+                            {"role": "assistant", "content": "Bicycles have two wheels."},
+                            {"role": "user", "content": "How do derailleurs work?"},
+                            {"role": "assistant", "content": "They shift chains across gears."},
+                        ],
+                    }
+                ),
+                json.dumps(
+                    {
+                        "uuid": "u2",
+                        "license": "cc-by-sa-4.0",
+                        "messages": [
+                            {"role": "user", "content": "Disallowed share-alike prompt"},
+                            {"role": "assistant", "content": "Nope"},
+                        ],
+                    }
+                ),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    if_rows = list(sources.nemotron_if_chat(chat_if))
+    assert len(if_rows) == 1
+    assert if_rows[0]["source_license"] == "odc-by"
+    assert if_rows[0]["category"] == "conversation"
+    assert if_rows[0]["subtype"] == "multi_turn"
+    assert len(sequence(if_rows[0]["messages"])) == 3
+
+    struct_if = tmp_path / "structured_outputs.jsonl"
+    struct_if.write_text(
+        json.dumps(
+            {
+                "uuid": "s1",
+                "license": "cc-by-4.0",
+                "messages": [
+                    {"role": "user", "content": "Return JSON with key ok."},
+                    {"role": "assistant", "content": '{"ok": true}'},
+                ],
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    struct_rows = list(sources.nemotron_if_chat(struct_if))
+    assert len(struct_rows) == 1
+    assert struct_rows[0]["category"] == "structured"
+    assert struct_rows[0]["source_license"] == "cc-by-4.0"
+
+    # 4. nemotron-agentic: dict tool content serialization + tool_families split/aliases
+    ag_path = tmp_path / "tool_calling.jsonl"
+    ag_path.write_text(
+        json.dumps(
+            {
+                "uuid": "a1",
+                "license": "cc-by-4.0",
+                "tools": [
+                    {
+                        "type": "function",
+                        "function": {"name": "get_weather", "parameters": {"type": "object"}},
+                    }
+                ],
+                "messages": [
+                    {"role": "user", "content": "Weather in NYC?"},
+                    {
+                        "role": "assistant",
+                        "content": "",
+                        "tool_calls": [
+                            {
+                                "id": "tc1",
+                                "type": "function",
+                                "function": {"name": "get_weather", "arguments": '{"city":"NYC"}'},
+                            }
+                        ],
+                    },
+                    {"role": "tool", "tool_call_id": "tc1", "content": {"temp": 72}},
+                    {"role": "assistant", "content": "It is 72F."},
+                ],
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    ag_rows = list(sources.nemotron_agentic(ag_path))
+    assert len(ag_rows) == 1
+    assert ag_rows[0]["category"] == "tools"
+    assert string(ag_rows[0]["split"]).startswith("tool-schema:")
+
+    # 5. toucan: both SFT (tool_call/tool_response) and Qwen3 (function_call/function + irrelevant)
+    toucan_sft = tmp_path / "toucan_sft.parquet"
+    tool_def = [
+        {"type": "function", "function": {"name": "ping", "parameters": {"type": "object"}}}
+    ]
+    _write_pq(
+        toucan_sft,
+        [
+            {
+                "uuid": "ts1",
+                "subset_name": "single-turn-original",
+                "tools": json.dumps(tool_def),
+                "messages": json.dumps(
+                    [
+                        {"role": "user", "content": "Run ping please."},
+                        {"role": "assistant", "content": "Sure, calling ping."},
+                        {"role": "tool_call", "content": '{"name":"ping","arguments":"{}"}'},
+                        {"role": "tool_response", "content": "pong"},
+                        {"role": "assistant", "content": "Got pong."},
+                    ]
+                ),
+            }
+        ],
+    )
+    ts_rows = list(sources.toucan(toucan_sft))
+    assert len(ts_rows) == 1
+    assert ts_rows[0]["source_license"] == "apache-2.0"
+    assert ts_rows[0]["subtype"] in {"tool_request", "tool_result"}
+
+    toucan_q3 = tmp_path / "toucan_q3.parquet"
+    _write_pq(
+        toucan_q3,
+        [
+            {
+                "uuid": "tq1",
+                "subset_name": "irrelevant",
+                "available_tools": json.dumps(tool_def),
+                "messages": json.dumps(
+                    [
+                        {"role": "system", "content": "# Tools\n\nBoilerplate"},
+                        {"role": "user", "content": "Write a haiku about snow."},
+                        {"role": "assistant", "content": "Silent winter falls."},
+                    ]
+                ),
+            }
+        ],
+    )
+    tq_rows = list(sources.toucan(toucan_q3))
+    assert len(tq_rows) == 1
+    assert tq_rows[0]["subtype"] == "tool_abstention"
+    assert all(record(m)["role"] != "system" for m in sequence(tq_rows[0]["messages"]))
+
+    # 6. common-pile: per-row permissive license normalization & strict CC-BY-SA rejection
+    cp_arxiv = tmp_path / "arxiv.json.gz"
+    doc_body = "Modern machine learning systems rely on careful evaluation. " * 60
+    with gzip.open(cp_arxiv, "wt", encoding="utf-8") as gz:
+        gz.write(
+            json.dumps(
+                {
+                    "id": "arx-1",
+                    "text": doc_body,
+                    "metadata": {
+                        "license": "Creative Commons - Attribution - https://creativecommons.org/licenses/by/3.0/"
+                    },
+                }
+            )
+            + "\n"
+        )
+        gz.write(
+            json.dumps(
+                {
+                    "id": "arx-sa",
+                    "text": doc_body,
+                    "metadata": {
+                        "license": "Creative Commons - Attribution Share-Alike - https://creativecommons.org/licenses/by-sa/4.0/"
+                    },
+                }
+            )
+            + "\n"
+        )
+    arx_rows = list(sources.common_pile_arxiv(cp_arxiv))
+    assert len(arx_rows) == 1
+    assert arx_rows[0]["source_license"] == "cc-by-3.0"
+
+    cp_pes2o = tmp_path / "pes2o.json.gz"
+    with gzip.open(cp_pes2o, "wt", encoding="utf-8") as gz:
+        gz.write(
+            json.dumps({"id": "p1", "text": doc_body, "metadata": {"oa_license": "CCBY"}}) + "\n"
+        )
+        gz.write(
+            json.dumps({"id": "p2", "text": doc_body, "metadata": {"oa_license": "CCBYSA"}}) + "\n"
+        )
+        gz.write(
+            json.dumps({"id": "p3", "text": doc_body, "metadata": {"oa_license": "CC0"}}) + "\n"
+        )
+    pes_rows = list(sources.common_pile_pes2o(cp_pes2o))
+    assert {r["source_key"]: r["source_license"] for r in pes_rows} == {
+        "p1": "cc-by-4.0",
+        "p3": "cc0-1.0",
+    }
+
+    # 7. comparison_texts strips shared harness boilerplate on open-swe-traces and nemotron-terminal
+    from bitdraft.data.bank import comparison_texts
+    from bitdraft.data.protection import ProtectedCode
+
+    boilerplate = (
+        "You are an AI assistant tasked with solving command-line tasks in a Linux environment. "
+        * 20
+    )
+    task_a = (
+        "Fix the unique alpha sorting regression in parser module 111 where nested key "
+        "comparisons fail on empty tuples and unicode identifiers across multi-line blocks "
+        "during incremental token streaming and schema validation."
+    )
+    task_b = (
+        "Configure the unique nginx healthcheck watchdog daemon 222 so backend worker pools "
+        "automatically rotate TLS certificates, drain stalled HTTP/2 sockets, and log JSON "
+        "diagnostics to the local supervisor ring buffer."
+    )
+    t_row1: Record = {
+        "source": "nemotron-terminal",
+        "messages": [
+            {
+                "role": "user",
+                "content": boilerplate
+                + f"\nTask Description:\n{task_a}\nCurrent terminal state:\nroot@a:/app#",
+            },
+            {"role": "assistant", "content": "ls /app/alpha"},
+        ],
+    }
+    t_row2: Record = {
+        "source": "nemotron-terminal",
+        "messages": [
+            {
+                "role": "user",
+                "content": boilerplate
+                + f"\nTask Description:\n{task_b}\nCurrent terminal state:\nroot@b:/app#",
+            },
+            {"role": "assistant", "content": "cat /etc/nginx/nginx.conf"},
+        ],
+    }
+    pc = ProtectedCode([])
+    for txt in comparison_texts(t_row1):
+        pc.add(txt)
+    assert any(pc.matches(txt) for txt in comparison_texts(t_row1))
+    assert not any(pc.matches(txt) for txt in comparison_texts(t_row2))
+
+    swe_wrap_a = "We are addressing the following issue in our repository. " * 15
+    s_row1: Record = {
+        "source": "open-swe-traces",
+        "messages": [
+            {
+                "role": "user",
+                "content": swe_wrap_a
+                + f"\n--- BEGIN ISSUE ---\n{task_a}\n--- END ISSUE ---\nDo not modify test files.",
+            }
+        ],
+    }
+    s_row2: Record = {
+        "source": "open-swe-traces",
+        "messages": [
+            {
+                "role": "user",
+                "content": swe_wrap_a
+                + f"\n--- BEGIN ISSUE ---\n{task_b}\n--- END ISSUE ---\nDo not modify test files.",
+            }
+        ],
+    }
+    pc2 = ProtectedCode([])
+    for txt in comparison_texts(s_row1):
+        pc2.add(txt)
+    assert any(pc2.matches(txt) for txt in comparison_texts(s_row1))
+    assert not any(pc2.matches(txt) for txt in comparison_texts(s_row2))

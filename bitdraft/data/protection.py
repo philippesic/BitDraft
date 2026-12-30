@@ -52,9 +52,9 @@ CONTACT = re.compile(
     r"[\w.+-]{1,64}@[\w.-]{1,255}\.[a-zA-Z]{2,}|-----BEGIN (?:RSA |OPENSSH |EC )?PRIVATE KEY"
     r"|\b(?:sk-|ghp_|github_pat_|AKIA)[a-zA-Z0-9_-]{16,}"
 )
-AGENTIC_REPO_SOURCES = frozenset({"swe-rebench", "swe-hero"})
+AGENTIC_REPO_SOURCES = frozenset({"swe-rebench", "swe-hero", "open-swe-traces"})
 REPOSITORY_SPLIT_SOURCES = AGENTIC_REPO_SOURCES | frozenset({"commitpack"})
-TOOL_SCHEMA_SOURCES = frozenset({"hermes", "toolace", "glaive"})
+TOOL_SCHEMA_SOURCES = frozenset({"hermes", "toolace", "glaive", "nemotron-agentic", "toucan"})
 
 
 def is_agentic_repo_source(source: object) -> bool:

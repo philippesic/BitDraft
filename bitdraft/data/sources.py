@@ -25,6 +25,17 @@ TRAINING_FILES: dict[str, dict[str, str]] = {
     "aya": {
         "51baa85043b569ba117f41516b32d1b0e4e2647fb203a08933f98a556fb1fb06": "data/train-00000-of-00001.parquet"
     },
+    "common-pile-arxiv": {
+        "8fcc333282a73f08e870b91d685957e43dae49746621d4183ca1ecc56595cc7f": "arxiv-papers-0000.json.gz",
+        "adc639bd7fec51e92b9a00d6047fd0ef370375860a1d517eff5482d0d17b0be3": "arxiv-papers-0001.json.gz",
+    },
+    "common-pile-news": {
+        "ade98699a88ef29390fad9dbbdf5d310fc3f3ccb2d9210f9d8fcc1de3ca09755": "news-dolma-0000.json.gz",
+    },
+    "common-pile-pes2o": {
+        "27707c0abf0929a9319841d3e34acd16206ab11349f312e1c224359941ae4fef": "peS2o-0000.json.gz",
+        "b3f3a77f48baa8c98b0c20eaaad0ab91ff6b1603397916d8bf2e291fe041d1ee": "peS2o-0001.json.gz",
+    },
     "commitpack": {
         "d167da37e1058371c48e057cd8815d03700c867dd8bcf58e61420d4dcd288d73": "data/python/data.jsonl"
     },
@@ -44,12 +55,91 @@ TRAINING_FILES: dict[str, dict[str, str]] = {
         "04a8f69fec8989ebf95a598902b242412f43acc140b2333e8b570e4c0605a959": "data/stem-00001-of-00002.parquet",
         "07ea5d70a45c298c38fd518ecb8f4d8834b83ca58cff93f0f10a91874302b6f4": "data/chat-00009-of-00012.parquet",
         "13f27d0c2e84e60c22641ad7ffbeb6117ea1e7be24de12546e768db9e82fae3f": "data/code-00001-of-00002.parquet",
+        "939438295743dcf850ded2ca61b9996c1f66ac2793f92227b7f052c874066c35": "data/code-00000-of-00002.parquet",
+        "fdab6d8a28756ccbd5a41158191271f70e6a78699e2ae00e4de6c0b680f56192": "data/chat-00000-of-00012.parquet",
+        "fd4a524e745c5c6da029efae323e864d11388bad2da01453a03bb033c970cdba": "data/chat-00001-of-00012.parquet",
+        "efeca0dac8ef8cde4ec4c11be169d56c4b6d6edf0dc62fe513cff73251783382": "data/chat-00002-of-00012.parquet",
+        "676cc86bb9e557974ea45328504f3554411128cc397f69d7a3e0399d61b5d16e": "data/chat-00003-of-00012.parquet",
+        "2280cb63adc406ba25e8b50d21855ecf1e5c5f28c89125376cc77162b0eea832": "data/chat-00004-of-00012.parquet",
+    },
+    "nemotron-agentic": {
+        "dcfeda22372fa707c979cab29ddfe896b89a933f15ed4acbb4f16e7e3787d9dd": "data/interactive_agent.jsonl",
+        "f537a901d38a999627b8fe59e77a1007af0d79d71a892ad9a4a3d80456e5601b": "data/tool_calling.jsonl",
+    },
+    "nemotron-if-chat": {
+        "37f9ecc3c41dc5e97cfd6fca962a94afbc8713349900ea6f413c040df549ddb8": "data/chat_if.jsonl",
+        "03e4cc9a657f9f193860d82fe49764acc6b298f6ce6811497412aa5a0181ec77": "data/structured_outputs.jsonl",
+    },
+    "nemotron-terminal": {
+        "739d3e13f14d10001832d0c49718a99f51ba1b5848df3e14b68189861bd99874": "dataset_adapters/code.parquet",
+        "90cd061d73ac56a4f83fa4b9e9eca3c6df9c655a3e3c5de7888cd4be319a4033": "dataset_adapters/swe.parquet",
+        "ef34d9a0ba58dbcf6a598cf028ed6de2cd63670c5941e8c4f3c81b944c31e1b1": "synthetic_tasks/skill_based/easy/data_processing/data_filtered.parquet",
+        "b3beff8c8c877351cf7c97c5d2947bdf7c2c00a18be7240e315201fafe45d146": "synthetic_tasks/skill_based/easy/data_querying/data_filtered.parquet",
+        "b8a1de95d97d20fb853e10e381b894710f5efc3b02ef92b8756b1af48fd562b4": "synthetic_tasks/skill_based/easy/data_science/data_filtered.parquet",
+        "c6b667d077d84c9d09bd5dd0cbbd3ba3402f56a231e223d65015ab2bc0ce09ff": "synthetic_tasks/skill_based/easy/debugging/data_filtered.parquet",
+        "819bd3e42d462a8c3da703886a4dbacb7c79c1642a48e05c31cf7fce452800cf": "synthetic_tasks/skill_based/easy/dependency_management/data_filtered.parquet",
+        "50cb715afdd824d33d141ccbfbe8f0cec4f2069827f4fa5eafa98e1f858b7af2": "synthetic_tasks/skill_based/easy/file_operations/data_filtered.parquet",
+        "4d2a63f3cba5050fac4b69897270dfd641111c71cc7847c02559f83f9e25a78f": "synthetic_tasks/skill_based/easy/scientific_computing/data_filtered.parquet",
+        "e9b634cb2fde53f8c5a28159b6e2c15813ab0cd7e0c8eba0358832d25829992b": "synthetic_tasks/skill_based/easy/security/data_filtered.parquet",
+        "50aec76f12926d36b6e4e39966bd430b776e600e936c7f05d7a6c9b378541104": "synthetic_tasks/skill_based/easy/software_engineering/data_filtered.parquet",
+        "4f857d77ef92b5481981549704be50931bfaf9d6f62daa05a6ff5a47e9fa9f7a": "synthetic_tasks/skill_based/medium/data_processing/data_filtered.parquet",
+        "a62bf9ae89e75d743b512bacf964f4c12e93e706d5d77f398b3e1d122830a6ad": "synthetic_tasks/skill_based/medium/data_querying/data_filtered.parquet",
+        "509b99e3126fe8ff2f28f51414c2425e727a7e5af7b68f58aa5bbfc9ea8f2530": "synthetic_tasks/skill_based/medium/data_science/data_filtered.parquet",
+        "8fe4845fcd3a6ee62f30e9b45372f09da6b515e4e7643985f0e22a39a23c52fd": "synthetic_tasks/skill_based/medium/debugging/data_filtered.parquet",
+        "7b5048dd3162eb97f5b78d24241ac1ff6e5e4562fc14054c13ad13e96081ecc0": "synthetic_tasks/skill_based/medium/dependency_management/data_filtered.parquet",
+        "a6aadf87360d625c05dd76419926862a74a0c1f18cb50c8e713680b7a7421980": "synthetic_tasks/skill_based/medium/file_operations/data_filtered.parquet",
+        "d5a9e987672bc7f885c0aa780326ad63c2c92d6fb64cc6b1d7ed0443c42abb6c": "synthetic_tasks/skill_based/medium/model_training/data_filtered.parquet",
+        "17bd72cb319ea1211693bfb51551e46b20599962754ff9b6c2a60cfa1e247caa": "synthetic_tasks/skill_based/medium/scientific_computing/data_filtered.parquet",
+        "4d31db3ccfcd82285f400e2790753205bd320ea00b2b0cb4940003e77df8c2cf": "synthetic_tasks/skill_based/medium/security/data_filtered.parquet",
+        "ddbcc08aecd1f7cbde438372e07e92400f2e42f294d829ca5e24524aee26da85": "synthetic_tasks/skill_based/medium/software_engineering/data_filtered.parquet",
+        "3acd303dea316194d88f14e1960cdd28ba63f8678af5174b44443914b626e394": "synthetic_tasks/skill_based/medium/system_administration/data_filtered.parquet",
+        "640d10c02d4f8bc50e6d98ae0824fba90e36d0709998c19ed0ffbca43e6644aa": "synthetic_tasks/skill_based/mixed/data_processing/data_filtered.parquet",
+        "c74e8ca09440d181939f641003fcdc0600f3d5db72233db3892152fe79530b00": "synthetic_tasks/skill_based/mixed/data_science/data_filtered.parquet",
+        "75d3e2338f16541021d8e437009bfb424f76e4e6f29eca3b1455e970f52017e4": "synthetic_tasks/skill_based/mixed/debugging/data_filtered.parquet",
+        "ed802858a9321086a30a530c66d2e4bd4da86640ab15c9bd6dfca1205f50b1fc": "synthetic_tasks/skill_based/mixed/file_operations/data_filtered.parquet",
+        "1b36cc95f187127db6f72fbe11d90cb2277348067dd55a2d916bce5dde66ae27": "synthetic_tasks/skill_based/mixed/scientific_computing/data_filtered.parquet",
+        "62c5bf5c65b5884fef82412056513d2e6d62837d5184a8704e0a04866074e077": "synthetic_tasks/skill_based/mixed/security/data_filtered.parquet",
     },
     "oasst1": {
         "bbfadf5ed1278ba2208c837fdcad865adf65f5df55d80abadab2745db13fcb5e": "data/train-00000-of-00001-b42a775f407cee45.parquet"
     },
     "oasst2-trees": {
         "7a886a16ccfc1173c4f00a6897523e3c95b2785a86ee44a18a98f4f2807ee29b": "2023-11-05_oasst2_ready.trees.jsonl.gz"
+    },
+    "open-swe-traces": {
+        "0ac6011072f14d7bb1eb30e8a216b390590fc7ca8d559b5d85039b47b30768a3": "data/claudecode/qwen38_27b/scale-swe/train-00000-of-00007.parquet",
+        "45093be3784d1237308c7f34fd2439c1c38d878a1b2accf5312377f3dc2336cf": "data/claudecode/qwen38_27b/scale-swe/train-00001-of-00007.parquet",
+        "3cdc1adda0929817729abb67b04b0d43cb6405c9606f78cd48ba716434253866": "data/claudecode/qwen38_27b/scale-swe/train-00002-of-00007.parquet",
+        "eb8dee461596011f0d428c38d4c4fc7f11f7e465aed99141d64cf3f1eb2dd759": "data/claudecode/qwen38_27b/scale-swe/train-00003-of-00007.parquet",
+        "f17fa83dc623110ca629d96ed7ca7ec344334e28a0fb73dc87a23463a95d355b": "data/claudecode/qwen38_27b/scale-swe/train-00004-of-00007.parquet",
+        "bd1c5aaf907f74a4c0be18424cf70c5bcd455bc6f4e2b95970ed06102631ee7d": "data/claudecode/qwen38_27b/scale-swe/train-00005-of-00007.parquet",
+        "6c60e4340385ec843f3388f2eed17f24666c593bea9412eb29704f52eea8c106": "data/claudecode/qwen38_27b/scale-swe/train-00006-of-00007.parquet",
+        "8ef67578b029c5ebaf32ef1f0552fded075a436131a8557071a296d199df3ab8": "data/opencode/qwen38_27b/scale-swe/train-00000-of-00007.parquet",
+        "84e175372804cec38591c8512d01f9ab5f087a4bb6affb24d8e3f2060b679e33": "data/opencode/qwen38_27b/scale-swe/train-00001-of-00007.parquet",
+        "d341d986079c51fee5aa7a3050fc1a8f4dfc31157fb4021ef607d266c0ce9b86": "data/opencode/qwen38_27b/scale-swe/train-00002-of-00007.parquet",
+        "d0f72c5b6ed32c8d1f70fd4f788e62f555fc53444b9a60b3c9c376a3aec0bb13": "data/opencode/qwen38_27b/scale-swe/train-00003-of-00007.parquet",
+        "fd223e67cec6794d1ebc068a2cc01d8cebef68e9cf072c1e96726f7af43aa5c9": "data/opencode/qwen38_27b/scale-swe/train-00004-of-00007.parquet",
+        "8e44fc5b7f0181a1fdc126896efeb1e4480da41399089c068f9b9557b1198997": "data/opencode/qwen38_27b/scale-swe/train-00005-of-00007.parquet",
+        "a0e8288f2a7f0b2eeea996ca2897c398f81b9b2a261e460cb51db6473c177b33": "data/opencode/qwen38_27b/scale-swe/train-00006-of-00007.parquet",
+        "46a87ead9bfba64420ed0fd50aab2232e338425bce9a77eb27284b75c2d9f6a9": "data/openhands/qwen38_27b/scale-swe/train-00000-of-00006.parquet",
+        "8755a630ea95c55c3d80b2e93d06cbbc4734b0246fadbc53d35bb30573eb5f1b": "data/openhands/qwen38_27b/scale-swe/train-00001-of-00006.parquet",
+        "b5cdf332e2a72f40c373db86c96d8d6566469ad57181e6dbcb23f81cd223ef1b": "data/openhands/qwen38_27b/scale-swe/train-00002-of-00006.parquet",
+        "b2e2ebf54eeaf0b3305815b174a2bfdc881afa7531ecf2d16654fb37d16ec052": "data/openhands/qwen38_27b/scale-swe/train-00003-of-00006.parquet",
+        "2144173fdce204746185e097f994ea0fa8901039bc8c20243d89d437d08290cc": "data/openhands/qwen38_27b/scale-swe/train-00004-of-00006.parquet",
+        "856523b426318512ca87a490a2142a73f4862b37694bf0360a2f7d62bb9d3789": "data/openhands/qwen38_27b/scale-swe/train-00005-of-00006.parquet",
+        "2548e5d07c503475ac2f19bcd464b1dc3720a192eee5d5ea438871539f7048e0": "data/openhands/qwen38_27b/swe-rebench-v2/train-00000-of-00006.parquet",
+        "00ca1b1b8c252a9e5f2f9ca3a16661f2b9e1601107de8c7fa5d7cccf2c73fa5b": "data/openhands/qwen38_27b/swe-rebench-v2/train-00001-of-00006.parquet",
+        "22930d94142720ff5956801922cc38df5d60c44d3b875f68a8cb64ed652ec2b4": "data/openhands/qwen38_27b/swe-rebench-v2/train-00002-of-00006.parquet",
+        "62f872793f813a270f0d90a173a46fa92a84d3aa46506bcd4abb075afee82fe3": "data/openhands/qwen38_27b/swe-rebench-v2/train-00003-of-00006.parquet",
+        "4a3c6f9f437a95ecc4b7ce4535b77f12217c90d7ca0dfe37e67a44d79689dcf2": "data/openhands/qwen38_27b/swe-rebench-v2/train-00004-of-00006.parquet",
+        "1710d09ff725428d48685c12c76c67d52fc4b7ea5bf4732f3ac66ce4f8743c0c": "data/openhands/qwen38_27b/swe-rebench-v2/train-00005-of-00006.parquet",
+        "3d56fcc432532ebf9956e9a085a47086830e335163378460c0cf56f69422b614": "data/sweagent/qwen38_27b/scale-swe/train-00000-of-00007.parquet",
+        "e91bbcd92d5cb3691c36116ecda3f01959bb2b65d56cdef150abfee9cca6fedf": "data/sweagent/qwen38_27b/scale-swe/train-00001-of-00007.parquet",
+        "4ba7871874767e6449c3c37acce30d1082ec6244afa04043ac02706afe67f28e": "data/sweagent/qwen38_27b/scale-swe/train-00002-of-00007.parquet",
+        "d0b1af93a07a25a980c71caadfa3964aba4cfedc03abe533194990047c624984": "data/sweagent/qwen38_27b/scale-swe/train-00003-of-00007.parquet",
+        "a5aad410878fc85e6f77a683d7123756c18b9b0e8a24c8eccb1276966a356508": "data/sweagent/qwen38_27b/scale-swe/train-00004-of-00007.parquet",
+        "89347c057a56c1945c7335004ce405d3d5219787914c877b6e9ce3edfe936cae": "data/sweagent/qwen38_27b/scale-swe/train-00005-of-00007.parquet",
+        "c03fd2b6118a2f51b2db13c99ae3547d56491580202255d0b318b37479754760": "data/sweagent/qwen38_27b/scale-swe/train-00006-of-00007.parquet",
     },
     "orca-math": {
         "38513af71b04e2f710c6cd98f750bf72a87b7a4da1804caaa76f898585c1cfaf": "data/train-00000-of-00001.parquet"
@@ -86,6 +176,17 @@ TRAINING_FILES: dict[str, dict[str, str]] = {
     "toolace-multiturn": {
         "ba12c083fca7e8da48c67ad5b895e495447da7c66e39a2e19742c082e6cb537e": "data.json"
     },
+    "toucan": {
+        "1a1598c2f0548b25d7048ace5f6e64ad60e080b5a5cbf363eddb861fc263f7d8": "Qwen3/train-00000-of-00044.parquet",
+        "f44d027aae8676f8f195805e6954b6e762164f290da7be2147ac25e7325e3b56": "Qwen3/train-00001-of-00044.parquet",
+        "314cfd86945f39335327d4836dd224fb015f715e8faad7970823956af5c9a9e0": "Qwen3/train-00002-of-00044.parquet",
+        "16d02aeea6896a309cb0dcb25f401514a3929869dab7d323037b2aae3abce4a2": "Qwen3/train-00003-of-00044.parquet",
+        "1a6e8996d48ae543646ba7823819baff3b5a7da65a60a74923a76d05b964dcb7": "Qwen3/train-00004-of-00044.parquet",
+        "a757246c7e5cbd468cd5405b82353c872fe294b762ecc9723076ca24ea471b80": "Qwen3/train-00005-of-00044.parquet",
+        "5657480020d6a16566363e74782f788ca0412c9c30d8858d33c84c3fee1a8dd4": "SFT/train-00000-of-00003.parquet",
+        "78dda82573f96804925ade4bcbcab5374c57c93c04a45bb73da63a63305964e8": "SFT/train-00001-of-00003.parquet",
+        "0742c36240fe31cc2d4638ebef7bc163645e5e344f08f62242614fab55aa777d": "SFT/train-00002-of-00003.parquet",
+    },
     "wildchat": {
         "8cafa7a6d3387f8f15edc77b98108cbd8dedca5a927dbdb626ec720a718bfb2b": "data/train-00002-of-00086.parquet",
         "b09ef3afceb329a0ff6696cda9312ed9b2a4cf5c7d2e0cb72829a3a2c14f101a": "data/train-00011-of-00086.parquet",
@@ -107,13 +208,73 @@ COMPANIONS: dict[str, tuple[str, str]] = {
     ),
 }
 
-ADMITTED_LICENSES = {"cc by 4.0", "cc-by-4.0", "odc-by", "odc by"}
+ADMITTED_LICENSES = {"cc by 4.0", "cc-by-4.0", "odc-by", "odc by", "odc-by-1.0"}
 CANONICAL_NEMOTRON_LICENSES: dict[str, str] = {
     "cc by 4.0": "cc-by-4.0",
     "cc-by-4.0": "cc-by-4.0",
     "odc-by": "odc-by",
     "odc by": "odc-by",
+    "odc-by-1.0": "odc-by",
 }
+PERMISSIVE_REPO_SPDX = frozenset(
+    {
+        "mit",
+        "apache-2.0",
+        "bsd-3-clause",
+        "bsd-2-clause",
+        "isc",
+        "mit-0",
+        "unlicense",
+        "cc0-1.0",
+        "0bsd",
+    }
+)
+THINK_BLOCK = re.compile(r"<think>.*?</think>\s*", re.DOTALL)
+IF_WRITING_RE = re.compile(
+    r"\b(?:write|rewrite|revise|edit|compose|rephrase|draft|proofread|paraphrase|polish)\b"
+    r".{0,80}\b(?:essay|story|poem|email|letter|article|blog|speech|report|paragraph|script|bio|summary|proposal|memo|review|caption|headline|copy|dialogue|monologue|song|lyrics|haiku|sonnet|cover letter|newsletter|announcement|description|narrative|fiction|novel|chapter|post)\b"
+    r"|\b(?:create|generate|craft|produce|help me write)\b.{0,60}\b(?:essay|story|poem|email|letter|article|blog|speech|script|bio|proposal|memo|caption|headline|copy|dialogue|lyrics|haiku|sonnet|cover letter|newsletter|announcement|narrative|fiction)\b",
+    re.IGNORECASE | re.DOTALL,
+)
+IF_CODE_RE = re.compile(
+    r"\b(?:python|javascript|typescript|java|c\+\+|rust|golang|sql|html|css|function|algorithm|regex|dockerfile|kubernetes|bash script)\b",
+    re.IGNORECASE,
+)
+COMMON_PILE_CHARACTERS = (4000, 12000, 28000, 48000)
+COMMON_PILE_NEWS_TASKS = (
+    (
+        "documents",
+        "news_summary",
+        "Summarize the following news article clearly and concisely, covering the key facts and context.\n\n",
+    ),
+    (
+        "documents",
+        "news_question",
+        "Read the following article and explain the main developments, actors involved, and reported evidence.\n\n",
+    ),
+    (
+        "structured",
+        "extraction",
+        'Read the following article and return a JSON object with keys "entities" (list of names or organizations), "locations" (list), and "key_facts" (list of concise factual statements). Return only JSON.\n\n',
+    ),
+)
+COMMON_PILE_PAPER_TASKS = (
+    (
+        "documents",
+        "paper_summary",
+        "Summarize the following technical paper excerpt, covering its problem statement, methods, and key findings.\n\n",
+    ),
+    (
+        "documents",
+        "paper_question",
+        "Read the following technical paper excerpt and explain its core methodology, assumptions, and main conclusions.\n\n",
+    ),
+    (
+        "structured",
+        "extraction",
+        'Read the following technical paper excerpt and return a JSON object with keys "topic" (string), "methods" (list of short strings), and "findings" (list of short strings). Return only JSON.\n\n',
+    ),
+)
 EXCLUDED_13_TRAIN_SOURCES = frozenset({"wildchat", "commitpack", "commitpackft"})
 EXCLUDED_13_TRAIN_REPOSITORIES = frozenset({"allenai/wildchat-4.8m", "bigcode/commitpackft"})
 
@@ -177,7 +338,7 @@ TOOLS_BLOCK = re.compile(r"<tools>(.*?)</tools>", re.DOTALL)
 AGENT_CONTEXT_CHARACTERS = (8000, 70000)
 CONTROL_TOKENS = ("<|im_start|>", "<|im_end|>", "<|endoftext|>")
 CLOSED_MODEL_GENERATORS = re.compile(
-    r"\b(?:claude|gpt-[345]|openai|anthropic|gemini|o1|o3|o4)\b", re.IGNORECASE
+    r"\b(?:claude|gpt-[345]\w*|openai|anthropic|gemini|o1|o3|o4)\b", re.IGNORECASE
 )
 OASST2_AMBIGUOUS_PII: ContextVar[int] = ContextVar("oasst2_ambiguous_pii", default=0)
 
@@ -1662,7 +1823,907 @@ def swe_hero_training(path: Path) -> Iterator[Record]:
     yield from swe_hero(path, require_history=True)
 
 
+def _normalize_tool_def(raw: object) -> Record | None:
+    if isinstance(raw, str):
+        try:
+            raw = parse_json(raw)
+        except ValueError:
+            return None
+    if not isinstance(raw, dict):
+        return None
+    entry = record(raw)
+    if entry.get("type") == "function" and isinstance(entry.get("function"), dict):
+        fn = dict(record(entry["function"]))
+        name = fn.get("name")
+        if not isinstance(name, str) or not name.strip():
+            return None
+        return {"type": "function", "function": fn}
+    name = entry.get("name")
+    if isinstance(name, str) and name.strip():
+        fn = {
+            "name": name.strip(),
+            "description": text_field(entry.get("description")),
+            "parameters": entry.get("parameters")
+            if entry.get("parameters") is not None
+            else entry.get("input_schema", {"type": "object", "properties": {}}),
+        }
+        return {"type": "function", "function": fn}
+    return None
+
+
+def _normalize_tool_list(raw: object) -> list[Record]:
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        raw_str = raw.strip()
+        if not raw_str:
+            return []
+        try:
+            raw = parse_json(raw_str)
+        except ValueError:
+            return []
+    if not isinstance(raw, list):
+        return []
+    out: list[Record] = []
+    seen: set[str] = set()
+    for item in raw:
+        norm = _normalize_tool_def(item)
+        if norm is None:
+            return []
+        fn_name = string(record(norm["function"])["name"]).strip()
+        if fn_name in seen:
+            continue
+        seen.add(fn_name)
+        out.append(norm)
+    return out
+
+
+def _content_text(value: object) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, (dict, list, int, float, bool)):
+        return json.dumps(value, ensure_ascii=False)
+    raise ValueError("unsupported message content type")
+
+
+def _normalize_call_args(raw: object) -> object:
+    if isinstance(raw, str):
+        stripped = raw.strip()
+        if not stripped:
+            return {}
+        try:
+            return parse_json(stripped)
+        except ValueError:
+            return raw
+    return raw if raw is not None else {}
+
+
+def open_swe_traces(path: Path) -> Iterator[Record]:
+    for row in parquet_rows(path):
+        meta = row.get("metadata")
+        teacher_name = ""
+        if isinstance(meta, dict):
+            tm = record(meta).get("teacher_model")
+            if isinstance(tm, dict):
+                teacher_name = text_field(record(tm).get("name"))
+        if teacher_name and CLOSED_MODEL_GENERATORS.search(teacher_name):
+            continue
+        spdx = text_field(row.get("license")).strip()
+        if not spdx or spdx.lower() not in PERMISSIVE_REPO_SPDX:
+            continue
+        repository = text_field(row.get("repo")).strip()
+        instance = text_field(row.get("instance_id")).strip()
+        if not repository or not instance:
+            continue
+        tools = _normalize_tool_list(row.get("tools"))
+        if not tools:
+            continue
+        raw_steps = row.get("messages")
+        if isinstance(raw_steps, str):
+            raw_steps = parse_json(raw_steps)
+        if not isinstance(raw_steps, list):
+            continue
+        messages: list[Record] = []
+        cuts: list[int] = []
+        pending_calls: list[str] = []
+        size = 0
+        valid = True
+        for raw_step in raw_steps:
+            if not isinstance(raw_step, dict):
+                valid = False
+                break
+            step = record(raw_step)
+            role = text_field(step.get("role")).strip()
+            content = text_field(step.get("content"))
+            if role == "assistant":
+                if (
+                    AGENT_CONTEXT_CHARACTERS[0] <= size <= AGENT_CONTEXT_CHARACTERS[1]
+                    and len(messages) > 2
+                ):
+                    cuts.append(len(messages))
+                msg: Record = {"role": "assistant", "content": content}
+                calls = step.get("tool_calls")
+                if isinstance(calls, str) and calls.strip():
+                    try:
+                        calls = parse_json(calls)
+                    except ValueError:
+                        valid = False
+                        break
+                if calls:
+                    parsed_calls: list[Record] = []
+                    for c_idx, c_item in enumerate(sequence(calls)):
+                        try:
+                            c_rec = openhands_call(c_item)
+                        except (KeyError, TypeError, ValueError):
+                            valid = False
+                            break
+                        if not text_field(c_rec.get("id")).strip():
+                            c_rec["id"] = f"call_{len(messages)}_{c_idx}"
+                        parsed_calls.append(c_rec)
+                    if not valid:
+                        break
+                    msg["tool_calls"] = parsed_calls
+                    pending_calls = [string(call["id"]) for call in parsed_calls]
+                else:
+                    pending_calls.clear()
+                messages.append(msg)
+            elif role == "tool":
+                call_id = text_field(step.get("tool_call_id")).strip()
+                if not call_id and pending_calls:
+                    call_id = pending_calls.pop(0)
+                messages.append({"role": "tool", "content": content, "tool_call_id": call_id})
+            elif role in {"system", "user"}:
+                pending_calls.clear()
+                messages.append({"role": role, "content": content})
+            size += len(content)
+        if not valid or not cuts:
+            continue
+        cut = cuts[int(canonical_identity({"cut": instance})[:4], 16) % len(cuts)]
+        trimmed = messages[:cut]
+        if has_control_tokens(trimmed, tools):
+            continue
+        candidate_row = candidate(
+            "open-swe-traces",
+            instance,
+            instance,
+            "agentic",
+            "session_turn",
+            trimmed,
+            tools,
+            source_license="cc-by-4.0",
+        )
+        repo_alias = "repository:" + repository.lower()
+        candidate_row["aliases"] = [repo_alias, "issue:" + instance.lower()]
+        candidate_row["split"] = repo_alias
+        candidate_row["repo_name"] = repository
+        candidate_row["repository_license"] = spdx
+        candidate_row["trajectory_sha256"] = canonical_identity(messages)
+        candidate_row["cut"] = cut
+        yield candidate_row
+
+
+def _parse_terminal_repo(task: str) -> str | None:
+    if "__" not in task:
+        return None
+    owner, rest = task.split("__", 1)
+    if not owner or not rest or "-" not in rest:
+        return None
+    repo_part = rest.rsplit("-", 1)[0]
+    if not repo_part:
+        return None
+    return f"{owner}/{repo_part}".lower()
+
+
+def nemotron_terminal(path: Path) -> Iterator[Record]:
+    for row in parquet_rows(path):
+        model = text_field(row.get("model")).strip()
+        if model and CLOSED_MODEL_GENERATORS.search(model):
+            continue
+        task = text_field(row.get("task")).strip()
+        if not task:
+            continue
+        raw_conv = row.get("conversations")
+        if not isinstance(raw_conv, list) or len(raw_conv) < 4:
+            continue
+        messages: list[Record] = []
+        cuts: list[int] = []
+        size = 0
+        valid = True
+        for raw_turn in raw_conv:
+            if not isinstance(raw_turn, dict):
+                valid = False
+                break
+            turn = record(raw_turn)
+            role = text_field(turn.get("role")).strip()
+            content = text_field(turn.get("content"))
+            if role == "assistant":
+                if (
+                    AGENT_CONTEXT_CHARACTERS[0] <= size <= AGENT_CONTEXT_CHARACTERS[1]
+                    and len(messages) >= 3
+                    and messages[-1]["role"] == "user"
+                ):
+                    cuts.append(len(messages))
+                cleaned = THINK_BLOCK.sub("", content).strip()
+                if not cleaned:
+                    valid = False
+                    break
+                messages.append({"role": "assistant", "content": cleaned})
+                size += len(cleaned)
+            elif role in {"system", "user"}:
+                stripped = content.strip()
+                if not stripped:
+                    continue
+                messages.append({"role": role, "content": stripped})
+                size += len(stripped)
+        if not valid or not cuts:
+            continue
+        cut = cuts[int(canonical_identity({"cut": task})[:4], 16) % len(cuts)]
+        trimmed = messages[:cut]
+        if len(trimmed) < 3 or trimmed[-1]["role"] != "user" or has_control_tokens(trimmed):
+            continue
+        candidate_row = candidate(
+            "nemotron-terminal",
+            task,
+            task,
+            "agentic",
+            "terminal_turn",
+            trimmed,
+            source_license="cc-by-4.0",
+        )
+        aliases: list[str] = ["issue:" + task.lower()]
+        repo = _parse_terminal_repo(task)
+        if repo is not None:
+            repo_alias = "repository:" + repo
+            aliases.append(repo_alias)
+            candidate_row["split"] = repo_alias
+            candidate_row["repo_name"] = repo
+        candidate_row["aliases"] = aliases
+        candidate_row["cut"] = cut
+        candidate_row["turn_count"] = len(trimmed)
+        yield candidate_row
+
+
+def nemotron_if_chat(path: Path) -> Iterator[Record]:
+    is_structured = "structured_outputs" in path.name
+    for index, row in enumerate(json_rows(path)):
+        raw_lic = text_field(row.get("license")).strip().lower()
+        canonical_lic = CANONICAL_NEMOTRON_LICENSES.get(raw_lic)
+        if canonical_lic is None:
+            continue
+        raw_msgs = row.get("messages")
+        if not isinstance(raw_msgs, list) or not raw_msgs:
+            continue
+        messages: list[Record] = []
+        user_cuts: list[int] = []
+        valid = True
+        for raw_m in raw_msgs:
+            if not isinstance(raw_m, dict):
+                valid = False
+                break
+            m = record(raw_m)
+            role = text_field(m.get("role")).strip()
+            raw_content = m.get("content")
+            if (
+                role in {"system", "user"}
+                and raw_content is not None
+                and not isinstance(raw_content, str)
+            ):
+                valid = False
+                break
+            content = _content_text(raw_content).strip()
+            if role == "system":
+                if content:
+                    messages.append({"role": "system", "content": content})
+            elif role == "user":
+                if not content:
+                    valid = False
+                    break
+                messages.append({"role": "user", "content": content})
+                user_cuts.append(len(messages))
+            elif role == "assistant":
+                cleaned = THINK_BLOCK.sub("", content).strip()
+                if not cleaned:
+                    valid = False
+                    break
+                messages.append({"role": "assistant", "content": cleaned})
+            else:
+                valid = False
+                break
+        if not valid or not user_cuts:
+            continue
+        key = text_field(row.get("uuid")).strip() or canonical_identity(
+            {"nemotron-if-chat": index, "first": messages[0]["content"]}
+        )
+        if is_structured:
+            trimmed = messages[: user_cuts[0]]
+            category, subtype = "structured", "structured_output"
+        else:
+            multi_cuts = [
+                c
+                for c in user_cuts
+                if c > 1 and sum(1 for m in messages[:c] if m["role"] == "user") >= 2
+            ]
+            if multi_cuts:
+                cut = multi_cuts[int(canonical_identity({"cut": key})[:4], 16) % len(multi_cuts)]
+                trimmed = messages[:cut]
+                user_texts = [string(m["content"]) for m in trimmed if m["role"] == "user"]
+                first_cat, first_sub = chat_label(user_texts[0])
+                if first_cat == "writing":
+                    category, subtype = "writing", first_sub
+                elif any(
+                    IF_WRITING_RE.search(u[:600]) and not IF_CODE_RE.search(u[:600])
+                    for u in user_texts[:2]
+                ):
+                    category, subtype = "writing", "writing"
+                else:
+                    category, subtype = "conversation", "multi_turn"
+            else:
+                trimmed = messages[: user_cuts[0]]
+                first_user = next(
+                    (string(m["content"]) for m in trimmed if m["role"] == "user"), ""
+                )
+                category, subtype = chat_label(first_user)
+                if (
+                    category == "conversation"
+                    and IF_WRITING_RE.search(first_user[:600])
+                    and not IF_CODE_RE.search(first_user[:600])
+                ):
+                    category, subtype = "writing", "writing"
+        if (
+            not trimmed
+            or trimmed[-1]["role"] != "user"
+            or sum(len(string(m["content"])) for m in trimmed) > 60000
+            or has_control_tokens(trimmed)
+        ):
+            continue
+        item = candidate(
+            "nemotron-if-chat",
+            key,
+            key,
+            category,
+            subtype,
+            trimmed,
+            source_license=canonical_lic,
+        )
+        item["turn_count"] = len(trimmed)
+        yield item
+
+
+def nemotron_agentic(path: Path) -> Iterator[Record]:
+    for index, row in enumerate(json_rows(path)):
+        raw_lic = text_field(row.get("license")).strip().lower()
+        canonical_lic = CANONICAL_NEMOTRON_LICENSES.get(raw_lic)
+        if canonical_lic is None:
+            continue
+        tools = _normalize_tool_list(row.get("tools"))
+        if not tools:
+            continue
+        tool_names = {string(record(t["function"])["name"]) for t in tools}
+        raw_msgs = row.get("messages")
+        if not isinstance(raw_msgs, list) or not raw_msgs:
+            continue
+        messages: list[Record] = []
+        prefixes: dict[str, list[list[Record]]] = {
+            "tool_request": [],
+            "tool_result": [],
+            "tool_followup": [],
+            "tool_abstention": [],
+        }
+        pending_calls: list[str] = []
+        valid = True
+        for raw_m in raw_msgs:
+            if not isinstance(raw_m, dict):
+                valid = False
+                break
+            m = record(raw_m)
+            role = text_field(m.get("role")).strip()
+            raw_content = m.get("content")
+            if (
+                role in {"system", "user"}
+                and raw_content is not None
+                and not isinstance(raw_content, str)
+            ):
+                valid = False
+                break
+            content = _content_text(raw_content)
+            if role == "system":
+                if content.strip():
+                    messages.append({"role": "system", "content": content.strip()})
+            elif role == "user":
+                if not content.strip():
+                    valid = False
+                    break
+                pending_calls.clear()
+                messages.append({"role": "user", "content": content.strip()})
+            elif role == "assistant":
+                raw_calls = m.get("tool_calls")
+                if isinstance(raw_calls, str) and raw_calls.strip():
+                    try:
+                        raw_calls = parse_json(raw_calls)
+                    except ValueError:
+                        valid = False
+                        break
+                if raw_calls:
+                    parsed_calls: list[Record] = []
+                    for c_idx, c_item in enumerate(sequence(raw_calls)):
+                        try:
+                            c_rec = openhands_call(c_item)
+                        except (KeyError, TypeError, ValueError):
+                            valid = False
+                            break
+                        fn = record(c_rec["function"])
+                        if string(fn["name"]) not in tool_names:
+                            valid = False
+                            break
+                        fn["arguments"] = _normalize_call_args(fn.get("arguments"))
+                        if not text_field(c_rec.get("id")).strip():
+                            c_rec["id"] = f"call_{len(messages)}_{c_idx}"
+                        parsed_calls.append(c_rec)
+                    if not valid:
+                        break
+                    if messages and messages[-1]["role"] == "user":
+                        bucket_name = (
+                            "tool_followup"
+                            if any(prev["role"] == "assistant" for prev in messages)
+                            else "tool_request"
+                        )
+                        prefixes[bucket_name].append(list(messages))
+                    elif messages and messages[-1]["role"] == "tool":
+                        prefixes["tool_result"].append(list(messages))
+                    pending_calls = [string(c["id"]) for c in parsed_calls]
+                    messages.append(
+                        {
+                            "role": "assistant",
+                            "content": THINK_BLOCK.sub("", content).strip(),
+                            "tool_calls": parsed_calls,
+                        }
+                    )
+                else:
+                    cleaned = THINK_BLOCK.sub("", content).strip()
+                    if messages and messages[-1]["role"] == "tool":
+                        prefixes["tool_result"].append(list(messages))
+                    elif messages and messages[-1]["role"] == "user":
+                        if any(prev["role"] == "assistant" for prev in messages):
+                            prefixes["tool_followup"].append(list(messages))
+                        else:
+                            prefixes["tool_abstention"].append(list(messages))
+                    pending_calls.clear()
+                    messages.append({"role": "assistant", "content": cleaned})
+            elif role == "tool":
+                call_id = text_field(m.get("tool_call_id")).strip()
+                if not call_id and pending_calls:
+                    call_id = pending_calls.pop(0)
+                messages.append(
+                    {"role": "tool", "tool_call_id": call_id, "content": content.strip()}
+                )
+            else:
+                valid = False
+                break
+        if not valid:
+            continue
+        available = [name for name, vals in prefixes.items() if vals]
+        if not available:
+            continue
+        key = text_field(row.get("uuid")).strip() or canonical_identity(
+            {"nemotron-agentic": index, "tools": tools}
+        )
+        pick = int(canonical_identity({"pick": key})[:4], 16) % 10
+        preferred = (
+            "tool_followup"
+            if pick < 4
+            else "tool_result"
+            if pick < 7
+            else "tool_request"
+            if pick < 9
+            else "tool_abstention"
+        )
+        subtype = preferred if prefixes.get(preferred) else available[0]
+        chosen = prefixes[subtype][-1]
+        if (
+            not chosen
+            or chosen[-1]["role"] not in {"user", "tool"}
+            or sum(len(text_field(m.get("content"))) for m in chosen) > 60000
+            or has_control_tokens(chosen, tools)
+        ):
+            continue
+        families = tool_families(tools)
+        item = candidate(
+            "nemotron-agentic",
+            key,
+            key,
+            "tools",
+            subtype,
+            chosen,
+            tools,
+            source_license=canonical_lic,
+        )
+        item["split"] = families[0]
+        item["aliases"] = families
+        item["turn_count"] = len(chosen)
+        yield item
+
+
+def toucan(path: Path) -> Iterator[Record]:
+    for index, row in enumerate(parquet_rows(path)):
+        raw_tools = (
+            row.get("available_tools")
+            if row.get("available_tools") is not None
+            else row.get("tools")
+        )
+        tools = _normalize_tool_list(raw_tools)
+        if not tools:
+            continue
+        tool_names = {string(record(t["function"])["name"]) for t in tools}
+        raw_msgs = row.get("messages")
+        if isinstance(raw_msgs, str):
+            try:
+                raw_msgs = parse_json(raw_msgs)
+            except ValueError:
+                continue
+        if not isinstance(raw_msgs, list) or not raw_msgs:
+            continue
+        subset = text_field(row.get("subset_name")).strip().lower()
+        messages: list[Record] = []
+        prefixes: dict[str, list[list[Record]]] = {
+            "tool_request": [],
+            "tool_result": [],
+            "tool_followup": [],
+            "tool_abstention": [],
+        }
+        calls_seq = 0
+        pending_calls: list[str] = []
+        valid = True
+        for raw_m in raw_msgs:
+            if not isinstance(raw_m, dict):
+                valid = False
+                break
+            m = record(raw_m)
+            role = text_field(m.get("role")).strip()
+            raw_content = m.get("content")
+            if (
+                role in {"system", "user"}
+                and raw_content is not None
+                and not isinstance(raw_content, str)
+            ):
+                valid = False
+                break
+            content = _content_text(raw_content)
+            if role == "system":
+                stripped = content.strip()
+                if stripped and not stripped.startswith("# Tools"):
+                    messages.append({"role": "system", "content": stripped})
+            elif role == "user":
+                if not content.strip():
+                    valid = False
+                    break
+                pending_calls.clear()
+                messages.append({"role": "user", "content": content.strip()})
+            elif role == "tool_call":
+                raw_fc: object = content
+                try:
+                    parsed_fc = parse_json(content) if isinstance(raw_fc, str) else raw_fc
+                except ValueError:
+                    try:
+                        parsed_fc = ast.literal_eval(content)
+                    except (ValueError, SyntaxError):
+                        valid = False
+                        break
+                if not isinstance(parsed_fc, dict):
+                    valid = False
+                    break
+                fc_rec = record(parsed_fc)
+                fn_name = text_field(fc_rec.get("name")).strip()
+                if fn_name not in tool_names:
+                    valid = False
+                    break
+                calls_seq += 1
+                cid = f"call_{calls_seq}"
+                call_obj: Record = {
+                    "id": cid,
+                    "type": "function",
+                    "function": {
+                        "name": fn_name,
+                        "arguments": _normalize_call_args(fc_rec.get("arguments")),
+                    },
+                }
+                if (
+                    messages
+                    and messages[-1]["role"] == "assistant"
+                    and messages[-1].get("tool_calls")
+                ):
+                    existing = list(sequence(messages[-1]["tool_calls"]))
+                    existing.append(call_obj)
+                    messages[-1]["tool_calls"] = existing
+                elif messages and messages[-1]["role"] == "assistant":
+                    prefix_before = messages[:-1]
+                    if prefix_before and prefix_before[-1]["role"] == "user":
+                        if (
+                            prefixes["tool_abstention"]
+                            and prefixes["tool_abstention"][-1] == prefix_before
+                        ):
+                            prefixes["tool_abstention"].pop()
+                        bucket_name = (
+                            "tool_followup"
+                            if any(prev["role"] == "assistant" for prev in prefix_before)
+                            else "tool_request"
+                        )
+                        prefixes[bucket_name].append(list(prefix_before))
+                    messages[-1]["tool_calls"] = [call_obj]
+                else:
+                    if messages and messages[-1]["role"] == "user":
+                        bucket_name = (
+                            "tool_followup"
+                            if any(prev["role"] == "assistant" for prev in messages)
+                            else "tool_request"
+                        )
+                        prefixes[bucket_name].append(list(messages))
+                    elif messages and messages[-1]["role"] == "tool":
+                        prefixes["tool_result"].append(list(messages))
+                    messages.append({"role": "assistant", "content": "", "tool_calls": [call_obj]})
+                pending_calls.append(cid)
+            elif role in {"tool_response", "function", "tool"}:
+                call_id = text_field(m.get("tool_call_id")).strip()
+                if not call_id and pending_calls:
+                    call_id = pending_calls.pop(0)
+                messages.append(
+                    {"role": "tool", "tool_call_id": call_id, "content": content.strip()}
+                )
+            elif role == "assistant":
+                fc_obj = m.get("function_call")
+                tc_obj = m.get("tool_calls")
+                if fc_obj is not None:
+                    if isinstance(fc_obj, str):
+                        try:
+                            fc_obj = parse_json(fc_obj)
+                        except ValueError:
+                            valid = False
+                            break
+                    if not isinstance(fc_obj, dict):
+                        valid = False
+                        break
+                    fc_rec = record(fc_obj)
+                    fn_name = text_field(fc_rec.get("name")).strip()
+                    if fn_name not in tool_names:
+                        valid = False
+                        break
+                    if messages and messages[-1]["role"] == "user":
+                        bucket_name = (
+                            "tool_followup"
+                            if any(prev["role"] == "assistant" for prev in messages)
+                            else "tool_request"
+                        )
+                        prefixes[bucket_name].append(list(messages))
+                    elif messages and messages[-1]["role"] == "tool":
+                        prefixes["tool_result"].append(list(messages))
+                    calls_seq += 1
+                    cid = f"call_{calls_seq}"
+                    pending_calls = [cid]
+                    messages.append(
+                        {
+                            "role": "assistant",
+                            "content": THINK_BLOCK.sub("", content).strip(),
+                            "tool_calls": [
+                                {
+                                    "id": cid,
+                                    "type": "function",
+                                    "function": {
+                                        "name": fn_name,
+                                        "arguments": _normalize_call_args(fc_rec.get("arguments")),
+                                    },
+                                }
+                            ],
+                        }
+                    )
+                elif tc_obj:
+                    parsed_calls_t: list[Record] = []
+                    for c_item in sequence(tc_obj):
+                        try:
+                            c_rec = openhands_call(c_item)
+                        except (KeyError, TypeError, ValueError):
+                            valid = False
+                            break
+                        fn = record(c_rec["function"])
+                        if string(fn["name"]) not in tool_names:
+                            valid = False
+                            break
+                        fn["arguments"] = _normalize_call_args(fn.get("arguments"))
+                        calls_seq += 1
+                        if not text_field(c_rec.get("id")).strip():
+                            c_rec["id"] = f"call_{calls_seq}"
+                        parsed_calls_t.append(c_rec)
+                    if not valid:
+                        break
+                    if messages and messages[-1]["role"] == "user":
+                        bucket_name = (
+                            "tool_followup"
+                            if any(prev["role"] == "assistant" for prev in messages)
+                            else "tool_request"
+                        )
+                        prefixes[bucket_name].append(list(messages))
+                    elif messages and messages[-1]["role"] == "tool":
+                        prefixes["tool_result"].append(list(messages))
+                    pending_calls = [string(c["id"]) for c in parsed_calls_t]
+                    messages.append(
+                        {
+                            "role": "assistant",
+                            "content": THINK_BLOCK.sub("", content).strip(),
+                            "tool_calls": parsed_calls_t,
+                        }
+                    )
+                else:
+                    if messages and messages[-1]["role"] == "tool":
+                        prefixes["tool_result"].append(list(messages))
+                    elif messages and messages[-1]["role"] == "user":
+                        if any(prev["role"] == "assistant" for prev in messages):
+                            prefixes["tool_followup"].append(list(messages))
+                        else:
+                            prefixes["tool_abstention"].append(list(messages))
+                    pending_calls.clear()
+                    messages.append(
+                        {"role": "assistant", "content": THINK_BLOCK.sub("", content).strip()}
+                    )
+            else:
+                valid = False
+                break
+        if not valid:
+            continue
+        available = [name for name, vals in prefixes.items() if vals]
+        if not available:
+            continue
+        key = text_field(row.get("uuid")).strip() or canonical_identity(
+            {"toucan": index, "tools": tools}
+        )
+        if subset == "irrelevant" and prefixes.get("tool_abstention"):
+            subtype = "tool_abstention"
+        elif subset == "multi-turn":
+            subtype = (
+                "tool_followup"
+                if prefixes.get("tool_followup")
+                else "tool_result"
+                if prefixes.get("tool_result")
+                else available[0]
+            )
+        else:
+            pick = int(canonical_identity({"pick": key})[:4], 16) % 10
+            preferred = (
+                "tool_request" if pick < 6 else "tool_result" if pick < 9 else "tool_followup"
+            )
+            subtype = preferred if prefixes.get(preferred) else available[0]
+        chosen = prefixes[subtype][-1]
+        if (
+            not chosen
+            or chosen[-1]["role"] not in {"user", "tool"}
+            or sum(len(text_field(m.get("content"))) for m in chosen) > 60000
+            or has_control_tokens(chosen, tools)
+        ):
+            continue
+        families = tool_families(tools)
+        item = candidate(
+            "toucan",
+            key,
+            key,
+            "tools",
+            subtype,
+            chosen,
+            tools,
+            source_license="apache-2.0",
+        )
+        item["split"] = families[0]
+        item["aliases"] = families
+        item["turn_count"] = len(chosen)
+        yield item
+
+
+def _canonical_common_pile_license(raw: str) -> str | None:
+    low = raw.strip().lower()
+    if not low:
+        return None
+    if any(
+        blocked in low
+        for blocked in (
+            "by-sa",
+            "ccbysa",
+            "share-alike",
+            "sharealike",
+            "-nc",
+            "noncommercial",
+            "-nd",
+            "noderiv",
+            "gpl",
+        )
+    ):
+        return None
+    if "zero" in low or "cc0" in low:
+        return "cc0-1.0"
+    if low in {"pd", "public domain", "public-domain"} or "public domain" in low:
+        return "public-domain"
+    if "by/4.0" in low or "cc-by-4.0" in low or "cc by 4.0" in low:
+        return "cc-by-4.0"
+    if "by/3.0" in low or "cc-by-3.0" in low or "cc by 3.0" in low:
+        return "cc-by-3.0"
+    if low in {"ccby", "cc-by", "cc by"} or "creativecommons.org/licenses/by/" in low:
+        return "cc-by-4.0"
+    return None
+
+
+def _common_pile_docs(
+    path: Path, source: str, tasks: tuple[tuple[str, str, str], ...]
+) -> Iterator[Record]:
+    with gzip.open(path, "rt", encoding="utf-8", errors="replace") as stream:
+        for line in stream:
+            if not line.strip():
+                continue
+            row = record(parse_json(line))
+            meta_raw = row.get("metadata")
+            meta = record(meta_raw) if isinstance(meta_raw, dict) else {}
+            raw_lic = (
+                text_field(meta.get("license"))
+                or text_field(meta.get("oa_license"))
+                or text_field(row.get("license"))
+            )
+            canonical_lic = _canonical_common_pile_license(raw_lic)
+            if canonical_lic is None:
+                continue
+            text = text_field(row.get("text")).strip()
+            if len(text) < 1500:
+                continue
+            doc_id = text_field(row.get("id")).strip() or canonical_identity({source: text[:2000]})
+            choice = int(canonical_identity({source: doc_id})[:8], 16)
+            lengths = [length for length in COMMON_PILE_CHARACTERS if length <= len(text)]
+            if not lengths:
+                lengths = [len(text)]
+            characters = lengths[choice % len(lengths)]
+            excerpt = _snap_excerpt(text, 0, characters)
+            if len(excerpt) < 1200:
+                continue
+            category, subtype, instruction = tasks[(choice // 7) % len(tasks)]
+            messages: list[Record] = [{"role": "user", "content": instruction + excerpt}]
+            if has_control_tokens(messages):
+                continue
+            yield candidate(
+                source,
+                doc_id,
+                doc_id,
+                category,
+                subtype,
+                messages,
+                source_license=canonical_lic,
+            )
+
+
+def common_pile_news(path: Path) -> Iterator[Record]:
+    yield from _common_pile_docs(path, "common-pile-news", COMMON_PILE_NEWS_TASKS)
+
+
+def common_pile_arxiv(path: Path) -> Iterator[Record]:
+    yield from _common_pile_docs(path, "common-pile-arxiv", COMMON_PILE_PAPER_TASKS)
+
+
+def common_pile_pes2o(path: Path) -> Iterator[Record]:
+    yield from _common_pile_docs(path, "common-pile-pes2o", COMMON_PILE_PAPER_TASKS)
+
+
 ADAPTERS: dict[str, tuple[str, str, str, Callable[[Path], Iterator[Record]]]] = {
+    "common-pile-arxiv": (
+        "common-pile/arxiv_papers_filtered",
+        "per-row permissive (cc-by/cc0/pd)",
+        "033cf7f53f9b348deec868c1a5a48484f3ee9e52",
+        common_pile_arxiv,
+    ),
+    "common-pile-news": (
+        "common-pile/news_filtered",
+        "per-row permissive (cc-by/cc0/pd)",
+        "59aaa8f104e189e6fb8033f0ed319c5c343a03b1",
+        common_pile_news,
+    ),
+    "common-pile-pes2o": (
+        "common-pile/peS2o_filtered",
+        "per-row permissive (cc-by/cc0/pd)",
+        "297747513bfb0ff1fbf61ddad3b03319d0f04597",
+        common_pile_pes2o,
+    ),
     "commitpack": (
         "bigcode/commitpackft",
         "mit",
@@ -1700,6 +2761,24 @@ ADAPTERS: dict[str, tuple[str, str, str, Callable[[Path], Iterator[Record]]]] = 
         "5c89e01dd720ae0f4058445ed49c5fb68a03c76e",
         nemotron,
     ),
+    "nemotron-agentic": (
+        "nvidia/Nemotron-Agentic-v1",
+        "cc-by-4.0",
+        "ea36074628ef1a48692015d15980d3b9525d0b46",
+        nemotron_agentic,
+    ),
+    "nemotron-if-chat": (
+        "nvidia/Nemotron-Instruction-Following-Chat-v1",
+        "cc-by-4.0/odc-by-1.0 rows",
+        "83dcd3aded0d289b0bbc018d3f9af4c5dd4005df",
+        nemotron_if_chat,
+    ),
+    "nemotron-terminal": (
+        "nvidia/Nemotron-Terminal-Corpus",
+        "cc-by-4.0",
+        "67a3e039a1b07079c04dcf9d0d03fc5798e24fd9",
+        nemotron_terminal,
+    ),
     "oasst1": (
         "OpenAssistant/oasst1",
         "apache-2.0",
@@ -1711,6 +2790,12 @@ ADAPTERS: dict[str, tuple[str, str, str, Callable[[Path], Iterator[Record]]]] = 
         "apache-2.0",
         "179dd21fc55192153d94adb0e0ce8f69e222bf75",
         oasst_training,
+    ),
+    "open-swe-traces": (
+        "nvidia/Open-SWE-Traces",
+        "cc-by-4.0",
+        "ff9795fd83e47a856aacbbe8c3775ba5ec3100c8",
+        open_swe_traces,
     ),
     "orca-math": (
         "microsoft/orca-math-word-problems-200k",
@@ -1754,6 +2839,12 @@ ADAPTERS: dict[str, tuple[str, str, str, Callable[[Path], Iterator[Record]]]] = 
         "apache-2.0",
         "6bda777c88d21e5a204703c1ee45597a8fa4f734",
         toolace_multiturn,
+    ),
+    "toucan": (
+        "Agent-Ark/Toucan-1.5M",
+        "apache-2.0",
+        "0df3cf37f2abefb380370cfb02eabea2a35ae782",
+        toucan,
     ),
     "wildchat": (
         "allenai/WildChat-4.8M",
