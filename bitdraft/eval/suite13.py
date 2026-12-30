@@ -10,6 +10,7 @@ from bitdraft.config import fixed_slot_environment, qualified_runtime_env
 from bitdraft.eval.metrics import json_sha256, reconcile, signature, verify_completion
 from bitdraft.eval.verifier import mapped_files, validate_sampler_result
 from bitdraft.io import (
+    boolean,
     integer,
     number,
     read_json,
@@ -52,6 +53,34 @@ TOKENIZER = "runtime-fix-1227/helpers/bin/binary-tokenize"
 VERIFIER = "runtime-fix-1227/helpers/bin/binary-verifier-test"
 SEED = 1301227
 HEX64 = re.compile(r"^[a-f0-9]{64}$")
+# Quantized GGML types accepted by native dflash.cpp for shortlist rows (stored or derived):
+# ggml_is_quantized(t) && !ggml_quantize_requires_imatrix(t).
+DERIVED_SHORTLIST_TYPES: dict[int, str] = {
+    2: "Q4_0",
+    3: "Q4_1",
+    6: "Q5_0",
+    7: "Q5_1",
+    8: "Q8_0",
+    9: "Q8_1",
+    10: "Q2_K",
+    11: "Q3_K",
+    12: "Q4_K",
+    13: "Q5_K",
+    14: "Q6_K",
+    15: "Q8_K",
+    18: "IQ3_XXS",
+    20: "IQ4_NL",
+    21: "IQ3_S",
+    22: "IQ2_S",
+    23: "IQ4_XS",
+    29: "IQ1_M",
+    34: "TQ1_0",
+    35: "TQ2_0",
+    39: "MXFP4",
+    40: "NVFP4",
+    41: "Q1_0",
+    42: "Q2_0",
+}
 
 
 @dataclass(frozen=True)
@@ -125,9 +154,11 @@ def check_no_p1f0(env: dict[str, str]) -> None:
         raise ValueError("unsafe p1f0 packing environment rejected")
 
 
-def validate_runtime_env(env: dict[str, str], width: int, *, speculative: bool) -> dict[str, str]:
+def validate_runtime_env(
+    env: dict[str, str], width: int, *, speculative: bool, consistent_fa: bool = False
+) -> dict[str, str]:
     check_no_p1f0(env)
-    expected = qualified_runtime_env(width, speculative=speculative)
+    expected = qualified_runtime_env(width, speculative=speculative, consistent_fa=consistent_fa)
     require(env == expected, "runtime environment mismatch")
     return expected
 
@@ -135,6 +166,7 @@ def validate_runtime_env(env: dict[str, str], width: int, *, speculative: bool) 
 def runtime_env_matrix() -> dict[str, dict[str, str]]:
     return dict(
         single=qualified_runtime_env(1, speculative=True),
+        batch_b1_draft=qualified_runtime_env(1, speculative=True, consistent_fa=True),
         batch_target=qualified_runtime_env(2, speculative=False),
         batch_draft=qualified_runtime_env(2, speculative=True),
     )
@@ -273,10 +305,15 @@ def verify_runtime_files(runtime: RuntimeBundle) -> None:
         require(sha256_file(lib_path) == lib_hash, f"runtime library changed: {lib_path.name}")
 
 
-def gguf_witness(path: Path, witness: str) -> Row:
+def gguf_witness(path: Path, witness: str, *, target_vocab_size: int | None = None) -> Row:
     from bitdraft.model.weights import gguf_api
 
     require(witness in WITNESSES, f"unknown draft witness: {witness}")
+    if target_vocab_size is not None:
+        require(
+            type(target_vocab_size) is int and target_vocab_size > 0,
+            "target_vocab_size must be a positive integer",
+        )
     require(path.is_file(), f"missing model file: {path}")
     with path.open("rb") as handle:
         require(handle.read(4) == b"GGUF", f"model is not a GGUF file: {path}")
@@ -290,19 +327,294 @@ def gguf_witness(path: Path, witness: str) -> Row:
         if "general.architecture" in fields
         else ""
     )
-    w1ax = (
-        integer(fields["dflash.w1ax.version"].contents())
-        if "dflash.w1ax.version" in fields
+    block_count = (
+        integer(fields["dflash.block_count"].contents()) if "dflash.block_count" in fields else None
+    )
+    embedding_length = (
+        integer(fields["dflash.embedding_length"].contents())
+        if "dflash.embedding_length" in fields
         else None
     )
-    wsp = (
-        integer(fields["dflash.wsp.version"].contents()) if "dflash.wsp.version" in fields else None
-    )
-    shortlist_size = (
+    if embedding_length is not None:
+        require(embedding_length > 0, "dflash.embedding_length must be positive")
+    w1ax: int | None = None
+    if "dflash.w1ax.version" in fields:
+        w1ax_field = fields["dflash.w1ax.version"]
+        require(
+            len(w1ax_field.types) == 1 and w1ax_field.types[0].name == "UINT32",
+            "dflash.w1ax.version must be a scalar UINT32",
+        )
+        w1ax = integer(w1ax_field.contents())
+    wsp: int | None = None
+    if "dflash.wsp.version" in fields:
+        wsp_field = fields["dflash.wsp.version"]
+        require(
+            len(wsp_field.types) == 1 and wsp_field.types[0].name == "UINT32",
+            "dflash.wsp.version must be a scalar UINT32",
+        )
+        wsp = integer(wsp_field.contents())
+    tensors_by_name = {t.name: t for t in reader.tensors}
+    has_d2t = "d2t" in tensors_by_name
+    has_d2t_meta = "dflash.d2t" in fields
+    d2t_len: int | None = None
+    if has_d2t:
+        d2t_tensor = tensors_by_name["d2t"]
+        require(
+            d2t_tensor.tensor_type.name == "I64",
+            f"d2t tensor must be I64, got {d2t_tensor.tensor_type.name}",
+        )
+        d2t_shape = tuple(int(dim) for dim in d2t_tensor.shape)
+        require(
+            len(d2t_shape) == 1 and d2t_shape[0] > 0,
+            "d2t tensor must be a non-empty 1D mapping",
+        )
+        d2t_len = d2t_shape[0]
+    tok_vocab_size: int | None = None
+    if "tokenizer.ggml.tokens" in fields:
+        tok_field = fields["tokenizer.ggml.tokens"]
+        require(
+            len(tok_field.types) == 2
+            and tok_field.types[0].name == "ARRAY"
+            and tok_field.types[1].name == "STRING",
+            "tokenizer.ggml.tokens must be a STRING array",
+        )
+        tok_vocab_size = len(sequence(tok_field.contents()))
+        require(tok_vocab_size > 0, "tokenizer.ggml.tokens cannot be empty")
+    meta_vocab_size: int | None = None
+    if "dflash.vocab_size" in fields:
+        meta_vocab_size = integer(fields["dflash.vocab_size"].contents())
+        require(meta_vocab_size > 0, "dflash.vocab_size must be positive")
+    table_vocab_sizes: list[int] = []
+    if "token_embd.weight" in tensors_by_name:
+        te_shape = tuple(int(dim) for dim in tensors_by_name["token_embd.weight"].shape)
+        require(
+            len(te_shape) == 2 and te_shape[0] > 0 and te_shape[1] > 0,
+            "token_embd.weight must be a non-empty 2D vocabulary table",
+        )
+        if embedding_length is not None:
+            require(
+                te_shape[0] == embedding_length,
+                "token_embd.weight width differs from dflash.embedding_length",
+            )
+        table_vocab_sizes.append(te_shape[1])
+    if "output.weight" in tensors_by_name:
+        out_shape = tuple(int(dim) for dim in tensors_by_name["output.weight"].shape)
+        require(
+            len(out_shape) == 2 and out_shape[0] > 0 and out_shape[1] > 0,
+            "output.weight must be a non-empty 2D vocabulary table",
+        )
+        if embedding_length is not None:
+            require(
+                out_shape[0] == embedding_length,
+                "output.weight width differs from dflash.embedding_length",
+            )
+        if has_d2t:
+            d2t_len = int(tensors_by_name["d2t"].shape[0])
+            require(
+                out_shape[1] == d2t_len,
+                f"output.weight rows ({out_shape[1]}) disagree with d2t length ({d2t_len})",
+            )
+        else:
+            table_vocab_sizes.append(out_shape[1])
+    gguf_vocab_sources = [
+        size for size in (tok_vocab_size, meta_vocab_size, *table_vocab_sizes) if size is not None
+    ]
+    if gguf_vocab_sources:
+        require(
+            len(set(gguf_vocab_sources)) == 1,
+            "inconsistent GGUF vocabulary size across metadata and vocabulary tables",
+        )
+    gguf_vocab_size: int | None = gguf_vocab_sources[0] if gguf_vocab_sources else None
+    vocab_size: int | None = gguf_vocab_size if gguf_vocab_size is not None else target_vocab_size
+    if has_d2t:
+        assert d2t_len is not None
+        require(
+            vocab_size is not None,
+            "d2t GGUF requires a resolved full vocabulary size",
+        )
+        assert vocab_size is not None
+        d2t_data: Any = tensors_by_name["d2t"].data
+        d2t_raw: bytes = d2t_data.tobytes() if hasattr(d2t_data, "tobytes") else bytes(d2t_data)
+        require(
+            len(d2t_raw) == d2t_len * 8,
+            "d2t tensor byte length disagrees with I64 shape",
+        )
+        d2t_vals = memoryview(d2t_raw).cast("q")
+        require(
+            min(d2t_vals) >= 0 and max(d2t_vals) < vocab_size,
+            "d2t mapping contains out-of-range full-vocabulary token IDs",
+        )
+        require(
+            len(set(d2t_vals)) == d2t_len,
+            "d2t mapping contains duplicate token IDs",
+        )
+        if d2t_len != vocab_size:
+            require(
+                "output.weight" in tensors_by_name,
+                "reduced d2t mapping requires an explicit output.weight head",
+            )
+    declared_shortlist_size = (
         integer(fields["dflash.vocab_shortlist.size"].contents())
         if "dflash.vocab_shortlist.size" in fields
         else None
     )
+    has_embedded_shortlist = "dflash.vocab_shortlist" in fields
+    shortlist_size: int | None = None
+    if has_embedded_shortlist:
+        sl_field = fields["dflash.vocab_shortlist"]
+        require(
+            len(sl_field.types) == 2
+            and sl_field.types[0].name == "ARRAY"
+            and sl_field.types[1].name == "INT32",
+            "dflash.vocab_shortlist must be an INT32 array",
+        )
+        shortlist_ids = [integer(v) for v in sequence(sl_field.contents())]
+        shortlist_size = len(shortlist_ids)
+        require(shortlist_size > 0, "embedded dflash.vocab_shortlist array cannot be empty")
+        if declared_shortlist_size is not None:
+            require(
+                declared_shortlist_size >= 0,
+                "dflash.vocab_shortlist.size cannot be negative",
+            )
+            if declared_shortlist_size > 0:
+                require(
+                    shortlist_size <= declared_shortlist_size,
+                    "embedded dflash.vocab_shortlist length exceeds dflash.vocab_shortlist.size",
+                )
+        require(
+            len(set(shortlist_ids)) == shortlist_size,
+            "embedded dflash.vocab_shortlist contains duplicate token IDs",
+        )
+        require(
+            min(shortlist_ids) >= 0,
+            "embedded dflash.vocab_shortlist contains negative token IDs",
+        )
+        if vocab_size is not None:
+            require(
+                max(shortlist_ids) < vocab_size,
+                "embedded dflash.vocab_shortlist contains out-of-vocabulary token IDs",
+            )
+        require(
+            not has_d2t and not has_d2t_meta,
+            "shortlist GGUF cannot carry d2t reduced vocabulary mapping",
+        )
+    else:
+        require(
+            declared_shortlist_size is None,
+            "dflash.vocab_shortlist.size set without dflash.vocab_shortlist array",
+        )
+    has_rows_only_key = "dflash.vocab_shortlist.rows_only" in fields
+    rows_only = (
+        boolean(fields["dflash.vocab_shortlist.rows_only"].contents())
+        if has_rows_only_key
+        else False
+    )
+    if has_rows_only_key:
+        require(
+            rows_only is True,
+            "dflash.vocab_shortlist.rows_only must be true when present",
+        )
+    component_tied = (
+        "dflash.component.tied" in fields
+        and boolean(fields["dflash.component.tied"].contents()) is True
+    )
+    derived_shortlist_type: int | None = (
+        integer(fields["dflash.vocab_shortlist.derived_type"].contents())
+        if "dflash.vocab_shortlist.derived_type" in fields
+        else None
+    )
+    has_shortlist_tensor = "token_embd.shortlist" in tensors_by_name
+    if derived_shortlist_type is not None:
+        require(
+            rows_only and has_embedded_shortlist,
+            "dflash.vocab_shortlist.derived_type requires rows_only and dflash.vocab_shortlist",
+        )
+        require(
+            derived_shortlist_type in DERIVED_SHORTLIST_TYPES,
+            f"invalid dflash.vocab_shortlist.derived_type: {derived_shortlist_type}",
+        )
+        require(
+            component_tied,
+            "derived shortlist GGUF requires dflash.component.tied == true",
+        )
+        require(
+            not has_shortlist_tensor
+            and "output.weight" not in tensors_by_name
+            and "token_embd.weight" not in tensors_by_name,
+            "derived shortlist GGUF cannot carry token_embd.shortlist or full vocabulary tables",
+        )
+    if rows_only:
+        require(
+            has_embedded_shortlist,
+            "rows_only GGUF requires dflash.vocab_shortlist",
+        )
+        require(
+            not has_d2t and not has_d2t_meta,
+            "rows_only GGUF cannot carry d2t reduced vocabulary mapping",
+        )
+        if target_vocab_size is not None and gguf_vocab_size is not None:
+            require(
+                gguf_vocab_size == target_vocab_size,
+                "rows_only GGUF vocabulary size differs from target vocabulary size",
+            )
+        require(
+            "output.weight" not in tensors_by_name and "token_embd.weight" not in tensors_by_name,
+            "rows_only GGUF cannot carry full vocabulary tables",
+        )
+        if derived_shortlist_type is None:
+            require(
+                has_shortlist_tensor,
+                "rows_only GGUF requires token_embd.shortlist or dflash.vocab_shortlist.derived_type",
+            )
+    if has_shortlist_tensor:
+        require(
+            has_embedded_shortlist and shortlist_size is not None,
+            "token_embd.shortlist requires dflash.vocab_shortlist",
+        )
+        require(
+            derived_shortlist_type is None,
+            "derived shortlist GGUF cannot carry token_embd.shortlist",
+        )
+        require(
+            rows_only is True,
+            "stored shortlist GGUF requires dflash.vocab_shortlist.rows_only == true",
+        )
+        require(
+            "output.weight" not in tensors_by_name and "token_embd.weight" not in tensors_by_name,
+            "stored shortlist GGUF cannot carry full vocabulary tables",
+        )
+        sl_tensor = tensors_by_name["token_embd.shortlist"]
+        sl_shape = tuple(int(dim) for dim in sl_tensor.shape)
+        require(
+            len(sl_shape) == 2 and sl_shape[0] > 0 and sl_shape[1] == shortlist_size,
+            "token_embd.shortlist row count differs from dflash.vocab_shortlist",
+        )
+        require(
+            embedding_length is not None,
+            "stored shortlist GGUF requires dflash.embedding_length",
+        )
+        require(
+            sl_shape[0] == embedding_length,
+            "token_embd.shortlist column width differs from dflash.embedding_length",
+        )
+        require(
+            sl_tensor.tensor_type.value in DERIVED_SHORTLIST_TYPES,
+            f"invalid token_embd.shortlist tensor type: {sl_tensor.tensor_type.name}",
+        )
+        require(
+            component_tied,
+            "stored shortlist GGUF requires dflash.component.tied == true",
+        )
+    elif component_tied and not rows_only:
+        require(
+            "output.weight" in tensors_by_name and "token_embd.weight" not in tensors_by_name,
+            "tied full-table GGUF requires output.weight and must omit token_embd.weight",
+        )
+        if has_d2t and d2t_len is not None and vocab_size is not None:
+            require(
+                d2t_len == vocab_size,
+                "tied head cannot use a reduced d2t vocabulary mapping",
+            )
     if witness == "none":
         require(
             arch == "qwen35" and w1ax is None and wsp is None,
@@ -315,30 +627,181 @@ def gguf_witness(path: Path, witness: str) -> Row:
         )
     elif witness == "w1m":
         require(
-            arch == "dflash" and w1ax is not None and w1ax >= 1 and wsp is None,
-            "W1_M GGUF requires dflash.w1ax.version without WSP marker",
+            arch == "dflash" and w1ax in (1, 2) and wsp is None,
+            "W1_M GGUF requires dflash.w1ax.version in {1, 2} without WSP marker",
         )
     else:
         require(
-            arch == "dflash" and w1ax is not None and w1ax >= 1 and wsp == 1,
-            "WSP GGUF requires dflash.w1ax.version and dflash.wsp.version == 1",
+            arch == "dflash" and w1ax == 2 and wsp == 1,
+            "WSP GGUF requires dflash.w1ax.version == 2 and dflash.wsp.version == 1",
         )
     ffn_weights = {
         t.name: t.tensor_type.name
         for t in reader.tensors
         if t.name.endswith((".ffn_gate.weight", ".ffn_up.weight", ".ffn_down.weight"))
     }
-    if witness in ("w1m", "wsp"):
+    if witness == "dflash":
+        require(
+            block_count is not None and block_count > 0,
+            "standard DFlash GGUF requires positive dflash.block_count",
+        )
+        assert block_count is not None
+        expected_ffn = {
+            f"blk.{layer}.ffn_{proj}.weight"
+            for layer in range(block_count)
+            for proj in ("gate", "up", "down")
+        }
+        require(
+            set(ffn_weights) == expected_ffn,
+            "standard DFlash GGUF requires complete 3*n_layers FFN weight coverage",
+        )
+        require(
+            not any(
+                name.endswith((".w1a1_packed", ".w1a1_scale", ".w1ax_midpoint", ".w1ax_gain"))
+                for name in tensors_by_name
+            ),
+            "standard DFlash GGUF cannot carry packed W1AX tensors",
+        )
+        proj_names = {"fc.weight"} | {
+            f"blk.{layer}.attn_{proj}.weight"
+            for layer in range(block_count)
+            for proj in ("q", "k", "v", "output")
+        }
+        require(
+            proj_names <= set(tensors_by_name),
+            "standard DFlash GGUF missing required attention/fusion projection tensors",
+        )
+        require(
+            not any(tensors_by_name[pname].tensor_type.name == "I8" for pname in proj_names),
+            "standard DFlash GGUF cannot carry packed I8 WSP projections",
+        )
+    elif witness in ("w1m", "wsp"):
+        require(
+            block_count is not None and block_count > 0,
+            "W1_M/WSP GGUF requires positive dflash.block_count",
+        )
+        assert block_count is not None
         require(
             not ffn_weights,
             "W1_M/WSP GGUF cannot carry unpacked standard .ffn_*.weight tensors",
         )
+        require(
+            not has_d2t and not has_d2t_meta,
+            "W1_M/WSP GGUF cannot carry d2t reduced vocabulary mappings",
+        )
+        require(
+            "markov_w1.weight" not in tensors_by_name
+            and "selector_hidden.weight" not in tensors_by_name,
+            "W1_M/WSP GGUF cannot carry markov_w1.weight or selector_hidden.weight",
+        )
+        if w1ax == 1:
+            require(
+                not any(
+                    name.endswith((".w1ax_midpoint", ".w1ax_gain")) for name in tensors_by_name
+                ),
+                "W1_M version 1 GGUF cannot carry .w1ax_midpoint or .w1ax_gain tensors",
+            )
+            require(
+                "output.weight" not in tensors_by_name,
+                "W1_M version 1 GGUF cannot carry output.weight",
+            )
+        require(
+            "dflash.w1ax.tensors" in fields,
+            "W1_M/WSP GGUF requires dflash.w1ax.tensors metadata",
+        )
+        decl_field = fields["dflash.w1ax.tensors"]
+        require(
+            len(decl_field.types) == 2
+            and decl_field.types[0].name == "ARRAY"
+            and decl_field.types[1].name == "STRING",
+            "dflash.w1ax.tensors must be a STRING array",
+        )
+        decl_names = [string(v) for v in sequence(decl_field.contents())]
+        expected_decl = {
+            f"blk.{layer}.ffn_{proj}.weight"
+            for layer in range(block_count)
+            for proj in ("gate", "up", "down")
+        }
+        require(
+            len(decl_names) == len(expected_decl) and set(decl_names) == expected_decl,
+            "dflash.w1ax.tensors must match exact 3*block_count FFN tensor names",
+        )
+        expected_packed: set[str] = set()
+        for layer in range(block_count):
+            for proj in ("gate", "up", "down"):
+                stem = f"blk.{layer}.ffn_{proj}"
+                expected_packed.add(f"{stem}.w1a1_packed")
+                expected_packed.add(f"{stem}.w1a1_scale")
+                if w1ax == 2:
+                    expected_packed.add(f"{stem}.w1ax_midpoint")
+                    if proj != "up":
+                        expected_packed.add(f"{stem}.w1ax_gain")
+        actual_packed = {
+            name
+            for name in tensors_by_name
+            if name.endswith((".w1a1_packed", ".w1a1_scale", ".w1ax_midpoint", ".w1ax_gain"))
+        }
+        require(
+            actual_packed == expected_packed,
+            "packed W1AX tensor inventory does not match declared FFN coverage",
+        )
+        for layer in range(block_count):
+            for proj in ("gate", "up", "down"):
+                stem = f"blk.{layer}.ffn_{proj}"
+                require(
+                    tensors_by_name[f"{stem}.w1a1_packed"].tensor_type.name == "I32",
+                    f"{stem}.w1a1_packed must be I32",
+                )
+                require(
+                    tensors_by_name[f"{stem}.w1a1_scale"].tensor_type.name in {"F32", "F16"},
+                    f"{stem}.w1a1_scale must be F32 or F16",
+                )
+        proj_names = {"fc.weight"} | {
+            f"blk.{layer}.attn_{proj}.weight"
+            for layer in range(block_count)
+            for proj in ("q", "k", "v", "output")
+        }
+        require(
+            proj_names <= set(tensors_by_name),
+            "W1_M/WSP GGUF missing required attention/fusion projection tensors",
+        )
+        if witness == "w1m":
+            require(
+                not any(tensors_by_name[pname].tensor_type.name == "I8" for pname in proj_names),
+                "W1_M GGUF cannot carry packed I8 WSP projection tensors without WSP marker",
+            )
+        else:
+            require(
+                all(tensors_by_name[pname].tensor_type.name == "I8" for pname in proj_names),
+                "WSP GGUF requires all attention/fusion projection tensors to be packed I8",
+            )
+    if (
+        witness != "none"
+        and not rows_only
+        and target_vocab_size is not None
+        and gguf_vocab_size is not None
+    ):
+        require(
+            gguf_vocab_size == target_vocab_size,
+            "drafter GGUF vocabulary size differs from target vocabulary size",
+        )
     return dict(
         architecture=arch,
+        block_count=block_count,
+        vocab_size=gguf_vocab_size,
+        has_d2t=has_d2t,
         ffn_weights=ffn_weights,
         w1ax_version=w1ax,
         wsp_version=wsp,
         shortlist_size=shortlist_size,
+        has_embedded_shortlist=has_embedded_shortlist,
+        shortlist_rows_only=rows_only,
+        has_shortlist_tensor=has_shortlist_tensor,
+        shortlist_derived_type=(
+            DERIVED_SHORTLIST_TYPES[derived_shortlist_type]
+            if derived_shortlist_type is not None
+            else None
+        ),
     )
 
 
@@ -395,8 +858,11 @@ def qualification(root: Path, folder: Path, *, runtime: RuntimeBundle | None = N
             and spec_libs == expected_libs,
             "sampler specification does not match runtime manifest or target",
         )
+        spec_device = string(spec.get("device", "cuda"))
+        require(spec_device == "cuda", "sampler qualification requires cuda device")
+        spec_trials = integer(spec["trials"])
         result = read_json(folder / "result.json")
-        validate_sampler_result(result, "cuda")
+        validate_sampler_result(result, spec_device, spec_trials)
         require(
             result["target_sha256"] == target_hash
             and result["runtime_source_sha256"] == runtime.manifest_sha256
@@ -422,7 +888,14 @@ def qualification(root: Path, folder: Path, *, runtime: RuntimeBundle | None = N
         )
         return sha256_file(folder / "result.json")
     result = read_json(folder / "result.json")
-    validate_sampler_result(result, "cuda", 10000)
+    spec_path = folder / "specification.json"
+    if spec_path.is_file():
+        legacy_spec = read_json(spec_path)
+        legacy_device = string(legacy_spec.get("device", "cuda"))
+        require(legacy_device == "cuda", "sampler qualification requires cuda device")
+        validate_sampler_result(result, legacy_device, integer(legacy_spec["trials"]))
+    else:
+        validate_sampler_result(result, "cuda", 10000)
     libs = {
         lib for lib in libraries(root) if not lib.name.startswith(("libmtmd", "libllama-server"))
     }
@@ -493,6 +966,118 @@ def waves(tasks: list[Row], width: int) -> list[list[Row]]:
     return [[tasks[0] | dict(cap=24)]] + [tasks[i : i + width] for i in range(0, len(tasks), width)]
 
 
+def _verify_v15_log_witnesses(
+    log: str,
+    env: dict[str, str],
+    width: int,
+    draft: bool,
+    expected_witness: str | None,
+    *,
+    has_greedy: bool = True,
+) -> None:
+    if env.get("BITDRAFT_GPU_TOP1") == "1":
+        top1_matches = list(
+            re.finditer(
+                r"BITDRAFT_GPU_TOP1 summary enabled=(\d+)\b[^\n]*"
+                r"\bcompact_batches=(\d+)\b[^\n]*"
+                r"\bcompact_rows=(\d+)\b[^\n]*"
+                r"\bfallback_nonfinite_batches=(\d+)\b[^\n]*"
+                r"\bfallback_ineligible_batches=(\d+)\b[^\n]*"
+                r"\bfallback_unsupported_batches=(\d+)\b",
+                log,
+            )
+        )
+        require(bool(top1_matches), "missing runtime-v15 BITDRAFT_GPU_TOP1 summary witness")
+        for m in top1_matches:
+            enabled = int(m.group(1))
+            compact_batches = int(m.group(2))
+            compact_rows = int(m.group(3))
+            nonfinite = int(m.group(4))
+            ineligible = int(m.group(5))
+            unsupported = int(m.group(6))
+            require(
+                enabled == 1 and nonfinite == 0 and unsupported == 0,
+                "runtime-v15 BITDRAFT_GPU_TOP1 disabled or encountered nonfinite/unsupported fallback",
+            )
+            if has_greedy:
+                require(
+                    compact_batches > 0 and compact_rows > 0,
+                    "runtime-v15 BITDRAFT_GPU_TOP1 reported zero compact_batches or compact_rows",
+                )
+            else:
+                require(
+                    (compact_batches > 0 and compact_rows > 0)
+                    or (compact_batches == 0 and compact_rows == 0 and ineligible > 0),
+                    "runtime-v15 BITDRAFT_GPU_TOP1 reported zero compact and ineligible batches",
+                )
+    if env.get("BITDRAFT_PACK_FA_CONSISTENT") == "1":
+        fa_matches = list(
+            re.finditer(
+                r"BITDRAFT_PACK_FA summary enabled=(\d+)\b[^\n]*\bnostreamk_calls=(\d+)\b",
+                log,
+            )
+        )
+        require(
+            bool(fa_matches)
+            and all(int(m.group(1)) == 1 and int(m.group(2)) > 0 for m in fa_matches),
+            "missing, disabled, or unused runtime-v15 BITDRAFT_PACK_FA witness",
+        )
+    if expected_witness == "wsp" and env.get("BITDRAFT_PACK_WSP_CONSISTENT") == "1":
+        wsp_matches = list(
+            re.finditer(
+                r"BITDRAFT_PACK_WSP summary consistent=(\d+)\b[^\n]*"
+                r"\bfused_calls=(\d+)\b[^\n]*"
+                r"\bconsistent_kept=(\d+)\b",
+                log,
+            )
+        )
+        require(
+            bool(wsp_matches)
+            and all(
+                int(m.group(1)) == 1 and int(m.group(2)) > 0 and int(m.group(3)) > 0
+                for m in wsp_matches
+            ),
+            "missing, non-consistent, or unused runtime-v15 BITDRAFT_PACK_WSP witness",
+        )
+    cuda_matches = list(re.finditer(r"BITDRAFT_CUDA_WITNESS\b[^\n]*\bfa_wide4=(\d+)\b", log))
+    if cuda_matches:
+        require(
+            all(int(m.group(1)) == 0 for m in cuda_matches),
+            "runtime-v15 BITDRAFT_CUDA_WITNESS reported nonzero fa_wide4",
+        )
+    if draft and width > 1:
+        spec_matches = list(
+            re.finditer(
+                r"BITDRAFT_PACK_SPEC summary pack_process=(\d+)\b[^\n]*\bproc_calls=(\d+)\b",
+                log,
+            )
+        )
+        kv_matches = list(
+            re.finditer(
+                r"BITDRAFT_PACK_KV summary pack_draft=(\d+)\s+pack_process=(\d+)\b[^\n]*"
+                r"\bdraft_equal_ubatches=(\d+)\b",
+                log,
+            )
+        )
+        require(
+            bool(spec_matches)
+            and all(int(m.group(1)) == 1 and int(m.group(2)) > 0 for m in spec_matches),
+            "missing, disabled, or unused runtime-v15 BITDRAFT_PACK_SPEC concurrent packing witness",
+        )
+        require(
+            bool(kv_matches)
+            and all(
+                int(m.group(1)) == 1 and int(m.group(2)) == 1 and int(m.group(3)) > 0
+                for m in kv_matches
+            ),
+            "missing, disabled, or unused runtime-v15 BITDRAFT_PACK_KV concurrent packing witness",
+        )
+        require(
+            bool(cuda_matches),
+            "missing runtime-v15 BITDRAFT_CUDA_WITNESS fa_wide4=0 witness",
+        )
+
+
 def execute(
     root: Path,
     folder: Path,
@@ -506,18 +1091,24 @@ def execute(
     witness: str | None = None,
     runtime: RuntimeBundle | None = None,
     sampler_sha256: str | None = None,
+    consistent_fa: bool = False,
 ) -> None:
     if runtime is None:
-        require(fixed_slot_environment() == ENV, "expected fixed slot environment")
-        session_env = ENV
-        extra_env: dict[str, str] | None = None
+        ambient = fixed_slot_environment()
+        require(ambient == ENV, "expected fixed slot environment")
+        session_env = dict(ENV)
+        extra_env: dict[str, str] | None = ambient
         lib_dir = root / BINS
     else:
         verify_runtime_files(runtime)
+        use_consistent_fa = bool(consistent_fa and width == 1 and arm != "target")
         session_env = validate_runtime_env(
-            qualified_runtime_env(width, speculative=arm != "target"),
+            qualified_runtime_env(
+                width, speculative=arm != "target", consistent_fa=use_consistent_fa
+            ),
             width,
             speculative=arm != "target",
+            consistent_fa=use_consistent_fa,
         )
         ambient = fixed_slot_environment()
         if ambient:
@@ -601,6 +1192,7 @@ def validate_session(
     witness: str | None = None,
     runtime: RuntimeBundle | None = None,
     sampler_sha256: str | None = None,
+    consistent_fa: bool = False,
 ) -> list[Row]:
     if arm == "target":
         require(shortlist is None and witness in (None, "none"), "target cannot speculate")
@@ -615,6 +1207,7 @@ def validate_session(
         "session seal mismatch",
     )
     launch = read_json(folder / "launch.json")
+    expected_env: dict[str, str] | None = None
     if runtime is not None:
         verify_runtime_files(runtime)
         raw_env = record(launch["env"])
@@ -622,8 +1215,12 @@ def validate_session(
             all(isinstance(v, str) for v in raw_env.values()),
             "invalid launch environment value",
         )
+        use_consistent_fa = bool(consistent_fa and width == 1 and arm != "target")
         expected_env = validate_runtime_env(
-            {k: str(v) for k, v in raw_env.items()}, width, speculative=arm != "target"
+            {k: str(v) for k, v in raw_env.items()},
+            width,
+            speculative=arm != "target",
+            consistent_fa=use_consistent_fa,
         )
         expected_launch: Row = dict(
             arm=arm,
@@ -677,6 +1274,15 @@ def validate_session(
             and ("W1_M fused gate+up+swiglu+down_pack launched" in log)
             == (expected_witness in ("w1m", "wsp")),
             "wrong kernel",
+        )
+    if runtime is not None and expected_env is not None:
+        _verify_v15_log_witnesses(
+            log,
+            expected_env,
+            width,
+            draft,
+            expected_witness,
+            has_greedy=any(t.get("scenario") != "sampled" for t in tasks),
         )
     result: list[Row] = []
     responses: list[Row] = []

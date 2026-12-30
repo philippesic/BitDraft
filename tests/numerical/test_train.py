@@ -8,6 +8,7 @@ import time
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from typing import Literal, cast
 
 import numpy as np
 import torch
@@ -209,7 +210,7 @@ class TestTrainerAndPrefetch(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "binary_update"):
                 parse(binary_update="invalid")
             with self.assertRaisesRegex(ValueError, "bounded binary"):
-                parse(binary_update="guarded", plain=True)
+                parse(binary_update="guarded", plain=True, table_quantizer=str(inputs.quantizer))
             summary = run_training(guarded)
             self.assertEqual(summary["binary_update"], "guarded")
             self.assertEqual(record(summary["binary_counts"])["adam"], 2)
@@ -984,3 +985,1277 @@ def test_soft_target_kl_distillation_parity_gradients_and_validation(tmp_path: P
     with pytest.raises(ValueError, match="positive soft target"):
         with TrainingCorpus(inputs.corpus, shape=geom, slots=4, load_soft=True, verify=True) as c:
             c.sample(0)
+
+
+def test_t01_t02_t04_t12_checkpoint_recovery_safety(tmp_path: Path) -> None:
+    import pytest
+
+    geom = tiny_geometry(layers=1)
+    inputs = make_tiny_inputs(tmp_path / "inputs", geometry=geom, records=2)
+    cfg = replace(_cfg(tmp_path / "base", inputs), updates=2, geometry=geom.to_dict())
+    model_init = load_w1m(inputs.source, inputs.baseline, inputs.vocabulary, geometry=geom)
+
+    with TrainingCorpus(
+        inputs.corpus, seed=8101, grouping=cfg.grouping, shape=geom, slots=4
+    ) as corpus:
+        trainer = Trainer(copy.deepcopy(model_init), corpus, cfg)
+        trainer.step()
+        trainer.step()
+        assert trainer.updates == 2 and trainer.optimizer_age == 2
+        ckpt2 = trainer.save_checkpoint()
+
+        # T01: continue with updates == cfg.updates rejected before creating metrics/result/export
+        cont_out = tmp_path / "cont-exhausted"
+        cont_cfg = replace(cfg, output=cont_out, mode="continue", parent=ckpt2, updates=2)
+        t_cont = Trainer(copy.deepcopy(model_init), corpus, cont_cfg)
+        t_cont.restore(ckpt2, mode="continue")
+        assert t_cont.optimizer_age == 2
+        with pytest.raises(ValueError, match="already reached requested update budget"):
+            t_cont.train()
+        assert not (cont_out / "metrics.jsonl").exists()
+        assert not (cont_out / "result.json").exists()
+        assert not (cont_out / "exports").exists()
+
+        # T01: branch with updates >= cfg.updates rejected before output/export
+        branch_out = tmp_path / "branch-exhausted"
+        branch_sched = Schedule(decay="constant", start_update=1)
+        branch_cfg = replace(
+            cfg,
+            output=branch_out,
+            mode="branch",
+            parent=ckpt2,
+            updates=2,
+            optimization=Optimization(
+                step_sizes=default_step_sizes(), schedule=branch_sched, latent_multiple=3.0
+            ),
+        )
+        t_br = Trainer(copy.deepcopy(model_init), corpus, branch_cfg)
+        t_br.restore(ckpt2, mode="branch")
+        assert t_br.updates == 2 and t_br.optimizer_age == 0
+        with pytest.raises(ValueError, match="already reached requested update budget"):
+            t_br.train()
+        assert not (branch_out / "metrics.jsonl").exists()
+
+        # T01: equal-budget resume SUCCEEDS and proceeds directly to finalization/export
+        eq_out = tmp_path / "eq-resume"
+        eq_cfg = replace(cfg, output=eq_out, mode="resume", parent=ckpt2, updates=2)
+        eq_res = run_training(eq_cfg)
+        assert eq_res["outcome"] == "budget-reached"
+        assert eq_res["updates"] == 2
+        assert Path(str(record(eq_res["export"])["path"])).is_file()
+
+        # T02 + T12: model identities, plain mismatch, and reference-mode latent bounds checked pre-copy
+        probe_model = copy.deepcopy(model_init)
+        probe_trainer = Trainer(probe_model, corpus, cfg)
+        norm_version = probe_model.output_norm._version
+        for fault_name, mutator in (
+            ("source", lambda s: s["resume_inputs"].__setitem__("source", "0" * 64)),
+            ("baseline", lambda s: s["resume_inputs"].__setitem__("baseline", "0" * 64)),
+            ("vocabulary", lambda s: s["resume_inputs"].__setitem__("vocabulary", "0" * 64)),
+            ("plain", lambda s: s.__setitem__("plain", True)),
+            (
+                "latent_bound_ref",
+                lambda s: s["model"]["blocks.0.gate.latent_sign"].fill_(2.5),
+            ),
+        ):
+            state = torch.load(ckpt2, weights_only=True)
+            mutator(state)
+            bad_ckpt = tmp_path / f"bad-{fault_name}.pt"
+            torch.save(state, bad_ckpt)
+            for mode in ("resume", "continue", "branch"):
+                with pytest.raises(ValueError, match="checkpoint"):
+                    probe_trainer.restore(bad_ckpt, mode=mode)
+                assert probe_model.output_norm._version == norm_version
+
+        # T02: optimizer_age tracks empty Adam cleanly (branch=0 allowed, continue>0 rejected, legacy>0 rejected)
+        br_run_cfg = replace(
+            cfg,
+            output=tmp_path / "branch-live",
+            mode="branch",
+            parent=ckpt2,
+            updates=5,
+            optimization=Optimization(
+                step_sizes=default_step_sizes(),
+                schedule=Schedule(decay="constant", start_update=1),
+                latent_multiple=3.0,
+            ),
+        )
+        t_br2 = Trainer(copy.deepcopy(model_init), corpus, br_run_cfg)
+        t_br2.restore(ckpt2, mode="branch")
+        assert t_br2.updates == 2 and t_br2.cursor == 0 and t_br2.optimizer_age == 0
+        br_ckpt0 = t_br2.save_checkpoint()
+        t_br2_check = Trainer(copy.deepcopy(model_init), corpus, br_run_cfg)
+        t_br2_check.restore(br_ckpt0, mode="continue")
+        assert t_br2_check.optimizer_age == 0 and not t_br2_check.optimizer.state
+
+        # Empty Adam with nonzero optimizer_age rejected even when cursor == 0 (e.g. after continue)
+        t_cont2 = Trainer(copy.deepcopy(model_init), corpus, replace(cfg, updates=5))
+        t_cont2.restore(ckpt2, mode="continue")
+        cont_ckpt0 = t_cont2.save_checkpoint()
+        damaged_cont = torch.load(cont_ckpt0, weights_only=True)
+        damaged_cont["optimizer"]["state"] = {}
+        damaged_cont_path = tmp_path / "damaged-cont-empty-adam.pt"
+        torch.save(damaged_cont, damaged_cont_path)
+        with pytest.raises(ValueError, match="checkpoint Adam state missing"):
+            Trainer(copy.deepcopy(model_init), corpus, replace(cfg, updates=5)).restore(
+                damaged_cont_path, mode="continue"
+            )
+        # Legacy checkpoint without optimizer_age and nonzero updates also rejects empty Adam
+        del damaged_cont["optimizer_age"]
+        legacy_empty_path = tmp_path / "legacy-empty-adam.pt"
+        torch.save(damaged_cont, legacy_empty_path)
+        with pytest.raises(ValueError, match="checkpoint Adam state missing"):
+            Trainer(copy.deepcopy(model_init), corpus, replace(cfg, updates=5)).restore(
+                legacy_empty_path, mode="continue"
+            )
+
+        # T04: pre-save Adam validation fails before writing to disk or pruning old checkpoints
+        prune_out = tmp_path / "prune-guard"
+        prune_cfg = replace(cfg, output=prune_out, keep_checkpoints=1, updates=5)
+        t_prune = Trainer(copy.deepcopy(model_init), corpus, prune_cfg)
+        t_prune.step()
+        first_saved = t_prune.save_checkpoint()
+        t_prune.step()
+        first_param = next(iter(t_prune.optimizer.state))
+        t_prune.optimizer.state[first_param]["exp_avg"].fill_(float("nan"))
+        with pytest.raises(ValueError, match="invalid checkpoint Adam moment"):
+            t_prune.save_checkpoint()
+        assert first_saved.is_file()
+        assert not (prune_out / "checkpoints" / "step-0000002.pt").exists()
+
+
+def test_t03_idempotent_checkpoint_and_final_ckpt_before_dev(
+    tmp_path: Path, monkeypatch: object
+) -> None:
+    import pytest
+
+    import bitdraft.train.trainer as trainer_mod
+
+    mp = cast(pytest.MonkeyPatch, monkeypatch)
+    geom = tiny_geometry(layers=1)
+    inputs = make_tiny_inputs(tmp_path / "inputs", geometry=geom, records=1)
+    out = tmp_path / "run"
+    cfg = replace(
+        _cfg(out, inputs),
+        updates=2,
+        dev_corpus=inputs.dev_corpus,
+        dev_every=1,
+        checkpoint_every=1,
+        geometry=geom.to_dict(),
+    )
+
+    # 1. Final checkpoint is committed BEFORE final evaluate_dev runs (so DEV crash is resumable)
+    dev_calls: list[int] = []
+
+    def fail_on_final_dev(
+        model: object, dev_corpus: Path, slots: int | None = None, device: str = "cuda"
+    ) -> Record:
+        dev_calls.append(len(dev_calls) + 1)
+        if len(dev_calls) == 2:
+            assert (out / "checkpoints" / "step-0000002.pt").is_file()
+            raise RuntimeError("injected final dev failure")
+        return {"windows": 1, "labels": 3, "mean_loss": 1.0, "top1": 0.5, "slots": slots or 4}
+
+    mp.setattr(trainer_mod, "evaluate_dev", fail_on_final_dev)
+    with pytest.raises(RuntimeError, match="injected final dev failure"):
+        run_training(cfg)
+    final_ckpt = out / "checkpoints" / "step-0000002.pt"
+    assert final_ckpt.is_file()
+    pinned_bytes = final_ckpt.read_bytes()
+
+    # 2. Equal-budget resume into SAME output dir reuses final_ckpt without overwriting it
+    mp.setattr(trainer_mod, "evaluate_dev", evaluate_dev)
+    save_calls: list[int] = []
+    orig_save = Trainer.save_checkpoint
+
+    def spy_save(self: Trainer, path: Path | None = None) -> Path:
+        save_calls.append(self.updates)
+        return orig_save(self, path)
+
+    mp.setattr(Trainer, "save_checkpoint", spy_save)
+    resumed = run_training(replace(cfg, mode="resume", parent=final_ckpt, updates=2))
+    assert resumed["outcome"] == "budget-reached"
+    assert save_calls == []
+    assert final_ckpt.read_bytes() == pinned_bytes
+
+    # 3. SIGTERM during periodic evaluate_dev skips periodic checkpoint_every save and saves once on interrupt
+    sig_out = tmp_path / "sig-dev"
+    sig_cfg = replace(cfg, output=sig_out, updates=4, dev_every=1, checkpoint_every=1)
+    save_calls.clear()
+
+    def sigterm_during_dev(
+        model: object, dev_corpus: Path, slots: int | None = None, device: str = "cuda"
+    ) -> Record:
+        import os
+
+        os.kill(os.getpid(), signal.SIGTERM)
+        return {"windows": 1, "labels": 3, "mean_loss": 1.0, "top1": 0.5, "slots": slots or 4}
+
+    mp.setattr(trainer_mod, "evaluate_dev", sigterm_during_dev)
+    stopped = run_training(sig_cfg)
+    assert stopped["outcome"] == "signal-stop"
+    assert stopped["updates"] == 1
+    assert save_calls == [1]
+
+
+def test_t06_evaluate_dev_checkpoint_and_pin_verification(tmp_path: Path) -> None:
+    import pytest
+
+    from bitdraft.train.diagnostics import evaluate_dev_checkpoint
+
+    geom = tiny_geometry(layers=1, slots=8)
+    inputs = make_tiny_inputs(tmp_path / "inputs", geometry=geom, records=1)
+    cfg = replace(_cfg(tmp_path / "run", inputs), updates=2, geometry=geom.to_dict())
+    res = run_training(cfg)
+    ckpt = Path(str(res["checkpoint"]))
+
+    # Default slots clamps to model.geometry.slots (8 < 16)
+    init_eval = evaluate_dev_checkpoint(cfg, inputs.dev_corpus)
+    assert init_eval["slots"] == 8
+    assert record(init_eval["evaluated_weights"])["kind"] == "initialization"
+
+    # Checkpoint evaluation restores trained weights without loading training corpus
+    missing_corpus_cfg = replace(cfg, corpus=tmp_path / "nonexistent-corpus.json")
+    ckpt_eval = evaluate_dev_checkpoint(missing_corpus_cfg, inputs.dev_corpus, checkpoint=ckpt)
+    assert ckpt_eval["slots"] == 8
+    ew = record(ckpt_eval["evaluated_weights"])
+    assert ew["kind"] == "checkpoint" and ew["updates"] == 2
+    assert ckpt_eval["mean_loss"] != init_eval["mean_loss"]
+
+    # Rejects tampered SHA-256 pin in training-diagnostics-v1 spec
+    dev_spec = write_json(
+        tmp_path / "dev-spec.json",
+        {
+            "schema": "training-diagnostics-v1",
+            "corpus": file_ref(inputs.dev_corpus, tmp_path) | {"sha256": "0" * 64},
+            "windows": [],
+        },
+    )
+    with pytest.raises(ValueError, match="sha256 mismatch"):
+        evaluate_dev_checkpoint(cfg, dev_spec, checkpoint=ckpt)
+
+    # Rejects fused DEV corpus whose fusion_sha256 disagrees with model.fusion.operand
+    fused_train_res = fuse_corpus(
+        inputs.corpus,
+        inputs.baseline,
+        tmp_path / "fused-dev",
+        dtype="f16",
+        rows=8,
+        device="cpu",
+        geometry=geom,
+    )
+    fused_src = Path(str(record(fused_train_res["corpus"])["path"]))
+    fused_raw = read_json(fused_src)
+    fused_dev_manifest = write_json(
+        fused_src.with_name("dev-fused.json"),
+        fused_raw
+        | {
+            "records": [
+                dict(record(sequence(fused_raw["records"])[0]))
+                | {"id": "dev-fused-0", "role": "dev"}
+            ]
+        },
+    )
+    model = load_w1m(inputs.source, inputs.baseline, inputs.vocabulary, geometry=geom)
+    ok_fused = evaluate_dev(model, fused_dev_manifest, device="cpu")
+    assert ok_fused["slots"] == 8
+    with torch.no_grad():
+        model.fusion.operand.add_(0.25)
+    with pytest.raises(ValueError, match="fusion table identities differ"):
+        evaluate_dev(model, fused_dev_manifest, device="cpu")
+
+
+def test_t18_plain_control_train_checkpoint_resume_export_parity(tmp_path: Path) -> None:
+    geom = tiny_geometry(layers=1)
+    inputs = make_tiny_inputs(tmp_path / "inputs", geometry=geom, records=2)
+    base_spec: Record = {
+        "source": file_ref(inputs.source, tmp_path),
+        "baseline": file_ref(inputs.baseline, tmp_path),
+        "vocabulary": file_ref(inputs.vocabulary, tmp_path),
+        "corpus": file_ref(inputs.corpus, tmp_path),
+        "table_quantizer": file_ref(inputs.quantizer, tmp_path),
+        "geometry": geom.to_dict(),
+        "plain": True,
+        "device": "cpu",
+        "seed": 8101,
+        "slots": 4,
+        "updates": 4,
+        "checkpoint_every": 2,
+        "keep_checkpoints": 4,
+        "telemetry": False,
+    }
+    whole_cfg = TrainConfig.from_file(
+        write_json(tmp_path / "plain-whole.json", base_spec), tmp_path / "whole"
+    )
+    whole = run_training(whole_cfg)
+    mid_ckpt = tmp_path / "whole" / "checkpoints" / "step-0000002.pt"
+    assert mid_ckpt.is_file()
+
+    resume_cfg = TrainConfig.from_file(
+        write_json(
+            tmp_path / "plain-resume.json",
+            base_spec | {"mode": "resume", "parent": file_ref(mid_ckpt, tmp_path)},
+        ),
+        tmp_path / "resumed",
+    )
+    resumed = run_training(resume_cfg)
+
+    assert resumed["last_loss"] == whole["last_loss"]
+    assert record(resumed["export"])["format"] == "plain"
+    assert record(resumed["export"])["sha256"] == record(whole["export"])["sha256"]
+    assert (
+        Path(str(record(resumed["export"])["path"])).read_bytes()
+        == Path(str(record(whole["export"])["path"])).read_bytes()
+    )
+    whole_final = torch.load(Path(str(whole["checkpoint"])), weights_only=True)
+    resumed_final = torch.load(Path(str(resumed["checkpoint"])), weights_only=True)
+    assert whole_final["plain"] is True and resumed_final["plain"] is True
+    assert whole_final["optimizer_age"] == resumed_final["optimizer_age"] == 4
+    for name, tensor in whole_final["model"].items():
+        assert torch.equal(tensor, resumed_final["model"][name]), name
+    for idx, state_entry in whole_final["optimizer"]["state"].items():
+        for key in ("step", "exp_avg", "exp_avg_sq"):
+            assert torch.equal(state_entry[key], resumed_final["optimizer"]["state"][idx][key]), (
+                f"{idx}.{key}"
+            )
+
+
+def test_wave2_t02_t06_legacy_schemas_save_validation_and_branch_clear(tmp_path: Path) -> None:
+    import pytest
+
+    from bitdraft.train.diagnostics import evaluate_dev_checkpoint
+
+    geom = tiny_geometry(layers=1)
+    inputs = make_tiny_inputs(tmp_path / "inputs", geometry=geom, records=2)
+    cfg = replace(_cfg(tmp_path / "base", inputs), updates=4, geometry=geom.to_dict())
+    model_init = load_w1m(inputs.source, inputs.baseline, inputs.vocabulary, geometry=geom)
+
+    with TrainingCorpus(
+        inputs.corpus, seed=8101, grouping=cfg.grouping, shape=geom, slots=4
+    ) as corpus:
+        src = Trainer(copy.deepcopy(model_init), corpus, cfg)
+        src.step()
+        src.step()
+        valid_ckpt = src.save_checkpoint()
+
+        # 1. Pre-save validation rejects negative exp_avg_sq before writing or pruning
+        prune_out = tmp_path / "neg-var-save"
+        t_neg = Trainer(
+            copy.deepcopy(model_init),
+            corpus,
+            replace(cfg, output=prune_out, keep_checkpoints=1),
+        )
+        t_neg.step()
+        kept_ckpt = t_neg.save_checkpoint()
+        t_neg.step()
+        first_param = next(iter(t_neg.optimizer.state))
+        t_neg.optimizer.state[first_param]["exp_avg_sq"].fill_(-1e-4)
+        with pytest.raises(ValueError, match="invalid checkpoint Adam moment"):
+            t_neg.save_checkpoint()
+        assert kept_ckpt.is_file()
+        assert not (prune_out / "checkpoints" / "step-0000002.pt").exists()
+
+        # 2. Legacy schemas (3, 4, 5) enforce the EXACT same strict identity and optimizer checks
+        #    in BOTH trainer.restore (resume, continue, branch) AND evaluate_dev_checkpoint
+        restore_modes: tuple[Literal["resume", "continue", "branch"], ...] = (
+            "resume",
+            "continue",
+            "branch",
+        )
+        for legacy_schema in (3, 4, 5):
+            base_legacy = torch.load(valid_ckpt, weights_only=True)
+            base_legacy["schema"] = legacy_schema
+            ok_legacy = tmp_path / f"legacy-ok-s{legacy_schema}.pt"
+            torch.save(base_legacy, ok_legacy)
+            for mode in restore_modes:
+                t_ok = Trainer(copy.deepcopy(model_init), corpus, cfg)
+                t_ok.restore(ok_legacy, mode=mode)
+            ev_ok = evaluate_dev_checkpoint(cfg, inputs.dev_corpus, checkpoint=ok_legacy)
+            assert record(ev_ok["evaluated_weights"])["updates"] == 2
+
+            faults: list[tuple[str, object]] = [
+                ("missing_plain", lambda s: s.pop("plain")),
+                ("wrong_plain", lambda s: s.__setitem__("plain", True)),
+                ("missing_identity", lambda s: s.pop("resume_inputs")),
+                ("wrong_source", lambda s: s["resume_inputs"].__setitem__("source", "0" * 64)),
+                ("wrong_baseline", lambda s: s["resume_inputs"].__setitem__("baseline", "0" * 64)),
+                (
+                    "wrong_vocab",
+                    lambda s: s["resume_inputs"].__setitem__("vocabulary", "0" * 64),
+                ),
+                ("missing_optimizer", lambda s: s.pop("optimizer")),
+                (
+                    "empty_adam_legacy",
+                    lambda s: (
+                        s.pop("optimizer_age", None),
+                        s["optimizer"].__setitem__("state", {}),
+                    ),
+                ),
+                (
+                    "nan_exp_avg",
+                    lambda s: s["optimizer"]["state"][0]["exp_avg"].fill_(float("nan")),
+                ),
+                (
+                    "neg_exp_avg_sq",
+                    lambda s: s["optimizer"]["state"][0]["exp_avg_sq"].fill_(-0.5),
+                ),
+                (
+                    "bad_shape",
+                    lambda s: s["optimizer"]["state"][0].__setitem__(
+                        "exp_avg", torch.zeros((1,), dtype=torch.float32)
+                    ),
+                ),
+            ]
+            for fault_name, mutator in faults:
+                state = torch.load(ok_legacy, weights_only=True)
+                mutator(state)  # type: ignore[operator]
+                bad_path = tmp_path / f"legacy-s{legacy_schema}-{fault_name}.pt"
+                torch.save(state, bad_path)
+                for mode in restore_modes:
+                    probe = copy.deepcopy(model_init)
+                    t_probe = Trainer(probe, corpus, cfg)
+                    ver = probe.output_norm._version
+                    with pytest.raises(ValueError, match="checkpoint"):
+                        t_probe.restore(bad_path, mode=mode)
+                    assert probe.output_norm._version == ver
+                with pytest.raises(ValueError, match="checkpoint"):
+                    evaluate_dev_checkpoint(cfg, inputs.dev_corpus, checkpoint=bad_path)
+
+        # 3. T02 branch clears pre-existing optimizer state and accounting on an already-stepped trainer
+        reused = Trainer(copy.deepcopy(model_init), corpus, cfg)
+        reused.step()
+        reused.step()
+        assert bool(reused.optimizer.state) and reused.optimizer_age == 2
+        assert reused.pieces > 0 and reused.clocks.observed_labels > 0
+        assert isinstance(reused.last_loss, float)
+        reused.restore(valid_ckpt, mode="branch")
+        assert not reused.optimizer.state
+        assert reused.optimizer_age == 0
+        assert reused.cursor == 0
+        assert reused.updates == 0
+        assert cast(float | None, reused.last_loss) is None
+        assert reused.pieces == 0
+        assert reused.clocks.observed_labels == 0
+
+        fresh_branch = Trainer(copy.deepcopy(model_init), corpus, cfg)
+        fresh_branch.restore(valid_ckpt, mode="branch")
+        torch.manual_seed(999)
+        loss_reused = reused.step()
+        torch.manual_seed(999)
+        loss_fresh = fresh_branch.step()
+        assert loss_reused == loss_fresh
+        for p_r, p_f in zip(
+            reused.model.parameters(), fresh_branch.model.parameters(), strict=True
+        ):
+            assert torch.equal(p_r.detach(), p_f.detach())
+
+
+def test_wave2_t03_signal_stop_at_final_update_before_pending_dev(
+    tmp_path: Path, monkeypatch: object
+) -> None:
+    import os
+
+    import pytest
+
+    import bitdraft.train.trainer as trainer_mod
+
+    mp = cast(pytest.MonkeyPatch, monkeypatch)
+    geom = tiny_geometry(layers=1)
+    inputs = make_tiny_inputs(tmp_path / "inputs", geometry=geom, records=1)
+    out = tmp_path / "sig-final"
+    cfg = replace(
+        _cfg(out, inputs),
+        updates=2,
+        dev_corpus=inputs.dev_corpus,
+        dev_every=0,
+        geometry=geom.to_dict(),
+    )
+
+    orig_step = Trainer.step
+    dev_calls: list[int] = []
+
+    def spy_dev(*args: object, **kwargs: object) -> Record:
+        dev_calls.append(1)
+        return evaluate_dev(*args, **kwargs)  # type: ignore[arg-type]
+
+    def step_then_sigterm_on_final(self: Trainer) -> float:
+        loss = orig_step(self)
+        if self.updates == self.config.updates:
+            os.kill(os.getpid(), signal.SIGTERM)
+        return loss
+
+    mp.setattr(Trainer, "step", step_then_sigterm_on_final)
+    mp.setattr(trainer_mod, "evaluate_dev", spy_dev)
+
+    stopped = run_training(cfg)
+    assert stopped["event"] == "interrupted"
+    assert stopped["outcome"] == "signal-stop"
+    assert stopped["updates"] == 2 and stopped["target_updates"] == 2
+    assert "export" not in stopped
+    assert not dev_calls
+    assert not (out / "exports").exists()
+
+    saved_res = read_json(out / "result.json")
+    assert saved_res["outcome"] == "signal-stop"
+    assert not Path(str(saved_res["checkpoint"])).is_absolute()
+    final_ckpt = resolve_ref(saved_res["checkpoint"], out)
+    assert final_ckpt.is_file()
+
+    # Equal-budget resume restores final_ckpt, runs the pending final DEV eval, exports, and completes
+    mp.setattr(Trainer, "step", orig_step)
+    resumed = run_training(replace(cfg, mode="resume", parent=final_ckpt, updates=2))
+    assert resumed["event"] == "complete"
+    assert resumed["outcome"] == "budget-reached"
+    assert len(dev_calls) == 1
+    assert Path(str(record(resumed["export"])["path"])).is_file()
+    assert '"event":"dev"' in (out / "metrics.jsonl").read_text(encoding="utf-8")
+    assert resumed["target_sha256"] == read_json(inputs.corpus)["target_sha256"]
+    assert "isolation_receipt_sha256" in resumed
+
+
+def test_wave2_e04_and_clearance_bundle_seam(tmp_path: Path, monkeypatch: object) -> None:
+    import pytest
+
+    import bitdraft.train.dataset as dataset_mod
+
+    mp = cast(pytest.MonkeyPatch, monkeypatch)
+    geom = tiny_geometry(layers=1)
+    inputs = make_tiny_inputs(tmp_path / "inputs", geometry=geom, records=2)
+    bundle = tmp_path / "clearance.json"
+    bundle.write_text('{"schema": "worker-clearance-v1"}\n', encoding="utf-8")
+    bundle_sha = str(file_ref(bundle, tmp_path)["sha256"])
+
+    guard_calls: list[dict[str, object]] = []
+    fake_digest = "ab" * 32
+
+    class _SpyScreenGuard:
+        def __init__(
+            self,
+            protected: set[str],
+            purpose: str | None = None,
+            *,
+            clearance_bundle: Path | None = None,
+            clearance_bundle_sha256: str | None = None,
+            clearance_phase: str | None = None,
+        ) -> None:
+            guard_calls.append(
+                {
+                    "purpose": purpose,
+                    "clearance_bundle": clearance_bundle,
+                    "clearance_bundle_sha256": clearance_bundle_sha256,
+                    "clearance_phase": clearance_phase,
+                }
+            )
+            self.screened = False
+            self.used: set[str] = set()
+            self.clearance_digest: str | None = fake_digest
+
+        def check(self, *args: object, **kwargs: object) -> None:
+            pass
+
+    mp.setattr(dataset_mod, "ScreenGuard", _SpyScreenGuard)
+    cfg = replace(
+        _cfg(tmp_path / "out", inputs),
+        updates=1,
+        geometry=geom.to_dict(),
+        clearance_bundle=bundle,
+        clearance_bundle_sha256=bundle_sha,
+    )
+    summary = run_training(cfg)
+    assert guard_calls == [
+        {
+            "purpose": "fit",
+            "clearance_bundle": bundle,
+            "clearance_bundle_sha256": bundle_sha,
+            "clearance_phase": "train",
+        }
+    ]
+    assert summary["target_sha256"] == read_json(inputs.corpus)["target_sha256"]
+    assert summary["isolation_receipt_sha256"] == fake_digest
+    saved = read_json(cfg.output / "result.json")
+    assert saved["target_sha256"] == summary["target_sha256"]
+    assert saved["isolation_receipt_sha256"] == fake_digest
+
+    # Also verify calibrated portable clearance requires calibration_clearance_bundle,
+    # routes distinct fit vs calibration bundles, and rejects mismatched isolation_digest.
+    cal_bundle = tmp_path / "cal-clearance.json"
+    cal_bundle.write_text('{"schema": "worker-clearance-v1", "cal": true}\n', encoding="utf-8")
+    cal_bundle_sha = str(file_ref(cal_bundle, tmp_path)["sha256"])
+
+    guard_calls.clear()
+    digests_by_purpose: dict[str | None, str] = {"fit": fake_digest, "calibration": fake_digest}
+
+    class _SpyScreenedGuard:
+        def __init__(
+            self,
+            protected: set[str],
+            purpose: str | None = None,
+            *,
+            clearance_bundle: Path | None = None,
+            clearance_bundle_sha256: str | None = None,
+            clearance_phase: str | None = None,
+        ) -> None:
+            guard_calls.append(
+                {
+                    "purpose": purpose,
+                    "clearance_bundle": clearance_bundle,
+                    "clearance_bundle_sha256": clearance_bundle_sha256,
+                    "clearance_phase": clearance_phase,
+                }
+            )
+            self.screened = True
+            self.used: set[str] = {f"used-{purpose}"}
+            self.clearance_digest: str | None = digests_by_purpose.get(purpose, fake_digest)
+
+        def check(self, *args: object, **kwargs: object) -> None:
+            pass
+
+    mp.setattr(dataset_mod, "ScreenGuard", _SpyScreenedGuard)
+    raw_c = read_json(inputs.corpus)
+    fit_c = write_json(tmp_path / "fit-c.json", raw_c | {"protected": ["used-calibration"]})
+    cal_c = write_json(tmp_path / "cal-c.json", raw_c | {"protected": ["used-fit"]})
+    cfg_cal_missing_bundle = replace(
+        cfg,
+        output=tmp_path / "out-cal-missing",
+        corpus=fit_c,
+        calibration=Sample(1, 2, 7),
+        calibration_corpus=cal_c,
+    )
+    with pytest.raises(
+        ValueError,
+        match="portable training with calibration_corpus requires calibration_clearance_bundle",
+    ):
+        run_training(cfg_cal_missing_bundle)
+
+    guard_calls.clear()
+    cfg_cal = replace(
+        cfg_cal_missing_bundle,
+        output=tmp_path / "out-cal",
+        calibration_clearance_bundle=cal_bundle,
+        calibration_clearance_bundle_sha256=cal_bundle_sha,
+    )
+    run_training(cfg_cal)
+    assert guard_calls == [
+        {
+            "purpose": "fit",
+            "clearance_bundle": bundle,
+            "clearance_bundle_sha256": bundle_sha,
+            "clearance_phase": "train",
+        },
+        {
+            "purpose": "calibration",
+            "clearance_bundle": cal_bundle,
+            "clearance_bundle_sha256": cal_bundle_sha,
+            "clearance_phase": "train",
+        },
+    ]
+
+    # Mismatched isolation receipts between fit and calibration must be rejected
+    digests_by_purpose["calibration"] = "cd" * 32
+    with pytest.raises(ValueError, match="isolation receipts disagree"):
+        run_training(replace(cfg_cal, output=tmp_path / "out-cal-mismatch"))
+
+
+def test_wave3_adam_group_strict_validation_and_restore_sanitization(tmp_path: Path) -> None:
+    import pytest
+
+    from bitdraft.train.diagnostics import evaluate_dev_checkpoint
+
+    geom = tiny_geometry(layers=1)
+    inputs = make_tiny_inputs(tmp_path / "inputs", geometry=geom, records=1)
+    cfg = replace(_cfg(tmp_path / "base", inputs), updates=4, geometry=geom.to_dict())
+    model_init = load_w1m(inputs.source, inputs.baseline, inputs.vocabulary, geometry=geom)
+
+    with TrainingCorpus(
+        inputs.corpus, seed=8101, grouping=cfg.grouping, shape=geom, slots=4
+    ) as corpus:
+        src = Trainer(copy.deepcopy(model_init), corpus, cfg)
+        src.step()
+        valid_ckpt = src.save_checkpoint()
+
+        bad_group_mutations: list[tuple[str, object]] = [
+            ("differentiable_true", lambda g: g.__setitem__("differentiable", True)),
+            ("differentiable_int0", lambda g: g.__setitem__("differentiable", 0)),
+            ("amsgrad_int0", lambda g: g.__setitem__("amsgrad", 0)),
+            ("maximize_int0", lambda g: g.__setitem__("maximize", 0)),
+            ("capturable_true", lambda g: g.__setitem__("capturable", True)),
+            ("capturable_int0", lambda g: g.__setitem__("capturable", 0)),
+            ("foreach_int1", lambda g: g.__setitem__("foreach", 1)),
+            ("foreach_int0", lambda g: g.__setitem__("foreach", 0)),
+            ("fused_int0", lambda g: g.__setitem__("fused", 0)),
+            ("decoupled_false", lambda g: g.__setitem__("decoupled_weight_decay", False)),
+            ("decoupled_int1", lambda g: g.__setitem__("decoupled_weight_decay", 1)),
+            ("lr_bool", lambda g: g.__setitem__("lr", True)),
+            ("lr_neg", lambda g: g.__setitem__("lr", -1e-4)),
+            ("lr_nan", lambda g: g.__setitem__("lr", float("nan"))),
+            ("betas_one", lambda g: g.__setitem__("betas", (0.9, 1.0))),
+            ("betas_neg", lambda g: g.__setitem__("betas", (-0.1, 0.999))),
+            ("betas_bool", lambda g: g.__setitem__("betas", (False, 0.999))),
+            ("betas_len1", lambda g: g.__setitem__("betas", (0.9,))),
+            ("eps_zero", lambda g: g.__setitem__("eps", 0.0)),
+            ("eps_bool", lambda g: g.__setitem__("eps", True)),
+            ("wd_neg", lambda g: g.__setitem__("weight_decay", -0.01)),
+            ("wd_bool", lambda g: g.__setitem__("weight_decay", False)),
+            ("extra_key", lambda g: g.__setitem__("bogus_flag", True)),
+            ("params_bool", lambda g: g["params"].__setitem__(0, False)),
+        ]
+        restore_modes: tuple[Literal["resume", "continue", "branch"], ...] = (
+            "resume",
+            "continue",
+            "branch",
+        )
+        for schema in ("checkpoint-v2", 3, 4, 5):
+            for label, mutate in bad_group_mutations:
+                state = torch.load(valid_ckpt, weights_only=True)
+                state["schema"] = schema
+                mutate(state["optimizer"]["param_groups"][0])  # type: ignore[operator]
+                bad_ckpt = tmp_path / f"adam-{schema}-{label}.pt"
+                torch.save(state, bad_ckpt)
+                for mode in restore_modes:
+                    t_probe = Trainer(copy.deepcopy(model_init), corpus, cfg)
+                    with pytest.raises(ValueError, match="checkpoint"):
+                        t_probe.restore(bad_ckpt, mode=mode)
+                with pytest.raises(ValueError, match="checkpoint"):
+                    evaluate_dev_checkpoint(cfg, inputs.dev_corpus, checkpoint=bad_ckpt)
+
+        # Sanitization test: legacy checkpoint omitting optional execution keys or using
+        # foreach=True / fused=False restores fresh execution flags and steps cleanly.
+        legacy_state = torch.load(valid_ckpt, weights_only=True)
+        for grp in legacy_state["optimizer"]["param_groups"]:
+            grp.pop("differentiable", None)
+            grp.pop("capturable", None)
+            grp.pop("decoupled_weight_decay", None)
+            grp["foreach"] = True
+            grp["fused"] = False
+        legacy_ckpt = tmp_path / "adam-legacy-flags.pt"
+        torch.save(legacy_state, legacy_ckpt)
+
+        san_modes: tuple[Literal["resume", "continue"], ...] = ("resume", "continue")
+        for san_mode in san_modes:
+            restored = Trainer(copy.deepcopy(model_init), corpus, cfg)
+            fresh_template = [
+                record(g)
+                for g in sequence(cast(Record, restored.optimizer.state_dict())["param_groups"])
+            ]
+            restored.restore(legacy_ckpt, mode=san_mode)
+            for got_grp, fresh_grp in zip(
+                restored.optimizer.param_groups, fresh_template, strict=True
+            ):
+                for key in (
+                    "differentiable",
+                    "amsgrad",
+                    "maximize",
+                    "capturable",
+                    "foreach",
+                    "fused",
+                    "decoupled_weight_decay",
+                ):
+                    assert got_grp[key] is fresh_grp[key], f"{san_mode}.{key}"
+            loss = restored.step()
+            assert np.isfinite(loss)
+
+
+def test_wave3_t03_signal_stop_during_final_torch_save_skips_dev_and_export(
+    tmp_path: Path, monkeypatch: object
+) -> None:
+    import os
+
+    import pytest
+
+    import bitdraft.train.trainer as trainer_mod
+
+    mp = cast(pytest.MonkeyPatch, monkeypatch)
+    geom = tiny_geometry(layers=1)
+    inputs = make_tiny_inputs(tmp_path / "inputs", geometry=geom, records=1)
+    out = tmp_path / "sig-during-save"
+    cfg = replace(
+        _cfg(out, inputs),
+        updates=2,
+        dev_corpus=inputs.dev_corpus,
+        dev_every=0,
+        geometry=geom.to_dict(),
+    )
+
+    orig_torch_save = torch.save
+    dev_calls: list[int] = []
+
+    def spy_dev(*args: object, **kwargs: object) -> Record:
+        dev_calls.append(1)
+        return evaluate_dev(*args, **kwargs)  # type: ignore[arg-type]
+
+    def save_then_sigterm(obj: object, f: object) -> None:
+        orig_torch_save(obj, f)  # type: ignore[arg-type]
+        if isinstance(obj, dict) and obj.get("updates") == cfg.updates:
+            os.kill(os.getpid(), signal.SIGTERM)
+
+    mp.setattr(torch, "save", save_then_sigterm)
+    mp.setattr(trainer_mod, "evaluate_dev", spy_dev)
+
+    stopped = run_training(cfg)
+    assert stopped["event"] == "interrupted"
+    assert stopped["outcome"] == "signal-stop"
+    assert stopped["updates"] == 2 and stopped["target_updates"] == 2
+    assert "export" not in stopped
+    assert not dev_calls
+    assert not (out / "exports").exists()
+
+    saved_res = read_json(out / "result.json")
+    assert saved_res["event"] == "interrupted"
+    assert saved_res["outcome"] == "signal-stop"
+    assert not Path(str(saved_res["checkpoint"])).is_absolute()
+    final_ckpt = resolve_ref(saved_res["checkpoint"], out)
+    assert final_ckpt.is_file()
+
+    # Equal-budget resume finishes pending final DEV + export without re-saving final_ckpt
+    mp.setattr(torch, "save", orig_torch_save)
+    save_calls: list[int] = []
+    orig_save_ckpt = Trainer.save_checkpoint
+
+    def spy_save_ckpt(self: Trainer, path: Path | None = None) -> Path:
+        save_calls.append(self.updates)
+        return orig_save_ckpt(self, path)
+
+    mp.setattr(Trainer, "save_checkpoint", spy_save_ckpt)
+    resumed = run_training(replace(cfg, mode="resume", parent=final_ckpt, updates=2))
+    assert resumed["event"] == "complete"
+    assert resumed["outcome"] == "budget-reached"
+    assert save_calls == []
+    assert len(dev_calls) == 1
+    assert Path(str(record(resumed["export"])["path"])).is_file()
+
+
+def test_wave3_area1_load_capture_verify_requires_pinned_sha256_refs(tmp_path: Path) -> None:
+    import pytest
+
+    from bitdraft.train.dataset import load_capture
+
+    geom = tiny_geometry(layers=1)
+    inputs = make_tiny_inputs(tmp_path / "inputs", geometry=geom, records=1)
+
+    # 1. Tap-semantics capture with soft_targets, raw_capture, and fusion_measurement
+    raw_manifest = read_json(inputs.corpus)
+    row = copy.deepcopy(record(sequence(raw_manifest["records"])[0]))
+    root = inputs.corpus.parent
+    meta_path = resolve_ref(row["metadata"], root, verify=True)
+    meta = read_json(meta_path)
+    positions = [integer(x) for x in sequence(meta["logit_positions"])]
+    greedy = [integer(x) for x in sequence(meta["greedy_ids"])]
+    soft_path = meta_path.parent / "soft.bin"
+    ids = np.asarray(greedy, dtype=np.int32)[:, None]
+    lps = np.full((len(positions), 1), -0.1, dtype=np.float32)
+    soft_path.write_bytes(
+        np.concatenate([ids.view(np.uint8), lps.view(np.uint8)], axis=1).tobytes()
+    )
+    raw_cap_path = write_json(meta_path.parent / "capture.json", {"ok": True})
+    meas_path = write_json(meta_path.parent / "fusion-measurement.json", {"ok": True})
+    meta["soft_targets"] = {"file": "soft.bin", "k": 1, "positions": len(positions)}
+    meta["raw_capture"] = file_ref(raw_cap_path, meta_path.parent)
+    meta["fusion_measurement"] = file_ref(meas_path, meta_path.parent)
+    pinned_meta_path = write_json(meta_path.with_name("pinned-metadata.json"), meta)
+    row["metadata"] = file_ref(pinned_meta_path, root)
+    row["files"] = [
+        *sequence(row["files"]),
+        file_ref(soft_path, root),
+        file_ref(meas_path, root),
+    ]
+
+    # Pinned refs succeed with verify=True
+    cap_ok = load_capture(row, root, hidden=geom.hidden, verify=True, load_soft=True)
+    assert cap_ok.soft_ids is not None
+
+    # Bare string or missing sha256 on metadata rejected
+    for bad_meta in (str(pinned_meta_path), {"path": str(pinned_meta_path)}):
+        bad_row = copy.deepcopy(row)
+        bad_row["metadata"] = bad_meta
+        with pytest.raises(ValueError, match="sha256"):
+            load_capture(bad_row, root, hidden=geom.hidden, verify=True)
+
+    # Bare string or missing sha256 on feature file in files rejected
+    for bad_feat in (
+        str(record(sequence(row["files"])[0])["path"]),
+        {"path": str(record(sequence(row["files"])[0])["path"])},
+    ):
+        bad_row = copy.deepcopy(row)
+        bad_files = list(sequence(bad_row["files"]))
+        bad_files[0] = bad_feat
+        bad_row["files"] = bad_files
+        with pytest.raises(ValueError, match="sha256"):
+            load_capture(bad_row, root, hidden=geom.hidden, verify=True)
+
+    # Bare string or missing sha256 on soft.bin in files rejected (both load_soft=True and False)
+    soft_idx = next(
+        i
+        for i, f in enumerate(sequence(row["files"]))
+        if str(record(f)["path"]).endswith("soft.bin")
+    )
+    for bad_soft in (str(soft_path), {"path": str(soft_path)}):
+        bad_row = copy.deepcopy(row)
+        bad_files = list(sequence(bad_row["files"]))
+        bad_files[soft_idx] = bad_soft
+        bad_row["files"] = bad_files
+        for ls in (True, False):
+            with pytest.raises(ValueError, match="sha256"):
+                load_capture(bad_row, root, hidden=geom.hidden, verify=True, load_soft=ls)
+
+    # Bare string or missing sha256 on raw_capture / fusion_measurement in metadata rejected
+    for key, target_file in (("raw_capture", raw_cap_path), ("fusion_measurement", meas_path)):
+        for bad_ref in (target_file.name, {"path": target_file.name}):
+            bad_meta_path = write_json(meta_path.parent / f"bad-{key}.json", meta | {key: bad_ref})
+            bad_row = copy.deepcopy(row)
+            bad_row["metadata"] = file_ref(bad_meta_path, root)
+            with pytest.raises(ValueError, match="sha256"):
+                load_capture(bad_row, root, hidden=geom.hidden, verify=True)
+
+    # Unverified mode still accepts bare string paths
+    unverified_row = copy.deepcopy(row)
+    unverified_row["metadata"] = str(pinned_meta_path)
+    unverified_row["files"] = [str(record(f)["path"]) for f in sequence(row["files"])]
+    assert (
+        load_capture(unverified_row, root, hidden=geom.hidden, verify=False).record_id == "train-0"
+    )
+
+    # 2. Fused-semantics capture: bare string or missing sha256 on fused.f16 rejected
+    fused_res = fuse_corpus(
+        inputs.corpus,
+        inputs.baseline,
+        tmp_path / "fused",
+        dtype="f16",
+        rows=8,
+        device="cpu",
+        geometry=geom,
+    )
+    fused_manifest_path = Path(str(record(fused_res["corpus"])["path"]))
+    fused_root = fused_manifest_path.parent
+    fused_row = copy.deepcopy(record(sequence(read_json(fused_manifest_path)["records"])[0]))
+    assert load_capture(fused_row, fused_root, hidden=geom.hidden, verify=True).fused is True
+    fused_file_ref = record(sequence(fused_row["files"])[0])
+    for bad_fused in (str(fused_file_ref["path"]), {"path": str(fused_file_ref["path"])}):
+        bad_fused_row = copy.deepcopy(fused_row)
+        bad_files = list(sequence(bad_fused_row["files"]))
+        bad_files[0] = bad_fused
+        bad_fused_row["files"] = bad_files
+        with pytest.raises(ValueError, match="sha256"):
+            load_capture(bad_fused_row, fused_root, hidden=geom.hidden, verify=True)
+
+
+def test_wave4_adam_moment_strides_shared_storage_and_restore_sanitization(tmp_path: Path) -> None:
+    import pytest
+
+    from bitdraft.train.diagnostics import evaluate_dev_checkpoint
+
+    geom = tiny_geometry(layers=1, hidden=256, intermediate=256)
+    inputs = make_tiny_inputs(tmp_path / "inputs", geometry=geom, records=1)
+    cfg = replace(_cfg(tmp_path / "base", inputs), updates=4, geometry=geom.to_dict())
+    model_init = load_w1m(inputs.source, inputs.baseline, inputs.vocabulary, geometry=geom)
+
+    with TrainingCorpus(
+        inputs.corpus, seed=8101, grouping=cfg.grouping, shape=geom, slots=4
+    ) as corpus:
+        src = Trainer(copy.deepcopy(model_init), corpus, cfg)
+        src.step()
+        valid_ckpt = src.save_checkpoint()
+
+        params = [p for values in model_init.parameter_groups().values() for p in values]
+        sq_idx = next(i for i, p in enumerate(params) if p.ndim == 2 and p.shape[0] == p.shape[1])
+
+        def _mutate_noncontig_exp_avg(st: dict[str, object]) -> None:
+            moments = cast(
+                dict[int, dict[str, torch.Tensor]],
+                cast(dict[str, object], st["optimizer"])["state"],
+            )
+            moments[sq_idx]["exp_avg"] = moments[sq_idx]["exp_avg"].t()
+
+        def _mutate_noncontig_exp_avg_sq(st: dict[str, object]) -> None:
+            moments = cast(
+                dict[int, dict[str, torch.Tensor]],
+                cast(dict[str, object], st["optimizer"])["state"],
+            )
+            shape = moments[sq_idx]["exp_avg_sq"].shape
+            moments[sq_idx]["exp_avg_sq"] = torch.zeros((1, shape[1]), dtype=torch.float32).expand(
+                shape
+            )
+
+        def _mutate_shared_step(st: dict[str, object]) -> None:
+            moments = cast(
+                dict[int, dict[str, torch.Tensor]],
+                cast(dict[str, object], st["optimizer"])["state"],
+            )
+            moments[1]["step"] = moments[0]["step"]
+
+        def _mutate_shared_moment_same_param(st: dict[str, object]) -> None:
+            moments = cast(
+                dict[int, dict[str, torch.Tensor]],
+                cast(dict[str, object], st["optimizer"])["state"],
+            )
+            moments[0]["exp_avg"].zero_()
+            moments[0]["exp_avg_sq"] = moments[0]["exp_avg"]
+
+        def _mutate_shared_backing_buffer(st: dict[str, object]) -> None:
+            moments = cast(
+                dict[int, dict[str, torch.Tensor]],
+                cast(dict[str, object], st["optimizer"])["state"],
+            )
+            p0 = moments[0]["exp_avg"]
+            p1 = moments[1]["exp_avg"]
+            buf = torch.zeros(p0.numel() + p1.numel(), dtype=p0.dtype)
+            moments[0]["exp_avg"] = buf[: p0.numel()].view_as(p0)
+            moments[1]["exp_avg"] = buf[p0.numel() :].view_as(p1)
+
+        faults = (
+            ("noncontig_exp_avg", _mutate_noncontig_exp_avg),
+            ("noncontig_exp_avg_sq", _mutate_noncontig_exp_avg_sq),
+            ("shared_step", _mutate_shared_step),
+            ("shared_moment_same_param", _mutate_shared_moment_same_param),
+            ("shared_backing_buffer", _mutate_shared_backing_buffer),
+        )
+        restore_modes: tuple[Literal["resume", "continue", "branch"], ...] = (
+            "resume",
+            "continue",
+            "branch",
+        )
+        for schema in ("checkpoint-v2", 3, 4, 5):
+            for label, mutate in faults:
+                state = cast(dict[str, object], torch.load(valid_ckpt, weights_only=True))
+                state["schema"] = schema
+                mutate(state)
+                bad_ckpt = tmp_path / f"w4-adam-{schema}-{label}.pt"
+                torch.save(state, bad_ckpt)
+                for mode in restore_modes:
+                    probe = copy.deepcopy(model_init)
+                    t_probe = Trainer(probe, corpus, cfg)
+                    ver = probe.output_norm._version
+                    with pytest.raises(ValueError, match="checkpoint"):
+                        t_probe.restore(bad_ckpt, mode=mode)
+                    assert probe.output_norm._version == ver
+                with pytest.raises(ValueError, match="checkpoint"):
+                    evaluate_dev_checkpoint(cfg, inputs.dev_corpus, checkpoint=bad_ckpt)
+
+        # Verify restored optimizer state across schemas 3, 4, 5, checkpoint-v2 has fresh
+        # independent storage and contiguous parameter-matching strides before stepping.
+        san_modes: tuple[Literal["resume", "continue"], ...] = ("resume", "continue")
+        for schema in ("checkpoint-v2", 3, 4, 5):
+            state = cast(dict[str, object], torch.load(valid_ckpt, weights_only=True))
+            state["schema"] = schema
+            ckpt_schema = tmp_path / f"w4-valid-{schema}.pt"
+            torch.save(state, ckpt_schema)
+            for san_mode in san_modes:
+                restored = Trainer(copy.deepcopy(model_init), corpus, cfg)
+                restored.restore(ckpt_schema, mode=san_mode)
+                seen_ids: set[int] = set()
+                seen_ptrs: set[int] = set()
+                for param in restored.model.parameters():
+                    entry = restored.optimizer.state[param]
+                    for slot in ("step", "exp_avg", "exp_avg_sq"):
+                        tensor = cast(torch.Tensor, entry[slot])
+                        assert id(tensor) not in seen_ids
+                        seen_ids.add(id(tensor))
+                        ptr = int(tensor.untyped_storage().data_ptr())
+                        assert ptr not in seen_ptrs
+                        seen_ptrs.add(ptr)
+                        assert tensor.is_contiguous()
+                        if slot != "step":
+                            assert tensor.stride() == param.stride()
+                loss = restored.step()
+                assert np.isfinite(loss)
+
+
+def test_wave4_load_capture_verify_replay_provenance_and_measurement(tmp_path: Path) -> None:
+    import pytest
+
+    from bitdraft.data.protection import canonical_identity
+    from bitdraft.io import string
+    from bitdraft.train.dataset import load_capture
+
+    geom = tiny_geometry(layers=1)
+    inputs = make_tiny_inputs(tmp_path / "inputs", geometry=geom, records=1)
+
+    fused_res = fuse_corpus(
+        inputs.corpus,
+        inputs.baseline,
+        tmp_path / "fused",
+        dtype="f16",
+        rows=8,
+        device="cpu",
+        geometry=geom,
+    )
+    fused_manifest_path = Path(str(record(fused_res["corpus"])["path"]))
+    fused_root = fused_manifest_path.parent
+    base_row = copy.deepcopy(record(sequence(read_json(fused_manifest_path)["records"])[0]))
+    base_meta_path = resolve_ref(base_row["metadata"], fused_root, verify=True)
+    cell_dir = base_meta_path.parent
+    base_meta = read_json(base_meta_path)
+    tokens = [integer(t) for t in sequence(base_meta["input_tokens"])]
+    tok_sha = canonical_identity({"tokens": tokens})
+
+    # Legacy non-replay fused capture (with or without fusion-measurement.json in files) still
+    # passes when valid, and rejects unpinned measurement.converted even if re-pinned in files.
+    assert load_capture(base_row, fused_root, hidden=geom.hidden, verify=True).fused is True
+    meas_path = cell_dir / "fusion-measurement.json"
+    orig_meas_bytes = meas_path.read_bytes()
+    orig_meas = read_json(meas_path)
+    base_files = [
+        f
+        for f in sequence(base_row["files"])
+        if resolve_ref(f, fused_root, verify=False).name
+        not in {"token-stream.json", "fusion-measurement.json"}
+    ]
+    legacy_row_no_meas_ref: Record = dict(base_row) | {"files": list(base_files)}
+    assert (
+        load_capture(legacy_row_no_meas_ref, fused_root, hidden=geom.hidden, verify=True).fused
+        is True
+    )
+    bad_conv_unpinned = {k: v for k, v in record(orig_meas["converted"]).items() if k != "sha256"}
+    write_json(meas_path, orig_meas | {"converted": bad_conv_unpinned})
+    with pytest.raises(ValueError, match="sha256"):
+        load_capture(legacy_row_no_meas_ref, fused_root, hidden=geom.hidden, verify=True)
+    repinned_bad_conv_row: Record = dict(base_row) | {
+        "files": [*base_files, file_ref(meas_path, fused_root)]
+    }
+    with pytest.raises(ValueError, match="sha256"):
+        load_capture(repinned_bad_conv_row, fused_root, hidden=geom.hidden, verify=True)
+    meas_path.write_bytes(orig_meas_bytes)
+
+    # Build a fully pinned fused replay capture with token_replay, token-stream.json, and fusion-measurement.json
+    src_meta_path = write_json(cell_dir / "source-metadata.json", {"source": "ok"})
+    ts_path = cell_dir / "token-stream.json"
+    valid_ts: Record = {
+        "schema": "token-stream-v1",
+        "id": string(base_row["id"]),
+        "tokens": tokens,
+        "tokens_sha256": tok_sha,
+        "prompt_tokens": integer(base_meta["prompt_tokens"]),
+        "origin": {
+            "route": "token-replay-v1",
+            "source_metadata": file_ref(src_meta_path, cell_dir),
+        },
+    }
+    write_json(ts_path, valid_ts)
+    replay_meta: Record = dict(base_meta) | {
+        "token_replay": {
+            "source_metadata": file_ref(src_meta_path, cell_dir),
+            "tokens_sha256": tok_sha,
+        }
+    }
+    replay_meta_path = write_json(cell_dir / "replay-fused-metadata.json", replay_meta)
+    replay_row: Record = dict(base_row) | {
+        "metadata": file_ref(replay_meta_path, fused_root),
+        "files": [
+            *base_files,
+            file_ref(ts_path, fused_root),
+            file_ref(meas_path, fused_root),
+        ],
+    }
+
+    # Valid pinned replay capture passes verify=True
+    assert load_capture(replay_row, fused_root, hidden=geom.hidden, verify=True).fused is True
+
+    # 1. Unpinned / missing / tampered token_replay.source_metadata rejected
+    for label, bad_src_ref in (
+        ("bare_string", src_meta_path.name),
+        ("missing_sha", {"path": src_meta_path.name}),
+        ("wrong_sha", file_ref(src_meta_path, cell_dir) | {"sha256": "0" * 64}),
+        ("missing_key", None),
+    ):
+        tr = dict(record(replay_meta["token_replay"]))
+        if bad_src_ref is None:
+            tr.pop("source_metadata")
+        else:
+            tr["source_metadata"] = bad_src_ref
+        bad_mp = write_json(cell_dir / f"bad-tr-{label}.json", replay_meta | {"token_replay": tr})
+        bad_row = dict(replay_row) | {"metadata": file_ref(bad_mp, fused_root)}
+        with pytest.raises(ValueError, match="sha256|source_metadata"):
+            load_capture(bad_row, fused_root, hidden=geom.hidden, verify=True)
+
+    # 2. Missing, unpinned, or corrupt token-stream.json rejected
+    row_no_ts = dict(replay_row) | {"files": [*base_files, file_ref(meas_path, fused_root)]}
+    with pytest.raises(ValueError, match="token-stream"):
+        load_capture(row_no_ts, fused_root, hidden=geom.hidden, verify=True)
+
+    for bad_ts_ref in (str(ts_path), {"path": str(ts_path.relative_to(fused_root))}):
+        row_unpinned_ts = dict(replay_row) | {
+            "files": [*base_files, bad_ts_ref, file_ref(meas_path, fused_root)]
+        }
+        with pytest.raises(ValueError, match="sha256"):
+            load_capture(row_unpinned_ts, fused_root, hidden=geom.hidden, verify=True)
+
+    altered_tokens = list(tokens)
+    altered_tokens[0] += 1
+    for bad_ts_body in (
+        dict(valid_ts) | {"tokens": altered_tokens},
+        dict(valid_ts) | {"tokens_sha256": "0" * 64},
+        dict(valid_ts)
+        | {
+            "tokens": altered_tokens,
+            "tokens_sha256": canonical_identity({"tokens": altered_tokens}),
+        },
+        dict(valid_ts)
+        | {
+            "origin": {
+                "route": "token-replay-v1",
+                "source_metadata": {"path": src_meta_path.name},
+            }
+        },
+    ):
+        write_json(ts_path, bad_ts_body)
+        row_corrupt_ts = dict(replay_row) | {
+            "files": [*base_files, file_ref(ts_path, fused_root), file_ref(meas_path, fused_root)]
+        }
+        with pytest.raises(ValueError, match="token-stream|sha256"):
+            load_capture(row_corrupt_ts, fused_root, hidden=geom.hidden, verify=True)
+    write_json(ts_path, valid_ts)
+
+    # 3. Unpinned sidecar fusion-measurement.json or unpinned/corrupt converted ref rejected
+    row_no_meas = dict(replay_row) | {"files": [*base_files, file_ref(ts_path, fused_root)]}
+    with pytest.raises(ValueError, match="fusion-measurement"):
+        load_capture(row_no_meas, fused_root, hidden=geom.hidden, verify=True)
+
+    for bad_conv in (
+        string(record(orig_meas["converted"])["path"]),
+        bad_conv_unpinned,
+        record(orig_meas["converted"]) | {"sha256": "0" * 64},
+        file_ref(src_meta_path, cell_dir),
+    ):
+        write_json(meas_path, orig_meas | {"converted": bad_conv})
+        row_bad_meas = dict(replay_row) | {
+            "files": [*base_files, file_ref(ts_path, fused_root), file_ref(meas_path, fused_root)]
+        }
+        with pytest.raises(ValueError, match="sha256|converted"):
+            load_capture(row_bad_meas, fused_root, hidden=geom.hidden, verify=True)
+    meas_path.write_bytes(orig_meas_bytes)
+
+    # 4. Wave 5: deleting BOTH fusion-measurement.json on disk AND its ref MUST fail for fused replay
+    # (while pinned entry/metadata measurement ref still passes, and legacy non-replay fused still passes)
+    alt_meas_path = cell_dir / "pinned-measurement.json"
+    alt_meas_path.write_bytes(orig_meas_bytes)
+    meas_path.unlink()
+    row_deleted_both = dict(replay_row) | {"files": [*base_files, file_ref(ts_path, fused_root)]}
+    with pytest.raises(ValueError, match="fusion-measurement"):
+        load_capture(row_deleted_both, fused_root, hidden=geom.hidden, verify=True)
+
+    # Legacy non-replay fused capture without sidecar file or reference still passes
+    assert (
+        load_capture(legacy_row_no_meas_ref, fused_root, hidden=geom.hidden, verify=True).fused
+        is True
+    )
+
+    # Pinned fusion_measurement in entry or metadata satisfies the fused replay requirement
+    row_entry_meas = dict(row_deleted_both) | {
+        "fusion_measurement": file_ref(alt_meas_path, fused_root)
+    }
+    assert load_capture(row_entry_meas, fused_root, hidden=geom.hidden, verify=True).fused is True
+
+    replay_meta_with_meas = dict(replay_meta) | {
+        "fusion_measurement": file_ref(alt_meas_path, cell_dir)
+    }
+    mp_with_meas = write_json(cell_dir / "replay-fused-meta-meas.json", replay_meta_with_meas)
+    row_meta_meas = dict(row_deleted_both) | {"metadata": file_ref(mp_with_meas, fused_root)}
+    assert load_capture(row_meta_meas, fused_root, hidden=geom.hidden, verify=True).fused is True
+
+    # Tampering alt_meas_path fails digest verification for both entry and metadata refs
+    alt_meas_path.write_bytes(canonical_json(orig_meas | {"relative_l2": 99.0}))
+    with pytest.raises(ValueError, match="size mismatch|sha256 mismatch"):
+        load_capture(row_entry_meas, fused_root, hidden=geom.hidden, verify=True)
+    with pytest.raises(ValueError, match="size mismatch|sha256 mismatch"):
+        load_capture(row_meta_meas, fused_root, hidden=geom.hidden, verify=True)
+    alt_meas_path.unlink()
+    meas_path.write_bytes(orig_meas_bytes)

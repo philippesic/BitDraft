@@ -11,6 +11,19 @@ Carry fast and compact WSP options separately if neither dominates.
 
 All dates are Pacific. Philip's latest decisions supersede earlier holds.
 
+- **2026-12-30.** Philip finalized the 1.3 100K dataset source policy and
+  publication plan:
+  1. **Option A locked:** Publish the exact 100K training dataset to a
+     companion Hugging Face dataset repo later (with per-row
+     `source_license` metadata and `NOTICE.md`).
+  2. **Drop from 1.3 TRAIN:** `bigcode/commitpackft` and
+     `allenai/WildChat-4.8M` (keep their adapters intact in
+     `bitdraft/data/sources.py` for historical/eval/isolation compatibility).
+  3. **Keep:** `microsoft/orca-math-word-problems-200k` (MIT).
+  4. **Download & pin:** `nvidia/SWE-Hero-openhands-trajectories`
+     (CC-BY-4.0, commit `150bc119e52c647216fce285fd801f16b6fd745b`, 14 train
+     shards + `tools.json`) and `OpenAssistant/oasst1` (Apache-2.0, commit
+     `fdf72ae0827c1cda404aff25b6603abec9e3399b`, official train split parquet).
 - **2026-12-29, 15:30.** Philip settled four core decisions and approved
   benchmark activation:
   1. **100K sources:** Keep the prompt loadout intact; add permissive new
@@ -95,9 +108,10 @@ requires independent comparisons, a complete rehearsal and a separate go.
 
 ## State
 
-2026-12-30, 00:05. Datagen, base training recipe (`0.25×` LR + hard CE + `lw=116` + fast `w1m.py`), `suite13-v2` + `runtime-v15` wiring, and GCP `bitdraft` billing kill-switch all complete (`205 GiB` free).
+2026-12-30. Datagen, base training recipe (`0.25×` LR + hard CE + `lw=116` + fast `w1m.py`), `suite13-v2` + `runtime-v15` wiring, GCP `bitdraft` billing kill-switch, and 100K permissive source pinning all complete (`~203 GiB` free).
+- **100K permissive source pinning & audit:** Downloaded and pinned `nvidia/SWE-Hero-openhands-trajectories` (`150bc119e52c...`, 14 train shards + `tools.json`, `2.24 GiB`; all 34,269 rows verified permissive SPDX: BSD-3-Clause/MIT/Apache-2.0/BSD-2-Clause/MIT-0; `34,267` adapter-yielded / `28,999` PII-clean trajectories across `10,947` unique instances and `1,588` repos, `6,040` net-new instances vs SWE-rebench; backfilled missing `tool_call_id` on tool steps) and `OpenAssistant/oasst1` (`fdf72ae0827c...`, train parquet `37.7 MiB`; `4,471` clean human trees across `21` languages: `1,041` multi-turn, `3,430` single-turn). Recorded Option A publication plan, `commitpackft`/`WildChat-4.8M` exclusion from 1.3 TRAIN, and `orca-math` retention in `retrain-sources-v1.json` and `release/NOTICE.md`.
 - **LR floor & KL distillation screen (F090):** Replayed all 967 v4 records with `soft_targets=64` (`10m`, 0-ULP exact `fused.f16`, `227.5 MB` `soft.bin`) and trained 8 fits (`0` allocator warnings, `+3.3%` KL loop overhead), scored across `1,536` 512/384-cap DEV requests (`0` mismatches). `0.125×` LR lost on every slice (`−0.44` general, `−1.27` agentic), locking **`0.25×` LR (`sign=0.001`, others=`2.5e-6`)** as the clear peak. Top-64 KL at `T=1` was a wash (`+0.28` general, `−0.37` agentic, `−0.24` tools at `α=0.25`) and `T=2` crashed `−2.7` to `−3.8 pp` — **keep hard CE (`alpha=0`), skip `soft.bin` for 100K**. Opt-in `Distillation` support remains tested in `bitdraft/`. See [kl-and-lr-floor.md](../results/local-qualification/kl-and-lr-floor.md).
-- **GCP `bitdraft` billing safety:** Installed `gcloud` (`596.0.2`), verified `PREEMPTIBLE_NVIDIA_RTX_PRO_6000_GPUS = 1` + `GPUS_ALL_REGIONS = 1`, deployed & dry-run verified free-tier `billing-killswitch` Cloud Function wired to both existing budgets (`$390` gross credit fires at `>= $350 / 90%`; `$1/mo` uncovered fires at `>= $0.50 / 50%`) to stop/delete VMs and unlink billing.
+- **GCP `bitdraft` billing safety & quota baseline:** Installed `gcloud` (`596.0.2`), verified approved quotas `CPUS_ALL_REGIONS = 64`, `HDB-TOTAL-GB = 8,000 GiB`, and `PREEMPTIBLE_NVIDIA_RTX_PRO_6000_GPUS = 1` + `GPUS_ALL_REGIONS = 1` (1 active Spot RTX PRO 6000 GPU; full `g4-standard-48` 96 GB VRAM in `us-central1-{b,c,f}`, fractional `g4-standard-24` 48 GB VRAM in `us-central1-b` only). Hardened & versioned the free-tier Gen2 `billing-killswitch` in `cloud/billing_killswitch/` (deploy with `--retry` / `RETRY_POLICY_RETRY`) wired to both live budgets (`$400` credit budget hard stop at `>= $390 / 97.5%`, `$350` NOOP; `$1/mo` uncovered fires at `>= $0.50 / 50%`) to delete active + `TERMINATED` Spot VMs, clean up detached `labels.bitdraft-disposable=true` disks, and keep billing unlink off on checkpoint-archive projects.
 - **Datagen qualification & full-budget weighting (F088):** Persistent single-step `bitdraft replay-fuse` (`0a94c243`) verified 0-ULP byte-identical on 64 real NVFP4 records (`145,021` tokens, `3,208.4` tok/s → `17.7h`/100K on 5080, `<1.5 GiB` scratch). `B8_qual` writer verified `24/24` exact vs `B1_ref` across caps `384`–`1536` and seeded sampling (`403.7` tok/s, `2.20×` B1, `~31.5h`/100K on 5080). Full-budget prompt caps (`D_cap128_think384`, `D_cap128_all`, 1,024 512/384-cap DEV req) hurt general (`−0.56` to `−0.87 pp`) with no tool gain — **keep natural weighting (`C_core`)**. Vetted permissive 100K additions: `nvidia/SWE-Hero-openhands-trajectories` (CC-BY-4.0) and `OpenAssistant/oasst1` (Apache-2.0). See [datagen-qualification.md](../results/local-qualification/datagen-qualification.md).
 - **Training #1–#4 screens & fixes (F089):** 12 fits + 2,048 512/384-cap DEV req (`0` mismatches):
   - **`0.25×` LR (`sign 0.001`, others `2.5e-6`)** beat `0.5×` on general (`+0.33 pp`), thinking (`+0.83 pp`) and agentic (`+1.32 pp`) across both draws with zero tool loss — still on the bottom edge (`0.125×`/`0.18×` next). Keep `clip=1.0` default.
@@ -139,14 +153,17 @@ stratified super-shards) until right before production QAT.
    stack (clean merge with `main`), compare frozen/joint/polish WSP and
    architecture/channel-gain candidates against our locked `0.25×` W1_M
    control, and price matched 4-bit + `IQ1_S` release controls.
-2. **100K permissive source pinning:** Download HF shards for
-   `nvidia/SWE-Hero-openhands-trajectories` (CC-BY-4.0) and
-   `OpenAssistant/oasst1` (Apache-2.0), pin real commit/shard SHA-256s in
-   `sources.py` + `retrain-sources-v1.json`, and run bidirectional isolation.
-3. **Cloud readiness & release verdict:** Confirm exact `$400` GCP credit
-   eligibility in Console (`Billing → Credits`), request quota bump (`1 → 4`
-   Spot G4 GPUs + `2,500 GB` SSD in `us-central1` if running multi-GPU),
-   finalize 1.3 release verdict rules, and run a 5-way rehearsal on `runtime-v15`.
+2. **100K bank selection & isolation:** Run bidirectional isolation when
+   assembling the 100K production inventory from the pinned 1.3 sources
+   (including `SWE-Hero` and `oasst1`, excluding `commitpackft` and
+   `WildChat-4.8M`).
+3. **Cloud readiness & release verdict:** Confirm pending `$400` GCP credit
+   eligibility in Console (`Billing → Credits`), pass a ~$3 GCP Spot rehearsal
+   gate (validating launch specs offline via `bitdraft.ops validate-cloud`
+   before launch; `CPUS_ALL_REGIONS = 64` and `HDB-TOTAL-GB = 8,000 GiB` are
+   already approved, so only request a Spot GPU bump `1 → 4` if running
+   multi-GPU), finalize 1.3 release verdict rules, and run a 5-way rehearsal
+   on `runtime-v15`.
 
 The full original trial designs, unapproved 25–40 GPU-hour proposal and
 superseded handoffs are preserved at `ca8a46b2:tasks/fresh-qat-screen-ideas.md`.

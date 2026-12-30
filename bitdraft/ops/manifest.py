@@ -8,11 +8,13 @@ import re
 import stat
 import subprocess
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Literal, cast
 
+from bitdraft.clock import now
 from bitdraft.config import project_root
 from bitdraft.io import (
     Record,
@@ -21,6 +23,7 @@ from bitdraft.io import (
     canonical_json,
     integer,
     number,
+    parse_json,
     read_json,
     record,
     sequence,
@@ -67,7 +70,25 @@ ALLOWED_COMMANDS: frozenset[str] = frozenset(
 )
 
 CKPT_RE = re.compile(r"^step-(\d+)\.pt$")
+SHARD_RE = re.compile(r"^streams-(\d+)\.json$")
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+TRAIN_PATH_FIELDS: tuple[str, ...] = (
+    "source",
+    "baseline",
+    "frozen_baseline",
+    "vocabulary",
+    "corpus",
+    "dev_corpus",
+    "calibration_corpus",
+    "table_quantizer",
+    "parent",
+    "clearance_bundle",
+    "calibration_clearance_bundle",
+)
+ALLOWED_CONFIG_PIN_KEYS: frozenset[str] = frozenset((*TRAIN_PATH_FIELDS, "development.corpus"))
+DATAGEN_PROGRESS_COMMANDS: frozenset[str] = frozenset(
+    {"write-bank", "replay-tokens", "replay-fuse", "capture"}
+)
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 SECRET_ENV_RE = re.compile(
@@ -105,10 +126,25 @@ STEP_KEYS = frozenset(
         "clean_incomplete_output",
     }
 )
-BACKUP_KEYS = frozenset({"artifacts", "keep_generations", "on_checkpoint", "poll_seconds"})
+BACKUP_KEYS = frozenset(
+    {
+        "artifacts",
+        "keep_generations",
+        "on_checkpoint",
+        "on_shard",
+        "shard_backup_every",
+        "poll_seconds",
+    }
+)
 ARTIFACT_KEYS = frozenset({"include", "exclude", "required", "latest_only", "max_bytes"})
 POLICY_KEYS = frozenset(
-    {"require_clean_git", "allow_code_change_on_resume", "threads", "grace_seconds"}
+    {
+        "require_clean_git",
+        "allow_code_change_on_resume",
+        "threads",
+        "grace_seconds",
+        "shutdown_budget_seconds",
+    }
 )
 
 
@@ -127,6 +163,116 @@ def latest_checkpoint(step_out: Path) -> tuple[int, Path] | None:
         if best is None or step_num > best[0]:
             best = (step_num, path)
     return best
+
+
+def _replay_progress_record_complete(step_out: Path, row: Record) -> bool:
+    has_payload_refs = "metadata" in row or "files" in row
+    if not has_payload_refs:
+        return True
+    base = step_out.resolve()
+    if "metadata" in row:
+        raw_meta = row["metadata"]
+        meta_path_raw = (
+            string(raw_meta) if isinstance(raw_meta, str) else string(record(raw_meta)["path"])
+        )
+        candidate = Path(meta_path_raw)
+        resolved = (candidate if candidate.is_absolute() else base / candidate).resolve()
+        if resolved.is_symlink() or not resolved.is_file() or resolved.stat().st_size == 0:
+            return False
+    for item in sequence(row.get("files", [])):
+        raw_path = string(item) if isinstance(item, str) else string(record(item)["path"])
+        candidate = Path(raw_path)
+        resolved = (candidate if candidate.is_absolute() else base / candidate).resolve()
+        if resolved.is_symlink() or not resolved.is_file() or resolved.stat().st_size == 0:
+            return False
+    return True
+
+
+def step_shard_progress(step_out: Path) -> int:
+    if step_out.is_symlink() or not step_out.is_dir():
+        return 0
+    shard_count = 0
+    shards_dir = step_out / "shards"
+    if shards_dir.is_dir() and not shards_dir.is_symlink():
+        for entry in shards_dir.iterdir():
+            if (
+                not entry.is_symlink()
+                and entry.is_file()
+                and SHARD_RE.fullmatch(entry.name) is not None
+                and entry.stat().st_size > 0
+            ):
+                shard_count += 1
+    progress_json_count = 0
+    prog_json = step_out / "progress.json"
+    if prog_json.is_file() and not prog_json.is_symlink():
+        try:
+            raw = read_json(prog_json)
+            rows = (
+                sequence(raw["records"])
+                if "records" in raw
+                else sequence(raw["rows"])
+                if "rows" in raw
+                else []
+            )
+            for item in rows:
+                if not _replay_progress_record_complete(step_out, record(item)):
+                    break
+                progress_json_count += 1
+        except (OSError, ValueError):
+            progress_json_count = 0
+    progress_jsonl_count = 0
+    prog_jsonl = step_out / "progress.jsonl"
+    if prog_jsonl.is_file() and not prog_jsonl.is_symlink():
+        try:
+            for line in prog_jsonl.read_text(encoding="utf-8").splitlines():
+                stripped = line.strip()
+                if not stripped:
+                    continue
+                try:
+                    parsed_row = record(parse_json(stripped))
+                except ValueError:
+                    continue
+                if not _replay_progress_record_complete(step_out, parsed_row):
+                    break
+                progress_jsonl_count += 1
+        except OSError:
+            progress_jsonl_count = 0
+    return max(shard_count, progress_json_count, progress_jsonl_count)
+
+
+class ConcurrentWriteError(ValueError):
+    def __init__(self, path: Path, message: str) -> None:
+        super().__init__(message)
+        self.path = path
+
+
+Deadline = float | Callable[[], float | None] | None
+
+
+class ShutdownDeadline:
+    def __init__(self, deadline: float | None = None) -> None:
+        self._deadline: float | None = deadline
+
+    def get(self) -> float | None:
+        return self._deadline
+
+    def tighten(self, deadline: float) -> float:
+        cur = self._deadline
+        if cur is None or deadline < cur:
+            self._deadline = deadline
+            return deadline
+        return cur
+
+    def __call__(self) -> float | None:
+        return self._deadline
+
+
+def resolve_deadline(deadline: Deadline) -> float | None:
+    if deadline is None:
+        return None
+    if callable(deadline):
+        return deadline()
+    return deadline
 
 
 def target_updates_from_config(cfg: Record) -> int:
@@ -234,7 +380,10 @@ def validate_env_overrides(raw: object) -> dict[str, str]:
     return cleaned
 
 
-def copy_file_durable(src: Path, dst: Path) -> tuple[str, int]:
+def copy_file_durable(src: Path, dst: Path, *, deadline: Deadline = None) -> tuple[str, int]:
+    dl = resolve_deadline(deadline)
+    if dl is not None and now() >= dl:
+        raise TimeoutError(f"shutdown deadline exceeded before copying {src}")
     if src.is_symlink():
         raise ValueError(f"symlink refused: {src}")
     if not src.exists():
@@ -252,6 +401,9 @@ def copy_file_durable(src: Path, dst: Path) -> tuple[str, int]:
                 raise ValueError(f"expected regular file: {src}")
             with tmp.open("wb") as writer:
                 while True:
+                    dl = resolve_deadline(deadline)
+                    if dl is not None and now() >= dl:
+                        raise TimeoutError(f"shutdown deadline exceeded while copying {src}")
                     chunk = reader.read(COPY_CHUNK_BYTES)
                     if not chunk:
                         break
@@ -266,7 +418,7 @@ def copy_file_durable(src: Path, dst: Path) -> tuple[str, int]:
             or after.st_size != before.st_size
             or after.st_mtime_ns != before.st_mtime_ns
         ):
-            raise ValueError(f"source file changed during copy: {src}")
+            raise ConcurrentWriteError(src, f"source file changed during copy: {src}")
         os.chmod(tmp, stat.S_IMODE(before.st_mode))
         os.replace(tmp, dst)
         fsync_dir(dst.parent)
@@ -467,6 +619,11 @@ class StepSpec:
             if obj.get("config_pins") is not None:
                 pins_raw = record(obj["config_pins"])
                 config_pins = {string(k): string(v) for k, v in pins_raw.items()}
+                unknown_pins = set(config_pins) - ALLOWED_CONFIG_PIN_KEYS
+                if unknown_pins:
+                    raise ValueError(
+                        f"unsupported config_pins keys for step {step_id!r}: {sorted(unknown_pins)}"
+                    )
 
         expected = tuple(
             safe_relpath(string(item)).as_posix()
@@ -603,12 +760,16 @@ class BackupPolicy:
     keep_generations: int = 2
     on_checkpoint: bool = True
     poll_seconds: float = 2.0
+    on_shard: bool = False
+    shard_backup_every: int = 1
 
     def __post_init__(self) -> None:
         if type(self.keep_generations) is not int or self.keep_generations < 2:
             raise ValueError("keep_generations must be >= 2 to preserve previous known-good")
         if self.poll_seconds <= 0:
             raise ValueError("poll_seconds must be positive")
+        if type(self.shard_backup_every) is not int or self.shard_backup_every < 1:
+            raise ValueError("shard_backup_every must be >= 1")
 
     @classmethod
     def parse(cls, raw: object) -> BackupPolicy:
@@ -620,17 +781,29 @@ class BackupPolicy:
         keep = integer(obj.get("keep_generations", 2))
         on_ckpt = boolean(obj["on_checkpoint"]) if "on_checkpoint" in obj else True
         poll = number(obj.get("poll_seconds", 2.0))
+        on_shard = boolean(obj["on_shard"]) if "on_shard" in obj else False
+        shard_every = integer(obj.get("shard_backup_every", 1))
         return cls(
-            artifacts=artifacts, keep_generations=keep, on_checkpoint=on_ckpt, poll_seconds=poll
+            artifacts=artifacts,
+            keep_generations=keep,
+            on_checkpoint=on_ckpt,
+            poll_seconds=poll,
+            on_shard=on_shard,
+            shard_backup_every=shard_every,
         )
 
     def encode(self) -> Record:
-        return {
+        out: Record = {
             "artifacts": self.artifacts.encode(),
             "keep_generations": self.keep_generations,
             "on_checkpoint": self.on_checkpoint,
             "poll_seconds": self.poll_seconds,
         }
+        if self.on_shard:
+            out["on_shard"] = True
+        if self.shard_backup_every != 1:
+            out["shard_backup_every"] = self.shard_backup_every
+        return out
 
 
 @dataclass(frozen=True)
@@ -639,12 +812,15 @@ class PolicySpec:
     allow_code_change_on_resume: bool = False
     threads: int | None = None
     grace_seconds: float = 30.0
+    shutdown_budget_seconds: float | None = None
 
     def __post_init__(self) -> None:
         if self.threads is not None and (type(self.threads) is not int or self.threads < 1):
             raise ValueError("threads must be a positive integer")
         if self.grace_seconds <= 0:
             raise ValueError("grace_seconds must be positive")
+        if self.shutdown_budget_seconds is not None and self.shutdown_budget_seconds <= 0:
+            raise ValueError("shutdown_budget_seconds must be positive")
 
     @classmethod
     def parse(cls, raw: object) -> PolicySpec:
@@ -661,15 +837,21 @@ class PolicySpec:
             else False,
             threads=None if obj.get("threads") is None else integer(obj["threads"]),
             grace_seconds=number(obj.get("grace_seconds", 30.0)),
+            shutdown_budget_seconds=None
+            if obj.get("shutdown_budget_seconds") is None
+            else number(obj["shutdown_budget_seconds"]),
         )
 
     def encode(self) -> Record:
-        return {
+        out: Record = {
             "require_clean_git": self.require_clean_git,
             "allow_code_change_on_resume": self.allow_code_change_on_resume,
             "threads": self.threads,
             "grace_seconds": self.grace_seconds,
         }
+        if self.shutdown_budget_seconds is not None:
+            out["shutdown_budget_seconds"] = self.shutdown_budget_seconds
+        return out
 
 
 @dataclass(frozen=True)
@@ -1110,5 +1292,6 @@ def verify_workspace(
         "code_source_sha256": manifest_fp["source_sha256"],
         "verified_files": verified_files,
         "external_inputs": len(external_paths),
+        "external_paths": cast(Record, {name: str(path) for name, path in external_paths.items()}),
         "completed_steps": completed_steps,
     }

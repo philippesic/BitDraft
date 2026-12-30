@@ -15,6 +15,7 @@ from bitdraft.io import (
     atomic_write_bytes,
     canonical_json,
     file_ref,
+    fsync_dir,
     read_json,
     rebase_ref,
     record,
@@ -104,6 +105,7 @@ def _fuse_record(
             sink.flush()
             os.fsync(sink.fileno())
         os.replace(tmp_path, out_path)
+        fsync_dir(out_path.parent)
     except BaseException:
         tmp_path.unlink(missing_ok=True)
         raise
@@ -155,7 +157,10 @@ def _fuse_record(
         "max_absolute": max_abs,
         "converted": file_ref(out_path, cell_dir),
     }
-    atomic_write_bytes(cell_dir / "fusion-measurement.json", canonical_json(measurement))
+    meas_path = atomic_write_bytes(
+        cell_dir / "fusion-measurement.json", canonical_json(measurement)
+    )
+    files.append(file_ref(meas_path, cell_dir.parent))
     converted = dict(row) | {"metadata": file_ref(fused_meta_path, cell_dir.parent), "files": files}
     return converted, measurement
 
@@ -416,6 +421,7 @@ def fuse_stream_cell(
             sink.flush()
             os.fsync(sink.fileno())
         os.replace(tmp_path, out_path)
+        fsync_dir(out_path.parent)
     except BaseException:
         tmp_path.unlink(missing_ok=True)
         raise
@@ -480,7 +486,10 @@ def fuse_stream_cell(
         "max_absolute": max_abs,
         "converted": file_ref(out_path, cell_dir),
     }
-    atomic_write_bytes(cell_dir / "fusion-measurement.json", canonical_json(measurement))
+    meas_path = atomic_write_bytes(
+        cell_dir / "fusion-measurement.json", canonical_json(measurement)
+    )
+    files.append(file_ref(meas_path, output_root))
     if discard_raw:
         shutil.rmtree(raw_dir)
     return {"metadata": file_ref(fused_meta_path, output_root), "files": files}, measurement

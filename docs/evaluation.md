@@ -187,15 +187,16 @@ the snapshot; see [current coverage and quarantine](../results/local-qualificati
 ### Running
 
 Use jobwatch on the 5080, with a new prepared directory and a new run
-directory per comparison. Set the following inside each job. The example
-assumes the qualified build and models at their pinned relative paths.
+directory per comparison. Legacy `suite13` runs require the three fixed-slot
+exports below; clean-env `suite13-v2 --runtime` runs strip ambient `BITDRAFT_*`
+and bind `qualified_runtime_env` per regime (`single`, `batch_b1_draft` with
+consistent FA/WSP at batch B1, `batch_target`, `batch_draft`) automatically.
 
 ```sh
 set -eu
+A=$PWD/artifacts; D=$A/suite13-reproduction; R=$D/validation
+# Legacy suite13 (fixed-slot env required):
 export BITDRAFT_PREFILL=1 BITDRAFT_VECTOR=1 BITDRAFT_BATCH_TRACE=0
-A=$PWD/artifacts
-D=$A/suite13-reproduction
-R=$D/validation
 suite13() { .venv/bin/python -u -m bitdraft suite13 "$1" "$A" "$D" "${@:2}"; }
 suite13 prepare
 for stage in dev batch public repeat reference report; do
@@ -211,25 +212,25 @@ For a four-way release, pass `--release MODELS.json` (`prior` and `candidate`
 with `path` and `sha256`, keeping target and stock fixed with four distinct
 files) to only `batch`, `public` and `report` with a fresh run directory.
 
-For `suite13-v2` five-model releases, pass an explicit manifest
-(`schema: "bitdraft-1.3-nvfp4-release-v2"`) via `--release MANIFEST.json` to
-only `batch`, `public` and `report` (rejected on `suite13` v1 and `histories`).
-It pins `runtime` (`inputs`, `source`, `server`, `verifier`, `libraries`,
-`env`, `consistent=32`, `context=32768`, `depth=3`,
+For clean-env `suite13-v2` five-model releases (no legacy `BITDRAFT_*`
+exports), pass `--release MANIFEST.json` (`bitdraft-1.3-nvfp4-release-v2`) and
+`--runtime runtime.json` to `batch`, `public` and `report` (rejected on v1 and
+`histories`). It pins `runtime` (`manifest`, `inputs`, `source`, `server`,
+`verifier`, `libraries`, `env`, `consistent=32`, `context=32768`, `depth=3`,
 `shortlist_request_rows=2048`, `kv_type="f16"`, `speculation="draft-dflash"`)
-and five distinct arms: `target` (NVFP4 alone, `witness="none"`, cannot
-speculate), `stock` (pinned DFlash, `witness="dflash"`), `higher_precision`
-(trained control, `witness="dflash"`), `one_bit_competitor` (separately trained
-1-bit competitor, `dflash`/`w1m`/`wsp`) and `bitdraft` (`w1m`/`wsp`). Trained
-arms require `mode="trained"`, matching NVFP4 `teacher_sha256` and
-`corpus_sha256`, distinct `training_run` IDs and no parent link to another
-trained arm. Pin optional shortlists. Keep model and shortlist paths relative to the artifact root. Verify training
-declarations against the fit records separately. The runner checks standard
-control FFN tensor types, GGUF markers and kernel logs. `public` runs five
-balanced blocks in a 5×5 Latin square (`b1-g{0..4}-ARM`). `batch` runs
-two reversed 16-task halves per width (`b{1,2,4,8}-g{0,1}-ARM`). `report-v2.json`
-emits full five-arm paired workload and `concurrency_paired` wave intervals,
-with no release verdict. B8 has only four waves. Treat its intervals as exploratory.
+and five distinct arms: `target` (`none`), `stock` (`dflash`),
+`higher_precision` (`dflash`), `one_bit_competitor` (`dflash`/`w1m`/`wsp`) and
+`bitdraft` (`w1m`/`wsp`). Trained arms require `mode="trained"`, NVFP4
+`teacher_sha256`, shared `corpus_sha256`, distinct `training_run` IDs and no
+parent link to another trained arm; external shortlists are forbidden with
+embedded shortlists. Paths stay relative to artifacts. Preflight checks
+3×n_layers FFN coverage, GGUF markers, shortlist alignment and v15 C++ summary
+logs. `public` uses a 5×5 Latin square (`b1-g{0..4}-ARM`); `batch` uses
+reversed 16-task halves (`b{1,2,4,8}-g{0,1}-ARM`). `report-v2.json` is
+descriptive; B8 is exploratory. `suite13-v2 verdict` revalidates sealed
+sessions, `code_sha256`, chronology, pinned trained-arm provenance
+(`train_result`, `wsp_export`/`wsp_verify`, `isolation_receipt`) and an
+approved policy JSON (`approved: true`).
 
 Each finished session carries a seal; repeated stages recheck completed
 sessions (preserve a failed attempt elsewhere before retrying). Reports recheck

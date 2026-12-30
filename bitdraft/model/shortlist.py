@@ -3,6 +3,7 @@ from typing import cast
 
 import numpy as np
 
+from bitdraft.config import MAXIMUM_SLOTS
 from bitdraft.data.protection import has_heldout_identity, has_heldout_record_identity
 from bitdraft.data.screen import ScreenGuard, capture_source
 from bitdraft.io import (
@@ -42,11 +43,20 @@ DERIVED_KEY = SHORTLIST_KEY + ".derived_type"
 MIXTURE_COMPONENTS = {"corpus-mixture-v1": "corpus-v1", "fused-mixture-v1": "fused-corpus-v1"}
 
 
-def _corpus_sources(corpus_path: Path, raw: Record) -> list[tuple[Path, Record]]:
+def _corpus_sources(
+    corpus_path: Path, raw: Record
+) -> tuple[list[tuple[Path, Record]], set[str], bool]:
+    resolved = corpus_path.resolve()
+    protected = {"heldout24", *(string(v).strip() for v in sequence(raw.get("protected", [])))}
+    is_min3_wrapper = raw.get("schema") == "fused-replay-min3-v1"
+    if is_min3_wrapper:
+        resolved = resolve_ref(raw["source"], resolved.parent, verify=True)
+        raw = read_json(resolved)
+        protected.update(string(v).strip() for v in sequence(raw.get("protected", [])))
     schema = raw.get("schema")
     if isinstance(schema, str) and schema in MIXTURE_COMPONENTS:
         kind = MIXTURE_COMPONENTS[schema]
-        root, target = corpus_path.resolve().parent, raw.get("target_sha256")
+        root, target = resolved.parent, raw.get("target_sha256")
         sources: list[tuple[Path, Record]] = []
         for value in sequence(raw["components"]):
             component = record(value)
@@ -58,20 +68,60 @@ def _corpus_sources(corpus_path: Path, raw: Record) -> list[tuple[Path, Record]]
                 raise ValueError("mixture component target differs")
             if kind == "fused-corpus-v1" and corpus.get("schema") != kind:
                 raise ValueError("fused mixture components must be fused-corpus-v1 manifests")
+            protected.update(string(v).strip() for v in sequence(corpus.get("protected", [])))
             sources.append((source_path, corpus))
-        return sources
+        return sources, protected, is_min3_wrapper
     if schema in (1, "fused-corpus-v1") or "records" in raw:
-        return [(corpus_path.resolve(), raw)]
+        return [(resolved, raw)], protected, is_min3_wrapper
     raise ValueError("label frequencies require a corpus or mixture manifest")
 
 
-def label_frequencies(corpus_path: Path) -> list[tuple[int, int]]:
+def _resolve_ranking_policy(
+    is_min3_wrapper: bool, min_labels: int | None, slots: int | None
+) -> tuple[int, int]:
+    effective_min_labels = (3 if is_min3_wrapper else 15) if min_labels is None else min_labels
+    effective_slots = (4 if is_min3_wrapper else MAXIMUM_SLOTS) if slots is None else slots
+    if type(effective_min_labels) is not int or not 1 <= effective_min_labels <= 15:
+        raise ValueError("min_labels must be between 1 and 15")
+    if type(effective_slots) is not int or not 2 <= effective_slots <= MAXIMUM_SLOTS:
+        raise ValueError("slots must be between 2 and 16")
+    return effective_min_labels, effective_slots
+
+
+def _label_frequencies_with_policy(
+    corpus_path: Path,
+    min_labels: int | None = None,
+    slots: int | None = None,
+) -> tuple[list[tuple[int, int]], Record]:
     counts: dict[int, int] = {}
     raw = read_json(corpus_path)
-    sources = _corpus_sources(corpus_path, raw)
-    protected = {"heldout24", *(string(v).strip() for v in sequence(raw.get("protected", [])))}
+    sources, protected, is_min3_wrapper = _corpus_sources(corpus_path, raw)
+    has_matched = False
+    has_unmatched = False
     for _, corpus in sources:
-        protected.update(string(v).strip() for v in sequence(corpus.get("protected", [])))
+        for item in sequence(corpus["records"]):
+            row = record(item)
+            if row.get("role") != "train":
+                raise ValueError("label frequencies require TRAIN records only")
+            if "matched_anchors" in row:
+                has_matched = True
+            else:
+                has_unmatched = True
+    if (
+        not is_min3_wrapper
+        and has_matched
+        and has_unmatched
+        and (min_labels is None or slots is None)
+    ):
+        raise ValueError(
+            "corpus mixes matched-anchor and standard supervision records; "
+            "specify explicit min_labels and slots"
+        )
+    use_min3_default = is_min3_wrapper or (has_matched and not has_unmatched)
+    effective_min_labels, effective_slots = _resolve_ranking_policy(
+        use_min3_default, min_labels, slots
+    )
+    ranking_policy: Record = {"min_labels": effective_min_labels, "slots": effective_slots}
     guard = ScreenGuard(protected, "fit")
     prompts: set[str] = set()
     ids: set[str] = set()
@@ -79,8 +129,6 @@ def label_frequencies(corpus_path: Path) -> list[tuple[int, int]]:
         root = source_path.parent
         for item in sequence(corpus["records"]):
             row = record(item)
-            if row.get("role") != "train":
-                raise ValueError("label frequencies require TRAIN records only")
             name = string(row["id"]).strip()
             names = record_names(row)
             if names & protected or has_heldout_identity(names) or has_heldout_record_identity(row):
@@ -110,16 +158,22 @@ def label_frequencies(corpus_path: Path) -> list[tuple[int, int]]:
             ids.add(name)
             positions = {
                 window.anchor + offset: token
-                for window in training_windows(
-                    row, metadata, 3 if "matched_anchors" in row else 15, False
-                )
-                for offset, token in enumerate(
-                    window.labels[:3] if "matched_anchors" in row else window.labels
-                )
+                for window in training_windows(row, metadata, effective_min_labels, False)
+                for offset, token in enumerate(window.labels[: effective_slots - 1])
             }
             for token in positions.values():
                 counts[token] = counts.get(token, 0) + 1
-    return [(token, counts[token]) for _, token in sorted((-c, t) for t, c in counts.items())]
+    freqs = [(token, counts[token]) for _, token in sorted((-c, t) for t, c in counts.items())]
+    return freqs, ranking_policy
+
+
+def label_frequencies(
+    corpus_path: Path,
+    min_labels: int | None = None,
+    slots: int | None = None,
+) -> list[tuple[int, int]]:
+    freqs, _ = _label_frequencies_with_policy(corpus_path, min_labels=min_labels, slots=slots)
+    return freqs
 
 
 def _find_tensor(reader: Reader, name: str) -> TensorRecord:
@@ -229,6 +283,8 @@ def build_shortlist(
     size: int | None = 65536,
     rows_only: bool = True,
     derived: bool = False,
+    min_labels: int | None = None,
+    slots: int | None = None,
 ) -> Record:
     if size is not None and (type(size) is not int or size < 1):
         raise ValueError("shortlist size must be a positive integer or None")
@@ -249,7 +305,9 @@ def build_shortlist(
     ):
         raise ValueError("export must carry one tied Q4_K vocabulary table")
     rows = head_shape[1]
-    freqs = label_frequencies(corpus_path)
+    freqs, ranking_policy = _label_frequencies_with_policy(
+        corpus_path, min_labels=min_labels, slots=slots
+    )
     if not freqs:
         raise ValueError("TRAIN corpus has no labels for a shortlist")
     chosen = freqs if size is None else freqs[:size]
@@ -267,6 +325,7 @@ def build_shortlist(
         {
             "schema": "vocabulary-shortlist-v1",
             "rule": SHORTLIST_RULE,
+            "ranking_policy": ranking_policy,
             "size": size,
             "rows": len(tokens),
             "train_mixture_sha256": corpus_sha256,
@@ -296,6 +355,7 @@ def build_shortlist(
         "sidecar": file_ref(sidecar_path),
         "record": file_ref(record_path),
         "drafter": file_ref(shortlist_gguf),
+        "ranking_policy": ranking_policy,
         "rows": len(tokens),
         "distinct_train_labels": len(freqs),
         "label_coverage": coverage,

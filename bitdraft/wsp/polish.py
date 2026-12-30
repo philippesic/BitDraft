@@ -9,7 +9,8 @@ from torch import Tensor, nn
 from torch.nn import functional as F
 
 from bitdraft.clock import cuda_sync, now
-from bitdraft.io import Record, integer, record, sequence, string
+from bitdraft.io import Record, integer, read_json, record, sequence, string
+from bitdraft.model.weights import fusion_identity
 from bitdraft.wsp.formats import load_package, save_package, unpack_bits_1, unpack_int_codes
 from bitdraft.wsp.quantize import (
     ReleaseDrafter,
@@ -152,6 +153,9 @@ class PolishableMatrix(nn.Module):
         return rec
 
     def export_tensors(self, prefix: str) -> dict[str, Tensor]:
+        for pname, param in self.named_parameters():
+            if not bool(torch.isfinite(param.detach()).all()):
+                raise ValueError(f"nonfinite polish parameter: {prefix}{pname}")
         out: dict[str, Tensor] = {}
         if self.fmt == "binary_affine":
             if self.scale is None or self.mid is None:
@@ -177,6 +181,9 @@ class PolishableMatrix(nn.Module):
             out[prefix + "sparse_rows"] = self.sp_rows.cpu()
             out[prefix + "sparse_cols"] = self.sp_cols.cpu()
             out[prefix + "sparse_vals"] = self.sp_vals.detach().half().cpu()
+        for name, tensor in out.items():
+            if tensor.is_floating_point() and not bool(torch.isfinite(tensor).all()):
+                raise ValueError(f"nonfinite exported polish tensor: {name}")
         return out
 
 
@@ -211,8 +218,9 @@ def forward_drafter_diff(
             if f"blk.{i}.attn_v.weight" in mods
             else al.v_weight
         )
+        k_norm = norm_params.get(f"blk.{i}.attn_k_norm.weight", al.k_norm)
         k = rope(
-            rms(F.linear(encoded, wk).view(-1, cfg.kv_heads, cfg.head_dim), al.k_norm, cfg.epsilon),
+            rms(F.linear(encoded, wk).view(-1, cfg.kv_heads, cfg.head_dim), k_norm, cfg.epsilon),
             pos_ctx,
             cfg.theta,
         )
@@ -257,14 +265,16 @@ def forward_drafter_diff(
             if f"blk.{i}.attn_output.weight" in mods
             else al.o_weight
         )
+        q_norm = norm_params.get(f"blk.{i}.attn_q_norm.weight", al.q_norm)
+        k_norm = norm_params.get(f"blk.{i}.attn_k_norm.weight", al.k_norm)
         q = rope(
-            rms(F.linear(norm, wq).view(-1, cfg.heads, cfg.head_dim), al.q_norm, cfg.epsilon),
+            rms(F.linear(norm, wq).view(-1, cfg.heads, cfg.head_dim), q_norm, cfg.epsilon),
             flat,
             cfg.theta,
         )
         k = cache_storage(
             rope(
-                rms(F.linear(norm, wk).view(-1, heads, cfg.head_dim), al.k_norm, cfg.epsilon),
+                rms(F.linear(norm, wk).view(-1, heads, cfg.head_dim), k_norm, cfg.epsilon),
                 flat,
                 cfg.theta,
             )
@@ -298,7 +308,8 @@ def forward_drafter_diff(
             v.view(count, slots, heads, cfg.head_dim).permute(2, 0, 1, 3),
         ).view(heads, count, groups, slots, cfg.head_dim)
         residual = state + F.linear(attended.permute(1, 3, 0, 2, 4).reshape(count * slots, -1), wo)
-        state = residual + drafter.ffn(rms(residual, al.ffn_norm, cfg.epsilon), fl)
+        ffn_norm = norm_params.get(f"blk.{i}.ffn_norm.weight", al.ffn_norm)
+        state = residual + drafter.ffn(rms(residual, ffn_norm, cfg.epsilon), fl)
     out_n = norm_params.get("output_norm.weight", drafter.out_norm)
     return rms(state, out_n, cfg.epsilon).view(count, slots, cfg.hidden)[:, 1:, :]
 
@@ -374,12 +385,25 @@ def polish_package(
     opt = torch.optim.AdamW(params, lr=lr, weight_decay=0.0)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=steps, eta_min=lr * 0.1)
     rng = torch.Generator().manual_seed(seed)
-    loaded_caps = [
-        cap
-        for cap_path in expand_capture_paths(captures)
-        if len((cap := load_wsp_capture(cap_path, hidden=bundle.geometry.hidden)).anchors)
-        >= anchors_per_step
-    ]
+    expected_fusion_sha: str | None = None
+    loaded_caps: list[WspCapture] = []
+    for cap_path in expand_capture_paths(captures):
+        cap = load_wsp_capture(cap_path, hidden=bundle.geometry.hidden)
+        if cap.fused:
+            meta_path = (
+                cap_path / "fused-metadata.json"
+                if cap_path.is_dir() and (cap_path / "fused-metadata.json").is_file()
+                else cap_path / "training-metadata.json"
+                if cap_path.is_dir()
+                else cap_path
+            )
+            cap_fusion_sha = string(read_json(meta_path)["fusion_sha256"])
+            if expected_fusion_sha is None:
+                expected_fusion_sha = fusion_identity(bundle.fc_weight)
+            if cap_fusion_sha != expected_fusion_sha:
+                raise ValueError("fused capture fusion_sha256 does not match drafter fc.weight")
+        if len(cap.anchors) >= anchors_per_step:
+            loaded_caps.append(cap)
     if not loaded_caps:
         raise ValueError("no eligible calibration captures for WSP polish")
     if drafter.active_shortlist_indices is not None:
@@ -436,24 +460,40 @@ def polish_package(
                     loss = (mse + ce_weight * ce) / grad_accum
                 else:
                     loss = mse / grad_accum
+            if not bool(torch.isfinite(loss)):
+                raise ValueError("nonfinite polish loss")
             torch.autograd.backward(loss)
             step_loss += float(loss.item())
-        torch.nn.utils.clip_grad_norm_(params, 0.5)
-        opt.step()
-        sched.step()
         if not math.isfinite(step_loss):
             raise ValueError("nonfinite polish loss")
+        for param in params:
+            if param.grad is not None and not bool(torch.isfinite(param.grad).all()):
+                raise ValueError("nonfinite polish gradient")
+        grad_norm = torch.nn.utils.clip_grad_norm_(params, 0.5)
+        if not bool(torch.isfinite(grad_norm)):
+            raise ValueError("nonfinite polish gradient")
+        opt.step()
+        for param in params:
+            if not bool(torch.isfinite(param.detach()).all()):
+                raise ValueError("nonfinite polish parameter")
+        sched.step()
         losses.append(step_loss)
+    for param in params:
+        if not bool(torch.isfinite(param.detach()).all()):
+            raise ValueError("nonfinite polish parameter")
     max_param_delta = max(
         float((p.detach() - p0).abs().max().item()) for p, p0 in zip(params, init_snap, strict=True)
     )
-    if max_param_delta <= 1e-6:
+    if not math.isfinite(max_param_delta) or max_param_delta <= 1e-6:
         raise ValueError("WSP polish produced zero parameter change")
     new_tensors = dict(tensors)
     for mname, mod in mods_by_name.items():
         new_tensors.update(mod.export_tensors(f"{mname}__"))
     for nname, raw_tkey in record(manifest.get("norms", {})).items():
-        new_tensors[string(raw_tkey)] = norms_by_name[nname].detach().cpu()
+        norm_tensor = norms_by_name[nname].detach().cpu()
+        if not bool(torch.isfinite(norm_tensor).all()):
+            raise ValueError(f"nonfinite exported polish norm: {nname}")
+        new_tensors[string(raw_tkey)] = norm_tensor
     final_name = out_name if out_name is not None else out_pkg.name
     loss_start = round(sum(losses[:8]) / min(8, len(losses)), 5)
     loss_end = round(sum(losses[-8:]) / min(8, len(losses)), 5)

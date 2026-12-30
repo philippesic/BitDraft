@@ -56,7 +56,8 @@ def identities(row: Record) -> set[str]:
     names: set[str] = set()
     for value in family_identifiers(row):
         names.update(aliases(value))
-    tools = [record(v) for v in sequence(row.get("tools", []))]
+    raw_tools = row.get("tools") or row.get("source_tools") or []
+    tools = [record(v) for v in sequence(raw_tools)]
     if tools and not _is_openhands_tools(row, tools):
         names.update(tool_families(tools))
         for tool in tools:
@@ -117,7 +118,7 @@ def passages(row: Record) -> set[str]:
         for text in fragments(row.get(key)):
             turns.add(text)
             parts.append(text)
-    raw_tools = sequence(row.get("tools", [])) if row.get("tools") else []
+    raw_tools = sequence(row.get("tools") or row.get("source_tools") or [])
     if raw_tools and not _is_openhands_tools(row, raw_tools):
         for raw in raw_tools:
             function = record(record(raw).get("function", raw))

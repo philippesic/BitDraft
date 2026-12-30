@@ -164,16 +164,77 @@ def test_concurrent_uses_wave_span() -> None:
     assert data["2"]["target"]["seconds"] == 32
 
 
-def test_bfcl_shape_does_not_count_plain_or_partial_answers() -> None:
-    from bitdraft.eval.suite13_report import call_shape
+def test_bfcl_shape_does_not_count_plain_or_partial_answers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from bitdraft.eval import suite13, suite13_data
+    from bitdraft.eval.suite13_report import call_shape, tool_audit
+    from bitdraft.io import canonical_json
 
     offered = {"weather": {"town"}}
     good = "<tool_call>\n<function=weather>\n<parameter=town>Rome</parameter>\n</function>\n</tool_call>"
     assert call_shape(good * 2, offered) == "complete_named_call"
     assert call_shape("Sunny", offered) == "no_call"
+    assert call_shape("", offered) == "no_call"
+    assert call_shape("   \n\t ", offered) == "no_call"
     assert call_shape(good[:-1], offered) == "incomplete"
     assert call_shape(good.replace("town", "name"), offered) == "missing_required"
     assert call_shape(good.replace("weather", "news"), offered) == "unknown_function"
+
+    # E07: tool_audit classifies empty/whitespace BFCL responses as no_call and rejects non-str
+    files = {}
+    for kind in suite13_data.KINDS:
+        rel = f"update-gate/inputs/BFCL_v3_{kind}.json"
+        p = tmp_path / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        if kind == "simple":
+            p.write_bytes(
+                b"".join(
+                    canonical_json(
+                        dict(
+                            id=f"c{i}",
+                            question=[[suite13_data.user("q")]],
+                            function=[
+                                dict(
+                                    name="weather",
+                                    description="Forecast",
+                                    parameters=dict(
+                                        type="object",
+                                        required=["town"],
+                                        properties=dict(town=dict(type="string")),
+                                    ),
+                                )
+                            ],
+                        )
+                    )
+                    for i in (1, 2)
+                )
+            )
+        else:
+            p.write_bytes(b"")
+        files[rel] = sha256_file(p)
+    inp = write_json(tmp_path / "inputs.json", dict(files=files))
+    monkeypatch.setattr(suite13, "INPUTS", inp)
+    monkeypatch.setattr(suite13, "INPUT_HASH", sha256_file(inp))
+    run = tmp_path / "run"
+    write_json(
+        run / "public/b1-target/1.json", dict(rows=[dict(id="bfcl:c1", response=dict(content=""))])
+    )
+    write_json(
+        run / "public/b1-target/2.json",
+        dict(rows=[dict(id="bfcl:c2", response=dict(content="  \n "))]),
+    )
+    rows: list[Row] = [
+        dict(id="bfcl:c1", arm="target", scenario="tools"),
+        dict(id="bfcl:c2", arm="target", scenario="tools"),
+    ]
+    assert tool_audit(tmp_path, run, "public", rows) == {"no_call": 2}
+    write_json(
+        run / "public/b1-target/1.json",
+        dict(rows=[dict(id="bfcl:c1", response=dict(content=None))]),
+    )
+    with pytest.raises(ValueError, match="must be a string"):
+        tool_audit(tmp_path, run, "public", rows)
 
 
 def test_historical_runs_cannot_become_release_reports() -> None:
@@ -330,6 +391,13 @@ def _write_gguf(
     w1ax: int | None = None,
     wsp: int | None = None,
     shortlist_size: int | None = None,
+    shortlist_array: list[object] | None = None,
+    rows_only: bool = False,
+    derived_type: int | None = None,
+    tied: bool = False,
+    shortlist_tensor_rows: int | None = None,
+    block_count: int | None = 1,
+    ffn_projections: tuple[str, ...] = ("gate", "up", "down"),
     tag: str = "",
 ) -> Path:
     import gguf
@@ -338,15 +406,96 @@ def _write_gguf(
     writer = gguf.GGUFWriter(str(path), arch)
     if tag:
         writer.add_string("general.name", tag)
+    if arch == "dflash" and block_count is not None:
+        writer.add_uint32("dflash.block_count", block_count)
     if w1ax is not None:
         writer.add_uint32("dflash.w1ax.version", w1ax)
     if wsp is not None:
         writer.add_uint32("dflash.wsp.version", wsp)
+    if tied:
+        writer.add_bool("dflash.component.tied", True)
+    if shortlist_array is not None:
+        writer.add_array("dflash.vocab_shortlist", shortlist_array)
+    elif shortlist_size is not None:
+        writer.add_array("dflash.vocab_shortlist", list(range(shortlist_size)))
     if shortlist_size is not None:
         writer.add_uint32("dflash.vocab_shortlist.size", shortlist_size)
+    if rows_only:
+        writer.add_bool("dflash.vocab_shortlist.rows_only", True)
+    if derived_type is not None:
+        writer.add_uint32("dflash.vocab_shortlist.derived_type", derived_type)
+    if shortlist_tensor_rows is not None:
+        writer.add_uint32("dflash.embedding_length", 256)
+        width = gguf.GGML_QUANT_SIZES[gguf.GGMLQuantizationType.Q4_K][1]
+        writer.add_tensor(
+            "token_embd.shortlist",
+            np.zeros((shortlist_tensor_rows, width), dtype=np.uint8),
+            raw_dtype=gguf.GGMLQuantizationType.Q4_K,
+        )
+    if arch == "dflash" and w1ax is None and block_count is not None:
+        width = gguf.GGML_QUANT_SIZES[gguf.GGMLQuantizationType.Q4_K][1]
+        for layer in range(block_count):
+            for proj in ffn_projections:
+                writer.add_tensor(
+                    f"blk.{layer}.ffn_{proj}.weight",
+                    np.zeros((1, width), dtype=np.uint8),
+                    raw_dtype=gguf.GGMLQuantizationType.Q4_K,
+                )
+        for pname in ("fc.weight",) + tuple(
+            f"blk.{layer}.attn_{proj}.weight"
+            for layer in range(block_count)
+            for proj in ("q", "k", "v", "output")
+        ):
+            writer.add_tensor(
+                pname,
+                np.zeros((2, 2), dtype=np.float32),
+                raw_dtype=gguf.GGMLQuantizationType.F32,
+            )
+    elif arch == "dflash" and w1ax in (1, 2) and block_count is not None and block_count > 0:
+        writer.add_array(
+            "dflash.w1ax.tensors",
+            [
+                f"blk.{layer}.ffn_{proj}.weight"
+                for layer in range(block_count)
+                for proj in ("gate", "up", "down")
+            ],
+        )
+        for layer in range(block_count):
+            for proj in ("gate", "up", "down"):
+                stem = f"blk.{layer}.ffn_{proj}"
+                writer.add_tensor(
+                    f"{stem}.w1a1_packed",
+                    np.zeros((2, 1), dtype=np.int32),
+                    raw_dtype=gguf.GGMLQuantizationType.I32,
+                )
+                writer.add_tensor(
+                    f"{stem}.w1a1_scale",
+                    np.ones((2,), dtype=np.float32),
+                    raw_dtype=gguf.GGMLQuantizationType.F32,
+                )
+                if w1ax == 2:
+                    writer.add_tensor(
+                        f"{stem}.w1ax_midpoint",
+                        np.zeros((2,), dtype=np.float32),
+                        raw_dtype=gguf.GGMLQuantizationType.F32,
+                    )
+                    if proj != "up":
+                        writer.add_tensor(
+                            f"{stem}.w1ax_gain",
+                            np.ones((2,), dtype=np.float32),
+                            raw_dtype=gguf.GGMLQuantizationType.F32,
+                        )
+        proj_dtype = gguf.GGMLQuantizationType.I8 if wsp == 1 else gguf.GGMLQuantizationType.F32
+        proj_np = np.int8 if wsp == 1 else np.float32
+        for pname in ("fc.weight",) + tuple(
+            f"blk.{layer}.attn_{proj}.weight"
+            for layer in range(block_count)
+            for proj in ("q", "k", "v", "output")
+        ):
+            writer.add_tensor(pname, np.zeros((2, 2), dtype=proj_np), raw_dtype=proj_dtype)
     writer.write_header_to_file()
     writer.write_kv_data_to_file()
-    writer.write_ti_data_to_file()
+    writer.write_tensors_to_file()
     writer.close()
     return path
 
@@ -356,9 +505,28 @@ def test_gguf_witness_and_target_cannot_speculate_command(tmp_path: Path) -> Non
 
     target = _write_gguf(tmp_path / "target.gguf", "qwen35", tag="target")
     stock = _write_gguf(tmp_path / "stock.gguf", "dflash", tag="stock")
-    w1m = _write_gguf(tmp_path / "w1m.gguf", "dflash", w1ax=2, shortlist_size=65536, tag="w1m")
+    w1m = _write_gguf(tmp_path / "w1m.gguf", "dflash", w1ax=2, shortlist_size=16, tag="w1m")
     wsp = _write_gguf(
-        tmp_path / "wsp.gguf", "dflash", w1ax=2, wsp=1, shortlist_size=24576, tag="wsp"
+        tmp_path / "wsp.gguf",
+        "dflash",
+        w1ax=2,
+        wsp=1,
+        shortlist_size=12,
+        rows_only=True,
+        shortlist_tensor_rows=12,
+        tied=True,
+        tag="wsp",
+    )
+    derived_wsp = _write_gguf(
+        tmp_path / "derived_wsp.gguf",
+        "dflash",
+        w1ax=2,
+        wsp=1,
+        shortlist_size=12,
+        rows_only=True,
+        derived_type=12,
+        tied=True,
+        tag="derived_wsp",
     )
     bad_wsp = _write_gguf(tmp_path / "bad_wsp.gguf", "dflash", w1ax=2, wsp=2, tag="bad")
     raw = tmp_path / "plain.bin"
@@ -366,16 +534,152 @@ def test_gguf_witness_and_target_cannot_speculate_command(tmp_path: Path) -> Non
 
     assert gguf_witness(target, "none") == dict(
         architecture="qwen35",
+        block_count=None,
+        vocab_size=None,
+        has_d2t=False,
         w1ax_version=None,
         wsp_version=None,
         shortlist_size=None,
+        has_embedded_shortlist=False,
+        shortlist_rows_only=False,
+        has_shortlist_tensor=False,
+        shortlist_derived_type=None,
         ffn_weights={},
     )
-    assert gguf_witness(stock, "dflash")["architecture"] == "dflash"
+    stock_w = gguf_witness(stock, "dflash")
+    assert stock_w["architecture"] == "dflash" and stock_w["block_count"] == 1
+    assert len(stock_w["ffn_weights"]) == 3
     assert gguf_witness(w1m, "w1m")["w1ax_version"] == 2
     assert gguf_witness(wsp, "wsp") == dict(
-        architecture="dflash", w1ax_version=2, wsp_version=1, shortlist_size=24576, ffn_weights={}
+        architecture="dflash",
+        block_count=1,
+        vocab_size=None,
+        has_d2t=False,
+        w1ax_version=2,
+        wsp_version=1,
+        shortlist_size=12,
+        has_embedded_shortlist=True,
+        shortlist_rows_only=True,
+        has_shortlist_tensor=True,
+        shortlist_derived_type=None,
+        ffn_weights={},
     )
+    assert gguf_witness(derived_wsp, "wsp") == dict(
+        architecture="dflash",
+        block_count=1,
+        vocab_size=None,
+        has_d2t=False,
+        w1ax_version=2,
+        wsp_version=1,
+        shortlist_size=12,
+        has_embedded_shortlist=True,
+        shortlist_rows_only=True,
+        has_shortlist_tensor=False,
+        shortlist_derived_type="Q4_K",
+        ffn_weights={},
+    )
+
+    # E03 negatives: incomplete FFN, non-INT32 shortlist array, size/rows_only/derived_type mismatches
+    partial_ffn = _write_gguf(
+        tmp_path / "partial.gguf", "dflash", block_count=2, ffn_projections=("gate", "up")
+    )
+    with pytest.raises(ValueError, match="complete 3\\*n_layers"):
+        gguf_witness(partial_ffn, "dflash")
+    for tag, bad_arr in (("str", ["a", "b"]), ("flt", [1.0, 2.0])):
+        bad_arr_gguf = _write_gguf(
+            tmp_path / f"sl-{tag}.gguf",
+            "dflash",
+            w1ax=2,
+            shortlist_size=2,
+            shortlist_array=list(bad_arr),
+        )
+        with pytest.raises(ValueError, match="INT32 array"):
+            gguf_witness(bad_arr_gguf, "w1m")
+    sl_underfilled = _write_gguf(
+        tmp_path / "sl-underfilled.gguf",
+        "dflash",
+        w1ax=2,
+        shortlist_size=16,
+        shortlist_array=[1, 2, 3],
+    )
+    assert gguf_witness(sl_underfilled, "w1m")["shortlist_size"] == 3
+    sl_unrestricted = _write_gguf(
+        tmp_path / "sl-unrestricted.gguf",
+        "dflash",
+        w1ax=2,
+        shortlist_size=0,
+        shortlist_array=[1, 2, 3],
+    )
+    assert gguf_witness(sl_unrestricted, "w1m")["shortlist_size"] == 3
+    sl_overflow = _write_gguf(
+        tmp_path / "sl-overflow.gguf",
+        "dflash",
+        w1ax=2,
+        shortlist_size=2,
+        shortlist_array=[1, 2, 3],
+    )
+    with pytest.raises(ValueError, match="exceeds dflash.vocab_shortlist.size"):
+        gguf_witness(sl_overflow, "w1m")
+    bad_rows_only = _write_gguf(
+        tmp_path / "bad-ro.gguf", "dflash", w1ax=2, shortlist_size=8, rows_only=True
+    )
+    with pytest.raises(ValueError, match="token_embd.shortlist"):
+        gguf_witness(bad_rows_only, "w1m")
+    bad_sl_tensor = _write_gguf(
+        tmp_path / "bad-sl-t.gguf",
+        "dflash",
+        w1ax=2,
+        shortlist_size=8,
+        rows_only=True,
+        shortlist_tensor_rows=4,
+    )
+    with pytest.raises(ValueError, match="row count differs"):
+        gguf_witness(bad_sl_tensor, "w1m")
+    bad_derived_no_ro = _write_gguf(
+        tmp_path / "bad-der-no-ro.gguf",
+        "dflash",
+        w1ax=2,
+        shortlist_size=8,
+        derived_type=12,
+        tied=True,
+    )
+    with pytest.raises(ValueError, match="derived_type requires rows_only"):
+        gguf_witness(bad_derived_no_ro, "w1m")
+    for bad_dt in (0, 19, 999):
+        bad_derived_kind = _write_gguf(
+            tmp_path / f"bad-der-{bad_dt}.gguf",
+            "dflash",
+            w1ax=2,
+            shortlist_size=8,
+            rows_only=True,
+            derived_type=bad_dt,
+            tied=True,
+        )
+        with pytest.raises(ValueError, match="invalid dflash.vocab_shortlist.derived_type"):
+            gguf_witness(bad_derived_kind, "w1m")
+    bad_derived_untied = _write_gguf(
+        tmp_path / "bad-der-untied.gguf",
+        "dflash",
+        w1ax=2,
+        shortlist_size=8,
+        rows_only=True,
+        derived_type=12,
+        tied=False,
+    )
+    with pytest.raises(ValueError, match="dflash.component.tied"):
+        gguf_witness(bad_derived_untied, "w1m")
+    bad_derived_with_tensor = _write_gguf(
+        tmp_path / "bad-der-tensor.gguf",
+        "dflash",
+        w1ax=2,
+        shortlist_size=8,
+        rows_only=True,
+        derived_type=12,
+        tied=True,
+        shortlist_tensor_rows=8,
+    )
+    with pytest.raises(ValueError, match="cannot carry token_embd.shortlist"):
+        gguf_witness(bad_derived_with_tensor, "w1m")
 
     with pytest.raises(ValueError, match="not a GGUF"):
         gguf_witness(raw, "dflash")

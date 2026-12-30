@@ -110,6 +110,11 @@ def stream_gguf(output: Path, writer: GGUFWriterProto, tensors: Sequence[ExportT
             os.fsync(sink.fileno())
         verify_gguf(tmp, tensors)
         os.replace(tmp, output)
+        directory = os.open(output.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
@@ -198,6 +203,54 @@ def _verify_finite(model: W1M) -> None:
             raise ValueError("nonfinite model tensor before export")
 
 
+def _verify_frozen_operand(
+    name: str,
+    raw_shape: tuple[int, ...],
+    kind_name: str,
+    raw_bytes: bytes,
+    operand: Tensor,
+) -> tuple[NativeArray, object]:
+    api = gguf_api()
+    array = cast(NativeArray, np.frombuffer(raw_bytes, dtype=np.uint8).reshape(raw_shape))
+    native_kind = quant_type(kind_name)
+    if len(raw_shape) == 2 and operand.ndim == 2 and raw_shape[0] == operand.shape[0]:
+        # Verify large frozen tables (e.g. 248K x 2560 Q4_K vocab) in bounded row chunks
+        # to avoid a multi-GB peak RAM spike while keeping bit-exact verification.
+        rows_total = raw_shape[0]
+        cols_total = int(operand.shape[1])
+        for r0 in range(0, rows_total, 4096):
+            r1 = min(rows_total, r0 + 4096)
+            deq = np.ascontiguousarray(
+                api.dequantize(array[r0:r1], native_kind).reshape((r1 - r0, cols_total)),
+                dtype=np.float32,
+            )
+            if not torch.equal(torch.from_numpy(deq), operand[r0:r1].detach().cpu()):
+                raise ValueError("frozen execution/export operands disagree: " + name)
+    else:
+        deq = np.ascontiguousarray(
+            api.dequantize(array, native_kind).reshape(tuple(operand.shape)), dtype=np.float32
+        )
+        if not torch.equal(torch.from_numpy(deq), operand.detach().cpu()):
+            raise ValueError("frozen execution/export operands disagree: " + name)
+    return array, native_kind
+
+
+def _frozen_tables(model: W1M, *, include_vocabulary: bool) -> dict[str, Tensor]:
+    frozen: dict[str, Tensor] = {"fc.weight": model.fusion.operand}
+    if include_vocabulary:
+        frozen["output.weight"] = model.vocabulary
+    for index, module in enumerate(model.blocks):
+        block = cast(Layer, module)
+        for part, operand in (
+            ("attn_q", block.query.operand),
+            ("attn_k", block.key.operand),
+            ("attn_v", block.value.operand),
+            ("attn_output", block.output.operand),
+        ):
+            frozen[f"blk.{index}.{part}.weight"] = operand
+    return frozen
+
+
 def export_w1m(model: W1M, output: Path, metadata: Record | None = None) -> Record:
     if model.plain:
         raise ValueError("W1Ax export requires one-bit feed-forward projections")
@@ -253,19 +306,9 @@ def export_w1m(model: W1M, output: Path, metadata: Record | None = None) -> Reco
     tensors: list[ExportTensor] = [
         ExportTensor(name, _f32(val), kinds.F32, "F32") for name, val in _model_norms(model).items()
     ]
-    frozen: dict[str, Tensor] = {
-        "fc.weight": model.fusion.operand,
-        "output.weight": model.vocabulary,
-    }
+    frozen = _frozen_tables(model, include_vocabulary=True)
     for index, module in enumerate(model.blocks):
         block = cast(Layer, module)
-        for part, operand in (
-            ("attn_q", block.query.operand),
-            ("attn_k", block.key.operand),
-            ("attn_v", block.value.operand),
-            ("attn_output", block.output.operand),
-        ):
-            frozen[f"blk.{index}.{part}.weight"] = operand
         if (
             isinstance(block.gate, Projection)
             and isinstance(block.up, Projection)
@@ -311,28 +354,9 @@ def export_w1m(model: W1M, output: Path, metadata: Record | None = None) -> Reco
     if len(cached) != len(model.native_codes) or set(cached) != set(frozen):
         raise ValueError("native frozen code coverage differs")
     for name, (raw_shape, kind_name, raw_bytes) in cached.items():
-        array = cast(NativeArray, np.frombuffer(raw_bytes, dtype=np.uint8).reshape(raw_shape))
-        native_kind = quant_type(kind_name)
-        operand = frozen[name]
-        if len(raw_shape) == 2 and operand.ndim == 2 and raw_shape[0] == operand.shape[0]:
-            # Verify large frozen tables (e.g. 248K x 2560 Q4_K vocab) in bounded row chunks
-            # to avoid a multi-GB peak RAM spike while keeping bit-exact verification.
-            rows_total = raw_shape[0]
-            cols_total = int(operand.shape[1])
-            for r0 in range(0, rows_total, 4096):
-                r1 = min(rows_total, r0 + 4096)
-                deq = np.ascontiguousarray(
-                    api.dequantize(array[r0:r1], native_kind).reshape((r1 - r0, cols_total)),
-                    dtype=np.float32,
-                )
-                if not torch.equal(torch.from_numpy(deq), operand[r0:r1].detach().cpu()):
-                    raise ValueError("frozen execution/export operands disagree: " + name)
-        else:
-            deq = np.ascontiguousarray(
-                api.dequantize(array, native_kind).reshape(tuple(operand.shape)), dtype=np.float32
-            )
-            if not torch.equal(torch.from_numpy(deq), operand.detach().cpu()):
-                raise ValueError("frozen execution/export operands disagree: " + name)
+        array, native_kind = _verify_frozen_operand(
+            name, raw_shape, kind_name, raw_bytes, frozen[name]
+        )
         tensors.append(ExportTensor(name, array, native_kind, kind_name))
     stream_gguf(output, writer, tensors)
     return {
@@ -381,7 +405,17 @@ def export_plain(model: W1M, baseline: Path, quantizer: Path, output: Path) -> R
     with ThreadPoolExecutor(max_workers=6) as pool:
         coded_ffn = dict(pool.map(encode_ffn, model.feed_forward_types))
     norms = _model_norms(model)
-    frozen = {name: data for name, _, _, data in model.native_codes if name != "output.weight"}
+    live_frozen = _frozen_tables(model, include_vocabulary=False)
+    cached_frozen = {
+        name: (shape, kind, data)
+        for name, shape, kind, data in model.native_codes
+        if name != "output.weight"
+    }
+    if set(cached_frozen) != set(live_frozen):
+        raise ValueError("native frozen code coverage differs")
+    for name, (raw_shape, kind_name, raw_bytes) in cached_frozen.items():
+        _verify_frozen_operand(name, raw_shape, kind_name, raw_bytes, live_frozen[name])
+    frozen = {name: data for name, (_, _, data) in cached_frozen.items()}
     kinds = api.GGMLQuantizationType
     tensors: list[ExportTensor] = []
     for item in reader.tensors:

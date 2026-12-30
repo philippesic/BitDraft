@@ -1,7 +1,7 @@
 import fcntl
 import re
 from collections import Counter, defaultdict
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from functools import lru_cache
 from pathlib import Path
 
@@ -12,6 +12,7 @@ from bitdraft.data.protection import (
     has_heldout_identity,
     has_heldout_record_identity,
     protected_names,
+    sensitive_text,
     source_names,
 )
 from bitdraft.data.streams import check_shard_provenance, provenance, shard_binding, verified_shard
@@ -37,6 +38,22 @@ POLICY = "isolation-1.3-v1"
 POLICY_V2 = "isolation-1.3-v2"
 POLICIES = frozenset({POLICY, POLICY_V2})
 GATE_LINKS_SCHEMA = "isolation-gate-links-v1"
+WORKER_CLEARANCE_SCHEMA = "isolation-worker-clearance-v1"
+WORKER_PHASES = frozenset({"write", "replay", "train"})
+WORKER_CLEARANCE_KEYS = frozenset(
+    {
+        "schema",
+        "phase",
+        "target_sha256",
+        "purpose",
+        "receipt_sha256",
+        "protection_digests",
+        "banks",
+        "streams",
+        "admissions",
+        "bundle_sha256",
+    }
+)
 GATE_ARCHIVE = {
     "long-input": "6395641e4d903e0ce153fd4bf6cbc619ccaa22e270dfb7bb0558d44bd0887bac",
 }
@@ -516,6 +533,7 @@ def audit(spec: Path, output: Path, review: Path | None = None, activate: bool =
     known_gate: dict[str, tuple[int, Record]] = {}
     suite_contents: set[str] = set()
     dev_admissions: set[str] = set()
+    tag_digests: dict[str, str] = {}
     for entry in source:
         role = string(entry["role"])
         row = record(entry["row"])
@@ -530,6 +548,7 @@ def audit(spec: Path, output: Path, review: Path | None = None, activate: bool =
             if gate_sha in known_gate:
                 raise ValueError("duplicate frozen gate record")
             known_gate[gate_sha] = (counts[role], row)
+        tag_digests[tag] = canonical_identity(row)
         index.add(tag, row)
         if role.startswith("suite-") and role != "suite-text":
             reverse.add(tag, row)
@@ -554,12 +573,14 @@ def audit(spec: Path, output: Path, review: Path | None = None, activate: bool =
             links_path, workload_hashes, known_gate
         )
     findings: list[Record] = []
+    finding_keys: list[str] = []
     verified_links: list[Record] = []
     dev_links: dict[str, str] = {}
     used_links: set[tuple[str, str]] = set()
     for workload_sha, kind, row in _bench_entries(files):
         tag = label(kind)
         row_sha = canonical_identity(row)
+        tag_digests[tag] = row_sha
         linked = False
         if schema == POLICY_V2 and workload_sha is not None:
             id_key = (workload_sha, string(row["id"]))
@@ -583,6 +604,17 @@ def audit(spec: Path, output: Path, review: Path | None = None, activate: bool =
                             benchmark=kind,
                             rows=[counts[kind]],
                             reasons=["identity"],
+                        )
+                    )
+                    finding_keys.append(
+                        canonical_identity(
+                            {
+                                "content_digest_pair": canonical_identity(
+                                    ["reserved/0", [row_sha]]
+                                ),
+                                "reasons": ["identity"],
+                                "policy": schema,
+                            }
                         )
                     )
                 verified_links.append(
@@ -623,6 +655,15 @@ def audit(spec: Path, output: Path, review: Path | None = None, activate: bool =
             findings.append(
                 dict(train="reserved/0", benchmark=kind, rows=[counts[kind]], reasons=["identity"])
             )
+            finding_keys.append(
+                canonical_identity(
+                    {
+                        "content_digest_pair": canonical_identity(["reserved/0", [row_sha]]),
+                        "reasons": ["identity"],
+                        "policy": schema,
+                    }
+                )
+            )
         if "token_sha256" in row:
             dev_admissions.add(dev_key(row, string(row["token_sha256"])))
         index.add(tag, row)
@@ -638,18 +679,31 @@ def audit(spec: Path, output: Path, review: Path | None = None, activate: bool =
         if canonical_identity(sorted(hashes)) != PUBLIC_LONG_RECORDS:
             raise ValueError("unrecognized public long-input panel")
 
-    def note(tag: str, hits: dict[str, set[str]]) -> None:
+    def note(tag: str, hits: dict[str, set[str]], train_digest: str) -> None:
         groups: dict[tuple[str, tuple[str, ...]], list[int]] = defaultdict(list)
         for other, reasons in hits.items():
             kind, _, position = other.partition("/")
             groups[kind, tuple(sorted(reasons))].append(int(position or 0))
         for (kind, why), positions in sorted(groups.items()):
-            findings.append(
-                dict(train=tag, benchmark=kind, rows=sorted(positions), reasons=list(why))
+            ordered = sorted(positions)
+            bench_digests = sorted(
+                tag_digests.get(f"{kind}/{pos}", f"{kind}/{pos}") for pos in ordered
+            )
+            pair_digest = canonical_identity([train_digest, bench_digests])
+            findings.append(dict(train=tag, benchmark=kind, rows=ordered, reasons=list(why)))
+            finding_keys.append(
+                canonical_identity(
+                    {
+                        "content_digest_pair": pair_digest,
+                        "reasons": list(why),
+                        "policy": schema,
+                    }
+                )
             )
 
     screens: dict[str, str] = {}
     admissions: set[str] = set()
+    sensitive_rejections: list[Record] = []
     dependencies = set(dev_pins)
     if links_path is not None:
         dependencies.add(links_path)
@@ -672,7 +726,7 @@ def audit(spec: Path, output: Path, review: Path | None = None, activate: bool =
             ):
                 raise ValueError("invalid screening bank or duplicate view")
             screens[key] = canonical_identity(screen)
-            note(label(purpose), index.matches(row) | identity_hits(row, excluded, suite))
+            note(label(purpose), index.matches(row) | identity_hits(row, excluded, suite), key)
     for path in files["streams"]:
         shard = read_json(path)
         rows = [record(v) for v in sequence(shard["records"])]
@@ -694,8 +748,28 @@ def audit(spec: Path, output: Path, review: Path | None = None, activate: bool =
                 or stream["target_sha256"] != TARGET
             ):
                 raise ValueError("writer outside screened banks")
-            admissions.add(canonical_identity([screen_id, stream["tokens_sha256"]]))
-            note(label("generated"), index.matches(view) | identity_hits(view, excluded, suite))
+            admission_digest = canonical_identity([screen_id, stream["tokens_sha256"]])
+            tag = label("generated")
+            answer_row: Record = {
+                "source": row.get("source"),
+                "messages": [{"role": "assistant", "content": string(view["answer"])}],
+                "tools": [],
+            }
+            if sensitive_text(answer_row):
+                sensitive_rejections.append(
+                    {
+                        "train": tag,
+                        "reason": "sensitive_answer",
+                        "admission_sha256": admission_digest,
+                    }
+                )
+            else:
+                admissions.add(admission_digest)
+            note(
+                tag,
+                index.matches(view) | identity_hits(view, excluded, suite),
+                admission_digest,
+            )
     del index
     previous: Counter[str] = Counter()
     for entry in json_rows(snapshot):
@@ -705,12 +779,13 @@ def audit(spec: Path, output: Path, review: Path | None = None, activate: bool =
         row = record(entry["row"])
         previous[role] += 1
         tag = f"{role}/{previous[role]}"
+        row_digest = canonical_identity(row)
         if role == "review":
             if imports.docs:
-                note(tag, imports.matches(row))
+                note(tag, imports.matches(row), row_digest)
         else:
             view = stream_view(row, decoder) if role == "prior-stream" else row
-            note(tag, reverse.matches(view))
+            note(tag, reverse.matches(view), row_digest)
     inputs(spec)
     if binding != canonical_identity([schema, read_json(spec)]) or any(
         sha256_file(ledger) != digest for ledger, digest in dev_pins.items()
@@ -730,14 +805,19 @@ def audit(spec: Path, output: Path, review: Path | None = None, activate: bool =
     report: Record = dict(
         schema=schema,
         binding=binding,
+        snapshot_sha256=string(record(raw_spec["snapshot"])["sha256"]),
+        inventory=inventory_hashes(raw_spec),
         coverage=dict(counts),
         findings=findings,
+        finding_keys=finding_keys,
         history_complete=False,
         counts_are_views=True,
         identity_counts=dict(
             split=len(sequence(policy["excluded"])), suite=len(sequence(policy["suite"]))
         ),
         generated_admissions=len(admissions),
+        sensitive_answer_rejections=sensitive_rejections,
+        sensitive_answer_rejection_count=len(sensitive_rejections),
         flagged_training=affected("train"),
         flagged_benchmarks=affected("benchmark"),
         pairs=sum(len(sequence(f["rows"])) for f in findings),
@@ -763,7 +843,7 @@ def audit(spec: Path, output: Path, review: Path | None = None, activate: bool =
         quarantined.clear()
         decisions = read_json(review)
         string(decisions["reviewer"])
-        cleared = record(decisions["false_positives"])
+        cleared = dict(record(decisions["false_positives"]))
         if decisions["report_sha256"] != digest or decisions["semantic_review"] != "clear":
             raise ValueError("stale or incomplete semantic review")
         if schema == POLICY_V2 and (
@@ -771,9 +851,43 @@ def audit(spec: Path, output: Path, review: Path | None = None, activate: bool =
             or decisions.get("gate_links_review") != "clear"
         ):
             raise ValueError("stale or incomplete gate links review")
-        for i, item in enumerate(findings, 1):
+        carry_approved = decisions.get("carry_forward_approved") is True
+        carried_fp: dict[str, str] = {}
+        if "carry_forward_reviews" in decisions:
+            if not carry_approved:
+                raise ValueError("carry-forward false positives require explicit reviewer approval")
+            for prior_entry in sequence(decisions["carry_forward_reviews"]):
+                entry_rec = record(prior_entry)
+                prior_rep_path = pinned(entry_rec["report"], review.parent)
+                prior_rev_path = pinned(entry_rec["review"], review.parent)
+                prior_spec_path = (
+                    pinned(entry_rec["spec"], review.parent) if "spec" in entry_rec else None
+                )
+                dependencies.update((prior_rep_path, prior_rev_path))
+                if prior_spec_path is not None:
+                    dependencies.add(prior_spec_path)
+                carried_fp.update(
+                    _extract_prior_false_positives(
+                        prior_rep_path,
+                        prior_rev_path,
+                        schema,
+                        prior_spec_path=prior_spec_path,
+                    )
+                )
+        for i, (item, fkey) in enumerate(zip(findings, finding_keys, strict=True), 1):
             if str(i) in cleared:
                 string(cleared.pop(str(i)))
+                if "identity" in sequence(item["reasons"]):
+                    raise ValueError("hard identity collision")
+            elif fkey in cleared:
+                if not carry_approved:
+                    raise ValueError(
+                        "keyed false-positive carry-forward requires explicit reviewer approval"
+                    )
+                string(cleared.pop(fkey))
+                if "identity" in sequence(item["reasons"]):
+                    raise ValueError("hard identity collision")
+            elif fkey in carried_fp:
                 if "identity" in sequence(item["reasons"]):
                     raise ValueError("hard identity collision")
             elif string(item["train"]).startswith("prior-") and string(
@@ -830,10 +944,296 @@ def audit(spec: Path, output: Path, review: Path | None = None, activate: bool =
         report=digest,
         status="active" if activate else "reviewed" if review else "quarantined",
     )
+    if sensitive_rejections:
+        summary["sensitive_answer_rejections"] = len(sensitive_rejections)
     if schema == POLICY_V2:
         summary["linked_gate_tasks"] = len(verified_links)
         summary["gate_links"] = links_sha256
     return summary
+
+
+def _discover_prior_spec(prior_report_path: Path, prior_spec_path: Path | None) -> Path | None:
+    if prior_spec_path is not None:
+        return prior_spec_path
+    report_sha = sha256_file(prior_report_path)
+    sibling_receipt = prior_report_path.parent / "receipt.json"
+    if sibling_receipt.is_file():
+        receipt_data = read_json(sibling_receipt)
+        if (
+            isinstance(receipt_data.get("report"), dict)
+            and record(receipt_data["report"]).get("sha256") == report_sha
+            and "spec" in receipt_data
+        ):
+            return pinned(receipt_data["spec"], sibling_receipt.parent)
+    if CURRENT.is_file():
+        current_data = read_json(CURRENT)
+        if "receipt" in current_data:
+            active_receipt_path = pinned(current_data["receipt"], CURRENT.parent)
+            active_receipt = read_json(active_receipt_path)
+            if (
+                isinstance(active_receipt.get("report"), dict)
+                and record(active_receipt["report"]).get("sha256") == report_sha
+                and "spec" in active_receipt
+            ):
+                return pinned(active_receipt["spec"], active_receipt_path.parent)
+    return None
+
+
+def _reconstruct_legacy_finding_keys(
+    prior_report: Record,
+    prior_spec_path: Path,
+    expected_policy: str,
+) -> list[str]:
+    files = inputs(prior_spec_path)
+    raw_spec = read_json(prior_spec_path)
+    if string(raw_spec["schema"]) != expected_policy or canonical_identity(
+        [expected_policy, raw_spec]
+    ) != prior_report.get("binding"):
+        raise ValueError("legacy prior spec disagrees with pinned prior report binding")
+    counts: Counter[str] = Counter()
+    tag_digests: dict[str, str] = {}
+
+    def label(role: str) -> str:
+        counts[role] += 1
+        return f"{role}/{counts[role]}"
+
+    snapshot = files["snapshot"][0]
+    source = json_rows(snapshot)
+    next(source)
+    for entry in source:
+        role = string(entry["role"])
+        row = record(entry["row"])
+        tag = label(role)
+        if role.startswith("prior-") or role == "review":
+            continue
+        tag_digests[tag] = canonical_identity(row)
+    for _, kind, row in _bench_entries(files):
+        tag = label(kind)
+        tag_digests[tag] = canonical_identity(row)
+    for bank in files["banks"]:
+        if not bank.stat().st_size:
+            raise ValueError("empty TRAIN bank")
+        for row in json_rows(bank):
+            purpose = string(record(row["screen"])["purpose"])
+            tag_digests[label(purpose)] = canonical_identity(row)
+    for path in files["streams"]:
+        shard = read_json(path)
+        rows = [record(v) for v in sequence(shard["records"])]
+        for row in rows:
+            screen_id = canonical_identity(row["screen"])
+            stream = record(row["stream"])
+            tag_digests[label("generated")] = canonical_identity(
+                [screen_id, stream["tokens_sha256"]]
+            )
+    previous: Counter[str] = Counter()
+    for entry in json_rows(snapshot):
+        role = string(entry["role"])
+        if role not in {"prior-stream", "prior-bank", "review"}:
+            continue
+        row = record(entry["row"])
+        previous[role] += 1
+        tag_digests[f"{role}/{previous[role]}"] = canonical_identity(row)
+    if dict(counts) != prior_report.get("coverage"):
+        raise ValueError("legacy prior report coverage disagrees with pinned prior spec")
+
+    reconstructed: list[str] = []
+    for item in sequence(prior_report.get("findings", [])):
+        finding = record(item)
+        train_tag = string(finding["train"])
+        bench_kind = string(finding["benchmark"])
+        ordered = [integer(p) for p in sequence(finding["rows"])]
+        why = [string(r) for r in sequence(finding["reasons"])]
+        if train_tag == "reserved/0":
+            train_digest = "reserved/0"
+            for pos in ordered:
+                if f"{bench_kind}/{pos}" not in tag_digests:
+                    raise ValueError("legacy prior finding references unknown benchmark tag")
+        else:
+            if train_tag not in tag_digests:
+                raise ValueError("legacy prior finding references unknown training tag")
+            train_digest = tag_digests[train_tag]
+            if bench_kind not in {"protected-ids", "suite-ids"}:
+                for pos in ordered:
+                    if f"{bench_kind}/{pos}" not in tag_digests:
+                        raise ValueError("legacy prior finding references unknown benchmark tag")
+        bench_digests = sorted(
+            tag_digests.get(f"{bench_kind}/{pos}", f"{bench_kind}/{pos}") for pos in ordered
+        )
+        pair_digest = canonical_identity([train_digest, bench_digests])
+        reconstructed.append(
+            canonical_identity(
+                {
+                    "content_digest_pair": pair_digest,
+                    "reasons": why,
+                    "policy": expected_policy,
+                }
+            )
+        )
+    return reconstructed
+
+
+def _extract_prior_false_positives(
+    prior_report_path: Path,
+    prior_review_path: Path,
+    expected_policy: str,
+    *,
+    prior_spec_path: Path | None = None,
+) -> dict[str, str]:
+    prior_report = read_json(prior_report_path)
+    prior_review = read_json(prior_review_path)
+    if (
+        prior_report.get("schema") != expected_policy
+        or prior_review.get("report_sha256") != sha256_file(prior_report_path)
+        or prior_review.get("semantic_review") != "clear"
+    ):
+        raise ValueError("stale or incompatible prior isolation review for carry-forward")
+    string(prior_review.get("reviewer"))
+    prior_findings = [record(v) for v in sequence(prior_report.get("findings", []))]
+    if "finding_keys" in prior_report:
+        prior_keys = [string(v) for v in sequence(prior_report["finding_keys"])]
+        if len(prior_keys) != len(prior_findings):
+            raise ValueError("prior isolation report has mismatched finding_keys length")
+    else:
+        resolved_spec = _discover_prior_spec(prior_report_path, prior_spec_path)
+        if resolved_spec is None:
+            raise ValueError(
+                "prior isolation report lacks finding_keys; supply prior_spec or receipt.json"
+            )
+        prior_keys = _reconstruct_legacy_finding_keys(prior_report, resolved_spec, expected_policy)
+    raw_fp = record(prior_review.get("false_positives", {}))
+    extracted: dict[str, str] = {}
+    if "carry_forward_reviews" in prior_review:
+        if prior_review.get("carry_forward_approved") is not True:
+            raise ValueError("unapproved nested carry-forward in prior review")
+        for nested in sequence(prior_review["carry_forward_reviews"]):
+            nested_rec = record(nested)
+            nested_spec = (
+                pinned(nested_rec["spec"], prior_review_path.parent)
+                if "spec" in nested_rec
+                else None
+            )
+            extracted.update(
+                _extract_prior_false_positives(
+                    pinned(nested_rec["report"], prior_review_path.parent),
+                    pinned(nested_rec["review"], prior_review_path.parent),
+                    expected_policy,
+                    prior_spec_path=nested_spec,
+                )
+            )
+    for idx, (finding, fkey) in enumerate(zip(prior_findings, prior_keys, strict=True), 1):
+        rationale: str | None = None
+        if str(idx) in raw_fp:
+            rationale = string(raw_fp[str(idx)])
+        elif fkey in raw_fp:
+            rationale = string(raw_fp[fkey])
+        if rationale is not None:
+            if "identity" in sequence(finding["reasons"]):
+                raise ValueError("cannot carry forward hard identity collision")
+            extracted[fkey] = rationale
+    return extracted
+
+
+def _report_inventory_signature(
+    rep: Record,
+    spec_path: Path | None = None,
+) -> tuple[dict[str, list[str]], str | None, str | None] | None:
+    if "inventory" in rep:
+        inv_raw = record(rep["inventory"])
+        inv = {name: [string(v) for v in sequence(inv_raw[name])] for name in GROUPS}
+        snap = string(rep["snapshot_sha256"]) if "snapshot_sha256" in rep else None
+        glinks = string(rep["gate_links_sha256"]) if "gate_links_sha256" in rep else None
+        return inv, snap, glinks
+    if spec_path is not None:
+        raw_spec = read_json(spec_path)
+        schema = string(raw_spec["schema"])
+        if canonical_identity([schema, raw_spec]) != rep.get("binding"):
+            raise ValueError("spec disagrees with report binding")
+        inv = inventory_hashes(raw_spec)
+        snap = string(record(raw_spec["snapshot"])["sha256"])
+        glinks = (
+            string(record(raw_spec["gate_links"])["sha256"])
+            if schema == POLICY_V2 and "gate_links" in raw_spec
+            else None
+        )
+        return inv, snap, glinks
+    return None
+
+
+def carry_forward_review(
+    prior_report: Path,
+    prior_review: Path,
+    new_report: Path,
+    output: Path,
+    *,
+    reviewer: str,
+    prior_spec: Path | None = None,
+) -> Record:
+    reviewer_name = string(reviewer)
+    prior_rep_data = read_json(prior_report)
+    report = read_json(new_report)
+    schema = string(report["schema"])
+    resolved_prior_spec = _discover_prior_spec(prior_report, prior_spec)
+    carried_map = _extract_prior_false_positives(
+        prior_report,
+        prior_review,
+        schema,
+        prior_spec_path=resolved_prior_spec,
+    )
+    findings = [record(v) for v in sequence(report.get("findings", []))]
+    finding_keys = [string(v) for v in sequence(report.get("finding_keys", []))]
+    if len(finding_keys) != len(findings):
+        raise ValueError("target isolation report lacks finding_keys")
+    prior_sig = _report_inventory_signature(prior_rep_data, resolved_prior_spec)
+    new_sig = _report_inventory_signature(report)
+    if prior_sig is not None and new_sig is not None:
+        inventory_unchanged = prior_sig == new_sig
+    else:
+        inventory_unchanged = prior_rep_data.get("binding") == report.get("binding")
+    carried: dict[str, str] = {}
+    unresolved: list[int] = []
+    for idx, (finding, fkey) in enumerate(zip(findings, finding_keys, strict=True), 1):
+        reasons = sequence(finding["reasons"])
+        if "identity" not in reasons and fkey in carried_map:
+            carried[str(idx)] = carried_map[fkey]
+        elif string(finding["train"]).startswith("prior-") and string(
+            finding["benchmark"]
+        ).startswith("suite-"):
+            continue
+        else:
+            unresolved.append(idx)
+    requires_fresh = not inventory_unchanged
+    status = "clear" if (not unresolved and inventory_unchanged) else "pending"
+    cf_entry: Record = {
+        "report": file_ref(prior_report, output.parent),
+        "review": file_ref(prior_review, output.parent),
+    }
+    if "finding_keys" not in prior_rep_data and resolved_prior_spec is not None:
+        cf_entry["spec"] = file_ref(resolved_prior_spec, output.parent)
+    review_body: Record = {
+        "reviewer": reviewer_name,
+        "report_sha256": sha256_file(new_report),
+        "semantic_review": status,
+        "requires_fresh_semantic_review": requires_fresh,
+        "false_positives": carried,
+        "carry_forward_approved": True,
+        "carry_forward_reviews": [cf_entry],
+    }
+    if schema == POLICY_V2 and "gate_links_sha256" in report:
+        review_body["gate_links_sha256"] = report["gate_links_sha256"]
+        prior_rev = read_json(prior_review)
+        if (
+            prior_rev.get("gate_links_sha256") == report["gate_links_sha256"]
+            and prior_rev.get("gate_links_review") == "clear"
+        ):
+            review_body["gate_links_review"] = "clear"
+    write_json(output, review_body)
+    return {
+        "carried": len(carried),
+        "unresolved": unresolved,
+        "requires_fresh_semantic_review": requires_fresh,
+        "status": status,
+        "review": file_ref(output),
+    }
 
 
 def inventory_hashes(raw: Record) -> dict[str, list[str]]:
@@ -845,9 +1245,9 @@ def dev_key(row: Record, prompt: str) -> str:
 
 
 class ReviewReceipt:
-    def __init__(self, current: Record) -> None:
+    def __init__(self, current: Record, *, base: Path | None = None) -> None:
         self.binding = current
-        receipt_path = pinned(current["receipt"], CURRENT.parent)
+        receipt_path = pinned(current["receipt"], CURRENT.parent if base is None else base)
         receipt = read_json(receipt_path)
         root = receipt_path.parent
         spec = pinned(receipt["spec"], root)
@@ -859,12 +1259,16 @@ class ReviewReceipt:
             pinned(dependency, root)
         review = read_json(pinned(receipt["review"], root))
         report = read_json(pinned(receipt["report"], root))
+        reviewer = review.get("reviewer")
         if (
             schema not in POLICIES
             or receipt["schema"] != schema
             or current["inventory"] != self.inventory
             or report["binding"] != canonical_identity([schema, raw])
             or review["report_sha256"] != record(receipt["report"])["sha256"]
+            or review.get("semantic_review") != "clear"
+            or not isinstance(reviewer, str)
+            or not reviewer.strip()
         ):
             raise ValueError("stale isolation receipt")
         if schema == POLICY_V2:
@@ -879,6 +1283,9 @@ class ReviewReceipt:
                 or current.get("gate_links") != receipt.get("gate_links_digests")
             ):
                 raise ValueError("stale isolation receipt")
+        self.receipt_path = receipt_path
+        self.spec_path = spec
+        self.raw_spec = raw
         self.digest = string(record(current["receipt"])["sha256"])
         self.admissions = set(sequence(receipt["admissions"]))
         self.dev = set(sequence(receipt["dev"]))
@@ -895,11 +1302,228 @@ class ReviewReceipt:
             raise ValueError("unregistered 1.3 isolation input: " + group)
 
 
+def _load_verified_receipt(receipt_or_current: Path) -> ReviewReceipt:
+    raw = read_json(receipt_or_current)
+    if "receipt" in raw and "inventory" in raw:
+        return ReviewReceipt(raw, base=receipt_or_current.parent)
+    if {"spec", "report", "review"} <= set(raw):
+        spec = pinned(raw["spec"], receipt_or_current.parent)
+        raw_spec = read_json(spec)
+        current: Record = {
+            "receipt": file_ref(receipt_or_current, receipt_or_current.parent),
+            "inventory": inventory_hashes(raw_spec),
+        }
+        if raw.get("schema") == POLICY_V2 and "gate_links_digests" in raw:
+            current["gate_links"] = raw["gate_links_digests"]
+        return ReviewReceipt(current, base=receipt_or_current.parent)
+    raise ValueError("expected active current.json or receipt.json")
+
+
+def _resolve_pin_digest(item: Path | str) -> str:
+    if isinstance(item, Path):
+        return sha256_file(item)
+    text = string(item)
+    if _HEX64.fullmatch(text):
+        return text
+    return sha256_file(Path(text))
+
+
+def derive_worker_clearance(
+    receipt_or_current: Path,
+    output: Path,
+    *,
+    phase: str,
+    target: str,
+    purpose: str,
+    banks: Sequence[Path | str] = (),
+    streams: Sequence[Path | str] = (),
+) -> Record:
+    if phase not in WORKER_PHASES:
+        raise ValueError("worker clearance phase must be write, replay or train")
+    if purpose not in {"fit", "calibration"}:
+        raise ValueError("worker clearance purpose must be fit or calibration")
+    if target != TARGET:
+        raise ValueError("worker clearance target disagrees with 1.3 isolation target")
+    if not CURRENT.is_file():
+        raise ValueError("missing active 1.3 isolation audit")
+    active = ReviewReceipt(read_json(CURRENT))
+    verified = _load_verified_receipt(receipt_or_current)
+    if verified.digest != active.digest:
+        raise ValueError("worker clearance requires the currently active 1.3 isolation receipt")
+    spec_root = verified.spec_path.parent
+    spec_banks = {
+        string(record(v)["sha256"]): pinned(v, spec_root)
+        for v in sequence(verified.raw_spec["banks"])
+    }
+    spec_streams = {
+        string(record(v)["sha256"]): pinned(v, spec_root)
+        for v in sequence(verified.raw_spec["streams"])
+    }
+    bank_digests: list[str] = []
+    protection_digests: set[str] = set()
+    for bank_item in banks:
+        digest = _resolve_pin_digest(bank_item)
+        if digest not in spec_banks:
+            raise ValueError("unauthorized bank for worker clearance: " + digest)
+        bank_digests.append(digest)
+        matched_rows = 0
+        for row in json_rows(spec_banks[digest]):
+            screen = record(row["screen"])
+            if screen["purpose"] == purpose:
+                if screen["target_sha256"] != target:
+                    raise ValueError("bank row target disagrees with worker clearance")
+                protection_digests.add(string(screen["protected_sha256"]))
+                matched_rows += 1
+        if matched_rows == 0:
+            raise ValueError("bank contains no rows for worker clearance purpose: " + purpose)
+    stream_digests: list[str] = []
+    scoped_admissions: set[str] = set()
+    for stream_item in streams:
+        digest = _resolve_pin_digest(stream_item)
+        if digest not in spec_streams:
+            raise ValueError("unauthorized stream for worker clearance: " + digest)
+        stream_digests.append(digest)
+        shard = read_json(spec_streams[digest])
+        for entry in sequence(shard["records"]):
+            row = record(entry)
+            screen = record(row["screen"])
+            if screen["purpose"] != purpose:
+                continue
+            if screen["target_sha256"] != target:
+                raise ValueError("stream row target disagrees with worker clearance")
+            protection_digests.add(string(screen["protected_sha256"]))
+            screen_id = canonical_identity(screen)
+            stream_rec = record(row["stream"])
+            admission_id = canonical_identity([screen_id, stream_rec["tokens_sha256"]])
+            if admission_id not in verified.admissions:
+                raise ValueError("stream record missing from verified receipt admissions")
+            scoped_admissions.add(admission_id)
+    if phase == "write":
+        if not bank_digests:
+            raise ValueError("write-phase worker clearance requires at least one bank")
+        if stream_digests:
+            raise ValueError("write-phase worker clearance must not include streams")
+    else:
+        if not stream_digests or not scoped_admissions:
+            raise ValueError("replay/train worker clearance requires authorized stream admissions")
+    body: Record = {
+        "schema": WORKER_CLEARANCE_SCHEMA,
+        "phase": phase,
+        "target_sha256": target,
+        "purpose": purpose,
+        "receipt_sha256": verified.digest,
+        "protection_digests": sorted(protection_digests),
+        "banks": sorted(set(bank_digests)),
+        "streams": sorted(set(stream_digests)),
+        "admissions": sorted(scoped_admissions),
+    }
+    bundle = body | {"bundle_sha256": canonical_identity(body)}
+    write_json(output, bundle)
+    return bundle
+
+
 class Clearance(ReviewReceipt):
-    def __init__(self) -> None:
-        if not CURRENT.is_file():
-            raise ValueError("missing active 1.3 isolation audit")
-        super().__init__(read_json(CURRENT))
+    def __init__(
+        self,
+        bundle: Path | None = None,
+        *,
+        expected_sha256: str | None = None,
+        phase: str | None = None,
+        purpose: str | None = None,
+    ) -> None:
+        if bundle is None:
+            if expected_sha256 is not None:
+                raise ValueError("expected_sha256 requires a portable worker clearance bundle")
+            if not CURRENT.is_file():
+                raise ValueError("missing active 1.3 isolation audit")
+            super().__init__(read_json(CURRENT))
+            self.portable = False
+            self.phase: str | None = None
+            self.purpose: str | None = None
+            self.protection_digests: set[str] = set()
+            return
+        if expected_sha256 is None:
+            raise ValueError("portable worker clearance requires expected_sha256")
+        expected_bundle_sha = _hex64(expected_sha256, "invalid portable clearance expected_sha256")
+        if sha256_file(bundle) != expected_bundle_sha:
+            raise ValueError("portable worker clearance bundle sha256 mismatch")
+        if phase is None or phase not in WORKER_PHASES:
+            raise ValueError("portable worker clearance requires phase (write, replay or train)")
+        raw = read_json(bundle)
+        if set(raw) != WORKER_CLEARANCE_KEYS or raw.get("schema") != WORKER_CLEARANCE_SCHEMA:
+            raise ValueError("invalid portable worker clearance bundle")
+        raw_phase = string(raw["phase"])
+        raw_purpose = string(raw["purpose"])
+        if raw_phase not in WORKER_PHASES or raw_purpose not in {"fit", "calibration"}:
+            raise ValueError("invalid portable worker clearance phase or purpose")
+        if raw_phase != phase:
+            raise ValueError(
+                f"portable worker clearance phase mismatch: expected {phase}, got {raw_phase}"
+            )
+        if purpose is not None and raw_purpose != purpose:
+            raise ValueError(
+                f"portable worker clearance purpose mismatch: expected {purpose}, got {raw_purpose}"
+            )
+        if _hex64(raw["target_sha256"], "invalid target pin") != TARGET:
+            raise ValueError("portable worker clearance target mismatch")
+        receipt_sha = _hex64(raw["receipt_sha256"], "invalid receipt pin")
+        declared_sha = _hex64(raw["bundle_sha256"], "invalid bundle pin")
+        expected_sha = canonical_identity({k: v for k, v in raw.items() if k != "bundle_sha256"})
+        if declared_sha != expected_sha:
+            raise ValueError("tampered portable worker clearance bundle")
+        banks = [_hex64(v, "invalid bank pin") for v in sequence(raw["banks"])]
+        streams = [_hex64(v, "invalid stream pin") for v in sequence(raw["streams"])]
+        admissions = [_hex64(v, "invalid admission pin") for v in sequence(raw["admissions"])]
+        protections = [
+            _hex64(v, "invalid protection pin") for v in sequence(raw["protection_digests"])
+        ]
+        if not protections:
+            raise ValueError("portable worker clearance lacks protection digests")
+        if raw_phase == "write" and (not banks or streams or admissions):
+            raise ValueError("invalid write-phase worker clearance contents")
+        if raw_phase in {"replay", "train"} and (not streams or not admissions):
+            raise ValueError("invalid replay/train worker clearance contents")
+        self.binding = raw
+        self.portable = True
+        self.phase = raw_phase
+        self.purpose = raw_purpose
+        self.digest = receipt_sha
+        self.protection_digests = set(protections)
+        self.inventory = {"banks": banks, "streams": streams, "dev": [], "workloads": []}
+        self.admissions = set(admissions)
+        self.dev = set()
+        self.quarantined = {
+            "suite-dev",
+            "suite-public",
+            "suite-confirmation",
+            "suite-reference",
+            "suite-batch",
+        }
+
+    def check_screen(self, purpose: str, protection_digest: str) -> None:
+        if not self.portable:
+            return
+        if purpose != self.purpose:
+            raise ValueError(
+                f"portable worker clearance purpose mismatch: expected {self.purpose}, got {purpose}"
+            )
+        if protection_digest not in self.protection_digests:
+            raise ValueError("portable worker clearance protection digest mismatch")
+
+    def suite(self, stage: str) -> str:
+        if self.portable:
+            raise ValueError("portable worker clearance cannot authorize evaluation")
+        return super().suite(stage)
+
+    def require(self, group: str, digest: str) -> None:
+        if self.portable:
+            if group not in {"banks", "streams"}:
+                raise ValueError("portable worker clearance cannot authorize " + group)
+            if group == "streams" and self.phase == "write":
+                raise ValueError("write-phase worker clearance cannot authorize streams")
+            if group == "banks" and self.phase != "write":
+                raise ValueError("non-write worker clearance cannot authorize banks")
+        super().require(group, digest)
 
     def stream(self, screen: object, tokens: object) -> None:
         if (
@@ -915,6 +1539,8 @@ class Clearance(ReviewReceipt):
         replay = record(meta["token_replay"])
         source = record(replay["source_metadata"])
         pinned(source, root)
+        if self.portable:
+            self.require("streams", string(source["sha256"]))
         if replay["tokens_sha256"] != canonical_identity({"tokens": meta["input_tokens"]}):
             raise ValueError("replay tokens differ from isolation inventory")
         original = read_json(pinned(meta["raw_capture"], root))

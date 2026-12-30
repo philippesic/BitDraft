@@ -232,6 +232,83 @@ class TestModelGraph(unittest.TestCase):
         out1 = m1.group_hidden(features, tokens, (5, 7), slots=3)
         self.assertTrue(torch.isfinite(out1).all())
 
+    def test_t18_sliding_window_prefix_slice_forward_and_backward_parity(self) -> None:
+        from typing import cast
+
+        model, features, tokens = self._small_six_layer()
+        # window=4, anchors=(6, 8) -> ctx_start = 6 - 4 + 1 = 3 > 0; last = 8, sliced len = 5
+        anchors = (6, 8)
+        targets = torch.tensor([[tokens[a + s] for s in range(1, 3)] for a in anchors])
+        block0 = cast(Layer, model.blocks[0])
+        block_last = cast(Layer, model.blocks[-1])
+        orig_ctx0 = block0.context
+        orig_ctxl = block_last.context
+        seen: list[tuple[int, int]] = []
+
+        def _run_with_spy(*, disable_slice: bool) -> tuple[torch.Tensor, dict[str, torch.Tensor]]:
+            seen.clear()
+
+            def spy0(
+                encoded: torch.Tensor,
+                positions: torch.Tensor,
+                update: object = None,
+                rope_tables: tuple[torch.Tensor, torch.Tensor] | None = None,
+            ) -> tuple[torch.Tensor, torch.Tensor]:
+                seen.append((0, int(encoded.shape[0])))
+                return orig_ctx0(encoded, positions, None, rope_tables)
+
+            def spyl(
+                encoded: torch.Tensor,
+                positions: torch.Tensor,
+                update: object = None,
+                rope_tables: tuple[torch.Tensor, torch.Tensor] | None = None,
+            ) -> tuple[torch.Tensor, torch.Tensor]:
+                seen.append((model.geometry.layers - 1, int(encoded.shape[0])))
+                return orig_ctxl(encoded, positions, None, rope_tables)
+
+            block0.context = spy0  # type: ignore[method-assign]
+            block_last.context = spyl  # type: ignore[method-assign]
+            gate0 = cast(Projection, block0.gate)
+            gate0.recorded = [] if disable_slice else None
+            try:
+                model.zero_grad(set_to_none=True)
+                hidden = model.group_hidden(features, tokens, anchors, slots=3)
+                loss = F.cross_entropy(
+                    model.scores(hidden)[:, 1:, :].reshape(-1, 32), targets.reshape(-1)
+                )
+                loss.backward()
+                grads = {
+                    n: p.grad.detach().clone()
+                    for n, p in model.named_parameters()
+                    if p.grad is not None
+                }
+                return hidden.detach().clone(), grads
+            finally:
+                gate0.recorded = None
+                block0.context = orig_ctx0  # type: ignore[method-assign]
+                block_last.context = orig_ctxl  # type: ignore[method-assign]
+
+        sliced_out, sliced_grads = _run_with_spy(disable_slice=False)
+        sliced_lens = dict(seen)
+        full_out, full_grads = _run_with_spy(disable_slice=True)
+        full_lens = dict(seen)
+
+        # Runtime evidence: slicing executed in treatment (len=5) and was off in control (len=8)
+        self.assertEqual(sliced_lens[0], 5)
+        self.assertEqual(sliced_lens[model.geometry.layers - 1], 8)
+        self.assertEqual(full_lens[0], 8)
+        self.assertEqual(full_lens[model.geometry.layers - 1], 8)
+
+        # Forward and backward parity across all parameters
+        self.assertTrue(torch.allclose(sliced_out, full_out, atol=1e-5))
+        self.assertEqual(set(sliced_grads), set(full_grads))
+        self.assertGreater(len(sliced_grads), 0)
+        for name in sorted(full_grads):
+            self.assertTrue(
+                torch.allclose(sliced_grads[name], full_grads[name], atol=1e-5),
+                f"gradient mismatch for {name}",
+            )
+
     def test_baseline_k_load_and_fusion_identity(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             geom = tiny_geometry(layers=2)

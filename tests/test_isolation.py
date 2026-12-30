@@ -1210,3 +1210,506 @@ def test_v2_rebound_dev_binds_extended_output_caps(
     )
     result = isolation.audit(spec, tmp_path / f"audit-{cap}")
     assert result["hard"] == 0
+
+
+def test_review_receipt_requires_clear_review_and_nonempty_reviewer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spec = plan(tmp_path, monkeypatch, bank_row(), task(), future=True)
+    review = activate(tmp_path, spec)
+    assert isolation.Clearance().digest
+
+    # Tamper semantic_review != "clear" (and re-pin receipt/current) must still fail Clearance
+    raw_review = read_json(review)
+    for bad_review in (
+        raw_review | {"semantic_review": "pending"},
+        raw_review | {"reviewer": "   "},
+    ):
+        bad_path = write_json(tmp_path / "bad-review.json", bad_review)
+        receipt_path = tmp_path / "second" / "receipt.json"
+        rec = read_json(receipt_path) | {"review": file_ref(bad_path, receipt_path.parent)}
+        bad_receipt = write_json(tmp_path / "second" / "bad-receipt.json", rec)
+        cur = read_json(tmp_path / "active.json") | {"receipt": file_ref(bad_receipt, tmp_path)}
+        write_json(tmp_path / "active.json", cur)
+        with pytest.raises(ValueError, match="stale isolation receipt"):
+            isolation.Clearance()
+
+
+def test_portable_worker_clearance_and_tamper_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bank = bank_row()
+    spec = plan(tmp_path, monkeypatch, bank, task(), future=True)
+    activate(tmp_path, spec)
+
+    stored_bank = tmp_path / "bank.jsonl"
+    bundle_path = tmp_path / "worker-write.json"
+    bundle = isolation.derive_worker_clearance(
+        tmp_path / "active.json",
+        bundle_path,
+        phase="write",
+        target=isolation.TARGET,
+        purpose="fit",
+        banks=[stored_bank],
+    )
+    bundle_sha = sha256_file(bundle_path)
+    # Portable bundle contains ZERO private eval workloads, DEV banks, snapshot, or prompt text
+    text = bundle_path.read_text(encoding="utf-8")
+    assert PROMPT not in text and QUESTION not in text
+    assert "workloads" not in bundle and "dev" not in bundle and "snapshot" not in bundle
+    assert bundle["banks"] == [sha256_file(stored_bank)]
+
+    # D02-03: derive_worker_clearance rejects inactive receipts and missing CURRENT
+    inactive_receipt = tmp_path / "second" / "receipt.json"
+    bank2 = bank_row(id="example-2", group="family-2", token_sha256="d" * 64)
+    stored_bank2 = tmp_path / "bank2.jsonl"
+    stored_bank2.write_bytes(canonical_json(bank2))
+    spec2 = write_json(
+        tmp_path / "spec2.json",
+        read_json(spec) | {"banks": [*sequence(read_json(spec)["banks"]), file_ref(stored_bank2)]},
+    )
+    rep2_dir = tmp_path / "scan2"
+    res2 = isolation.audit(spec2, rep2_dir)
+    rev2 = write_json(
+        tmp_path / "review2.json",
+        {
+            "reviewer": "test",
+            "report_sha256": res2["report"],
+            "semantic_review": "clear",
+            "false_positives": {},
+        },
+    )
+    isolation.audit(spec2, tmp_path / "act2", rev2, True)
+    with pytest.raises(ValueError, match="currently active"):
+        isolation.derive_worker_clearance(
+            inactive_receipt,
+            tmp_path / "inactive-bundle.json",
+            phase="write",
+            target=isolation.TARGET,
+            purpose="fit",
+            banks=[stored_bank],
+        )
+
+    # Portable clearance authorizes registered bank without local CURRENT/snapshot
+    monkeypatch.setattr(isolation, "CURRENT", tmp_path / "nonexistent-current.json")
+    with pytest.raises(ValueError, match="missing active"):
+        isolation.derive_worker_clearance(
+            inactive_receipt,
+            tmp_path / "no-current.json",
+            phase="write",
+            target=isolation.TARGET,
+            purpose="fit",
+            banks=[stored_bank],
+        )
+
+    # D02-03: Clearance requires expected_sha256, exact sha256 match, phase, and purpose
+    with pytest.raises(ValueError, match="requires expected_sha256"):
+        isolation.Clearance(bundle=bundle_path, phase="write")
+    with pytest.raises(ValueError, match="requires phase"):
+        isolation.Clearance(bundle=bundle_path, expected_sha256=bundle_sha)
+    with pytest.raises(ValueError, match="phase mismatch"):
+        isolation.Clearance(bundle=bundle_path, expected_sha256=bundle_sha, phase="replay")
+    with pytest.raises(ValueError, match="purpose mismatch"):
+        isolation.Clearance(
+            bundle=bundle_path,
+            expected_sha256=bundle_sha,
+            phase="write",
+            purpose="calibration",
+        )
+
+    portable = isolation.Clearance(
+        bundle=bundle_path, expected_sha256=bundle_sha, phase="write", purpose="fit"
+    )
+    portable.require("banks", sha256_file(stored_bank))
+    portable.check_screen("fit", "b" * 64)
+    with pytest.raises(ValueError, match="purpose mismatch"):
+        portable.check_screen("calibration", "b" * 64)
+    with pytest.raises(ValueError, match="protection digest mismatch"):
+        portable.check_screen("fit", "f" * 64)
+
+    # Refuses unauthorized bank, streams, dev, workloads, and evaluation
+    with pytest.raises(ValueError, match="unregistered"):
+        portable.require("banks", "0" * 64)
+    with pytest.raises(ValueError, match="cannot authorize"):
+        portable.require("streams", "0" * 64)
+    with pytest.raises(ValueError, match="cannot authorize"):
+        portable.require("workloads", "0" * 64)
+    with pytest.raises(ValueError, match="cannot authorize evaluation"):
+        portable.suite("public")
+    with pytest.raises(ValueError, match="unaudited"):
+        portable.stream(canonical_identity(bank["screen"]), [1, 2, 3])
+
+    # Any tampering OR fabricated bundle with recomputed internal bundle_sha256 fails expected_sha256
+    tampered_body = {k: v for k, v in bundle.items() if k != "bundle_sha256"} | {
+        "banks": ["f" * 64]
+    }
+    fabricated = write_json(
+        tmp_path / "fabricated-worker.json",
+        tampered_body | {"bundle_sha256": canonical_identity(tampered_body)},
+    )
+    with pytest.raises(ValueError, match="sha256 mismatch"):
+        isolation.Clearance(bundle=fabricated, expected_sha256=bundle_sha, phase="write")
+    tampered = write_json(
+        tmp_path / "tampered-worker.json",
+        bundle | {"banks": ["f" * 64]},
+    )
+    with pytest.raises(ValueError, match="tampered"):
+        isolation.Clearance(bundle=tampered, expected_sha256=sha256_file(tampered), phase="write")
+
+    # D02-03: Portable Clearance.capture verifies source_metadata shard digest is in streams
+    screen_id = canonical_identity(bank["screen"])
+    toks = [1, 2, 3, 4]
+    adm = canonical_identity([screen_id, canonical_identity({"tokens": toks})])
+    auth_shard = write_json(tmp_path / "auth-shard.json", {"ok": True})
+    rogue_shard = write_json(tmp_path / "rogue-shard.json", {"ok": False})
+    replay_body: Record = {
+        "schema": isolation.WORKER_CLEARANCE_SCHEMA,
+        "phase": "replay",
+        "target_sha256": isolation.TARGET,
+        "purpose": "fit",
+        "receipt_sha256": string(bundle["receipt_sha256"]),
+        "protection_digests": ["b" * 64],
+        "banks": [],
+        "streams": [sha256_file(auth_shard)],
+        "admissions": [adm],
+    }
+    replay_bundle = write_json(
+        tmp_path / "worker-replay.json",
+        replay_body | {"bundle_sha256": canonical_identity(replay_body)},
+    )
+    p_replay = isolation.Clearance(
+        bundle=replay_bundle,
+        expected_sha256=sha256_file(replay_bundle),
+        phase="replay",
+        purpose="fit",
+    )
+    raw_cap = write_json(
+        tmp_path / "raw-cap.json",
+        {
+            "prompt_tokens": 2,
+            "input_tokens": toks,
+            "logit_positions": [1, 2, 3],
+            "greedy_ids": [2, 3, 4],
+            "eog_ids": [99],
+            "supervised_spans": [[1, 3]],
+        },
+    )
+    cap_meta = read_json(raw_cap) | {
+        "target_sha256": isolation.TARGET,
+        "screen_sha256": screen_id,
+        "raw_capture": file_ref(raw_cap, tmp_path),
+        "token_replay": {
+            "source_metadata": file_ref(auth_shard, tmp_path),
+            "tokens_sha256": canonical_identity({"tokens": toks}),
+        },
+    }
+    p_replay.capture(cap_meta, tmp_path)
+    bad_meta = cap_meta | {
+        "token_replay": {
+            "source_metadata": file_ref(rogue_shard, tmp_path),
+            "tokens_sha256": canonical_identity({"tokens": toks}),
+        }
+    }
+    with pytest.raises(ValueError, match="unregistered 1.3 isolation input: streams"):
+        p_replay.capture(bad_meta, tmp_path)
+
+
+def test_batched_stage_carry_forward_false_positives(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Stage 0 has a non-identity topic overlap that an independent reviewer clears
+    overlap_bank_0 = bank_row(
+        id="stage0-topic", group="g-s0", source_key="sk-s0", token_sha256="1" * 64
+    )
+    bench = task("Winter mountain passes and northern routes for travel")
+    (tmp_path / "s0").mkdir()
+    spec0 = plan(tmp_path / "s0", monkeypatch, overlap_bank_0, bench, future=True)
+    res0 = isolation.audit(spec0, tmp_path / "s0" / "scan0")
+    assert res0["groups"] == 1 and res0["hard"] == 0
+    rep0 = tmp_path / "s0" / "scan0" / "report.json"
+    rev0 = write_json(
+        tmp_path / "s0" / "review0.json",
+        {
+            "reviewer": "reviewer-a",
+            "report_sha256": sha256_file(rep0),
+            "semantic_review": "clear",
+            "false_positives": {"1": "Distinct prompt about travel routes"},
+        },
+    )
+    assert isolation.audit(spec0, tmp_path / "s0" / "act0", rev0, True)["status"] == "active"
+
+    # D08: Unchanged inventory preserves semantic_review="clear"
+    isolation.audit(spec0, tmp_path / "s0" / "scan0-same")
+    rep0_same = tmp_path / "s0" / "scan0-same" / "report.json"
+    same_carried_path = tmp_path / "s0" / "review0-same.json"
+    same_carried = isolation.carry_forward_review(
+        rep0, rev0, rep0_same, same_carried_path, reviewer="reviewer-b"
+    )
+    assert (
+        same_carried["carried"] == 1
+        and same_carried["unresolved"] == []
+        and same_carried["status"] == "clear"
+        and same_carried["requires_fresh_semantic_review"] is False
+    )
+    assert (
+        isolation.audit(spec0, tmp_path / "s0" / "act0-same", same_carried_path, True)["status"]
+        == "active"
+    )
+
+    # D08: Stage 1 adds a NEW clean bank (0 new retrieval findings!):
+    # carry_forward_review MUST NOT auto-clear; must emit pending + requires_fresh_semantic_review=True
+    clean_bank_1 = bank_row(
+        id="stage1-clean",
+        group="g-s1",
+        source_key="sk-s1",
+        aliases=["clean-alias"],
+        token_sha256="2" * 64,
+        messages=[{"role": "user", "content": "Explain photosynthesis in coastal seagrass."}],
+    )
+    bank1_path = tmp_path / "s0" / "bank1.jsonl"
+    bank1_path.write_bytes(canonical_json(clean_bank_1))
+    spec1_raw = read_json(spec0) | {
+        "banks": [*sequence(read_json(spec0)["banks"]), file_ref(bank1_path, spec0.parent)]
+    }
+    spec1 = write_json(tmp_path / "s0" / "spec1.json", spec1_raw)
+    res1 = isolation.audit(spec1, tmp_path / "s0" / "scan1")
+    assert res1["groups"] == 1 and res1["hard"] == 0
+    rep1 = tmp_path / "s0" / "scan1" / "report.json"
+    carried_path = tmp_path / "s0" / "review1-carried.json"
+    carried = isolation.carry_forward_review(rep0, rev0, rep1, carried_path, reviewer="reviewer-b")
+    assert (
+        carried["carried"] == 1
+        and carried["unresolved"] == []
+        and carried["status"] == "pending"
+        and carried["requires_fresh_semantic_review"] is True
+    )
+    assert read_json(carried_path)["semantic_review"] == "pending"
+    assert read_json(carried_path)["requires_fresh_semantic_review"] is True
+    # Pending review fails activation until a human explicitly approves semantic_review="clear"
+    with pytest.raises(ValueError, match="stale or incomplete semantic review"):
+        isolation.audit(spec1, tmp_path / "s0" / "act1-pending", carried_path, True)
+    approved_carried = write_json(
+        tmp_path / "s0" / "review1-approved.json",
+        read_json(carried_path) | {"semantic_review": "clear"},
+    )
+    assert (
+        isolation.audit(spec1, tmp_path / "s0" / "act1", approved_carried, True)["status"]
+        == "active"
+    )
+
+    # D08: Verified migration of legacy active report lacking finding_keys and inventory
+    legacy_dir = tmp_path / "s0" / "legacy-prior"
+    legacy_dir.mkdir()
+    legacy_rep_data = {
+        k: v for k, v in read_json(rep0).items() if k not in {"finding_keys", "inventory"}
+    }
+    legacy_rep = write_json(legacy_dir / "report.json", legacy_rep_data)
+    legacy_rev = write_json(
+        legacy_dir / "review.json",
+        read_json(rev0) | {"report_sha256": sha256_file(legacy_rep)},
+    )
+    write_json(
+        legacy_dir / "receipt.json",
+        {
+            "schema": isolation.POLICY,
+            "spec": file_ref(spec0, legacy_dir),
+            "report": file_ref(legacy_rep, legacy_dir),
+            "review": file_ref(legacy_rev, legacy_dir),
+            "quarantined": [],
+            "admissions": [],
+            "dev": [],
+            "dependencies": [],
+        },
+    )
+    migrated_path = tmp_path / "s0" / "review1-migrated.json"
+    migrated = isolation.carry_forward_review(
+        legacy_rep, legacy_rev, rep1, migrated_path, reviewer="reviewer-c"
+    )
+    assert (
+        migrated["carried"] == 1
+        and migrated["unresolved"] == []
+        and migrated["status"] == "pending"
+        and migrated["requires_fresh_semantic_review"] is True
+    )
+    migrated_approved = write_json(
+        tmp_path / "s0" / "review1-migrated-approved.json",
+        read_json(migrated_path) | {"semantic_review": "clear"},
+    )
+    assert (
+        isolation.audit(spec1, tmp_path / "s0" / "act1-migrated", migrated_approved, True)["status"]
+        == "active"
+    )
+    # Tampered/mismatched prior_spec for legacy migration fails closed
+    with pytest.raises(ValueError, match="disagrees with pinned prior report binding"):
+        isolation.carry_forward_review(
+            legacy_rep,
+            legacy_rev,
+            rep1,
+            tmp_path / "s0" / "bad-mig.json",
+            reviewer="reviewer-c",
+            prior_spec=spec1,
+        )
+
+    # Unapproved carry-forward must be rejected
+    unapproved = write_json(
+        tmp_path / "s0" / "review1-unapproved.json",
+        read_json(approved_carried) | {"carry_forward_approved": False, "false_positives": {}},
+    )
+    with pytest.raises(ValueError, match="explicit reviewer approval"):
+        isolation.audit(spec1, tmp_path / "s0" / "act1-unapproved", unapproved, False)
+
+    # Hard identity collisions can NEVER be waived by carry-forward
+    hard_bank = bank_row(id="hard-id", aliases=["hidden-alias"], token_sha256="3" * 64)
+    hard_path = tmp_path / "s0" / "hard.jsonl"
+    hard_path.write_bytes(canonical_json(hard_bank))
+    spec_hard = write_json(
+        tmp_path / "s0" / "spec-hard.json",
+        spec1_raw | {"banks": [*sequence(spec1_raw["banks"]), file_ref(hard_path, spec0.parent)]},
+    )
+    isolation.audit(spec_hard, tmp_path / "s0" / "scan-hard")
+    rep_hard = tmp_path / "s0" / "scan-hard" / "report.json"
+    hard_carried_path = tmp_path / "s0" / "review-hard.json"
+    hard_carried = isolation.carry_forward_review(
+        rep0, rev0, rep_hard, hard_carried_path, reviewer="reviewer-b"
+    )
+    assert len(sequence(hard_carried["unresolved"])) >= 1
+    assert hard_carried["status"] == "pending"
+
+
+def test_audit_excludes_sensitive_generated_answers_from_admissions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from bitdraft.data.streams import publish_shard, shard_binding, token_stream
+    from bitdraft.data.writer import provenance
+
+    vocab = ["prompt", "Ġclean", "Ġanswer", "Ġleak@corp.example"]
+    snapshot = tmp_path / "snapshot.jsonl"
+    docs = [
+        dict(
+            role="policy",
+            row=dict(vocab=vocab, excluded=["hidden-alias"], suite=["suite-key"]),
+        )
+    ]
+    snapshot.write_bytes(b"".join(canonical_json(r) for r in docs))
+    monkeypatch.setattr(isolation, "CURRENT", tmp_path / "active.json")
+    monkeypatch.setattr(isolation, "SNAPSHOT", sha256_file(snapshot))
+
+    clean_prompt_sha = canonical_identity({"tokens": [0]})
+    dirty_prompt_sha = canonical_identity({"tokens": [0, 1]})
+    row_clean = bank_row(
+        id="clean-1",
+        group="g-clean",
+        source_key="sk-clean",
+        aliases=["al-clean"],
+        token_sha256=clean_prompt_sha,
+    )
+    row_dirty = bank_row(
+        id="dirty-1",
+        group="g-dirty",
+        source_key="sk-dirty",
+        aliases=["al-dirty"],
+        token_sha256=dirty_prompt_sha,
+        messages=[{"role": "user", "content": "Explain lunar tides briefly."}],
+    )
+    stored = tmp_path / "bank.jsonl"
+    stored.write_bytes(canonical_json(row_clean) + canonical_json(row_dirty))
+
+    writer_spec: Record = {"schema": "bank-writing-v1"}
+    write_json(tmp_path / "specification.json", writer_spec)
+    shard_path = tmp_path / "shards" / "streams-00000.json"
+
+    def _stream_rec(brow: Record, toks: tuple[int, ...], p_len: int) -> Record:
+        src = {
+            "input_tokens": p_len,
+            "token_sha256": brow["token_sha256"],
+            "template_sha256": "e" * 64,
+            "bank_row_sha256": canonical_identity(brow),
+            "screen_sha256": canonical_identity(brow["screen"]),
+            "thinking": False,
+        }
+        return {
+            "screen": brow["screen"],
+            "id": brow["id"],
+            "source": brow["source"],
+            "group": brow["group"],
+            "topic": brow["category"],
+            "aliases": [brow["source_key"]],
+            "role": "train",
+            "ancestry": "verified",
+            "source_row": src,
+            "stream": token_stream(
+                string(brow["id"]),
+                toks,
+                ((p_len - 1, len(toks) - 1),),
+                p_len,
+                isolation.TARGET,
+                src,
+                {"route": "bank-writing-v1", "stop_type": "eos", "output_cap": 16},
+            ),
+        }
+
+    s_clean = _stream_rec(row_clean, (0, 1, 2), 1)
+    s_dirty = _stream_rec(row_dirty, (0, 1, 3), 2)
+    payload: Record = {
+        "schema": "token-stream-bank-v1",
+        "target_sha256": isolation.TARGET,
+        "protected": ["heldout24"],
+        "records": [s_clean, s_dirty],
+        "provenance": {
+            "clean-1": provenance(row_clean),
+            "dirty-1": provenance(row_dirty),
+        },
+        "skipped": [],
+    }
+    publish_shard(
+        shard_path, canonical_json(payload), shard_binding(writer_spec, ["clean-1", "dirty-1"])
+    )
+
+    panel = write_json(tmp_path / "panel.json", dict(schema=1, tasks=[task()]))
+    spec = write_json(
+        tmp_path / "spec.json",
+        dict(
+            schema=isolation.POLICY,
+            snapshot=file_ref(snapshot),
+            banks=[file_ref(stored)],
+            workloads=[file_ref(panel)],
+            dev=[],
+            streams=[file_ref(shard_path)],
+        ),
+    )
+
+    res = isolation.audit(spec, tmp_path / "scan")
+    assert res["sensitive_answer_rejections"] == 1
+    rep_path = tmp_path / "scan" / "report.json"
+    rep_text = rep_path.read_text(encoding="utf-8")
+    assert "leak@corp.example" not in rep_text
+    rep = read_json(rep_path)
+    assert rep["generated_admissions"] == 1
+    assert rep["sensitive_answer_rejection_count"] == 1
+    assert [record(r)["reason"] for r in sequence(rep["sensitive_answer_rejections"])] == [
+        "sensitive_answer"
+    ]
+
+    rev = write_json(
+        tmp_path / "review.json",
+        {
+            "reviewer": "auditor",
+            "report_sha256": res["report"],
+            "semantic_review": "clear",
+            "false_positives": {},
+        },
+    )
+    isolation.audit(spec, tmp_path / "active", rev, True)
+    clearance = isolation.Clearance()
+    clearance.stream(canonical_identity(row_clean["screen"]), [0, 1, 2])
+    with pytest.raises(ValueError, match="unaudited 1.3 answer"):
+        clearance.stream(canonical_identity(row_dirty["screen"]), [0, 1, 3])
+    with pytest.raises(ValueError, match="missing from verified receipt admissions"):
+        isolation.derive_worker_clearance(
+            tmp_path / "active.json",
+            tmp_path / "worker-replay.json",
+            phase="replay",
+            target=isolation.TARGET,
+            purpose="fit",
+            streams=[shard_path],
+        )

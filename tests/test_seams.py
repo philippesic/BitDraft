@@ -852,8 +852,8 @@ def test_write_bank_opt_in_drafter_guards_and_replay_agreement(
         bank_dir / "protection.json",
         {"schema": "bank-protection-v1", "identities": ["heldout24"]},
     )
-    repo, lic, rev, _adapter = ADAPTERS["wildchat"]
-    approved_sha = next(iter(TRAINING_FILES["wildchat"]))
+    repo, lic, rev, _adapter = ADAPTERS["oasst1"]
+    approved_sha = next(iter(TRAINING_FILES["oasst1"]))
     rows: list[Record] = []
     with Tokenizer(fake_tokenizer, target, tmp_path / "prep-tok.log") as tok:
         for i in range(2):
@@ -864,7 +864,7 @@ def test_write_bank_opt_in_drafter_guards_and_replay_agreement(
                 {
                     "id": f"train-{i}",
                     "group": f"grp-{i}",
-                    "source": "wildchat",
+                    "source": "oasst1",
                     "source_key": f"sk-{i}",
                     "source_sha256": approved_sha,
                     "source_license": lic,
@@ -1435,6 +1435,9 @@ def test_swe_hero_and_rebench_cross_source_selection_isolation(
         COMPANIONS, "swe-rebench", ("tools.json", sha256_file(rebench_dir / "tools.json"))
     )
     monkeypatch.setitem(TRAINING_FILES["swe-hero"], sha256_file(hero_pq), hero_pq.name)
+    monkeypatch.setitem(
+        COMPANIONS, "swe-hero", ("tools.json", sha256_file(hero_dir / "tools.json"))
+    )
 
     rb_repo, rb_lic, rb_rev, _ = ADAPTERS["swe-rebench"]
     hr_repo, hr_lic, hr_rev, _ = ADAPTERS["swe-hero"]

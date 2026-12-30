@@ -6,7 +6,7 @@ from pathlib import Path
 
 import bitdraft.data.isolation as isolation
 from bitdraft.clock import now
-from bitdraft.config import project_root
+from bitdraft.config import project_root, qualified_runtime_env
 from bitdraft.data.protection import has_heldout_identity, has_heldout_record_identity
 from bitdraft.eval.metrics import (
     by_scenario,
@@ -44,6 +44,7 @@ from bitdraft.runtime.server import (
     completion_payload,
     cuda_identity,
     launch_server,
+    parse_resident_memory,
     port_number,
     process_owner,
     request,
@@ -52,6 +53,14 @@ from bitdraft.runtime.server import (
 
 NVFP4_PROFILE = "bitdraft-1.3-nvfp4"
 NVFP4_SHA256 = "5447bdb8596601fa20f41e849da0a15fca7da389d3ffdab6d0aeb64634064fa5"
+APPROVED_RUNTIME_ENV_KEYS: frozenset[str] = frozenset(
+    {
+        *qualified_runtime_env(1, speculative=True, consistent_fa=True),
+        *qualified_runtime_env(2, speculative=True),
+        "BITDRAFT_BATCH_TRACE",
+        "BITDRAFT_GPU_TOP1_TRACE",
+    }
+)
 
 LIVE_TIERS: frozenset[str] = frozenset(
     {"live", "agentic-slice", "agentic-suite", "agentic-confirmation"}
@@ -86,6 +95,7 @@ OPTIONAL_FIELDS: frozenset[str] = frozenset(
         "shortlists",
         "paired_control",
         "target_profile",
+        "runtime_env",
     }
 )
 TASK_REQUIRED: frozenset[str] = frozenset(
@@ -193,6 +203,7 @@ class Comparison:
     shortlists: tuple[tuple[str, FilePin], ...] = ()
     paired_control: str | None = None
     target_profile: str | None = None
+    runtime_env: tuple[tuple[str, str], ...] | None = None
 
     @classmethod
     def load(cls, path: Path) -> "Comparison":
@@ -399,6 +410,36 @@ class Comparison:
                 raise ValueError("the 1.3 target profile is separate from the frozen v1 gate")
             if any(mode == "draft-mtp" for _, mode in speculation):
                 raise ValueError("the NVFP4 target profile requires built-in MTP off")
+        runtime_env: tuple[tuple[str, str], ...] | None = None
+        if "runtime_env" in raw and tier == "gate":
+            raise ValueError("runtime_env is not permitted on the frozen v1 gate")
+        if "runtime_env" in raw and raw["runtime_env"] is not None:
+            raw_env = raw["runtime_env"]
+            if raw_env == "qualified":
+                env_map = qualified_runtime_env(1, speculative=True)
+            else:
+                env_rec = record(raw_env)
+                if not env_rec or any(
+                    not k.strip() or not isinstance(v, str) for k, v in env_rec.items()
+                ):
+                    raise ValueError("runtime_env must map nonempty names to string values")
+                bad_keys = sorted(k for k in env_rec if k not in APPROVED_RUNTIME_ENV_KEYS)
+                if bad_keys:
+                    raise ValueError(
+                        "runtime_env only permits approved BITDRAFT_* variables, rejected: "
+                        + ", ".join(bad_keys)
+                    )
+                env_map = {k: str(v) for k, v in env_rec.items()}
+                packing = any(
+                    env_map.get(key) not in (None, "", "0")
+                    for key in ("BITDRAFT_PACK_DRAFT", "BITDRAFT_PACK_PROCESS")
+                )
+                if packing and (
+                    env_map.get("BITDRAFT_PACK_FA_CONSISTENT") != "1"
+                    or env_map.get("BITDRAFT_PACK_WSP_CONSISTENT") != "1"
+                ):
+                    raise ValueError("unsafe p1f0 runtime_env rejected")
+            runtime_env = tuple(sorted(env_map.items()))
         return cls(
             FilePin.parse(raw["source"], root),
             FilePin.parse(raw["binary"], root),
@@ -421,7 +462,11 @@ class Comparison:
             shortlists,
             control,
             profile,
+            runtime_env,
         )
+
+    def env_dict(self) -> dict[str, str] | None:
+        return dict(self.runtime_env) if self.runtime_env is not None else None
 
     def depth_of(self, name: str) -> int:
         return dict(self.depths).get(name, self.depth)
@@ -520,6 +565,7 @@ class Comparison:
             if self.tier in LIVE_TIERS
             else None,
             **({"shortlist": shortlist.sha256} if shortlist is not None else {}),
+            **({"runtime_env": dict(self.runtime_env)} if self.runtime_env is not None else {}),
         }
 
     def reference_protocol(self) -> Record:
@@ -540,6 +586,7 @@ class Comparison:
                 if self.target_profile is not None
                 else {}
             ),
+            **({"runtime_env": dict(self.runtime_env)} if self.runtime_env is not None else {}),
             "paired_control": self.paired_control,
             "arm_depths": self.arm_depths(),
             "diagnostic": self.diagnostic,
@@ -601,7 +648,15 @@ class Comparison:
                 or qualification.get("runtime_source_sha256") != self.source.sha256
             ):
                 raise ValueError("sampled verifier qualification does not bind this target/runtime")
-            validate_sampler_result(qualification, "cuda")
+            spec_path = self.sampling.qualification.path.with_name("specification.json")
+            if self.sampling.qualification.path.name == "result.json" and spec_path.is_file():
+                sampler_spec = read_json(spec_path)
+                spec_device = string(sampler_spec.get("device", "cuda"))
+                if spec_device != "cuda":
+                    raise ValueError("sampled verifier qualification requires cuda device")
+                validate_sampler_result(qualification, spec_device, integer(sampler_spec["trials"]))
+            else:
+                validate_sampler_result(qualification, "cuda")
             if self.target_profile is not None or "library_sha256" in qualification:
                 libraries = {ref.path.name: ref.sha256 for ref in self.libraries}
                 required = {
@@ -662,6 +717,7 @@ def cell_name(spec: Comparison, rep: int, group: int, seed: int, arm: Arm) -> st
 
 def command_identity(spec: Comparison, arm: Arm, port: int, consistent: int = 32) -> Record:
     shortlist = spec.shortlist_of(arm.name)
+    env = spec.env_dict()
     return {
         "argv": spec.server_args(arm, port),
         "binary": spec.binary.to_record(),
@@ -669,6 +725,7 @@ def command_identity(spec: Comparison, arm: Arm, port: int, consistent: int = 32
         "drafter": arm.drafter.to_record() if arm.drafter is not None else None,
         "decode_consistent": str(consistent),
         **({"shortlist": shortlist.to_record()} if shortlist is not None else {}),
+        **({"runtime_env": env} if env is not None else {}),
     }
 
 
@@ -771,6 +828,7 @@ def arm_session(spec: Comparison, arm: Arm, cell_dir: Path, consistent: int = 32
         cell_dir / "command.json", compact_json(command_identity(spec, arm, port, consistent))
     )
     argv = spec.server_args(arm, port)
+    strict_runtime = spec.target_profile is not None or spec.runtime_env is not None
     with launch_server(
         argv,
         spec.binary.path.parent,
@@ -778,12 +836,17 @@ def arm_session(spec: Comparison, arm: Arm, cell_dir: Path, consistent: int = 32
         port,
         device="cuda",
         consistent=consistent,
+        extra_env=spec.env_dict(),
     ) as active_port:
-        if spec.target_profile is not None:
+        if strict_runtime:
             loaded = mapped_files((cell_dir / "library-maps.txt").read_bytes())
             if any(ref.path not in loaded for ref in spec.libraries):
                 raise ValueError("native server did not map the pinned runtime libraries")
         yield active_port
+    if strict_runtime:
+        release = read_json(cell_dir / "release.json")
+        if release != {"returncode": 0, "reaped": True}:
+            raise ValueError("native server did not shut down cleanly")
 
 
 def run_comparison(spec_path: Path, output_dir: Path) -> Record:
@@ -796,6 +859,11 @@ def run_comparison(spec_path: Path, output_dir: Path) -> Record:
 
 def _run_leased(spec_path: Path, output_dir: Path, spec: Comparison) -> Record:
     began_panel = now()
+    isolation_digest: str | None = None
+    if spec.target.sha256 == isolation.TARGET:
+        clearance = isolation.Clearance()
+        clearance.require("workloads", spec.workload.sha256)
+        isolation_digest = clearance.digest
     output_dir.mkdir(parents=True, exist_ok=False)
     atomic_write_bytes(output_dir / "gpu.txt", cuda_identity().encode("utf-8"))
     code_identity = code_digest()
@@ -945,10 +1013,10 @@ def _run_leased(spec_path: Path, output_dir: Path, spec: Comparison) -> Record:
         )
         resident_gpu_mib: Record = {
             arm.name: max(
-                float(
-                    (output_dir / string(launch["cell"]) / "resident-memory.txt")
-                    .read_text(encoding="utf-8")
-                    .strip()
+                parse_resident_memory(
+                    (output_dir / string(launch["cell"]) / "resident-memory.txt").read_text(
+                        encoding="utf-8"
+                    )
                 )
                 for launch in launches
                 if launch["arm"] == arm.name
@@ -999,9 +1067,12 @@ def _run_leased(spec_path: Path, output_dir: Path, spec: Comparison) -> Record:
             if spec.sampling.temperature
             else against_baseline(rows, spec.paired_control),
             "code_sha256": code_identity,
+            **({"isolation_sha256": isolation_digest} if isolation_digest is not None else {}),
             "scientific": scientific_scope(spec.sampling),
         }
         spec.verify()
+        if isolation_digest is not None and isolation.Clearance().digest != isolation_digest:
+            raise ValueError("active 1.3 isolation clearance changed during comparison")
         atomic_write_bytes(output_dir / "result.json", compact_json(result))
         return result
     except BaseException as error:

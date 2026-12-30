@@ -7,10 +7,21 @@ import torch
 
 import bitdraft.data.isolation as isolation
 from bitdraft.clock import now
-from bitdraft.config import MAXIMUM_SLOTS
+from bitdraft.config import MAXIMUM_SLOTS, TrainConfig
 from bitdraft.data.protection import has_heldout_record_identity
-from bitdraft.io import Record, file_ref, integer, read_json, record, resolve_ref, sequence, string
-from bitdraft.model.w1m import W1M
+from bitdraft.io import (
+    Record,
+    file_ref,
+    integer,
+    read_json,
+    record,
+    resolve_ref,
+    sequence,
+    sha256_file,
+    string,
+)
+from bitdraft.model.w1m import W1M, Geometry
+from bitdraft.model.weights import fusion_identity, load_w1m
 from bitdraft.supervision import prompt_identity
 from bitdraft.train.dataset import (
     TAP_SEMANTICS,
@@ -44,7 +55,7 @@ def _load_dev_spec(
     schema = raw.get("schema")
     root = spec_path.parent
     if schema in ("training-diagnostics-v1", "training-diagnostics-group-v1"):
-        corpus_path = resolve_ref(raw["corpus"], root, verify=False)
+        corpus_path = resolve_ref(raw["corpus"], root, verify=True)
         corpus = read_json(corpus_path)
         _check_dev(corpus, corpus_path.parent)
         entries: dict[str, tuple[Record, Path, str]] = {}
@@ -63,7 +74,7 @@ def _load_dev_spec(
             for v in sequence(raw["windows"])
         )
         groups = {
-            name: resolve_ref(val, root, verify=False)
+            name: resolve_ref(val, root, verify=True)
             for name, val in record(raw.get("groups", {})).items()
         }
         return entries, windows, groups
@@ -100,7 +111,8 @@ def _measure_dev(
     matched = labels_count = 0
     positions = [[0, 0, 0] for _ in range(MAXIMUM_SLOTS - 1)]
     categories: dict[str, list[tuple[float, int, int]]] = {}
-    with CaptureCache(hidden=model.geometry.hidden) as cache, torch.no_grad():
+    model_fusion_sha: str | None = None
+    with CaptureCache(hidden=model.geometry.hidden, verify=True) as cache, torch.no_grad():
         pairs: list[tuple[str, int | None]] = (
             [(name, anchor) for name, anchor in fixed_windows]
             if fixed_windows is not None
@@ -109,6 +121,11 @@ def _measure_dev(
         for name, target_anchor in pairs:
             row, root, category = entries[name]
             capture = cache.get(name, row, root)
+            if capture.fused:
+                if model_fusion_sha is None:
+                    model_fusion_sha = fusion_identity(model.fusion.operand)
+                if capture.fusion_sha256 != model_fusion_sha:
+                    raise ValueError("DEV capture and model fusion table identities differ")
             selected = (
                 [w for w in capture.windows if w.anchor == target_anchor]
                 if target_anchor is not None
@@ -175,15 +192,16 @@ def _measure_dev(
 
 
 def evaluate_dev(
-    model: W1M, dev_corpus: Path, slots: int = MAXIMUM_SLOTS, device: str = "cuda"
+    model: W1M, dev_corpus: Path, slots: int | None = None, device: str = "cuda"
 ) -> Record:
     if device not in ("cpu", "cuda"):
         raise ValueError("device must be cpu or cuda")
     if model.vocabulary.device.type != device:
         model.to(device)
+    effective_slots = min(MAXIMUM_SLOTS, model.geometry.slots) if slots is None else slots
     began = now()
     entries, fixed_windows, groups = _load_dev_spec(dev_corpus.resolve())
-    result = _measure_dev(model, entries, fixed_windows, slots)
+    result = _measure_dev(model, entries, fixed_windows, effective_slots)
     if not groups:
         return result
     base_seconds = now() - began
@@ -192,7 +210,7 @@ def evaluate_dev(
         start = now()
         g_entries, g_windows, _ = _load_dev_spec(group_path)
         group_results[name] = {
-            **_measure_dev(model, g_entries, g_windows, slots),
+            **_measure_dev(model, g_entries, g_windows, effective_slots),
             "seconds": now() - start,
         }
     return {
@@ -201,6 +219,309 @@ def evaluate_dev(
         "groups": group_results,
         "added_seconds": now() - began - base_seconds,
     }
+
+
+def _adam_float(value: object, label: str) -> float:
+    if type(value) not in (float, int):
+        raise ValueError("checkpoint Adam group invalid " + label)
+    result = float(cast(float, value))
+    if not math.isfinite(result):
+        raise ValueError("checkpoint Adam group invalid " + label)
+    return result
+
+
+def verify_checkpoint_adam(
+    model: W1M,
+    saved: Record,
+    updates: int,
+    cursor: int,
+    *,
+    optimizer_groups: list[Record] | None = None,
+    optimizer_age: int | None = None,
+) -> int:
+    if "param_groups" not in saved:
+        raise ValueError("checkpoint missing Adam param_groups")
+    groups = sequence(saved["param_groups"])
+    params: list[torch.nn.Parameter] = []
+    expected_groups: list[Record] = []
+    for name, values in model.parameter_groups().items():
+        start = len(params)
+        params.extend(values)
+        expected_groups.append(
+            {
+                "name": name,
+                "params": list(range(start, len(params))),
+                "betas": (0.9, 0.999),
+                "eps": 1e-8,
+                "weight_decay": 0.0,
+                "amsgrad": False,
+                "maximize": False,
+            }
+        )
+    current = expected_groups if optimizer_groups is None else optimizer_groups
+    if len(groups) != len(current):
+        raise ValueError("checkpoint Adam group count mismatch")
+    allowed_base = {
+        "name",
+        "params",
+        "lr",
+        "betas",
+        "eps",
+        "weight_decay",
+        "amsgrad",
+        "maximize",
+        "foreach",
+        "capturable",
+        "differentiable",
+        "fused",
+        "decoupled_weight_decay",
+    }
+    for raw_group, raw_fresh in zip(groups, current, strict=True):
+        grp = record(raw_group)
+        fresh = record(raw_fresh)
+        unknown = sorted(set(grp) - (allowed_base | set(fresh)))
+        if unknown:
+            raise ValueError("checkpoint Adam group unexpected keys: " + ", ".join(unknown))
+        if type(grp.get("name")) is not str or grp["name"] != fresh["name"]:
+            raise ValueError("checkpoint Adam group mismatch: name")
+        saved_params = grp.get("params")
+        if (
+            not isinstance(saved_params, list)
+            or any(type(i) is not int for i in saved_params)
+            or saved_params != fresh["params"]
+        ):
+            raise ValueError("checkpoint Adam group mismatch: params")
+        if _adam_float(grp.get("lr"), "lr") < 0.0:
+            raise ValueError("checkpoint Adam group invalid lr")
+        raw_betas = grp.get("betas")
+        if not isinstance(raw_betas, (tuple, list)) or len(raw_betas) != 2:
+            raise ValueError("checkpoint Adam group mismatch: betas")
+        b0 = _adam_float(raw_betas[0], "betas")
+        b1 = _adam_float(raw_betas[1], "betas")
+        if not (0.0 <= b0 < 1.0 and 0.0 <= b1 < 1.0):
+            raise ValueError("checkpoint Adam group invalid betas")
+        fresh_betas = cast(tuple[float, float], fresh["betas"])
+        if (b0, b1) != (float(fresh_betas[0]), float(fresh_betas[1])):
+            raise ValueError("checkpoint Adam group mismatch: betas")
+        eps = _adam_float(grp.get("eps"), "eps")
+        if eps <= 0.0 or eps != float(cast(float, fresh["eps"])):
+            raise ValueError("checkpoint Adam group mismatch: eps")
+        weight_decay = _adam_float(grp.get("weight_decay"), "weight_decay")
+        if weight_decay < 0.0 or weight_decay != float(cast(float, fresh["weight_decay"])):
+            raise ValueError("checkpoint Adam group mismatch: weight_decay")
+        for flag in ("amsgrad", "maximize"):
+            val = grp.get(flag)
+            if type(val) is not bool or val is not False or val != fresh[flag]:
+                raise ValueError("checkpoint Adam group mismatch: " + flag)
+        for flag in ("differentiable", "capturable"):
+            if flag in grp:
+                val = grp[flag]
+                if type(val) is not bool or val is not False:
+                    raise ValueError("checkpoint Adam group unsupported flag: " + flag)
+        for flag in ("foreach", "fused"):
+            if flag in grp and grp[flag] is not None and type(grp[flag]) is not bool:
+                raise ValueError("checkpoint Adam group invalid boolean flag: " + flag)
+        if "decoupled_weight_decay" in grp:
+            val = grp["decoupled_weight_decay"]
+            if type(val) is not bool or val is not True:
+                raise ValueError("checkpoint Adam group unsupported flag: decoupled_weight_decay")
+    states = saved.get("state")
+    if not isinstance(states, dict):
+        raise ValueError("invalid checkpoint Adam state")
+    if optimizer_age is not None:
+        if type(optimizer_age) is not int or not cursor <= optimizer_age <= updates:
+            raise ValueError("checkpoint optimizer_age outside valid range")
+        if not states:
+            if optimizer_age != 0:
+                raise ValueError("checkpoint Adam state missing for nonzero optimizer_age")
+            return 0
+        if optimizer_age == 0:
+            raise ValueError("checkpoint Adam state present for zero optimizer_age")
+    elif not states:
+        if updates == 0:
+            return 0
+        raise ValueError("checkpoint Adam state missing for nonzero updates")
+    if set(states) != set(range(len(params))):
+        raise ValueError("checkpoint Adam parameter coverage mismatch")
+    age: int | None = None
+    seen_ids: set[int] = set()
+    seen_storages: set[tuple[torch.device, int]] = set()
+    storage_ranges: dict[torch.device, list[tuple[int, int]]] = {}
+
+    def _check_unique_storage(tensor: torch.Tensor, label: str) -> None:
+        tid = id(tensor)
+        if tid in seen_ids:
+            raise ValueError("checkpoint Adam state shares storage: " + label)
+        seen_ids.add(tid)
+        storage = tensor.untyped_storage()
+        nbytes = int(storage.nbytes())
+        if nbytes > 0:
+            ptr = int(storage.data_ptr())
+            key = (tensor.device, ptr)
+            if key in seen_storages:
+                raise ValueError("checkpoint Adam state shares storage: " + label)
+            seen_storages.add(key)
+            storage_ranges.setdefault(tensor.device, []).append((ptr, ptr + nbytes))
+
+    for index, param in enumerate(params):
+        state = record(states[index])
+        step = state.get("step")
+        if (
+            not torch.is_tensor(step)
+            or step.ndim != 0
+            or step.dtype != torch.float32
+            or not step.is_contiguous()
+        ):
+            raise ValueError("invalid checkpoint Adam step")
+        _check_unique_storage(step, "step")
+        count = float(step)
+        if not math.isfinite(count) or not count.is_integer():
+            raise ValueError("invalid checkpoint Adam step")
+        step_int = int(count)
+        if optimizer_age is not None:
+            if step_int != optimizer_age:
+                raise ValueError("checkpoint Adam step disagrees with optimizer_age")
+        elif not max(1, cursor) <= step_int <= updates:
+            raise ValueError("checkpoint Adam step outside update range")
+        if age is not None and step_int != age:
+            raise ValueError("inconsistent checkpoint Adam steps")
+        age = step_int
+        for key in ("exp_avg", "exp_avg_sq"):
+            value = state.get(key)
+            if (
+                not torch.is_tensor(value)
+                or value.shape != param.shape
+                or value.dtype != param.dtype
+                or not value.is_contiguous()
+                or (param.is_contiguous() and value.stride() != param.stride())
+                or not bool(torch.isfinite(value).all())
+                or (key == "exp_avg_sq" and value.numel() > 0 and bool(value.amin() < 0))
+            ):
+                raise ValueError("invalid checkpoint Adam moment: " + key)
+            _check_unique_storage(value, key)
+    for ranges in storage_ranges.values():
+        ranges.sort()
+        for prev_idx in range(len(ranges) - 1):
+            if ranges[prev_idx][1] > ranges[prev_idx + 1][0]:
+                raise ValueError("checkpoint Adam state storages overlap")
+    assert age is not None
+    return age
+
+
+def _restore_eval_checkpoint(model: W1M, checkpoint: Path, *, bounded_latents: bool) -> int:
+    state = record(
+        cast(object, torch.load(checkpoint, map_location="cpu", weights_only=True, mmap=True))
+    )
+    schema = state.get("schema")
+    if schema not in ("checkpoint-v2", 3, 4, 5):
+        raise ValueError("unsupported checkpoint schema: " + str(schema))
+    if state.get("geometry") != model.geometry.to_dict() or state.get("mask") != model.mask:
+        raise ValueError("checkpoint geometry or mask mismatch")
+    if type(state.get("plain")) is not bool or state.get("plain") != model.plain:
+        raise ValueError("checkpoint plain mode mismatch")
+    if not isinstance(state.get("resume_inputs"), dict):
+        raise ValueError("checkpoint missing model identity")
+    saved_inputs = record(state["resume_inputs"])
+    expected_identities = {
+        "source": model.source_sha256,
+        "baseline": model.baseline_sha256,
+        "vocabulary": model.vocabulary_sha256,
+    }
+    for key, expected_sha in expected_identities.items():
+        if saved_inputs.get(key) != expected_sha:
+            raise ValueError("checkpoint model identity mismatch: " + key)
+    saved_updates = integer(state["updates"])
+    saved_cursor = integer(state["cursor"])
+    if saved_updates < 0 or saved_cursor < 0:
+        raise ValueError("invalid checkpoint update or cursor count")
+    lineage = [string(v) for v in sequence(state.get("lineage", []))]
+    if not 0 <= saved_cursor <= saved_updates or (not lineage and saved_cursor != saved_updates):
+        raise ValueError("checkpoint cursor and updates disagree")
+    saved_optimizer_age = (
+        integer(state["optimizer_age"])
+        if "optimizer_age" in state and state["optimizer_age"] is not None
+        else None
+    )
+    if not isinstance(state.get("optimizer"), dict):
+        raise ValueError("checkpoint missing optimizer state")
+    verify_checkpoint_adam(
+        model,
+        record(state["optimizer"]),
+        saved_updates,
+        saved_cursor,
+        optimizer_age=saved_optimizer_age,
+    )
+    saved_model = record(state["model"])
+    expected = dict(model.named_parameters(remove_duplicate=False))
+    if set(saved_model) != set(expected):
+        raise ValueError("checkpoint parameter coverage mismatch")
+    shared: dict[torch.Tensor, torch.Tensor] = {}
+    for name, value in saved_model.items():
+        if (
+            not torch.is_tensor(value)
+            or value.shape != expected[name].shape
+            or value.dtype != expected[name].dtype
+            or not bool(torch.isfinite(value).all())
+        ):
+            raise ValueError("checkpoint tensor shape, dtype, or finiteness mismatch: " + name)
+        first = shared.setdefault(expected[name], value)
+        if first is not value and not torch.equal(first, value):
+            raise ValueError("checkpoint tied parameter mismatch: " + name)
+        if bounded_latents and name.endswith(".latent_sign") and bool(value.abs().amax() > 1):
+            raise ValueError("checkpoint sign master outside [-1,1]")
+        if (
+            not model.plain
+            and (
+                ("gain" in model.features.off and name.endswith(".log_gain"))
+                or ("midpoint" in model.features.off and name.endswith(".midpoint"))
+            )
+            and bool((value != 0).any())
+        ):
+            raise ValueError("checkpoint off feature parameter not at identity: " + name)
+    with torch.no_grad():
+        for name, param in expected.items():
+            param.copy_(cast(torch.Tensor, saved_model[name]))
+    model.verify_features()
+    return saved_updates
+
+
+def evaluate_dev_checkpoint(
+    config: TrainConfig,
+    dev_corpus: Path,
+    *,
+    checkpoint: Path | None = None,
+    slots: int | None = None,
+) -> Record:
+    geometry = Geometry.from_dict(config.geometry)
+    model = load_w1m(
+        config.source,
+        config.baseline,
+        config.vocabulary,
+        geometry=geometry,
+        plain=config.plain,
+        features=None if config.plain else config.features,
+        latent_multiple=config.optimization.latent_multiple,
+    )
+    if checkpoint is not None:
+        ckpt_path = checkpoint.resolve()
+        saved_updates = _restore_eval_checkpoint(
+            model,
+            ckpt_path,
+            bounded_latents=config.optimization.latent_multiple is not None,
+        )
+        evaluated_weights: Record = {
+            "kind": "checkpoint",
+            "path": str(ckpt_path),
+            "sha256": sha256_file(ckpt_path),
+            "updates": saved_updates,
+        }
+    else:
+        evaluated_weights = {
+            "kind": "initialization",
+            "source_sha256": model.source_sha256,
+        }
+    result = evaluate_dev(model, dev_corpus, slots=slots, device=config.device)
+    return {**result, "evaluated_weights": evaluated_weights}
 
 
 @dataclass

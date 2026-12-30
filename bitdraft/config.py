@@ -54,7 +54,9 @@ def project_root(start: Path | None = None) -> Path:
     return Path.cwd().resolve()
 
 
-def qualified_runtime_env(slots: int, *, speculative: bool = True) -> dict[str, str]:
+def qualified_runtime_env(
+    slots: int, *, speculative: bool = True, consistent_fa: bool = False
+) -> dict[str, str]:
     if type(slots) is not int or slots < 1:
         raise ValueError("positive slot count required")
     env: dict[str, str] = {
@@ -65,7 +67,14 @@ def qualified_runtime_env(slots: int, *, speculative: bool = True) -> dict[str, 
         "BITDRAFT_FA_WIDE": "0",
         "BITDRAFT_CG_CACHE": "0",
     }
-    if slots > 1:
+    if slots == 1 and speculative and consistent_fa:
+        env.update(
+            {
+                "BITDRAFT_PACK_FA_CONSISTENT": "1",
+                "BITDRAFT_PACK_WSP_CONSISTENT": "1",
+            }
+        )
+    elif slots > 1:
         env.update(
             {
                 "BITDRAFT_WIDE_MMVQ": "34",
@@ -92,6 +101,15 @@ def qualified_runtime_env(slots: int, *, speculative: bool = True) -> dict[str, 
     return env
 
 
+def visible_cuda_device() -> str | None:
+    if "CUDA_VISIBLE_DEVICES" not in os.environ:
+        return "0"
+    raw = os.environ["CUDA_VISIBLE_DEVICES"].strip()
+    if not raw:
+        return None
+    return raw.split(",", 1)[0].strip() or None
+
+
 def native_environment(
     libraries: Path,
     device: str = "cuda",
@@ -104,15 +122,27 @@ def native_environment(
         key: value
         for key, value in os.environ.items()
         if key == "CUDA_CACHE_PATH"
-        or not key.startswith(("GGML_", "W1A8_", "LLAMA_", "CUDA_", "LD_", "OMP_"))
+        or not key.startswith(("GGML_", "W1A8_", "LLAMA_", "CUDA_", "LD_", "OMP_", "BITDRAFT_"))
     }
     env["LD_LIBRARY_PATH"] = str(libraries)
-    env["CUDA_VISIBLE_DEVICES"] = "0" if device == "cuda" else ""
+    if device == "cuda":
+        env["CUDA_VISIBLE_DEVICES"] = (
+            os.environ["CUDA_VISIBLE_DEVICES"] if "CUDA_VISIBLE_DEVICES" in os.environ else "0"
+        )
+    else:
+        env["CUDA_VISIBLE_DEVICES"] = ""
     env["OMP_NUM_THREADS"] = "4"
     if consistent >= 0:
         env["GGML_CUDA_DECODE_CONSISTENT"] = str(consistent)
     if extra_env is not None:
-        env.update(extra_env)
+        for key, value in extra_env.items():
+            if not isinstance(key, str) or not isinstance(value, str):
+                raise ValueError("extra_env keys and values must be strings")
+            if not key.startswith("BITDRAFT_"):
+                raise ValueError(
+                    f"native_environment extra_env only permits BITDRAFT_* variables, not {key!r}"
+                )
+            env[key] = value
     return env
 
 
@@ -400,10 +430,41 @@ class TrainConfig:
     binary_update: BinaryMode = "reference"
     calibration_corpus: Path | None = None
     distillation: Distillation | None = None
+    clearance_bundle: Path | None = None
+    clearance_bundle_sha256: str | None = None
+    calibration_clearance_bundle: Path | None = None
+    calibration_clearance_bundle_sha256: str | None = None
 
     def __post_init__(self) -> None:
+        if (self.clearance_bundle is None) != (self.clearance_bundle_sha256 is None):
+            raise ValueError(
+                "clearance_bundle and clearance_bundle_sha256 must be supplied together"
+            )
+        if self.clearance_bundle_sha256 is not None and (
+            len(self.clearance_bundle_sha256) != 64
+            or any(ch not in "0123456789abcdef" for ch in self.clearance_bundle_sha256)
+        ):
+            raise ValueError("clearance_bundle_sha256 must be a 64-character lowercase hex digest")
+        if (self.calibration_clearance_bundle is None) != (
+            self.calibration_clearance_bundle_sha256 is None
+        ):
+            raise ValueError(
+                "calibration_clearance_bundle and calibration_clearance_bundle_sha256 "
+                "must be supplied together"
+            )
+        if self.calibration_clearance_bundle_sha256 is not None and (
+            len(self.calibration_clearance_bundle_sha256) != 64
+            or any(ch not in "0123456789abcdef" for ch in self.calibration_clearance_bundle_sha256)
+        ):
+            raise ValueError(
+                "calibration_clearance_bundle_sha256 must be a 64-character lowercase hex digest"
+            )
+        if self.calibration_clearance_bundle is not None and self.calibration_corpus is None:
+            raise ValueError("calibration_clearance_bundle requires calibration_corpus")
         if self.mode not in ("fresh", "resume", "continue", "branch"):
             raise ValueError("mode must be fresh, resume, continue, or branch")
+        if self.mode == "fresh" and self.parent is not None:
+            raise ValueError("fresh training cannot take a parent checkpoint")
         if self.mode != "fresh" and self.parent is None:
             raise ValueError("resume, continue, and branch require a parent checkpoint")
         if not 2 <= self.slots <= MAXIMUM_SLOTS:
@@ -412,8 +473,27 @@ class TrainConfig:
             raise ValueError("min_labels must be between 1 and 15")
         if self.updates < 1:
             raise ValueError("updates must be positive")
+        sched = self.optimization.schedule
+        if self.mode == "fresh" and sched.start_update != 0:
+            raise ValueError("fresh training requires schedule.start_update == 0")
+        if sched.start_update >= self.updates:
+            raise ValueError("schedule.start_update must be below updates budget")
+        if sched.decay == "cosine" and (
+            sched.final_update is None or self.updates > sched.final_update
+        ):
+            raise ValueError("cosine schedule final_update must be >= updates budget")
         if self.plain != self.optimization.plain:
             raise ValueError("plain mode must match optimization step_sizes")
+        if self.plain and self.mode == "branch":
+            raise ValueError("plain 4-bit control does not support branch mode")
+        if self.plain and self.features != Features():
+            raise ValueError("plain 4-bit control requires default features")
+        if self.plain and (
+            self.table_quantizer is None
+            or not self.table_quantizer.is_file()
+            or not os.access(self.table_quantizer, os.X_OK)
+        ):
+            raise ValueError("plain 4-bit control requires an executable table_quantizer")
         if self.calibration_corpus is not None and self.calibration is None:
             raise ValueError("separate calibration corpus requires a calibration sample")
         if self.plain and self.calibration is not None:
@@ -422,6 +502,16 @@ class TrainConfig:
             raise ValueError("binary_update must be reference, guarded, or recompute")
         if self.binary_update != "reference" and self.optimization.latent_multiple is None:
             raise ValueError("accelerated updates require bounded binary latents")
+        if any(
+            v < 0
+            for v in (
+                self.dev_every,
+                self.checkpoint_every,
+                self.keep_checkpoints,
+                self.log_every,
+            )
+        ):
+            raise ValueError("cadence and checkpoint retention values must be nonnegative")
 
     def recipe_hash(self) -> str:
         payload: Record = {
@@ -447,6 +537,49 @@ class TrainConfig:
     @classmethod
     def from_file(cls, path: Path, output: Path | None = None) -> "TrainConfig":
         raw = read_json(path)
+        allowed_top = {
+            "source",
+            "baseline",
+            "frozen_baseline",
+            "vocabulary",
+            "corpus",
+            "output",
+            "mode",
+            "parent",
+            "device",
+            "seed",
+            "updates",
+            "budget",
+            "slots",
+            "blocks",
+            "min_labels",
+            "allow_tails",
+            "plain",
+            "feed_forward",
+            "table_quantizer",
+            "grouping",
+            "logical_windows",
+            "optimization",
+            "features",
+            "calibration",
+            "calibration_corpus",
+            "dev_corpus",
+            "dev_every",
+            "development",
+            "checkpoint_every",
+            "keep_checkpoints",
+            "log_every",
+            "telemetry",
+            "initial_export",
+            "geometry",
+            "binary_update",
+            "distillation",
+            "clearance_bundle",
+            "calibration_clearance_bundle",
+        }
+        unknown = sorted(set(raw) - allowed_top)
+        if unknown:
+            raise ValueError("unknown train config keys: " + ", ".join(unknown))
         base = path.resolve().parent
         mode_str = string(raw.get("mode", "fresh"))
         if mode_str not in ("fresh", "resume", "continue", "branch"):
@@ -464,8 +597,33 @@ class TrainConfig:
         if device_str not in ("cpu", "cuda"):
             raise ValueError(f"unsupported device: {device_str}")
         device: Literal["cpu", "cuda"] = "cpu" if device_str == "cpu" else "cuda"
-        plain = raw.get("feed_forward") == "plain" or raw.get("plain") is True
+        plain_flag = boolean(raw["plain"]) if "plain" in raw else None
+        ff_raw = raw.get("feed_forward")
+        if ff_raw is not None:
+            ff_str = string(ff_raw)
+            if ff_str not in ("plain", "binary", "w1m"):
+                raise ValueError(f"unsupported feed_forward: {ff_str}")
+            ff_plain = ff_str == "plain"
+            if plain_flag is not None and plain_flag != ff_plain:
+                raise ValueError("plain and feed_forward disagree")
+            plain = ff_plain
+        else:
+            plain = bool(plain_flag)
         grouping_raw = record(raw["grouping"]) if "grouping" in raw else {}
+        unknown_group = sorted(
+            set(grouping_raw)
+            - {"max_windows", "activation_bytes", "device_bytes", "logical_windows"}
+        )
+        if unknown_group:
+            raise ValueError("unknown grouping keys: " + ", ".join(unknown_group))
+        if (
+            "logical_windows" in raw
+            and raw["logical_windows"] is not None
+            and "logical_windows" in grouping_raw
+            and grouping_raw["logical_windows"] is not None
+        ):
+            if integer(raw["logical_windows"]) != integer(grouping_raw["logical_windows"]):
+                raise ValueError("logical_windows and grouping.logical_windows disagree")
         logical = (
             integer(raw["logical_windows"])
             if "logical_windows" in raw and raw["logical_windows"] is not None
@@ -481,8 +639,18 @@ class TrainConfig:
         )
         if "optimization" in raw:
             opt_raw = record(raw["optimization"])
+            unknown_opt = sorted(set(opt_raw) - {"step_sizes", "schedule", "latent_scale"})
+            if unknown_opt:
+                raise ValueError("unknown optimization keys: " + ", ".join(unknown_opt))
             sched_raw = record(opt_raw["schedule"])
+            unknown_sched = sorted(
+                set(sched_raw) - {"decay", "warmup_updates", "start_update", "final_update"}
+            )
+            if unknown_sched:
+                raise ValueError("unknown schedule keys: " + ", ".join(unknown_sched))
             decay_raw = string(sched_raw["decay"])
+            if decay_raw not in ("constant", "cosine"):
+                raise ValueError(f"unsupported schedule decay: {decay_raw}")
             decay: Literal["constant", "cosine"] = "cosine" if decay_raw == "cosine" else "constant"
             sched = Schedule(
                 decay=decay,
@@ -495,7 +663,13 @@ class TrainConfig:
                 ),
             )
             latent_raw = record(opt_raw["latent_scale"])
-            latent_mult = None if latent_raw["kind"] == "raw" else number(latent_raw["multiple"])
+            unknown_latent = sorted(set(latent_raw) - {"kind", "multiple"})
+            if unknown_latent:
+                raise ValueError("unknown latent_scale keys: " + ", ".join(unknown_latent))
+            latent_kind = string(latent_raw["kind"])
+            if latent_kind not in ("raw", "row"):
+                raise ValueError(f"unsupported latent_scale kind: {latent_kind}")
+            latent_mult = None if latent_kind == "raw" else number(latent_raw["multiple"])
             opt = Optimization(
                 step_sizes={k: number(v) for k, v in record(opt_raw["step_sizes"]).items()},
                 schedule=sched,
@@ -508,39 +682,134 @@ class TrainConfig:
                 latent_multiple=None if plain else 3.0,
             )
         feat_raw = record(raw["features"]) if "features" in raw else {}
+        unknown_feat = sorted(set(feat_raw) - {"scale", "clip", "gain", "midpoint"})
+        if unknown_feat:
+            raise ValueError("unknown features keys: " + ", ".join(unknown_feat))
+        scale_val = string(feat_raw.get("scale", "learned"))
+        clip_val = string(feat_raw.get("clip", "learned"))
+        gain_val = string(feat_raw.get("gain", "learned"))
+        mid_val = string(feat_raw.get("midpoint", "learned"))
+        if scale_val not in ("fixed", "learned") or clip_val not in ("fixed", "learned"):
+            raise ValueError("features scale and clip must be fixed or learned")
+        if gain_val not in ("off", "learned") or mid_val not in ("off", "learned"):
+            raise ValueError("features gain and midpoint must be off or learned")
         features = Features(
-            scale="fixed" if feat_raw.get("scale") == "fixed" else "learned",
-            clip="fixed" if feat_raw.get("clip") == "fixed" else "learned",
-            gain="off" if feat_raw.get("gain") == "off" else "learned",
-            midpoint="off" if feat_raw.get("midpoint") == "off" else "learned",
+            scale="fixed" if scale_val == "fixed" else "learned",
+            clip="fixed" if clip_val == "fixed" else "learned",
+            gain="off" if gain_val == "off" else "learned",
+            midpoint="off" if mid_val == "off" else "learned",
         )
         cal: Sample | None = None
         if raw.get("calibration") is not None:
             cal_raw = record(raw["calibration"])
-            s_raw = record(cal_raw["sample"]) if "sample" in cal_raw else cal_raw
+            if "sample" in cal_raw:
+                unknown_cal = sorted(set(cal_raw) - {"sample"})
+                if unknown_cal:
+                    raise ValueError("unknown calibration keys: " + ", ".join(unknown_cal))
+                s_raw = record(cal_raw["sample"])
+            else:
+                s_raw = cal_raw
+            unknown_sample = sorted(set(s_raw) - {"sequences", "windows", "seed"})
+            if unknown_sample:
+                raise ValueError("unknown calibration sample keys: " + ", ".join(unknown_sample))
             cal = Sample(
                 sequences=integer(s_raw["sequences"]),
                 windows=integer(s_raw["windows"]),
                 seed=integer(s_raw["seed"]),
             )
-        slots = integer(raw.get("slots", 4))
-        if "blocks" in raw:
-            slot_map = record(record(raw["blocks"])["slots"])
+        if "blocks" in raw and raw["blocks"] is not None:
+            blocks_raw = record(raw["blocks"])
+            unknown_blocks = sorted(set(blocks_raw) - {"slots"})
+            if unknown_blocks:
+                raise ValueError("unknown blocks keys: " + ", ".join(unknown_blocks))
+            slot_map = record(blocks_raw["slots"])
             if len(slot_map) != 1:
                 raise ValueError("only fixed block size is supported")
-            slots = int(next(iter(slot_map)))
-        updates = (
-            integer(record(raw["budget"])["updates"])
-            if "budget" in raw
-            else integer(raw.get("updates", 1000))
-        )
+            slot_key, slot_weight = next(iter(slot_map.items()))
+            if not isinstance(slot_key, str) or not slot_key.isdigit():
+                raise ValueError(f"invalid blocks.slots key: {slot_key!r}")
+            if number(slot_weight) <= 0.0:
+                raise ValueError("blocks.slots weight must be a positive finite number")
+            block_slots = int(slot_key)
+            if "slots" in raw and raw["slots"] is not None and integer(raw["slots"]) != block_slots:
+                raise ValueError("slots and blocks.slots disagree")
+            slots = block_slots
+        else:
+            slots = integer(raw.get("slots", 4))
+        if "budget" in raw and raw["budget"] is not None:
+            budget_raw = record(raw["budget"])
+            unknown_budget = sorted(set(budget_raw) - {"updates"})
+            if unknown_budget:
+                raise ValueError("unknown budget keys: " + ", ".join(unknown_budget))
+            budget_updates = integer(budget_raw["updates"])
+            if (
+                "updates" in raw
+                and raw["updates"] is not None
+                and integer(raw["updates"]) != budget_updates
+            ):
+                raise ValueError("updates and budget.updates disagree")
+            updates = budget_updates
+        else:
+            updates = integer(raw.get("updates", 1000))
+        if (
+            "baseline" in raw
+            and raw["baseline"] is not None
+            and "frozen_baseline" in raw
+            and raw["frozen_baseline"] is not None
+        ):
+            base_a = resolve_ref(raw["baseline"], base, verify=True)
+            base_b = resolve_ref(raw["frozen_baseline"], base, verify=True)
+            if base_a != base_b:
+                raise ValueError("baseline and frozen_baseline disagree")
         baseline_raw = raw.get("baseline", raw.get("frozen_baseline", raw["source"]))
         dev_raw = raw.get("dev_corpus")
         dev_every = integer(raw.get("dev_every", 0))
         if "development" in raw and raw["development"] is not None:
             dev_cfg = record(raw["development"])
-            dev_raw = dev_cfg["corpus"]
-            dev_every = integer(dev_cfg.get("cadence_updates", dev_cfg.get("every", 0)))
+            unknown_dev = sorted(set(dev_cfg) - {"corpus", "cadence_updates", "every"})
+            if unknown_dev:
+                raise ValueError("unknown development keys: " + ", ".join(unknown_dev))
+            if (
+                "cadence_updates" in dev_cfg
+                and dev_cfg["cadence_updates"] is not None
+                and "every" in dev_cfg
+                and dev_cfg["every"] is not None
+                and integer(dev_cfg["cadence_updates"]) != integer(dev_cfg["every"])
+            ):
+                raise ValueError("development.cadence_updates and development.every disagree")
+            nested_dev_raw = dev_cfg["corpus"]
+            nested_dev_every = integer(dev_cfg.get("cadence_updates", dev_cfg.get("every", 0)))
+            if "dev_corpus" in raw and raw["dev_corpus"] is not None:
+                if resolve_ref(raw["dev_corpus"], base, verify=True) != resolve_ref(
+                    nested_dev_raw, base, verify=True
+                ):
+                    raise ValueError("dev_corpus and development.corpus disagree")
+            if (
+                "dev_every" in raw
+                and raw["dev_every"] is not None
+                and dev_every != nested_dev_every
+            ):
+                raise ValueError("dev_every and development cadence disagree")
+            dev_raw = nested_dev_raw
+            dev_every = nested_dev_every
+        clearance_bundle: Path | None = None
+        clearance_bundle_sha256: str | None = None
+        if raw.get("clearance_bundle") is not None:
+            cb_raw = record(raw["clearance_bundle"])
+            if "sha256" not in cb_raw:
+                raise ValueError("clearance_bundle must be a pinned file_ref with sha256")
+            clearance_bundle = resolve_ref(cb_raw, base, verify=True)
+            clearance_bundle_sha256 = string(cb_raw["sha256"])
+        calibration_clearance_bundle: Path | None = None
+        calibration_clearance_bundle_sha256: str | None = None
+        if raw.get("calibration_clearance_bundle") is not None:
+            ccb_raw = record(raw["calibration_clearance_bundle"])
+            if "sha256" not in ccb_raw:
+                raise ValueError(
+                    "calibration_clearance_bundle must be a pinned file_ref with sha256"
+                )
+            calibration_clearance_bundle = resolve_ref(ccb_raw, base, verify=True)
+            calibration_clearance_bundle_sha256 = string(ccb_raw["sha256"])
         out_path = (
             output.resolve()
             if output is not None
@@ -551,6 +820,9 @@ class TrainConfig:
         distillation: Distillation | None = None
         if raw.get("distillation") is not None:
             d_raw = record(raw["distillation"])
+            unknown_distill = sorted(set(d_raw) - {"alpha", "temperature", "top_k"})
+            if unknown_distill:
+                raise ValueError("unknown distillation keys: " + ", ".join(unknown_distill))
             distillation = Distillation(
                 alpha=number(d_raw.get("alpha", 0.0)),
                 temperature=number(d_raw.get("temperature", 1.0)),
@@ -582,9 +854,11 @@ class TrainConfig:
             optimization=opt,
             features=features,
             calibration=cal,
-            calibration_corpus=resolve_ref(raw["calibration_corpus"], base, verify=True)
-            if "calibration_corpus" in raw
-            else None,
+            calibration_corpus=(
+                None
+                if raw.get("calibration_corpus") is None
+                else resolve_ref(raw["calibration_corpus"], base, verify=True)
+            ),
             dev_corpus=None if dev_raw is None else resolve_ref(dev_raw, base, verify=True),
             dev_every=dev_every,
             checkpoint_every=integer(raw.get("checkpoint_every", 1000)),
@@ -595,6 +869,10 @@ class TrainConfig:
             geometry=record(raw["geometry"]) if raw.get("geometry") is not None else None,
             binary_update=cast(BinaryMode, string(raw.get("binary_update", "reference"))),
             distillation=distillation,
+            clearance_bundle=clearance_bundle,
+            clearance_bundle_sha256=clearance_bundle_sha256,
+            calibration_clearance_bundle=calibration_clearance_bundle,
+            calibration_clearance_bundle_sha256=calibration_clearance_bundle_sha256,
         )
 
 

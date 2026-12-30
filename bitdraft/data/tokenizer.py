@@ -1,4 +1,6 @@
+import os
 import subprocess
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -40,24 +42,35 @@ class Tokenizer:
         self.last_tokens: tuple[int, ...] = ()
         log.parent.mkdir(parents=True, exist_ok=True)
         self.log = log.open("w", encoding="utf-8")
-        self.process = subprocess.Popen(
-            [str(binary), str(target)],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=self.log,
-            text=True,
-            env=native_environment(binary.parent, device="cpu"),
-        )
-        if self.process.stdout is None:
-            self.close()
-            raise ValueError("native vocabulary helper has no response pipe")
-        ready = record(parse_json(self.process.stdout.readline()))
-        if ready.get("ready") is not True or ready.get("native_chat_template") is not True:
-            self.close()
-            raise ValueError(
-                "rebuild the tokenizer helper with the authoritative native chat renderer"
+        self.process: subprocess.Popen[str] | None = None
+        try:
+            self.process = subprocess.Popen(
+                [
+                    sys.executable,
+                    "-B",
+                    "-m",
+                    "bitdraft.runtime.child",
+                    str(os.getpid()),
+                    str(binary),
+                    str(target),
+                ],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=self.log,
+                text=True,
+                env=native_environment(binary.parent, device="cpu"),
             )
-        self.template_sha256 = sha256_bytes(string(ready["template"]).encode("utf-8"))
+            if self.process.stdout is None:
+                raise ValueError("native vocabulary helper has no response pipe")
+            ready = record(parse_json(self.process.stdout.readline()))
+            if ready.get("ready") is not True or ready.get("native_chat_template") is not True:
+                raise ValueError(
+                    "rebuild the tokenizer helper with the authoritative native chat renderer"
+                )
+            self.template_sha256 = sha256_bytes(string(ready["template"]).encode("utf-8"))
+        except BaseException:
+            self.close()
+            raise
 
     def __enter__(self) -> "Tokenizer":
         return self
@@ -66,7 +79,7 @@ class Tokenizer:
         self.close()
 
     def query(self, payload: Record) -> Record:
-        if self.process.stdin is None or self.process.stdout is None:
+        if self.process is None or self.process.stdin is None or self.process.stdout is None:
             raise ValueError("tokenizer pipes unavailable")
         encoded = canonical_json(payload)
         if len(encoded) - 1 > 2 * 1024 * 1024:
@@ -103,16 +116,20 @@ class Tokenizer:
         return self.identifiers(self.query({"text": rendered}))
 
     def close(self) -> None:
-        if self.process.stdin is not None:
+        proc = self.process
+        self.process = None
+        if proc is not None:
+            if proc.stdin is not None and not proc.stdin.closed:
+                try:
+                    proc.stdin.close()
+                except BrokenPipeError:
+                    pass
             try:
-                self.process.stdin.close()
-            except BrokenPipeError:
-                pass
-        try:
-            self.process.wait(timeout=15)
-        except subprocess.TimeoutExpired:
-            self.process.kill()
-            self.process.wait(timeout=15)
-        if self.process.stdout is not None:
-            self.process.stdout.close()
-        self.log.close()
+                proc.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=15)
+            if proc.stdout is not None and not proc.stdout.closed:
+                proc.stdout.close()
+        if not self.log.closed:
+            self.log.close()

@@ -1,7 +1,7 @@
 from collections import deque
+from collections.abc import Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
-from itertools import islice
 from pathlib import Path
 
 import bitdraft.data.isolation as isolation
@@ -9,17 +9,14 @@ from bitdraft.clock import now
 from bitdraft.config import fixed_slot_environment
 from bitdraft.data.protection import (
     REPOSITORY_SPLIT_SOURCES,
+    admit_same_purpose_identities,
     bind_bank_role,
     canonical_identity,
-    has_heldout_identity,
-    has_heldout_record_identity,
     is_agentic_repo_source,
-    is_family_alias,
     protected_names,
-    source_names,
 )
 from bitdraft.data.screen import admission, check_train_protection
-from bitdraft.data.sources import validate_source
+from bitdraft.data.sources import is_excluded_13_train_source, validate_source
 from bitdraft.data.streams import (
     PROVENANCE as PROVENANCE,
 )
@@ -84,6 +81,7 @@ OPTIONAL = {
     "unified_cache",
     "server_context",
     "order_seed",
+    "order",
     "batch",
     "context_checkpoints",
     "drafter",
@@ -91,8 +89,12 @@ OPTIONAL = {
     "shortlist",
     "speculation",
     "forbidden_ids",
+    "clearance_bundle",
+    "ids",
 }
 BANDS = (2048, 8192)
+NVFP4_FORBIDDEN_IDS: frozenset[int] = frozenset({248045, 248066, 248067})
+MAX_REPLAY_CONTEXT = 32768
 
 
 @dataclass(frozen=True)
@@ -175,6 +177,7 @@ def validate_training_row(row: Record) -> None:
 
 def _admit_train_rows(rows: list[Record], protected: set[str]) -> None:
     identities: dict[str, tuple[str, bool]] = {}
+    seen_ids: set[str] = set()
     prompts: set[str] = set()
     for row in rows:
         name = string(row["id"]).strip()
@@ -182,23 +185,46 @@ def _admit_train_rows(rows: list[Record], protected: set[str]) -> None:
         if prompt in prompts:
             raise ValueError("duplicate TRAIN prompt: " + name)
         prompts.add(prompt)
-        group = string(row["group"]).strip()
-        source = string(row["source"])
-        aliases = stream_aliases(row)
-        if (
-            any(item in protected for item in (name, group, *aliases))
-            or has_heldout_identity((name, group, source, *aliases))
-            or has_heldout_record_identity(row)
-        ):
-            raise ValueError("protected identity in TRAIN bank rows")
-        if name in identities:
-            raise ValueError("duplicate training identity: " + name)
-        identities[name] = (name, False)
-        for alias in aliases:
-            family = is_family_alias(source, alias, aliases)
-            previous, shared = identities.setdefault(alias, (name, family))
-            if previous != name and not (family and shared):
-                raise ValueError(f"duplicate training identity or alias: {previous} and {name}")
+        row_view = row | {"aliases": stream_aliases(row)}
+        admit_same_purpose_identities(
+            row_view,
+            prompt,
+            identities,
+            seen_ids,
+            protected,
+            include_messages=False,
+        )
+
+
+def _is_production_bank(bank: Path, role: str) -> bool:
+    with bank.open(encoding="utf-8") as source:
+        for line in source:
+            row = record(parse_json(line))
+            if row.get("role") == role:
+                return "stage" in row
+    return False
+
+
+def _resolve_clearance_bundle(
+    raw: Record,
+    root: Path,
+    clearance_bundle: Path | None,
+    clearance_bundle_sha256: str | None,
+) -> tuple[Path | None, str | None]:
+    if raw.get("clearance_bundle") is not None:
+        cb_raw = record(raw["clearance_bundle"])
+        if "sha256" not in cb_raw:
+            raise ValueError("clearance_bundle must be a pinned file_ref with sha256")
+        spec_path = resolve_ref(cb_raw, root, verify=True)
+        spec_sha = string(cb_raw["sha256"])
+        if clearance_bundle is not None and clearance_bundle.resolve() != spec_path.resolve():
+            raise ValueError("clearance_bundle argument disagrees with specification")
+        if clearance_bundle_sha256 is not None and clearance_bundle_sha256 != spec_sha:
+            raise ValueError("clearance_bundle_sha256 argument disagrees with specification")
+        return spec_path, spec_sha
+    if clearance_bundle is None and clearance_bundle_sha256 is not None:
+        raise ValueError("clearance_bundle_sha256 requires clearance_bundle")
+    return clearance_bundle, clearance_bundle_sha256
 
 
 def load_bank(
@@ -208,16 +234,52 @@ def load_bank(
     order_seed: int | None = None,
     *,
     exclusions: Path | None = None,
+    order: str | None = None,
+    first: int | None = None,
+    count: int | None = None,
+    ids: Sequence[str] | None = None,
 ) -> tuple[list[Record], set[str]]:
+    if order not in (None, "seeded", "bank"):
+        raise ValueError("bank order must be seeded or bank")
+    if order == "bank" and order_seed is not None:
+        raise ValueError("order='bank' cannot be combined with order_seed")
+    if (first is None) != (count is None):
+        raise ValueError("first and count must be supplied together")
+    if first is not None and first < 0:
+        raise ValueError("nonnegative bank slice start required")
+    if count is not None and count < 1:
+        raise ValueError("positive bank slice count required")
+    if ids is not None and first is not None:
+        raise ValueError("cannot combine ids with first/count bank slice")
+    wanted_ids: set[str] | None = None
+    if ids is not None:
+        id_list = [string(v) for v in ids]
+        if not id_list or len(set(id_list)) != len(id_list):
+            raise ValueError("unique nonempty bank ids required")
+        wanted_ids = set(id_list)
+
+    production = _is_production_bank(bank, role)
+    effective_order = (
+        order
+        if order is not None
+        else ("bank" if (production and order_seed is None) else "seeded")
+    )
+    streaming_slice = (
+        effective_order == "bank"
+        and order_seed is None
+        and (first is not None or wanted_ids is not None)
+    )
+
     rows: list[Record] = []
     seen: set[str] = set()
     roles: dict[str, str] = {}
     protection: Record | None = None
+    role_index = 0
+    last_stage: int | None = None
     with bank.open(encoding="utf-8") as source:
         for line in source:
             row = record(parse_json(line))
             name = string(row["id"])
-            bind_bank_role(row, roles)
             declared = record(row["protection"]) if "protection" in row else None
             if not seen:
                 protection = declared
@@ -226,10 +288,35 @@ def load_bank(
             if name in seen:
                 raise ValueError("invalid or duplicate bank identity")
             seen.add(name)
-            if row["role"] == "train":
-                validate_training_row(row)
-            if row["role"] == role:
-                rows.append(row)
+            row_role = string(row["role"])
+            if production and row_role == "train" and "stage" in row:
+                cur_stage = integer(row["stage"])
+                if last_stage is not None and cur_stage < last_stage:
+                    raise ValueError("production bank stages must remain non-decreasing")
+                last_stage = cur_stage
+            if streaming_slice:
+                if row_role == role:
+                    in_slice = (wanted_ids is not None and name in wanted_ids) or (
+                        first is not None
+                        and count is not None
+                        and first <= role_index < first + count
+                    )
+                    role_index += 1
+                    if in_slice:
+                        bind_bank_role(row, roles)
+                        if row_role == "train":
+                            validate_training_row(row)
+                        rows.append(row)
+                    elif row_role == "dev":
+                        bind_bank_role(row, roles)
+                elif row_role == "dev":
+                    bind_bank_role(row, roles)
+            else:
+                bind_bank_role(row, roles)
+                if row_role == "train":
+                    validate_training_row(row)
+                if row_role == role:
+                    rows.append(row)
     protected = {"heldout24"} | {name for name, origin in roles.items() if origin == "dev"}
     if protection is not None:
         if exclusions is not None and protection.get("sha256") == sha256_file(exclusions):
@@ -252,20 +339,52 @@ def load_bank(
             target = string(policy["target_sha256"])
             purpose = string(policy["purpose"])
             digest = canonical_identity(sorted(protected))
-            used: set[str] = set()
+            screen_identities: dict[str, tuple[str, bool]] = {}
+            screen_seen_ids: set[str] = set()
             for row in rows:
                 validate_source(row)
-                names = source_names(row) | {string(row["token_sha256"])}
-                if names & used or row != screen_row(row, target, digest, purpose):
+                if row != screen_row(row, target, digest, purpose):
                     raise ValueError("screen bank identity, family or protection differs")
-                used.update(names)
+                try:
+                    admit_same_purpose_identities(
+                        row,
+                        string(row["token_sha256"]),
+                        screen_identities,
+                        screen_seen_ids,
+                        protected,
+                        include_messages=True,
+                    )
+                except ValueError as err:
+                    raise ValueError(
+                        "screen bank identity, family or protection differs: " + str(err)
+                    ) from err
+    if streaming_slice:
+        if wanted_ids is not None and len(rows) != len(wanted_ids):
+            raise ValueError("requested bank IDs missing from bank")
+        if first is not None and count is not None and len(rows) != count:
+            raise ValueError("bank slice extends past the TRAIN rows")
+        return rows, protected
     if order_seed is not None:
-        return balanced(rows, order_seed), protected
-    keyed = [
-        (canonical_identity({"id": row["id"], "seed": seed}), index)
-        for index, row in enumerate(rows)
-    ]
-    return [rows[index] for _, index in sorted(keyed)], protected
+        ordered = balanced(rows, order_seed)
+    elif effective_order == "bank":
+        ordered = rows
+    else:
+        keyed = [
+            (canonical_identity({"id": row["id"], "seed": seed}), index)
+            for index, row in enumerate(rows)
+        ]
+        ordered = [rows[index] for _, index in sorted(keyed)]
+    if wanted_ids is not None:
+        filtered = [r for r in ordered if string(r["id"]) in wanted_ids]
+        if len(filtered) != len(wanted_ids):
+            raise ValueError("requested bank IDs missing from bank")
+        return filtered, protected
+    if first is not None and count is not None:
+        sliced = ordered[first : first + count]
+        if len(sliced) != count:
+            raise ValueError("bank slice extends past the TRAIN rows")
+        return sliced, protected
+    return ordered, protected
 
 
 def prepared(row: Record, tokenizer: Tokenizer, default_seed: int) -> Item:
@@ -358,7 +477,13 @@ def stream_row(
     }
 
 
-def write_bank(specification: Path, output: Path) -> Record:
+def write_bank(
+    specification: Path,
+    output: Path,
+    *,
+    clearance_bundle: Path | None = None,
+    clearance_bundle_sha256: str | None = None,
+) -> Record:
     began = now()
     raw = read_json(specification)
     if not FIELDS <= set(raw) <= FIELDS | OPTIONAL or raw["schema"] != "bank-writing-v1":
@@ -404,7 +529,16 @@ def write_bank(specification: Path, output: Path) -> Record:
     concurrency, slot_context = integer(raw["concurrency"]), integer(raw["slot_context"])
     shard_records = integer(raw["shard_records"])
     eog = frozenset(integer(v) for v in sequence(raw["eog_ids"]))
-    forbidden = frozenset(integer(v) for v in sequence(raw.get("forbidden_ids", [])))
+    if "forbidden_ids" in raw:
+        forbidden = frozenset(integer(v) for v in sequence(raw["forbidden_ids"]))
+        if target_sha == isolation.TARGET and not NVFP4_FORBIDDEN_IDS <= forbidden:
+            raise ValueError(
+                "1.3 NVFP4 bank writing requires qualified forbidden_ids (248045, 248066, 248067)"
+            )
+    elif target_sha == isolation.TARGET:
+        forbidden = NVFP4_FORBIDDEN_IDS
+    else:
+        forbidden = frozenset()
     if (
         role != "train"
         or first < 0
@@ -430,15 +564,58 @@ def write_bank(specification: Path, output: Path) -> Record:
                 "BITDRAFT_PREFILL=1 and BITDRAFT_VECTOR=1"
             )
     order_seed = integer(raw["order_seed"]) if "order_seed" in raw else None
-    rows, protected = load_bank(bank, role, seed, order_seed)
+    order_mode = string(raw["order"]) if "order" in raw else None
+    spec_ids = [string(v) for v in sequence(raw["ids"])] if "ids" in raw else None
+    if spec_ids is not None:
+        if first != 0 or count != len(spec_ids):
+            raise ValueError("writer ids requires first=0 and count=len(ids)")
+        rows, protected = load_bank(bank, role, seed, order_seed, order=order_mode, ids=spec_ids)
+    else:
+        rows, protected = load_bank(
+            bank, role, seed, order_seed, order=order_mode, first=first, count=count
+        )
     check_train_protection(protected)
     if rows and "screen" in rows[0] and record(rows[0]["screen"])["target_sha256"] != target_sha:
         raise ValueError("screen teacher differs from writer")
+    eff_bundle, eff_bundle_sha256 = _resolve_clearance_bundle(
+        raw, root, clearance_bundle, clearance_bundle_sha256
+    )
     if target_sha == isolation.TARGET:
-        isolation.Clearance().require("banks", sha256_file(bank))
-    rows = rows[first : first + count]
-    if len(rows) != count:
-        raise ValueError("bank slice extends past the TRAIN rows")
+        for row in rows:
+            if is_excluded_13_train_source(row.get("source"), row.get("repository")):
+                raise ValueError(
+                    f"source {row.get('source')} is excluded from BitDraft 1.3 TRAIN writing"
+                )
+        if eff_bundle is None:
+            clearance = isolation.Clearance()
+            if not rows or "screen" not in rows[0]:
+                raise ValueError("1.3 bank writing requires screened TRAIN bank")
+            purpose = string(record(rows[0]["screen"])["purpose"])
+        else:
+            if not rows or "screen" not in rows[0]:
+                raise ValueError("1.3 bank writing requires screened TRAIN bank")
+            purpose = string(record(rows[0]["screen"])["purpose"])
+            clearance = isolation.Clearance(
+                bundle=eff_bundle,
+                expected_sha256=eff_bundle_sha256,
+                phase="write",
+                purpose=purpose,
+            )
+        protection_digest = canonical_identity(sorted(protected))
+        clearance.require("banks", sha256_file(bank))
+        clearance.check_screen(purpose, protection_digest)
+    for row in rows:
+        total_len = integer(row["input_tokens"]) + integer(row["output_cap"])
+        if total_len > slot_context:
+            raise ValueError(
+                f"prompt and output cap ({total_len}) exceed writer context ({slot_context}) "
+                f"for {row['id']}"
+            )
+        if total_len > MAX_REPLAY_CONTEXT:
+            raise ValueError(
+                f"prompt and output cap ({total_len}) exceed replay context "
+                f"({MAX_REPLAY_CONTEXT}) for {row['id']}"
+            )
     if drafter_path is not None and any(row.get("sampling") is not None for row in rows):
         raise ValueError("speculative bank writing supports greedy rows only")
     if output.exists() and read_json(output / "specification.json") != raw:
@@ -571,103 +748,132 @@ def write_bank(specification: Path, output: Path) -> Record:
         session = output / "server" / f"attempt-{attempt}"
     session.mkdir()
     write_json(session / "command.json", command_record)
-    with (
-        Tokenizer(helper, target, (session if attempt else output) / "tokenizer.log") as tokenizer,
-        launch_server(
-            argv,
-            binary.parent,
-            session / "server.log",
-            port,
-            device="cuda",
-            consistent=32 if decode_consistent else 0,
-        ) as active_port,
-    ):
+    pool = ThreadPoolExecutor(concurrency)
+    in_flight: deque[tuple[int, Future[tuple[Record, int, int]]]] = deque()
+    failed = False
+    try:
+        with (
+            Tokenizer(
+                helper, target, (session if attempt else output) / "tokenizer.log"
+            ) as tokenizer,
+            launch_server(
+                argv,
+                binary.parent,
+                session / "server.log",
+                port,
+                device="cuda",
+                consistent=32 if decode_consistent else 0,
+                extra_env=slot_env or None,
+            ) as active_port,
+        ):
 
-        def prepare(row: Record) -> Item:
-            item = prepared(row, tokenizer, seed)
-            if len(item.prompt) + item.cap > slot_context:
-                raise ValueError("prompt and output cap exceed writer context")
-            return item
+            def prepare(row: Record) -> Item:
+                item = prepared(row, tokenizer, seed)
+                if len(item.prompt) + item.cap > slot_context:
+                    raise ValueError("prompt and output cap exceed writer context")
+                return item
 
-        def run(item: Item) -> tuple[Record, int, int]:
-            body = completion_payload(
-                list(item.prompt),
-                item.cap,
-                item.seed,
-                temperature=item.temperature,
-                top_p=item.top_p,
-                top_k=0,
-                min_p=0.0,
-            )
-            response = request(active_port, "completion", body, timeout=900.0)
-            verify_generation(
-                response, body, speculation is not None, speculation or DEFAULT_SPECULATION
-            )
-            counts = native_counts(response, speculation is not None)
-            if (
-                speculation is not None
-                and len(sequence(response["tokens"])) > 1
-                and "draft_n" not in record(response["timings"])
-            ):
-                raise ValueError("missing native draft counters during bank writing")
-            return (
-                stream_row(item, response, eog, target_sha, draft_origin, forbidden=forbidden),
-                integer(counts["proposed"]),
-                integer(counts["accepted"]),
-            )
-
-        with ThreadPoolExecutor(concurrency) as pool:
-
-            def submit(batch: list[Record]) -> list[Future[tuple[Record, int, int]]]:
-                return [pool.submit(run, prepare(row)) for row in batch]
-
-            ahead = max(2, (2 * concurrency + shard_records - 1) // shard_records)
-            batches = (submit(batch) for _, _, batch in pending)
-            queue: deque[list[Future[tuple[Record, int, int]]]] = deque(islice(batches, ahead))
-            for index, path, batch in pending:
-                outcomes = [future.result() for future in queue.popleft()]
-                records = [entry[0] for entry in outcomes]
-                proposed = sum(entry[1] for entry in outcomes)
-                accepted = sum(entry[2] for entry in outcomes)
-                draft_counts: Record = {}
-                if drafter_path is not None:
-                    draft_counts = {"draft_proposed": proposed, "draft_accepted": accepted}
-                    total_proposed += proposed
-                    total_accepted += accepted
-                wall = now() - began
-                generated = sum(
-                    len(sequence(record(row["stream"])["tokens"])) - integer(item["input_tokens"])
-                    for row, item in zip(records, batch, strict=True)
+            def run(item: Item) -> tuple[Record, int, int]:
+                body = completion_payload(
+                    list(item.prompt),
+                    item.cap,
+                    item.seed,
+                    temperature=item.temperature,
+                    top_p=item.top_p,
+                    top_k=0,
+                    min_p=0.0,
                 )
-                publish_shard(
-                    path,
-                    canonical_json(
-                        {
-                            "schema": "token-stream-bank-v1",
-                            "target_sha256": target_sha,
-                            "protected": ["heldout24"],
-                            "protection": protection_ref,
-                            "records": records,
-                            "provenance": {string(item["id"]): provenance(item) for item in batch},
-                            "skipped": [],
-                            "session_elapsed_seconds": wall,
-                            "generated_tokens": generated,
-                            **({"slot_env": slot_env} if slot_env else {}),
-                            **draft_counts,
-                        }
-                    ),
-                    bindings[path],
+                response = request(active_port, "completion", body, timeout=900.0)
+                verify_generation(
+                    response, body, speculation is not None, speculation or DEFAULT_SPECULATION
                 )
-                shard_summary: Record = {
-                    "shard": index,
-                    "records": len(records),
-                    "skipped": 0,
-                    "generated_tokens": generated,
-                    "session_elapsed_seconds": wall,
-                }
-                shard_summary.update(draft_counts)
-                measured.append(shard_summary)
-                next_batch = next(batches, None)
-                if next_batch is not None:
-                    queue.append(next_batch)
+                counts = native_counts(response, speculation is not None)
+                if (
+                    speculation is not None
+                    and len(sequence(response["tokens"])) > 1
+                    and "draft_n" not in record(response["timings"])
+                ):
+                    raise ValueError("missing native draft counters during bank writing")
+                return (
+                    stream_row(item, response, eog, target_sha, draft_origin, forbidden=forbidden),
+                    integer(counts["proposed"]),
+                    integer(counts["accepted"]),
+                )
+
+            max_in_flight = max(concurrency * 2, concurrency + 1)
+            work_stream = iter(
+                (shard_pos, row) for shard_pos, (_, _, batch) in enumerate(pending) for row in batch
+            )
+            shard_buffers: dict[int, list[tuple[Record, int, int]]] = {}
+
+            def fill_window() -> None:
+                while len(in_flight) < max_in_flight:
+                    nxt = next(work_stream, None)
+                    if nxt is None:
+                        break
+                    shard_pos, row = nxt
+                    item = prepare(row)
+                    in_flight.append((shard_pos, pool.submit(run, item)))
+
+            fill_window()
+            while in_flight:
+                shard_pos, future = in_flight.popleft()
+                outcome = future.result()
+                fill_window()
+                buf = shard_buffers.setdefault(shard_pos, [])
+                buf.append(outcome)
+                index, path, batch = pending[shard_pos]
+                if len(buf) == len(batch):
+                    outcomes = shard_buffers.pop(shard_pos)
+                    records = [entry[0] for entry in outcomes]
+                    proposed = sum(entry[1] for entry in outcomes)
+                    accepted = sum(entry[2] for entry in outcomes)
+                    draft_counts: Record = {}
+                    if drafter_path is not None:
+                        draft_counts = {"draft_proposed": proposed, "draft_accepted": accepted}
+                        total_proposed += proposed
+                        total_accepted += accepted
+                    wall = now() - began
+                    generated = sum(
+                        len(sequence(record(row["stream"])["tokens"]))
+                        - integer(item["input_tokens"])
+                        for row, item in zip(records, batch, strict=True)
+                    )
+                    publish_shard(
+                        path,
+                        canonical_json(
+                            {
+                                "schema": "token-stream-bank-v1",
+                                "target_sha256": target_sha,
+                                "protected": ["heldout24"],
+                                "protection": protection_ref,
+                                "records": records,
+                                "provenance": {
+                                    string(item["id"]): provenance(item) for item in batch
+                                },
+                                "skipped": [],
+                                "session_elapsed_seconds": wall,
+                                "generated_tokens": generated,
+                                **({"slot_env": slot_env} if slot_env else {}),
+                                **draft_counts,
+                            }
+                        ),
+                        bindings[path],
+                    )
+                    shard_summary: Record = {
+                        "shard": index,
+                        "records": len(records),
+                        "skipped": 0,
+                        "generated_tokens": generated,
+                        "session_elapsed_seconds": wall,
+                    }
+                    shard_summary.update(draft_counts)
+                    measured.append(shard_summary)
+    except BaseException:
+        failed = True
+        for _, fut in in_flight:
+            fut.cancel()
+        raise
+    finally:
+        pool.shutdown(wait=True, cancel_futures=failed)
     return finish()

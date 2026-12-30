@@ -98,9 +98,11 @@ def check_tool_families(row: Record) -> None:
     ):
         raise ValueError("missing tool bundle or function identities")
     tools = [record(v) for v in sequence(row.get("tools", []))]
-    if tools or row.get("convention") == "native":
-        expected = tool_families(tools)
-        if not tools or split != expected[0] or not aliases.issuperset(expected):
+    source_tools = [record(v) for v in sequence(row.get("source_tools", []))]
+    effective_tools = tools or source_tools
+    if effective_tools or row.get("convention") == "native":
+        expected = tool_families(effective_tools)
+        if not effective_tools or split != expected[0] or not aliases.issuperset(expected):
             raise ValueError("native tool identities disagree with the bank")
 
 
@@ -112,6 +114,55 @@ def is_family_alias(source: str, alias: str, aliases: Sequence[str]) -> bool:
         and re.fullmatch(r"tool-function:[0-9a-f]{64}", alias) is not None
         and any(re.fullmatch(r"tool-schema:[0-9a-f]{64}", a.strip()) for a in aliases)
     )
+
+
+def admit_same_purpose_identities(
+    row: Record,
+    prompt: str,
+    identities: dict[str, tuple[str, bool]],
+    seen_ids: set[str],
+    protected: set[str],
+    *,
+    include_messages: bool = False,
+) -> set[str]:
+    row_id = string(row["id"]).strip()
+    source = string(row["source"])
+    aliases = [string(v).strip() for v in sequence(row.get("aliases", []))]
+    prompt_key = prompt.strip()
+    strict: set[str] = {row_id, prompt_key}
+    for key in ("group", "source_key", "token_sha256"):
+        if key in row:
+            strict.add(string(row[key]).strip())
+    if include_messages and "messages" in row:
+        strict.add(canonical_identity(row["messages"]))
+    candidate_family: set[str] = set(aliases)
+    if "split" in row:
+        candidate_family.add(string(row["split"]).strip())
+    all_names = strict | candidate_family
+    if (
+        all_names & protected
+        or has_heldout_identity(all_names | {source})
+        or has_heldout_record_identity(row)
+    ):
+        raise ValueError("protected or heldout identity in same-purpose admission: " + row_id)
+    if row_id in seen_ids:
+        raise ValueError("duplicate training identity: " + row_id)
+    for name in strict:
+        prev = identities.get(name)
+        if prev is not None and prev[0] != row_id:
+            raise ValueError(f"duplicate training identity or prompt: {prev[0]} and {row_id}")
+    for name in candidate_family - strict:
+        shareable = is_family_alias(source, name, aliases)
+        prev = identities.get(name)
+        if prev is not None and prev[0] != row_id and not (shareable and prev[1]):
+            raise ValueError(f"duplicate training identity or alias: {prev[0]} and {row_id}")
+    seen_ids.add(row_id)
+    for name in strict:
+        identities[name] = (row_id, False)
+    for name in candidate_family - strict:
+        shareable = is_family_alias(source, name, aliases)
+        identities.setdefault(name, (row_id, shareable))
+    return all_names
 
 
 def source_names(row: Record, rendered: str | None = None) -> set[str]:
@@ -178,7 +229,7 @@ def has_heldout_record_identity(row: Record) -> bool:
         value = row.get(field)
         if isinstance(value, str) and is_heldout_identity(value):
             return True
-    for tool in sequence(row.get("tools", [])):
+    for tool in sequence(row.get("tools") or row.get("source_tools") or []):
         function = record(record(tool).get("function", tool))
         if "name" in function and is_heldout_identity(string(function["name"])):
             return True
@@ -205,34 +256,45 @@ def bind_bank_role(row: Record, roles: dict[str, str]) -> None:
         raise ValueError("bank identity crosses TRAIN and DEV")
 
 
-def sensitive_field(value: object) -> bool:
-    if isinstance(value, str):
-        return CONTACT.search(value) is not None
-    if isinstance(value, dict):
-        return any(sensitive_field(k) or sensitive_field(v) for k, v in record(value).items())
-    if isinstance(value, list):
-        return any(sensitive_field(v) for v in sequence(value))
+def _sensitive_string(text: str, *, allow_openhands: bool = False) -> bool:
+    for match in CONTACT.finditer(text):
+        if allow_openhands and match.group() == "openhands@all-hands.dev":
+            continue
+        return True
     return False
 
 
+def _sensitive_value(value: object, *, allow_openhands: bool = False) -> bool:
+    if isinstance(value, str):
+        return _sensitive_string(value, allow_openhands=allow_openhands)
+    if isinstance(value, dict):
+        return any(
+            _sensitive_value(k, allow_openhands=allow_openhands)
+            or _sensitive_value(v, allow_openhands=allow_openhands)
+            for k, v in record(value).items()
+        )
+    if isinstance(value, list):
+        return any(_sensitive_value(v, allow_openhands=allow_openhands) for v in sequence(value))
+    return False
+
+
+def sensitive_field(value: object) -> bool:
+    return _sensitive_value(value, allow_openhands=False)
+
+
 def sensitive_text(row: Record) -> bool:
-    if sensitive_field(row.get("tools")):
+    if sensitive_field(row.get("tools")) or sensitive_field(row.get("source_tools")):
         return True
+    is_agentic = is_agentic_repo_source(row.get("source"))
     for item in sequence(row["messages"]):
         message = record(item)
-        if sensitive_field(message.get("tool_calls")):
-            return True
-        text = message.get("content")
-        if not isinstance(text, str):
-            continue
-        for match in CONTACT.finditer(text):
-            if (
-                is_agentic_repo_source(row.get("source"))
-                and message.get("role") == "system"
-                and match.group() == "openhands@all-hands.dev"
-            ):
-                continue
-            return True
+        allow_openhands = is_agentic and message.get("role") == "system"
+        for key, val in message.items():
+            if key == "content":
+                if _sensitive_value(val, allow_openhands=allow_openhands):
+                    return True
+            elif sensitive_field(val):
+                return True
     return False
 
 

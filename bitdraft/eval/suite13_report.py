@@ -24,7 +24,15 @@ from bitdraft.eval.suite13_stats import (
     totals,
 )
 from bitdraft.eval.suite13_v2 import expanded_roster
-from bitdraft.io import read_json, record, sequence, sha256_file, string, write_json
+from bitdraft.io import (
+    canonical_json,
+    read_json,
+    record,
+    sequence,
+    sha256_file,
+    string,
+    write_json,
+)
 
 
 def call_shape(text: str, offered: dict[str, set[str]]) -> str:
@@ -74,7 +82,10 @@ def tool_audit(
             receipt_path = run / stage / "b1-target" / f"{i}.json"
         row = record(sequence(read_json(receipt_path)["rows"])[0])
         require(row["id"] == r["id"], "BFCL receipt mismatch")
-        counts[call_shape(string(record(row["response"])["content"]), schemas[r["id"]])] += 1
+        raw_content = record(row["response"]).get("content")
+        if not isinstance(raw_content, str):
+            raise ValueError("BFCL response content must be a string")
+        counts[call_shape(raw_content, schemas[r["id"]])] += 1
     return dict(counts)
 
 
@@ -138,31 +149,47 @@ def evidence_scope(receipts: Row, release: bool) -> str:
     return "release comparison" if release else "reference validation"
 
 
-def report(root: Path, out: Path, run: Path, spec: Path | None, *, v2: bool = False) -> Row:
+def report(
+    root: Path,
+    out: Path,
+    run: Path,
+    spec: Path | None,
+    *,
+    v2: bool = False,
+    runtime: Path | None = None,
+) -> Row:
     stages: tuple[str, ...] = STAGES if not spec else ("public", "batch")
     if v2:
         stages = tuple(stage for stage in stages if stage != "dev")
-    plan = release_plan(root, spec, v2=v2)
+    plan = release_plan(root, spec, v2=v2, runtime=runtime)
     arms = list(plan.models)
     receipts: Row = {}
     rows = {}
     for stage in stages:
-        rows[stage] = stage_rows(root, out, run, stage, spec, False, v2=v2)
+        rows[stage] = stage_rows(root, out, run, stage, spec, False, v2=v2, runtime=runtime)
         receipts[stage] = read_json(run / stage / "complete.json")
-    shared_keys: tuple[str, ...] = ("gpu", "models", "sampler", "roster", "inputs")
+    shared_keys: list[str] = ["gpu", "models", "sampler", "roster", "inputs"]
     if plan.five_way:
-        shared_keys += (
-            "release_schema",
-            "release_manifest",
-            "shortlists",
-            "witnesses",
-            "candidate",
-            "histories",
-            "pending",
-            "workloads",
+        shared_keys.extend(
+            [
+                "release_schema",
+                "release_manifest",
+                "shortlists",
+                "witnesses",
+                "candidate",
+                "histories",
+                "pending",
+                "workloads",
+            ]
         )
+    if plan.runtime is not None or any("runtime" in r for r in receipts.values()):
+        require(all("runtime" in r for r in receipts.values()), "cross-stage drift")
+        shared_keys.append("runtime")
+    if plan.runtime is not None or any("code_sha256" in r for r in receipts.values()):
+        require(all("code_sha256" in r for r in receipts.values()), "cross-stage drift")
+        shared_keys.append("code_sha256")
     require(
-        all(len({str(r[k]) for r in receipts.values()}) == 1 for k in shared_keys),
+        all(len({canonical_json(r[k]) for r in receipts.values()}) == 1 for k in shared_keys),
         "cross-stage drift",
     )
     data: Row = dict(

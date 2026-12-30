@@ -1,7 +1,16 @@
-from bitdraft.data.bank import select_retrain
+from bitdraft.data.audit import (
+    VocabDecoder,
+    audit_bank,
+    audit_streams,
+    export_option_a_dataset,
+    load_vocab_decoder,
+)
+from bitdraft.data.bank import select_production_bank, select_retrain
 from bitdraft.data.conventions import CONVENTIONS, apply
+from bitdraft.data.isolation import carry_forward_review, derive_worker_clearance
 from bitdraft.data.protection import (
     ProtectedCode,
+    admit_same_purpose_identities,
     bind_bank_role,
     canonical_identity,
     check_tool_families,
@@ -11,43 +20,66 @@ from bitdraft.data.protection import (
     source_names,
     tool_families,
 )
-from bitdraft.data.replay import capture, replay_tokens
+from bitdraft.data.replay import (
+    assemble_fused_mixture,
+    capture,
+    plan_replay_chunks,
+    replay_and_fuse,
+    replay_tokens,
+)
 from bitdraft.data.sources import (
     ADAPTERS,
     COMPANIONS,
+    EXCLUDED_13_TRAIN_SOURCES,
     OASST2_AMBIGUOUS_PII,
     TRAINING_FILES,
     approved_file,
+    has_control_tokens,
     validate_source,
     verify_companion,
 )
 from bitdraft.data.streams import answer_tokens, replay_spans, token_stream
 from bitdraft.data.tokenizer import TemplateRefused, Tokenizer, json_rows, parquet_rows
-from bitdraft.data.writer import load_bank, write_bank
+from bitdraft.data.writer import NVFP4_FORBIDDEN_IDS, load_bank, write_bank
 
 __all__ = [
     "ADAPTERS",
     "COMPANIONS",
     "CONVENTIONS",
+    "EXCLUDED_13_TRAIN_SOURCES",
+    "NVFP4_FORBIDDEN_IDS",
     "OASST2_AMBIGUOUS_PII",
     "ProtectedCode",
     "TRAINING_FILES",
     "TemplateRefused",
     "Tokenizer",
+    "VocabDecoder",
+    "admit_same_purpose_identities",
     "answer_tokens",
     "apply",
     "approved_file",
+    "assemble_fused_mixture",
+    "audit_bank",
+    "audit_streams",
     "bind_bank_role",
     "canonical_identity",
     "capture",
+    "carry_forward_review",
     "check_tool_families",
+    "derive_worker_clearance",
+    "export_option_a_dataset",
+    "has_control_tokens",
     "is_family_alias",
     "json_rows",
     "load_bank",
+    "load_vocab_decoder",
     "parquet_rows",
+    "plan_replay_chunks",
     "protected_names",
+    "replay_and_fuse",
     "replay_spans",
     "replay_tokens",
+    "select_production_bank",
     "select_retrain",
     "sensitive_text",
     "source_names",

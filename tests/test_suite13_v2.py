@@ -19,6 +19,7 @@ from bitdraft.eval import suite13_data as data
 from bitdraft.eval import suite13_roster as original
 from bitdraft.eval import suite13_run as runner
 from bitdraft.eval import suite13_v2 as v2
+from bitdraft.eval.compare import code_digest
 from bitdraft.eval.metrics import json_sha256
 from bitdraft.eval.suite13 import (
     BINS,
@@ -40,6 +41,7 @@ from bitdraft.eval.suite13_run import (
     release_plan,
     schedule_blocks,
 )
+from bitdraft.eval.suite13_verdict import POLICY_V2_SCHEMA, VERDICT_V2_SCHEMA, verdict_v2
 from bitdraft.io import (
     canonical_json,
     file_ref,
@@ -66,7 +68,10 @@ def inventory(root: Path, paths: list[Path], quarantine: list[str]) -> None:
     report = write_json(
         folder / "report.json", dict(binding=canonical_identity([isolation.POLICY, raw]))
     )
-    review = write_json(folder / "review.json", dict(report_sha256=sha256_file(report)))
+    review = write_json(
+        folder / "review.json",
+        dict(report_sha256=sha256_file(report), semantic_review="clear", reviewer="fixture"),
+    )
     receipt = write_json(
         folder / "receipt.json",
         dict(
@@ -539,6 +544,52 @@ def test_v2_cli_replays_distinct_histories_and_panels(
         cli("report")
 
 
+def _add_w1ax_tensors(
+    writer: gguf.GGUFWriter, *, block_count: int = 1, w1ax: int = 2, wsp: int | None = None
+) -> None:
+    writer.add_array(
+        "dflash.w1ax.tensors",
+        [
+            f"blk.{layer}.ffn_{proj}.weight"
+            for layer in range(block_count)
+            for proj in ("gate", "up", "down")
+        ],
+    )
+    for layer in range(block_count):
+        for proj in ("gate", "up", "down"):
+            stem = f"blk.{layer}.ffn_{proj}"
+            writer.add_tensor(
+                f"{stem}.w1a1_packed",
+                np.zeros((2, 1), dtype=np.int32),
+                raw_dtype=gguf.GGMLQuantizationType.I32,
+            )
+            writer.add_tensor(
+                f"{stem}.w1a1_scale",
+                np.ones((2,), dtype=np.float32),
+                raw_dtype=gguf.GGMLQuantizationType.F32,
+            )
+            if w1ax == 2:
+                writer.add_tensor(
+                    f"{stem}.w1ax_midpoint",
+                    np.zeros((2,), dtype=np.float32),
+                    raw_dtype=gguf.GGMLQuantizationType.F32,
+                )
+                if proj != "up":
+                    writer.add_tensor(
+                        f"{stem}.w1ax_gain",
+                        np.ones((2,), dtype=np.float32),
+                        raw_dtype=gguf.GGMLQuantizationType.F32,
+                    )
+    proj_dtype = gguf.GGMLQuantizationType.I8 if wsp == 1 else gguf.GGMLQuantizationType.F32
+    proj_np = np.int8 if wsp == 1 else np.float32
+    for pname in ("fc.weight",) + tuple(
+        f"blk.{layer}.attn_{proj}.weight"
+        for layer in range(block_count)
+        for proj in ("q", "k", "v", "output")
+    ):
+        writer.add_tensor(pname, np.zeros((2, 2), dtype=proj_np), raw_dtype=proj_dtype)
+
+
 def _write_gguf(
     path: Path,
     arch: str,
@@ -548,16 +599,29 @@ def _write_gguf(
     wsp: int | None = None,
     shortlist_size: int | None = None,
     extra_ffn: bool = False,
+    block_count: int = 1,
 ) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     writer = gguf.GGUFWriter(str(path), arch)
     writer.add_string("general.name", name)
+    if arch == "dflash":
+        writer.add_uint32("dflash.block_count", block_count)
     if w1ax is not None:
         writer.add_uint32("dflash.w1ax.version", w1ax)
     if wsp is not None:
         writer.add_uint32("dflash.wsp.version", wsp)
     if shortlist_size is not None:
+        writer.add_uint32("dflash.embedding_length", 256)
+        writer.add_bool("dflash.component.tied", True)
+        writer.add_array("dflash.vocab_shortlist", list(range(shortlist_size)))
         writer.add_uint32("dflash.vocab_shortlist.size", shortlist_size)
+        writer.add_bool("dflash.vocab_shortlist.rows_only", True)
+        sl_width = gguf.GGML_QUANT_SIZES[gguf.GGMLQuantizationType.Q4_K][1]
+        writer.add_tensor(
+            "token_embd.shortlist",
+            np.zeros((shortlist_size, sl_width), dtype=np.uint8),
+            raw_dtype=gguf.GGMLQuantizationType.Q4_K,
+        )
     if arch == "dflash" and (w1ax is None or extra_ffn):
         kind = (
             gguf.GGMLQuantizationType.IQ1_S
@@ -565,9 +629,26 @@ def _write_gguf(
             else gguf.GGMLQuantizationType.Q4_K
         )
         width = gguf.GGML_QUANT_SIZES[kind][1]
-        writer.add_tensor(
-            "blk.0.ffn_up.weight", np.zeros((1, width), dtype=np.uint8), raw_dtype=kind
-        )
+        for layer in range(block_count):
+            for proj in ("gate", "up", "down"):
+                writer.add_tensor(
+                    f"blk.{layer}.ffn_{proj}.weight",
+                    np.zeros((1, width), dtype=np.uint8),
+                    raw_dtype=kind,
+                )
+        if w1ax is None:
+            for pname in ("fc.weight",) + tuple(
+                f"blk.{layer}.attn_{proj}.weight"
+                for layer in range(block_count)
+                for proj in ("q", "k", "v", "output")
+            ):
+                writer.add_tensor(
+                    pname,
+                    np.zeros((2, 2), dtype=np.float32),
+                    raw_dtype=gguf.GGMLQuantizationType.F32,
+                )
+    if arch == "dflash" and w1ax in (1, 2) and block_count > 0:
+        _add_w1ax_tensors(writer, block_count=block_count, w1ax=w1ax, wsp=wsp)
     writer.write_header_to_file()
     writer.write_kv_data_to_file()
     writer.write_tensors_to_file()
@@ -614,6 +695,7 @@ def _write_realistic_server(path: Path) -> Path:
             flush=True,
         )
         arm_tag = "target"
+        is_wsp = False
         if drafter is not None:
             fields = gguf.GGUFReader(drafter).fields
             arm_tag = str(fields["general.name"].contents()) if "general.name" in fields else "draft"
@@ -621,6 +703,7 @@ def _write_realistic_server(path: Path) -> Path:
             if "dflash.w1ax.version" in fields:
                 print("W1_M fused gate+up+swiglu+down_pack launched", flush=True)
             if "dflash.wsp.version" in fields and int(fields["dflash.wsp.version"].contents()) == 1:
+                is_wsp = True
                 print("WSP CUDA packed projections launched", flush=True)
 
         rates = {
@@ -630,7 +713,8 @@ def _write_realistic_server(path: Path) -> Path:
             "one_bit_competitor": (3, 5, 0.0015),
             "bitdraft": (4, 5, 0.0010),
         }
-        acc_n, prop_n, delay = rates.get(arm_tag, (2, 4, 0.0012))
+        acc_n, prop_n, base_delay = rates.get(arm_tag, (2, 4, 0.0012))
+        delay = base_delay * (4 if slots > 1 else 1)
         lock = threading.Lock()
         state = {"calls": 0, "gen": 0, "acc": 0}
 
@@ -722,6 +806,48 @@ def _write_realistic_server(path: Path) -> Path:
         except (KeyboardInterrupt, SystemExit):
             pass
         finally:
+            if bd_env.get("BITDRAFT_GPU_TOP1") == "1":
+                print(
+                    "BITDRAFT_GPU_TOP1 summary enabled=1 compact_batches=8 compact_rows=26 "
+                    "compact_bytes=208 raw_bytes_avoided=1024 fallback_nonfinite_batches=0 "
+                    "fallback_nonfinite_rows=0 fallback_ineligible_batches=2 "
+                    "fallback_ineligible_rows=4 fallback_unsupported_batches=0 "
+                    "fallback_unsupported_rows=0 raw_batches=2 raw_rows=4 raw_bytes=1024",
+                    flush=True,
+                )
+            if bd_env.get("BITDRAFT_PACK_FA_CONSISTENT") == "1":
+                print(
+                    "BITDRAFT_PACK_FA summary enabled=1 nostreamk_calls=12 streamk_calls=4",
+                    flush=True,
+                )
+            if is_wsp and bd_env.get("BITDRAFT_PACK_WSP_CONSISTENT") == "1":
+                print(
+                    "BITDRAFT_PACK_WSP summary consistent=1 fused_calls=12 cublas_calls=0 "
+                    "consistent_kept=12 max_n=3",
+                    flush=True,
+                )
+            if drafter is not None and bd_env.get("BITDRAFT_PACK_PROCESS") == "1":
+                print(
+                    "BITDRAFT_PACK_SPEC summary pack_process=1 sync_profile=0 proc_calls=10",
+                    flush=True,
+                )
+                print(
+                    "BITDRAFT_PACK_KV summary pack_draft=1 pack_process=1 draft_equal_ubatches=4",
+                    flush=True,
+                )
+                print(
+                    "BITDRAFT_CUDA_WITNESS wide_nvfp4=10 wide_nvfp4_cols=40 wide_q6k=0 "
+                    "wide_q6k_cols=0 q8_hits=10 q8_misses=2 q8_invalid=0 fa_kv_strm=8 "
+                    "fa_wide4=0 gdn_direct=4",
+                    flush=True,
+                )
+            elif slots > 1 and bd_env.get("BITDRAFT_GPU_TOP1") == "1":
+                print(
+                    "BITDRAFT_CUDA_WITNESS wide_nvfp4=10 wide_nvfp4_cols=40 wide_q6k=0 "
+                    "wide_q6k_cols=0 q8_hits=10 q8_misses=2 q8_invalid=0 fa_kv_strm=8 "
+                    "fa_wide4=0 gdn_direct=0",
+                    flush=True,
+                )
             server.server_close()
             for m in mmaps:
                 m.close()
@@ -741,8 +867,8 @@ def _realistic_five_way_fixture(
     # Replace dummy model files with realistic GGUF headers and add pinned server + libraries
     _write_gguf(root / MODELS["target"], "qwen35", name="target")
     _write_gguf(root / MODELS["stock"], "dflash", name="stock")
-    _write_gguf(root / MODELS["w1m"], "dflash", name="w1m", w1ax=2, shortlist_size=65536)
-    _write_gguf(root / MODELS["wsp"], "dflash", name="wsp", w1ax=2, wsp=1, shortlist_size=24576)
+    _write_gguf(root / MODELS["w1m"], "dflash", name="w1m", w1ax=2, shortlist_size=16)
+    _write_gguf(root / MODELS["wsp"], "dflash", name="wsp", w1ax=2, wsp=1, shortlist_size=12)
     server_rel = BINS + "llama-server"
     _write_realistic_server(root / server_rel)
     lib_rels = [
@@ -821,9 +947,9 @@ def _realistic_five_way_fixture(
     sl_rel = "release-v2/higher-precision.shortlist.i32"
     _write_gguf(root / hp_rel, "dflash", name="higher_precision")
     _write_gguf(root / comp_rel, "dflash", name="one_bit_competitor")
-    _write_gguf(root / bd_rel, "dflash", name="bitdraft", w1ax=2, wsp=1, shortlist_size=24576)
+    _write_gguf(root / bd_rel, "dflash", name="bitdraft", w1ax=2, wsp=1, shortlist_size=12)
     (root / sl_rel).parent.mkdir(parents=True, exist_ok=True)
-    (root / sl_rel).write_bytes(b"\x01\x00\x00\x00" * 16)
+    (root / sl_rel).write_bytes(b"".join(i.to_bytes(4, "little", signed=True) for i in range(16)))
 
     corpus_hash = "c" * 64
     target_hash = files[MODELS["target"]]
@@ -1052,6 +1178,8 @@ def test_five_model_release_v2_live_cli_and_replay(
     # Full live CLI execution for batch (40 sessions, real HTTP waves at B1/B2/B4/B8)
     assert cli("batch") == 0
     assert len(list((run / "batch").glob("*/seal.json"))) == 40
+    # Verify legacy execute() forwarded ENV despite native_environment stripping ambient BITDRAFT_*
+    assert _logged_bitdraft_env(run / "batch/b1-g0-target/server.log") == ENV
     # Verify target sessions never speculated and WSP/W1_M logs match per arm
     target_log = (run / "batch/b1-g0-target/server.log").read_text(encoding="utf-8")
     assert "DFlash exec_cropped active" not in target_log
@@ -1087,7 +1215,9 @@ def test_five_model_release_v2_live_cli_and_replay(
     assert rep["release"]["arms"]["higher_precision"]["gguf"]["wsp_version"] is None
     assert rep["release"]["arms"]["target"]["gguf"]["architecture"] == "qwen35"
     assert rep["release"]["arms"]["one_bit_competitor"]["gguf"]["ffn_weights"] == {
-        "blk.0.ffn_up.weight": "IQ1_S"
+        "blk.0.ffn_gate.weight": "IQ1_S",
+        "blk.0.ffn_up.weight": "IQ1_S",
+        "blk.0.ffn_down.weight": "IQ1_S",
     }
     assert rep["bfcl_shape"] == {"public": {"complete_named_call": 72}}
 
@@ -1270,6 +1400,25 @@ def test_five_model_release_v2_negatives(
         lambda m: m["arms"]["higher_precision"]["shortlist"].update(path="../shortlist"),
     )
     with pytest.raises(ValueError, match="invalid shortlist path"):
+        release_plan(root, bad, v2=True)
+    # E03: reject external shortlist when model already has embedded shortlist, and misaligned sidecar
+    bad = write_variant(
+        "embedded-plus-external-sl",
+        lambda m: m["arms"]["bitdraft"].update(
+            shortlist=m["arms"]["higher_precision"]["shortlist"]
+        ),
+    )
+    with pytest.raises(ValueError, match="embedded shortlist"):
+        release_plan(root, bad, v2=True)
+    bad_sl_file = root / "release-v2/unaligned.shortlist"
+    bad_sl_file.write_bytes(b"\x01\x02\x03")
+    bad = write_variant(
+        "unaligned-sl",
+        lambda m: m["arms"]["higher_precision"].update(
+            shortlist=dict(path="release-v2/unaligned.shortlist", sha256=sha256_file(bad_sl_file))
+        ),
+    )
+    with pytest.raises(ValueError, match="4-byte aligned"):
         release_plan(root, bad, v2=True)
     non_wsp_bd = _write_gguf(root / "neg/bd-w1m.gguf", "dflash", name="bitdraft", w1ax=2)
     wsp_hp = _write_gguf(root / "neg/hp-wsp.gguf", "dflash", name="hp", w1ax=2, wsp=1)
@@ -1855,11 +2004,12 @@ def test_five_model_release_v2_manifest_runtime_live_and_replay(
     assert len(list((run / "batch").glob("*/seal.json"))) == 40
 
     # Verify spawned server subprocesses actually received the exact qualified_runtime_env
+    # E01: batch B1 speculative uses consistent_fa=True while batch B1 target does not
     assert _logged_bitdraft_env(run / "batch/b1-g0-target/server.log") == qualified_runtime_env(
         1, speculative=False
     )
     assert _logged_bitdraft_env(run / "batch/b1-g0-bitdraft/server.log") == qualified_runtime_env(
-        1, speculative=True
+        1, speculative=True, consistent_fa=True
     )
     assert _logged_bitdraft_env(run / "batch/b4-g0-target/server.log") == qualified_runtime_env(
         4, speculative=False
@@ -1868,7 +2018,7 @@ def test_five_model_release_v2_manifest_runtime_live_and_replay(
         4, speculative=True
     )
 
-    # Verify cryptographic bindings in run.json and launch.json
+    # Verify cryptographic bindings in run.json, complete.json, and launch.json
     bundle = load_runtime_manifest(runtime_manifest)
     sampler_sha = sha256_file(bundle.sampler_dir / "result.json")
     batch_run: Row = read_json(run / "batch/run.json")
@@ -1878,6 +2028,7 @@ def test_five_model_release_v2_manifest_runtime_live_and_replay(
     assert batch_run["runtime"]["verifier_sha256"] == bundle.verifier_sha256
     assert batch_run["runtime"]["libraries"] == bundle.library_hashes
     assert batch_run["runtime"]["env"] == runtime_env_matrix()
+    assert read_json(run / "batch/complete.json")["code_sha256"] == code_digest()
 
     b4_bd_launch: Row = read_json(run / "batch/b4-g0-bitdraft/launch.json")
     assert b4_bd_launch["argv"][0] == str(bundle.server)
@@ -1901,6 +2052,11 @@ def test_five_model_release_v2_manifest_runtime_live_and_replay(
         == 0
     )
     assert len(list((run / "public").glob("*/seal.json"))) == 25
+    # E01: ordinary public B1 speculative does NOT set BITDRAFT_PACK_FA_CONSISTENT
+    assert _logged_bitdraft_env(run / "public/b1-g0-bitdraft/server.log") == qualified_runtime_env(
+        1, speculative=True, consistent_fa=False
+    )
+    assert read_json(run / "public/complete.json")["code_sha256"] == code_digest()
 
     # Report works both with and without --runtime and is byte-identical
     assert (
@@ -2071,6 +2227,13 @@ def test_manifest_runtime_fail_closed_negatives(
             "runtime environment mismatch",
         ),
         (
+            "wrong-batch-b1-env",
+            lambda m: m["runtime"]["env"]["batch_b1_draft"].__setitem__(
+                "BITDRAFT_PACK_FA_CONSISTENT", "0"
+            ),
+            "runtime environment mismatch",
+        ),
+        (
             "wrong-manifest-sha",
             lambda m: m["runtime"]["manifest"].__setitem__("sha256", "0" * 64),
             "runtime manifest sha256 mismatch",
@@ -2164,6 +2327,14 @@ def test_manifest_runtime_fail_closed_negatives(
     with pytest.raises(ValueError, match="unbound CUDA result"):
         qualification(root, sampler_dir, runtime=bundle)
     maps_path.write_bytes(maps_orig)
+
+    # E09: mismatched sampler trials in specification.json rejected
+    spec_sampler_path = sampler_dir / "specification.json"
+    spec_sampler_orig = spec_sampler_path.read_bytes()
+    write_json(spec_sampler_path, read_json(spec_sampler_path) | dict(trials=20000))
+    with pytest.raises(ValueError, match="distribution test"):
+        qualification(root, sampler_dir, runtime=bundle)
+    spec_sampler_path.write_bytes(spec_sampler_orig)
 
     # 6. Ambient p1f0 / mismatched env rejected at execution time
     tasks, _ = v2.expanded_roster(root, out, "batch")
@@ -2263,6 +2434,120 @@ def test_manifest_runtime_fail_closed_negatives(
         )
     sess_maps.write_bytes(sess_maps_orig)
     _reseal(b2_bd)
+
+    # 8. E05 C++ runtime-v15 log witness negatives & E09 code_sha256 tamper
+    b2_log = b2_bd / "server.log"
+    b2_log_orig = b2_log.read_text(encoding="utf-8")
+    for mutated, match in (
+        (
+            "\n".join(
+                line for line in b2_log_orig.splitlines() if "BITDRAFT_GPU_TOP1 summary" not in line
+            ),
+            "BITDRAFT_GPU_TOP1 summary",
+        ),
+        (
+            b2_log_orig.replace("fallback_nonfinite_batches=0", "fallback_nonfinite_batches=1"),
+            "nonfinite/unsupported",
+        ),
+        (
+            b2_log_orig.replace("fallback_unsupported_batches=0", "fallback_unsupported_batches=1"),
+            "nonfinite/unsupported",
+        ),
+        (
+            "\n".join(
+                line for line in b2_log_orig.splitlines() if "BITDRAFT_PACK_FA summary" not in line
+            ),
+            "BITDRAFT_PACK_FA",
+        ),
+        (
+            b2_log_orig.replace("compact_batches=8", "compact_batches=0"),
+            "zero compact_batches",
+        ),
+        (
+            b2_log_orig.replace("compact_rows=26", "compact_rows=0"),
+            "zero compact_batches or compact_rows",
+        ),
+        (
+            b2_log_orig.replace("nostreamk_calls=12", "nostreamk_calls=0"),
+            "BITDRAFT_PACK_FA",
+        ),
+        (
+            b2_log_orig.replace("fused_calls=12", "fused_calls=0"),
+            "BITDRAFT_PACK_WSP",
+        ),
+        (
+            b2_log_orig.replace("consistent_kept=12", "consistent_kept=0"),
+            "BITDRAFT_PACK_WSP",
+        ),
+        (
+            b2_log_orig.replace("proc_calls=10", "proc_calls=0"),
+            "BITDRAFT_PACK_SPEC",
+        ),
+        (
+            b2_log_orig.replace("draft_equal_ubatches=4", "draft_equal_ubatches=0"),
+            "BITDRAFT_PACK_KV",
+        ),
+        (
+            "\n".join(
+                line for line in b2_log_orig.splitlines() if "BITDRAFT_PACK_KV summary" not in line
+            ),
+            "BITDRAFT_PACK_KV",
+        ),
+        (
+            "\n".join(
+                line
+                for line in b2_log_orig.splitlines()
+                if "BITDRAFT_PACK_SPEC summary" not in line
+            ),
+            "BITDRAFT_PACK_SPEC",
+        ),
+        (
+            "\n".join(
+                line for line in b2_log_orig.splitlines() if "BITDRAFT_PACK_WSP summary" not in line
+            ),
+            "BITDRAFT_PACK_WSP",
+        ),
+        (
+            "\n".join(
+                line
+                for line in b2_log_orig.splitlines()
+                if "BITDRAFT_PACK_SPEC summary" not in line
+                and "BITDRAFT_PACK_KV summary" not in line
+            ),
+            "concurrent packing witness",
+        ),
+        (
+            b2_log_orig.replace("fa_wide4=0", "fa_wide4=1"),
+            "nonzero fa_wide4",
+        ),
+    ):
+        b2_log.write_text(mutated, encoding="utf-8")
+        _reseal(b2_bd)
+        with pytest.raises(ValueError, match=match):
+            main(
+                [
+                    "suite13-v2",
+                    "batch",
+                    str(root),
+                    str(out),
+                    "--run",
+                    str(run),
+                    "--release",
+                    str(spec_path),
+                ]
+            )
+    # Sampled fallback_ineligible_batches > 0 is explicitly permitted
+    b2_log.write_text(
+        b2_log_orig.replace("fallback_ineligible_batches=2", "fallback_ineligible_batches=427"),
+        encoding="utf-8",
+    )
+    _reseal(b2_bd)
+    # Re-pin complete.json with new session seal for positive replay check
+    complete_path = run / "batch/complete.json"
+    complete_orig = complete_path.read_bytes()
+    comp_data = read_json(complete_path)
+    record(comp_data["sessions"])["b2-g0-bitdraft"] = sha256_file(b2_bd / "seal.json")
+    write_json(complete_path, comp_data)
     assert (
         main(
             [
@@ -2278,6 +2563,1440 @@ def test_manifest_runtime_fail_closed_negatives(
         )
         == 0
     )
+    # Tampered code_sha256 in complete.json fails closed
+    write_json(complete_path, comp_data | dict(code_sha256="0" * 64))
+    with pytest.raises(ValueError, match="result changed"):
+        main(
+            [
+                "suite13-v2",
+                "batch",
+                str(root),
+                str(out),
+                "--run",
+                str(run),
+                "--release",
+                str(spec_path),
+            ]
+        )
+    b2_log.write_text(b2_log_orig, encoding="utf-8")
+    _reseal(b2_bd)
+    complete_path.write_bytes(complete_orig)
+    assert (
+        main(
+            [
+                "suite13-v2",
+                "batch",
+                str(root),
+                str(out),
+                "--run",
+                str(run),
+                "--release",
+                str(spec_path),
+            ]
+        )
+        == 0
+    )
+
+    # E05 pure-sampled GPU_TOP1 fallback boundary: 0 compact + 0 ineligible fails, >0 ineligible passes
+    sampled_env = qualified_runtime_env(1, speculative=True)
+    native._verify_v15_log_witnesses(
+        "BITDRAFT_GPU_TOP1 summary enabled=1 compact_batches=0 compact_rows=0 "
+        "fallback_nonfinite_batches=0 fallback_ineligible_batches=12 fallback_unsupported_batches=0",
+        sampled_env,
+        1,
+        True,
+        "w1m",
+        has_greedy=False,
+    )
+    with pytest.raises(ValueError, match="zero compact and ineligible"):
+        native._verify_v15_log_witnesses(
+            "BITDRAFT_GPU_TOP1 summary enabled=1 compact_batches=0 compact_rows=0 "
+            "fallback_nonfinite_batches=0 fallback_ineligible_batches=0 fallback_unsupported_batches=0",
+            sampled_env,
+            1,
+            True,
+            "w1m",
+            has_greedy=False,
+        )
+
+    # E09: interrupted v15 stage cannot resume after code_sha256 changes (no mixed-code sessions!)
+    partial_run = root / "partial-v15-run"
+    partial_batch = partial_run / "batch"
+    partial_batch.mkdir(parents=True)
+    orig_run_doc = read_json(run / "batch/run.json")
+    assert orig_run_doc["code_sha256"] == code_digest()
+    write_json(partial_batch / "run.json", orig_run_doc)
+    first_session = partial_batch / "b1-g0-target"
+    first_session.mkdir()
+    for f in (run / "batch/b1-g0-target").iterdir():
+        if f.is_file():
+            (first_session / f.name).write_bytes(f.read_bytes())
+    monkeypatch.setattr(runner, "code_digest", lambda *_a, **_kw: "d" * 64)
+    with pytest.raises(ValueError, match="code_sha256 mismatch"):
+        runner.stage_rows(
+            root, out, partial_run, "batch", spec_path, True, v2=True, runtime=runtime_manifest
+        )
+    assert [p.name for p in partial_batch.iterdir() if p.is_dir()] == ["b1-g0-target"]
+    assert not (partial_batch / "complete.json").exists()
+    monkeypatch.undo()
+
+
+def test_suite13_v2_verdict_provenance_policy_and_antitamper(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_tokenizer: Path,
+    fake_nvidia_smi: Path,
+) -> None:
+    assert fake_nvidia_smi.is_file()
+    for key in list(ENV) + [
+        "BITDRAFT_GPU_TOP1",
+        "BITDRAFT_PACK_DRAFT",
+        "BITDRAFT_PACK_PROCESS",
+        "BITDRAFT_PACK_FA_CONSISTENT",
+        "BITDRAFT_PACK_WSP_CONSISTENT",
+    ]:
+        monkeypatch.delenv(key, raising=False)
+
+    root = tmp_path
+    out, _, base_manifest, _ = _realistic_five_way_fixture(root, fake_tokenizer, monkeypatch)
+    runtime_manifest, decl_spec_path, rel_manifest = _attach_manifest_runtime(root, base_manifest)
+
+    # Locate the active isolation receipt under root
+    current_iso = read_json(root / "current.json")
+    iso_receipt_path = Path(str(record(current_iso["receipt"])["path"])).resolve()
+    iso_pin = dict(
+        path=iso_receipt_path.relative_to(root).as_posix(),
+        sha256=sha256_file(iso_receipt_path),
+    )
+
+    # Create authenticated provenance receipts for all 3 trained arms (E04)
+    prov_dir = root / "provenance"
+    target_sha = str(rel_manifest["arms"]["target"]["sha256"])
+    corpus_sha = str(rel_manifest["arms"]["bitdraft"]["training"]["corpus_sha256"])
+
+    hp_sha = str(rel_manifest["arms"]["higher_precision"]["sha256"])
+    iso_sha = iso_pin["sha256"]
+    hp_tr = write_json(
+        prov_dir / "hp-train-result.json",
+        dict(
+            event="complete",
+            outcome="budget-reached",
+            updates=2000,
+            target_sha256=target_sha,
+            corpus_sha256=corpus_sha,
+            isolation_receipt_sha256=iso_sha,
+            clocks=dict(dataset=corpus_sha),
+            recipe="1" * 64,
+            export=dict(path="exports/hp.gguf", sha256=hp_sha, bytes=123),
+        ),
+    )
+    comp_sha = str(rel_manifest["arms"]["one_bit_competitor"]["sha256"])
+    comp_tr = write_json(
+        prov_dir / "comp-train-result.json",
+        dict(
+            event="complete",
+            outcome="budget-reached",
+            updates=2000,
+            target_sha256=target_sha,
+            corpus_sha256=corpus_sha,
+            isolation_receipt_sha256=iso_sha,
+            recipe="2" * 64,
+            export=dict(path="exports/comp.gguf", sha256=comp_sha, bytes=123),
+        ),
+    )
+    bd_base_sha = "e" * 64
+    bd_sha = str(rel_manifest["arms"]["bitdraft"]["sha256"])
+    bd_tr = write_json(
+        prov_dir / "bd-train-result.json",
+        dict(
+            event="complete",
+            outcome="budget-reached",
+            updates=2500,
+            target_sha256=target_sha,
+            corpus_sha256=corpus_sha,
+            isolation_receipt_sha256=iso_sha,
+            clocks=dict(dataset=corpus_sha),
+            recipe="3" * 64,
+            export=dict(path="exports/bd-base.gguf", sha256=bd_base_sha, bytes=123),
+        ),
+    )
+    bd_wsp_exp = write_json(
+        prov_dir / "bd-wsp-export.json",
+        dict(
+            schema="bitdraft-wsp-export-v1",
+            base_sha256=bd_base_sha,
+            compact_sha256=bd_sha,
+            packed_matrices=5,
+        ),
+    )
+    bd_wsp_ver = write_json(
+        prov_dir / "bd-wsp-verify.json",
+        dict(
+            schema="bitdraft-wsp-verify-v1",
+            base_sha256=bd_base_sha,
+            compact_sha256=bd_sha,
+            shortlist_matches=True,
+            packed_matrices=5,
+        ),
+    )
+
+    prov_manifest = copy.deepcopy(rel_manifest)
+    prov_manifest["arms"]["higher_precision"]["training"].update(
+        train_result=dict(path=hp_tr.relative_to(root).as_posix(), sha256=sha256_file(hp_tr)),
+        isolation_receipt=iso_pin,
+    )
+    prov_manifest["arms"]["one_bit_competitor"]["training"].update(
+        train_result=dict(path=comp_tr.relative_to(root).as_posix(), sha256=sha256_file(comp_tr)),
+        isolation_receipt=iso_pin,
+    )
+    prov_manifest["arms"]["bitdraft"]["training"].update(
+        train_result=dict(path=bd_tr.relative_to(root).as_posix(), sha256=sha256_file(bd_tr)),
+        wsp_export=dict(
+            path=bd_wsp_exp.relative_to(root).as_posix(), sha256=sha256_file(bd_wsp_exp)
+        ),
+        wsp_verify=dict(
+            path=bd_wsp_ver.relative_to(root).as_posix(), sha256=sha256_file(bd_wsp_ver)
+        ),
+        isolation_receipt=iso_pin,
+    )
+    prov_spec_path = write_json(root / "release-v15-provenance.json", prov_manifest)
+
+    # E04 provenance negatives at release_plan time
+    def _bad_prov(tag: str, fn: object, match: str) -> None:
+        m = copy.deepcopy(prov_manifest)
+        assert callable(fn)
+        fn(m)
+        with pytest.raises(ValueError, match=match):
+            release_plan(root, write_json(root / f"bad-prov-{tag}.json", m), v2=True)
+
+    bad_outcome_tr = write_json(
+        prov_dir / "bad-outcome.json",
+        read_json(hp_tr) | dict(outcome="signal-stop"),
+    )
+    _bad_prov(
+        "outcome",
+        lambda m: m["arms"]["higher_precision"]["training"].update(
+            train_result=dict(
+                path=bad_outcome_tr.relative_to(root).as_posix(),
+                sha256=sha256_file(bad_outcome_tr),
+            )
+        ),
+        "did not reach budget",
+    )
+    bad_wsp_chain = write_json(
+        prov_dir / "bad-wsp-exp.json",
+        dict(
+            schema="bitdraft-wsp-export-v1",
+            base_sha256="f" * 64,
+            compact_sha256=bd_sha,
+            packed_matrices=5,
+        ),
+    )
+    _bad_prov(
+        "wsp-chain",
+        lambda m: m["arms"]["bitdraft"]["training"].update(
+            wsp_export=dict(
+                path=bad_wsp_chain.relative_to(root).as_posix(),
+                sha256=sha256_file(bad_wsp_chain),
+            )
+        ),
+        "base_sha256",
+    )
+    for bad_count in (1, 18):
+        bad_wsp_exp_n = write_json(
+            prov_dir / f"bad-wsp-exp-{bad_count}.json",
+            dict(
+                schema="bitdraft-wsp-export-v1",
+                base_sha256=bd_base_sha,
+                compact_sha256=bd_sha,
+                packed_matrices=bad_count,
+            ),
+        )
+        bad_wsp_ver_n = write_json(
+            prov_dir / f"bad-wsp-ver-{bad_count}.json",
+            dict(
+                schema="bitdraft-wsp-verify-v1",
+                base_sha256=bd_base_sha,
+                compact_sha256=bd_sha,
+                shortlist_matches=True,
+                packed_matrices=bad_count,
+            ),
+        )
+        _bad_prov(
+            f"wsp-packed-count-{bad_count}",
+            lambda m, e=bad_wsp_exp_n, v=bad_wsp_ver_n: m["arms"]["bitdraft"]["training"].update(
+                wsp_export=dict(path=e.relative_to(root).as_posix(), sha256=sha256_file(e)),
+                wsp_verify=dict(path=v.relative_to(root).as_posix(), sha256=sha256_file(v)),
+            ),
+            "packed_matrices mismatch.*expected 5",
+        )
+    _bad_prov(
+        "missing-wsp-verify",
+        lambda m: m["arms"]["bitdraft"]["training"].pop("wsp_verify"),
+        "both wsp_export and wsp_verify",
+    )
+    # E04: reject WSP receipts on non-WSP arm, duplicated WSP receipt, wrong schema, conflicting isolation
+    _bad_prov(
+        "wsp-on-non-wsp",
+        lambda m: m["arms"]["higher_precision"]["training"].update(
+            wsp_export=m["arms"]["bitdraft"]["training"]["wsp_export"],
+            wsp_verify=m["arms"]["bitdraft"]["training"]["wsp_verify"],
+        ),
+        "only allowed on WSP arms",
+    )
+    _bad_prov(
+        "dup-wsp-receipt",
+        lambda m: m["arms"]["bitdraft"]["training"].update(
+            wsp_export=m["arms"]["bitdraft"]["training"]["wsp_verify"],
+        ),
+        "must be distinct receipts",
+    )
+    bad_wsp_schema = write_json(
+        prov_dir / "bad-wsp-schema.json",
+        dict(base_sha256=bd_base_sha, compact_sha256=bd_sha, packed_matrices=5),
+    )
+    _bad_prov(
+        "wrong-wsp-schema",
+        lambda m: m["arms"]["bitdraft"]["training"].update(
+            wsp_export=dict(
+                path=bad_wsp_schema.relative_to(root).as_posix(),
+                sha256=sha256_file(bad_wsp_schema),
+            )
+        ),
+        "bitdraft-wsp-export-v1",
+    )
+    bad_iso_tr = write_json(
+        prov_dir / "bad-iso-tr.json",
+        read_json(hp_tr) | dict(isolation_receipt_sha256="a" * 64),
+    )
+    _bad_prov(
+        "conflicting-iso-digest",
+        lambda m: m["arms"]["higher_precision"]["training"].update(
+            train_result=dict(
+                path=bad_iso_tr.relative_to(root).as_posix(),
+                sha256=sha256_file(bad_iso_tr),
+            )
+        ),
+        "isolation_receipt_sha256 conflicts",
+    )
+    _bad_prov(
+        "missing-iso-pin-with-tr-iso",
+        lambda m: m["arms"]["higher_precision"]["training"].pop("isolation_receipt"),
+        "isolation_receipt_sha256 conflicts",
+    )
+    # E04: missing, null, or empty isolation_receipt_sha256 on trained arm must fail closed
+    omitted_iso_tr = write_json(
+        prov_dir / "omitted-iso-tr.json",
+        {k: v for k, v in read_json(hp_tr).items() if k != "isolation_receipt_sha256"},
+    )
+    _bad_prov(
+        "omitted-tr-iso-sha",
+        lambda m: m["arms"]["higher_precision"]["training"].update(
+            train_result=dict(
+                path=omitted_iso_tr.relative_to(root).as_posix(),
+                sha256=sha256_file(omitted_iso_tr),
+            )
+        ),
+        "missing non-null isolation_receipt_sha256",
+    )
+    null_iso_tr = write_json(
+        prov_dir / "null-iso-tr.json",
+        read_json(hp_tr) | dict(isolation_receipt_sha256=None),
+    )
+    _bad_prov(
+        "null-tr-iso-sha",
+        lambda m: m["arms"]["higher_precision"]["training"].update(
+            train_result=dict(
+                path=null_iso_tr.relative_to(root).as_posix(),
+                sha256=sha256_file(null_iso_tr),
+            )
+        ),
+        "missing non-null isolation_receipt_sha256",
+    )
+    empty_iso_tr = write_json(
+        prov_dir / "empty-iso-tr.json",
+        read_json(hp_tr) | dict(isolation_receipt_sha256=""),
+    )
+    _bad_prov(
+        "empty-tr-iso-sha",
+        lambda m: m["arms"]["higher_precision"]["training"].update(
+            train_result=dict(
+                path=empty_iso_tr.relative_to(root).as_posix(),
+                sha256=sha256_file(empty_iso_tr),
+            )
+        ),
+        "expected nonempty string|invalid train_result isolation_receipt_sha256",
+    )
+    malformed_iso_tr = write_json(
+        prov_dir / "malformed-iso-tr.json",
+        read_json(hp_tr) | dict(isolation_receipt_sha256="not-64-hex"),
+    )
+    _bad_prov(
+        "malformed-tr-iso-sha",
+        lambda m: m["arms"]["higher_precision"]["training"].update(
+            train_result=dict(
+                path=malformed_iso_tr.relative_to(root).as_posix(),
+                sha256=sha256_file(malformed_iso_tr),
+            )
+        ),
+        "invalid train_result isolation_receipt_sha256",
+    )
+
+    # Also verify _verify_verdict_provenance itself rejects omitted / null / empty / wrong digests
+    from bitdraft.eval.suite13_verdict import _verify_verdict_provenance
+
+    base_plan = release_plan(root, prov_spec_path, v2=True, runtime=runtime_manifest)
+    clearance_now = isolation.Clearance()
+    assert base_plan.manifest is not None
+    for mut_tag, mut_val, mut_match in (
+        ("omitted", "__pop__", "non-null 64-hex"),
+        ("none", None, "non-null 64-hex"),
+        ("empty", "", "non-null 64-hex"),
+        ("mismatch", "0" * 64, "disagrees with isolation_receipt"),
+    ):
+        tampered_manifest = copy.deepcopy(base_plan.manifest)
+        tr_section = record(
+            record(record(record(tampered_manifest["arms"])["higher_precision"])["training"])[
+                "provenance"
+            ]
+        )["train_result"]
+        tr_map = record(tr_section)
+        if mut_val == "__pop__":
+            tr_map.pop("isolation_receipt_sha256", None)
+        else:
+            tr_map["isolation_receipt_sha256"] = mut_val
+        tampered_plan = runner.ReleasePlan(
+            models=base_plan.models,
+            hashes=base_plan.hashes,
+            witnesses=base_plan.witnesses,
+            shortlists=base_plan.shortlists,
+            shortlist_hashes=base_plan.shortlist_hashes,
+            five_way=base_plan.five_way,
+            manifest_sha256=base_plan.manifest_sha256,
+            manifest=tampered_manifest,
+            runtime=base_plan.runtime,
+        )
+        with pytest.raises(ValueError, match=mut_match):
+            _verify_verdict_provenance(root, tampered_plan, clearance_now)
+        del mut_tag
+
+    # Run full batch + public + report on the provenance-bound manifest
+    run = root / "verdict-run"
+    for action in ("batch", "public", "report"):
+        assert (
+            main(
+                [
+                    "suite13-v2",
+                    action,
+                    str(root),
+                    str(out),
+                    "--run",
+                    str(run),
+                    "--release",
+                    str(prov_spec_path),
+                    "--runtime",
+                    str(runtime_manifest),
+                ]
+            )
+            == 0
+        )
+
+    # 1. Unapproved policy -> passed: False with "unapproved release criteria"
+    unapproved_policy = write_json(
+        root / "policy-unapproved.json",
+        dict(
+            schema=POLICY_V2_SCHEMA,
+            approved=False,
+            workloads=dict(
+                general=[dict(metric="bitdraft/target/speed", bound="ci95_lower", min=1.1)]
+            ),
+        ),
+    )
+    v_unapproved = verdict_v2(
+        root, out, run, prov_spec_path, unapproved_policy, root / "verdict-unapproved"
+    )
+    assert v_unapproved["schema"] == VERDICT_V2_SCHEMA
+    assert v_unapproved["passed"] is False
+    assert v_unapproved["reasons"] == ["unapproved release criteria"]
+    assert (root / "verdict-unapproved/verdict-v2.json").is_file()
+
+    # Refuses overwrite of existing output dir
+    with pytest.raises(ValueError, match="verdict output must be new"):
+        verdict_v2(root, out, run, prov_spec_path, unapproved_policy, root / "verdict-unapproved")
+
+    # 2. Approved policy with empty criteria -> passed: False ("unapproved release criteria")
+    empty_policy = write_json(
+        root / "policy-empty.json",
+        dict(
+            schema=POLICY_V2_SCHEMA,
+            approved=True,
+            approved_by="Philip",
+            workloads={},
+            concurrency={},
+        ),
+    )
+    v_empty = verdict_v2(root, out, run, prov_spec_path, empty_policy, root / "verdict-empty")
+    assert v_empty["passed"] is False
+    assert v_empty["reasons"] == ["unapproved release criteria"]
+
+    # 3. Approved policy with B8 rule -> rejected (B8 exploratory only)
+    b8_policy = write_json(
+        root / "policy-b8.json",
+        dict(
+            schema=POLICY_V2_SCHEMA,
+            approved=True,
+            approved_by="Philip",
+            concurrency={"8": [dict(metric="bitdraft/target/speed", bound="ci95_lower", min=1.1)]},
+        ),
+    )
+    with pytest.raises(ValueError, match="B8 concurrency is exploratory"):
+        verdict_v2(root, out, run, prov_spec_path, b8_policy, root / "verdict-b8")
+
+    # 4. Approved policy with met thresholds -> passed: True, even if report-v2.json is tampered!
+    good_policy = write_json(
+        root / "policy-good.json",
+        dict(
+            schema=POLICY_V2_SCHEMA,
+            approved=True,
+            approved_by="Philip",
+            approved_at="2026-12-30",
+            candidate_arm="bitdraft",
+            workloads=dict(
+                general=[
+                    dict(metric="bitdraft/target/speed", bound="ci95_lower", min=0.5, max=100.0),
+                    dict(metric="bitdraft/stock/difference", bound="ci95_lower", min=0.25),
+                ]
+            ),
+            concurrency={
+                "1": [dict(metric="bitdraft/target/speed", bound="ci95_lower", min=0.5)],
+                "2": [
+                    dict(
+                        metric="bitdraft/one_bit_competitor/difference", bound="estimate", min=0.15
+                    )
+                ],
+                "4": [dict(metric="bitdraft/target/speed", bound="estimate", min=0.5)],
+            },
+        ),
+    )
+    # Tamper report-v2.json to prove verdict_v2 NEVER trusts report-v2.json!
+    write_json(run / "report-v2.json", dict(tampered=True))
+    v_pass = verdict_v2(
+        root, out, run, prov_spec_path, good_policy, root / "verdict-pass", runtime=runtime_manifest
+    )
+    assert v_pass["passed"] is True
+    assert v_pass["reasons"] == []
+    assert v_pass["code_sha256"] == code_digest()
+    assert v_pass["isolation_sha256"] == sha256_file(iso_receipt_path)
+    assert len(sequence(v_pass["checks"])) == 5
+    assert "b8" in record(v_pass["exploratory"])
+
+    # E08: contradictory --runtime fails closed both directly and through runtime_scope
+    other_runtime, _, _ = _attach_manifest_runtime(
+        root, base_manifest, name="runtime-other-verdict"
+    )
+    with pytest.raises(ValueError, match="--runtime disagrees with release manifest"):
+        verdict_v2(
+            root,
+            out,
+            run,
+            prov_spec_path,
+            good_policy,
+            root / "verdict-bad-rt-direct",
+            runtime=other_runtime,
+        )
+    with runner.runtime_scope(other_runtime):
+        with pytest.raises(ValueError, match="--runtime disagrees with release manifest"):
+            verdict_v2(root, out, run, prov_spec_path, good_policy, root / "verdict-bad-rt-scope")
+    with runner.runtime_scope(runtime_manifest):
+        v_scoped = verdict_v2(
+            root, out, run, prov_spec_path, good_policy, root / "verdict-good-rt-scope"
+        )
+    assert v_scoped["passed"] is True
+
+    # 5. Approved policy with impossible threshold -> passed: False
+    strict_policy = write_json(
+        root / "policy-strict.json",
+        dict(
+            schema=POLICY_V2_SCHEMA,
+            approved=True,
+            approved_by="Philip",
+            workloads=dict(
+                general=[dict(metric="bitdraft/target/speed", bound="ci95_lower", min=99.0)]
+            ),
+        ),
+    )
+    v_fail = verdict_v2(root, out, run, prov_spec_path, strict_policy, root / "verdict-fail")
+    assert v_fail["passed"] is False
+    assert any("workload general" in str(r) for r in sequence(v_fail["reasons"]))
+
+    # 6. Declaration-only manifest rejected by verdict_v2
+    with pytest.raises(ValueError, match="verdict requires pinned provenance"):
+        verdict_v2(root, out, run, decl_spec_path, good_policy, root / "verdict-decl")
+
+    # 7. Anti-tamper: chronological violation in a sealed session fails verdict_v2
+    sess_dir = run / "public/b1-g0-stock"
+    w0 = sess_dir / "0.json"
+    w0_orig = w0.read_bytes()
+    w0_data = read_json(w0)
+    record(sequence(w0_data["rows"])[0])["start"] = 0.0001
+    write_json(w0, w0_data, indent=None)
+    _reseal(sess_dir)
+    pub_comp = run / "public/complete.json"
+    pub_comp_orig = pub_comp.read_bytes()
+    pub_comp_data = read_json(pub_comp)
+    record(pub_comp_data["sessions"])["b1-g0-stock"] = sha256_file(sess_dir / "seal.json")
+    write_json(pub_comp, pub_comp_data)
+    with pytest.raises(ValueError, match="out of schedule order"):
+        verdict_v2(root, out, run, prov_spec_path, good_policy, root / "verdict-chrono")
+    w0.write_bytes(w0_orig)
+    _reseal(sess_dir)
+    pub_comp.write_bytes(pub_comp_orig)
+
+    # 8. Anti-tamper: quarantined isolation13 fails verdict_v2
+    pending = out / "workloads.json"
+    final = out / "assembled/workloads.json"
+    inventory(root, [pending, final], ["suite-public"])
+    with pytest.raises(ValueError, match="quarantined"):
+        verdict_v2(root, out, run, prov_spec_path, good_policy, root / "verdict-iso")
+
+
+def _build_e04_wsp_base_and_package(
+    base_gguf: Path,
+    pkg_dir: Path,
+    *,
+    variant: str,
+    seed: int,
+    vocab_size: int = 20480,
+) -> None:
+    import torch
+
+    from bitdraft.wsp.formats import encode_int_group, save_package
+
+    base_gguf.parent.mkdir(parents=True, exist_ok=True)
+    writer = gguf.GGUFWriter(str(base_gguf), "dflash")
+    writer.add_string("general.name", "bitdraft")
+    writer.add_uint32("dflash.block_count", 1)
+    writer.add_uint32("dflash.embedding_length", 256)
+    writer.add_uint32("dflash.vocab_size", vocab_size)
+    writer.add_uint32("dflash.w1ax.version", 2)
+    writer.add_array(
+        "dflash.w1ax.tensors",
+        ["blk.0.ffn_gate.weight", "blk.0.ffn_up.weight", "blk.0.ffn_down.weight"],
+    )
+    writer.add_bool("dflash.component.tied", True)
+    writer.add_array("dflash.vocab_shortlist", list(range(12)))
+    writer.add_uint32("dflash.vocab_shortlist.size", 12)
+    q4_w = gguf.GGML_QUANT_SIZES[gguf.GGMLQuantizationType.Q4_K][1]
+    if variant == "stored":
+        writer.add_bool("dflash.vocab_shortlist.rows_only", True)
+        writer.add_tensor(
+            "token_embd.shortlist",
+            np.zeros((12, q4_w), dtype=np.uint8),
+            raw_dtype=gguf.GGMLQuantizationType.Q4_K,
+        )
+    elif variant == "derived":
+        writer.add_bool("dflash.vocab_shortlist.rows_only", True)
+        writer.add_uint32("dflash.vocab_shortlist.derived_type", 12)
+    elif variant == "full_table":
+        writer.add_tensor(
+            "output.weight",
+            np.zeros((vocab_size, q4_w), dtype=np.uint8),
+            raw_dtype=gguf.GGMLQuantizationType.Q4_K,
+        )
+    else:
+        raise ValueError(f"unknown variant: {variant}")
+
+    for proj in ("gate", "up", "down"):
+        stem = f"blk.0.ffn_{proj}"
+        writer.add_tensor(
+            f"{stem}.w1a1_packed",
+            np.zeros((2, 1), dtype=np.int32),
+            raw_dtype=gguf.GGMLQuantizationType.I32,
+        )
+        writer.add_tensor(
+            f"{stem}.w1a1_scale",
+            np.ones((2,), dtype=np.float32),
+            raw_dtype=gguf.GGMLQuantizationType.F32,
+        )
+        writer.add_tensor(
+            f"{stem}.w1ax_midpoint",
+            np.zeros((2,), dtype=np.float32),
+            raw_dtype=gguf.GGMLQuantizationType.F32,
+        )
+        if proj != "up":
+            writer.add_tensor(
+                f"{stem}.w1ax_gain",
+                np.ones((2,), dtype=np.float32),
+                raw_dtype=gguf.GGMLQuantizationType.F32,
+            )
+
+    writer.add_tensor(
+        "fc.weight",
+        np.zeros((2560, 1440), dtype=np.uint8),
+        raw_dtype=gguf.GGMLQuantizationType.Q4_K,
+    )
+    attn_names = (
+        "blk.0.attn_q.weight",
+        "blk.0.attn_k.weight",
+        "blk.0.attn_v.weight",
+        "blk.0.attn_output.weight",
+    )
+    for name in attn_names:
+        writer.add_tensor(
+            name,
+            np.zeros((16, 1024), dtype=np.float32),
+            raw_dtype=gguf.GGMLQuantizationType.F32,
+        )
+    writer.write_header_to_file()
+    writer.write_kv_data_to_file()
+    writer.write_tensors_to_file()
+    writer.close()
+
+    gen = torch.Generator().manual_seed(seed)
+    pkg_matrices: dict[str, object] = {"fc.weight": {"format": "fc_mixed", "shape": [2560, 20480]}}
+    pkg_tensors: dict[str, torch.Tensor] = {}
+
+    for idx in range(7):
+        key = f"fc.weight__c{idx}_"
+        cols = (0,) if idx < 6 else (0, 1)
+        pkg_tensors[key + "sparse_rows"] = (
+            torch.arange(2560, dtype=torch.int32)[:, None].expand(2560, len(cols)).contiguous()
+        )
+        pkg_tensors[key + "sparse_cols"] = (
+            torch.tensor(cols, dtype=torch.int16)[None, :].expand(2560, len(cols)).contiguous()
+        )
+        pkg_tensors[key + "sparse_vals"] = torch.zeros((2560, len(cols)), dtype=torch.float16)
+        if idx < 4:
+            pkg_tensors[key + "scale"] = torch.ones((2560, 20), dtype=torch.float16)
+            pkg_tensors[key + "mid"] = torch.zeros((2560, 20), dtype=torch.float16)
+            pkg_tensors[key + "packed"] = torch.zeros((2560, 20, 16), dtype=torch.uint8)
+        elif idx == 4:
+            pkg_tensors[key + "scale1"] = torch.ones((2560, 20), dtype=torch.float16)
+            pkg_tensors[key + "scale2"] = torch.ones((2560, 20), dtype=torch.float16)
+            pkg_tensors[key + "mid"] = torch.zeros((2560, 20), dtype=torch.float16)
+            pkg_tensors[key + "packed1"] = torch.zeros((2560, 20, 16), dtype=torch.uint8)
+            pkg_tensors[key + "packed2"] = torch.zeros((2560, 20, 16), dtype=torch.uint8)
+        else:
+            pkg_tensors[key + "scale"] = torch.ones((2560, 20), dtype=torch.float16)
+            pkg_tensors[key + "zero"] = torch.zeros((2560, 20), dtype=torch.float16)
+            pkg_tensors[key + "packed"] = torch.zeros((2560, 20, 48), dtype=torch.uint8)
+
+    for name in attn_names:
+        w = torch.randn((16, 1024), generator=gen) * 0.1
+        spec_m, tensors_m = encode_int_group(w, bits=3, group_size=128)
+        pkg_matrices[name] = spec_m
+        for k, v in tensors_m.items():
+            pkg_tensors[f"{name}__{k}"] = v
+        if "attn_output" not in name:
+            cols_a = (0, 850) if "attn_q" in name else (0, 177, 850)
+            pkg_tensors[f"{name}__sparse_rows"] = (
+                torch.arange(16, dtype=torch.int32)[:, None].expand(16, len(cols_a)).contiguous()
+            )
+            pkg_tensors[f"{name}__sparse_cols"] = (
+                torch.tensor(cols_a, dtype=torch.int16)[None, :]
+                .expand(16, len(cols_a))
+                .contiguous()
+            )
+            pkg_tensors[f"{name}__sparse_vals"] = torch.zeros(
+                (16, len(cols_a)), dtype=torch.float16
+            )
+
+    save_package(
+        pkg_dir,
+        {"name": f"e04-{variant}", "matrices": pkg_matrices, "norms": {}},
+        pkg_tensors,
+    )
+
+
+def test_e04_real_wsp_export_verify_shortlist_chain_through_verdict(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_tokenizer: Path,
+    fake_nvidia_smi: Path,
+) -> None:
+    from bitdraft.wsp.export import export_wsp_gguf, verify_wsp_gguf
+
+    assert fake_nvidia_smi.is_file()
+    for key in list(ENV) + [
+        "BITDRAFT_GPU_TOP1",
+        "BITDRAFT_PACK_DRAFT",
+        "BITDRAFT_PACK_PROCESS",
+        "BITDRAFT_PACK_FA_CONSISTENT",
+        "BITDRAFT_PACK_WSP_CONSISTENT",
+    ]:
+        monkeypatch.delenv(key, raising=False)
+
+    root = tmp_path
+    out, _, base_manifest, _ = _realistic_five_way_fixture(root, fake_tokenizer, monkeypatch)
+    runtime_manifest, _, rel_manifest = _attach_manifest_runtime(root, base_manifest)
+
+    # Build a complete 1-layer W1_M base GGUF + 5-matrix WSP package, then run real
+    # export_wsp_gguf + verify_wsp_gguf over it (chained from train_result -> shortlist_receipt).
+    bd_train_export_sha = "7" * 64
+    sl_base_gguf = root / "release-v2/bd-shortlist-only.gguf"
+    pkg_dir = root / "release-v2/wsp-pkg"
+    _build_e04_wsp_base_and_package(sl_base_gguf, pkg_dir, variant="stored", seed=42)
+    compact_gguf = root / "release-v2/bd-real-wsp.gguf"
+    prov_dir = root / "provenance-seam"
+    we_receipt = write_json(
+        prov_dir / "wsp-export.json",
+        export_wsp_gguf(sl_base_gguf, pkg_dir, compact_gguf),
+    )
+    wv_receipt = write_json(
+        prov_dir / "wsp-verify.json",
+        verify_wsp_gguf(compact_gguf, sl_base_gguf, pkg_dir),
+    )
+
+    sl_receipt = write_json(
+        prov_dir / "bd-shortlist.json",
+        dict(
+            schema="vocabulary-shortlist-v1",
+            export=dict(path="exports/bd-raw.gguf", sha256=bd_train_export_sha, bytes=123),
+            drafter=dict(path="exports/bd-sl-full.gguf", sha256="8" * 64, bytes=123),
+            rows_only=dict(
+                drafter=dict(
+                    path=sl_base_gguf.relative_to(root).as_posix(),
+                    sha256=sha256_file(sl_base_gguf),
+                    bytes=sl_base_gguf.stat().st_size,
+                )
+            ),
+        ),
+    )
+
+    current_iso = read_json(root / "current.json")
+    iso_receipt_path = Path(str(record(current_iso["receipt"])["path"])).resolve()
+    iso_sha = sha256_file(iso_receipt_path)
+    iso_pin = dict(path=iso_receipt_path.relative_to(root).as_posix(), sha256=iso_sha)
+    target_sha = str(rel_manifest["arms"]["target"]["sha256"])
+    corpus_sha = str(rel_manifest["arms"]["bitdraft"]["training"]["corpus_sha256"])
+
+    # Also chain a non-WSP arm (one_bit_competitor) through a shortlist_receipt
+    comp_raw_sha = "9" * 64
+    comp_sha = str(rel_manifest["arms"]["one_bit_competitor"]["sha256"])
+    comp_sl_receipt = write_json(
+        prov_dir / "comp-shortlist.json",
+        dict(
+            schema="vocabulary-shortlist-v1",
+            export=dict(path="exports/comp-raw.gguf", sha256=comp_raw_sha, bytes=123),
+            drafter=dict(path="exports/comp-sl.gguf", sha256=comp_sha, bytes=123),
+        ),
+    )
+    hp_sha = str(rel_manifest["arms"]["higher_precision"]["sha256"])
+    hp_tr = write_json(
+        prov_dir / "hp-train.json",
+        dict(
+            outcome="budget-reached",
+            updates=2000,
+            target_sha256=target_sha,
+            corpus_sha256=corpus_sha,
+            isolation_receipt_sha256=iso_sha,
+            recipe="a" * 64,
+            export=dict(path="exports/hp.gguf", sha256=hp_sha, bytes=123),
+        ),
+    )
+    comp_tr = write_json(
+        prov_dir / "comp-train.json",
+        dict(
+            outcome="budget-reached",
+            updates=2000,
+            target_sha256=target_sha,
+            corpus_sha256=corpus_sha,
+            isolation_receipt_sha256=iso_sha,
+            recipe="b" * 64,
+            export=dict(path="exports/comp-raw.gguf", sha256=comp_raw_sha, bytes=123),
+        ),
+    )
+    bd_tr = write_json(
+        prov_dir / "bd-train.json",
+        dict(
+            outcome="budget-reached",
+            updates=2500,
+            target_sha256=target_sha,
+            corpus_sha256=corpus_sha,
+            isolation_receipt_sha256=iso_sha,
+            recipe="c" * 64,
+            export=dict(path="exports/bd-raw.gguf", sha256=bd_train_export_sha, bytes=123),
+        ),
+    )
+
+    seam_manifest = copy.deepcopy(rel_manifest)
+    seam_manifest["arms"]["bitdraft"].update(
+        path=compact_gguf.relative_to(root).as_posix(),
+        sha256=sha256_file(compact_gguf),
+    )
+    seam_manifest["arms"]["higher_precision"]["training"].update(
+        train_result=dict(path=hp_tr.relative_to(root).as_posix(), sha256=sha256_file(hp_tr)),
+        isolation_receipt=iso_pin,
+    )
+    seam_manifest["arms"]["one_bit_competitor"]["training"].update(
+        train_result=dict(path=comp_tr.relative_to(root).as_posix(), sha256=sha256_file(comp_tr)),
+        shortlist_receipt=dict(
+            path=comp_sl_receipt.relative_to(root).as_posix(), sha256=sha256_file(comp_sl_receipt)
+        ),
+        isolation_receipt=iso_pin,
+    )
+    seam_manifest["arms"]["bitdraft"]["training"].update(
+        train_result=dict(path=bd_tr.relative_to(root).as_posix(), sha256=sha256_file(bd_tr)),
+        shortlist_receipt=dict(
+            path=sl_receipt.relative_to(root).as_posix(), sha256=sha256_file(sl_receipt)
+        ),
+        wsp_export=dict(
+            path=we_receipt.relative_to(root).as_posix(), sha256=sha256_file(we_receipt)
+        ),
+        wsp_verify=dict(
+            path=wv_receipt.relative_to(root).as_posix(), sha256=sha256_file(wv_receipt)
+        ),
+        isolation_receipt=iso_pin,
+    )
+    seam_spec = write_json(root / "release-e04-seam.json", seam_manifest)
+
+    # Negative: breaking shortlist_receipt upstream export hash fails closed
+    bad_sl = write_json(
+        prov_dir / "bad-sl.json",
+        read_json(sl_receipt) | dict(export=dict(path="x", sha256="0" * 64, bytes=1)),
+    )
+    bad_m = copy.deepcopy(seam_manifest)
+    bad_m["arms"]["bitdraft"]["training"]["shortlist_receipt"] = dict(
+        path=bad_sl.relative_to(root).as_posix(), sha256=sha256_file(bad_sl)
+    )
+    with pytest.raises(ValueError, match="shortlist_receipt export sha256 differs"):
+        release_plan(root, write_json(root / "bad-sl-spec.json", bad_m), v2=True)
+
+    # Positive: release_plan + batch + public + verdict_v2 all accept the real chained receipts
+    plan_obj = release_plan(root, seam_spec, v2=True, runtime=runtime_manifest)
+    assert plan_obj.manifest is not None
+    bd_prov = record(record(record(plan_obj.manifest["arms"])["bitdraft"])["training"])[
+        "provenance"
+    ]
+    assert record(record(bd_prov)["wsp_export"])["schema"] == "bitdraft-wsp-export-v1"
+    assert record(record(bd_prov)["wsp_verify"])["schema"] == "bitdraft-wsp-verify-v1"
+    assert record(record(bd_prov)["shortlist_receipt"])["schema"] == "vocabulary-shortlist-v1"
+
+    run = root / "seam-verdict-run"
+    for action in ("batch", "public"):
+        assert (
+            main(
+                [
+                    "suite13-v2",
+                    action,
+                    str(root),
+                    str(out),
+                    "--run",
+                    str(run),
+                    "--release",
+                    str(seam_spec),
+                    "--runtime",
+                    str(runtime_manifest),
+                ]
+            )
+            == 0
+        )
+    policy = write_json(
+        root / "seam-policy.json",
+        dict(
+            schema=POLICY_V2_SCHEMA,
+            approved=True,
+            approved_by="Philip",
+            workloads=dict(
+                general=[dict(metric="bitdraft/target/speed", bound="ci95_lower", min=0.5)]
+            ),
+        ),
+    )
+    res = verdict_v2(
+        root, out, run, seam_spec, policy, root / "seam-verdict", runtime=runtime_manifest
+    )
+    assert res["passed"] is True
+    assert "shortlist_receipt" in record(record(res["provenance"])["bitdraft"])
+    assert "shortlist_receipt" in record(record(res["provenance"])["one_bit_competitor"])
+
+
+def test_e03_stored_shortlist_mirrors_native_dflash_checks(tmp_path: Path) -> None:
+    def _build_stored(
+        name: str,
+        *,
+        tied: bool | None = True,
+        rows_only: bool | None = True,
+        embedding_length: int | None = 256,
+        sl_dtype: gguf.GGMLQuantizationType = gguf.GGMLQuantizationType.Q4_K,
+        sl_rows: int = 12,
+        sl_ids_len: int = 12,
+        extra_tensor: str | None = None,
+    ) -> Path:
+        path = tmp_path / f"{name}.gguf"
+        writer = gguf.GGUFWriter(str(path), "dflash")
+        writer.add_string("general.name", name)
+        writer.add_uint32("dflash.block_count", 1)
+        if embedding_length is not None:
+            writer.add_uint32("dflash.embedding_length", embedding_length)
+        writer.add_uint32("dflash.w1ax.version", 2)
+        if tied is not None:
+            writer.add_bool("dflash.component.tied", tied)
+        writer.add_array("dflash.vocab_shortlist", list(range(sl_ids_len)))
+        writer.add_uint32("dflash.vocab_shortlist.size", sl_ids_len)
+        if rows_only is not None:
+            writer.add_bool("dflash.vocab_shortlist.rows_only", rows_only)
+        if sl_dtype == gguf.GGMLQuantizationType.F32:
+            arr: np.ndarray[
+                tuple[int, ...], np.dtype[np.float32] | np.dtype[np.float16] | np.dtype[np.uint8]
+            ] = np.zeros((sl_rows, 256), dtype=np.float32)
+        elif sl_dtype == gguf.GGMLQuantizationType.F16:
+            arr = np.zeros((sl_rows, 256), dtype=np.float16)
+        elif sl_dtype == gguf.GGMLQuantizationType.BF16:
+            arr = np.zeros((sl_rows, 512), dtype=np.uint8)
+        else:
+            width = gguf.GGML_QUANT_SIZES[sl_dtype][1]
+            arr = np.zeros((sl_rows, width), dtype=np.uint8)
+        writer.add_tensor("token_embd.shortlist", arr, raw_dtype=sl_dtype)
+        _add_w1ax_tensors(writer, block_count=1, w1ax=2, wsp=None)
+        if extra_tensor is not None:
+            q4_w = gguf.GGML_QUANT_SIZES[gguf.GGMLQuantizationType.Q4_K][1]
+            writer.add_tensor(
+                extra_tensor,
+                np.zeros((16, q4_w), dtype=np.uint8),
+                raw_dtype=gguf.GGMLQuantizationType.Q4_K,
+            )
+        writer.write_header_to_file()
+        writer.write_kv_data_to_file()
+        writer.write_tensors_to_file()
+        writer.close()
+        return path
+
+    valid = _build_stored("valid-stored")
+    witness = native.gguf_witness(valid, "w1m")
+    assert witness["has_shortlist_tensor"] is True
+    assert witness["shortlist_rows_only"] is True
+    assert witness["shortlist_size"] == 12
+
+    # Native dflash.cpp:388 requires dflash.component.tied == true
+    with pytest.raises(ValueError, match="dflash.component.tied"):
+        native.gguf_witness(_build_stored("untied-false", tied=False), "w1m")
+    with pytest.raises(ValueError, match="dflash.component.tied"):
+        native.gguf_witness(_build_stored("untied-missing", tied=None), "w1m")
+
+    # Native dflash.cpp:388 requires dflash.vocab_shortlist.rows_only == true
+    with pytest.raises(ValueError, match="rows_only"):
+        native.gguf_witness(_build_stored("ro-false", rows_only=False), "w1m")
+    with pytest.raises(ValueError, match="rows_only"):
+        native.gguf_witness(_build_stored("ro-missing", rows_only=None), "w1m")
+
+    # Native dflash.cpp:403 rejects unquantized (F32/F16/BF16) and imatrix-only (IQ1_S) types
+    for bad_name, bad_dtype in (
+        ("f32", gguf.GGMLQuantizationType.F32),
+        ("f16", gguf.GGMLQuantizationType.F16),
+        ("bf16", gguf.GGMLQuantizationType.BF16),
+        ("iq1s", gguf.GGMLQuantizationType.IQ1_S),
+    ):
+        with pytest.raises(ValueError, match="invalid token_embd.shortlist tensor type"):
+            native.gguf_witness(_build_stored(f"bad-{bad_name}", sl_dtype=bad_dtype), "w1m")
+
+    # Native dflash.cpp:388 rejects conflicting full vocabulary tables
+    for conflict_name, tensor_name in (
+        ("with-output", "output.weight"),
+        ("with-tok-embd", "token_embd.weight"),
+    ):
+        with pytest.raises(ValueError, match="full vocabulary tables"):
+            native.gguf_witness(_build_stored(conflict_name, extra_tensor=tensor_name), "w1m")
+
+    # Mismatched row count rejected
+    with pytest.raises(ValueError, match="row count differs"):
+        native.gguf_witness(_build_stored("row-mismatch", sl_rows=8, sl_ids_len=12), "w1m")
+
+    # Missing dflash.embedding_length rejected on stored shortlist
+    with pytest.raises(ValueError, match="stored shortlist GGUF requires dflash.embedding_length"):
+        native.gguf_witness(_build_stored("missing-embd-len", embedding_length=None), "w1m")
+
+
+def test_wave4_gguf_witness_shortlist_size_ids_width_and_d2t(tmp_path: Path) -> None:
+    q4_blk_bytes = gguf.GGML_QUANT_SIZES[gguf.GGMLQuantizationType.Q4_K][1]
+
+    def _build(
+        name: str,
+        *,
+        ids: list[int] | None = None,
+        declared_size: int | None = 4,
+        signed_declared_size: bool = False,
+        rows_only: bool = True,
+        derived_type: int | None = None,
+        store_shortlist_tensor: bool = True,
+        sl_cols: int = 2560,
+        embedding_length: int | None = 2560,
+        tokens: list[str] | None = None,
+        dflash_vocab_size: int | None = None,
+        output_rows: int | None = None,
+        d2t_len: int | None = None,
+    ) -> Path:
+        sl_ids = [0, 1, 2, 3] if ids is None else ids
+        path = tmp_path / f"{name}.gguf"
+        writer = gguf.GGUFWriter(str(path), "dflash")
+        writer.add_string("general.name", name)
+        writer.add_uint32("dflash.block_count", 1)
+        writer.add_uint32("dflash.w1ax.version", 2)
+        writer.add_bool("dflash.component.tied", True)
+        if embedding_length is not None:
+            writer.add_uint32("dflash.embedding_length", embedding_length)
+        if tokens is not None:
+            writer.add_token_list(tokens)
+        if dflash_vocab_size is not None:
+            writer.add_uint32("dflash.vocab_size", dflash_vocab_size)
+        writer.add_array("dflash.vocab_shortlist", sl_ids)
+        if declared_size is not None:
+            if signed_declared_size:
+                writer.add_int32("dflash.vocab_shortlist.size", declared_size)
+            else:
+                writer.add_uint32("dflash.vocab_shortlist.size", declared_size)
+        if rows_only:
+            writer.add_bool("dflash.vocab_shortlist.rows_only", True)
+        if derived_type is not None:
+            writer.add_uint32("dflash.vocab_shortlist.derived_type", derived_type)
+        if store_shortlist_tensor:
+            assert sl_cols % 256 == 0
+            n_blocks = sl_cols // 256
+            writer.add_tensor(
+                "token_embd.shortlist",
+                np.zeros((len(sl_ids), n_blocks * q4_blk_bytes), dtype=np.uint8),
+                raw_dtype=gguf.GGMLQuantizationType.Q4_K,
+            )
+        if output_rows is not None:
+            n_blocks = (embedding_length or 256) // 256
+            writer.add_tensor(
+                "output.weight",
+                np.zeros((output_rows, n_blocks * q4_blk_bytes), dtype=np.uint8),
+                raw_dtype=gguf.GGMLQuantizationType.Q4_K,
+            )
+        if d2t_len is not None:
+            writer.add_tensor(
+                "d2t",
+                np.arange(d2t_len, dtype=np.int64),
+                raw_dtype=gguf.GGMLQuantizationType.I64,
+            )
+        _add_w1ax_tensors(writer, block_count=1, w1ax=2, wsp=None)
+        writer.write_header_to_file()
+        writer.write_kv_data_to_file()
+        writer.write_tensors_to_file()
+        writer.close()
+        return path
+
+    # 1. Unrestricted (.size=0) stored & full-table exports pass; underfilled passes; overflow/negative rejected
+    unrestricted_stored = _build(
+        "unrestricted-stored",
+        ids=[0, 3, 7, 11],
+        declared_size=0,
+        tokens=[f"t{i}" for i in range(16)],
+    )
+    w_unr_stored = native.gguf_witness(unrestricted_stored, "w1m")
+    assert w_unr_stored["shortlist_size"] == 4 and w_unr_stored["has_shortlist_tensor"] is True
+
+    unrestricted_full = _build(
+        "unrestricted-full",
+        ids=[0, 3, 7, 11],
+        declared_size=0,
+        rows_only=False,
+        store_shortlist_tensor=False,
+        output_rows=16,
+        tokens=[f"t{i}" for i in range(16)],
+    )
+    w_unr_full = native.gguf_witness(unrestricted_full, "w1m")
+    assert w_unr_full["shortlist_size"] == 4 and w_unr_full["shortlist_rows_only"] is False
+
+    underfilled = _build(
+        "underfilled",
+        ids=[0, 2, 5],
+        declared_size=16,
+        tokens=[f"t{i}" for i in range(16)],
+    )
+    assert native.gguf_witness(underfilled, "w1m")["shortlist_size"] == 3
+
+    overflow = _build("overflow", ids=[0, 1, 2, 3], declared_size=3)
+    with pytest.raises(ValueError, match="exceeds dflash.vocab_shortlist.size"):
+        native.gguf_witness(overflow, "w1m")
+
+    neg_size = _build("neg-size", ids=[0, 1, 2], declared_size=-1, signed_declared_size=True)
+    with pytest.raises(ValueError, match="cannot be negative"):
+        native.gguf_witness(neg_size, "w1m")
+
+    # 2. Duplicate, negative, and out-of-vocabulary shortlist IDs rejected
+    dup_ids = _build("dup-ids", ids=[0, 1, 1, 2], declared_size=4)
+    with pytest.raises(ValueError, match="duplicate token IDs"):
+        native.gguf_witness(dup_ids, "w1m")
+
+    neg_ids = _build("neg-ids", ids=[-1, 0, 1, 2], declared_size=4)
+    with pytest.raises(ValueError, match="negative token IDs"):
+        native.gguf_witness(neg_ids, "w1m")
+
+    oov_tokens = _build(
+        "oov-tokens",
+        ids=[0, 1, 2, 16],
+        declared_size=4,
+        tokens=[f"t{i}" for i in range(16)],
+    )
+    with pytest.raises(ValueError, match="out-of-vocabulary"):
+        native.gguf_witness(oov_tokens, "w1m")
+
+    oov_meta = _build("oov-meta", ids=[0, 1, 2, 10], declared_size=4, dflash_vocab_size=10)
+    with pytest.raises(ValueError, match="out-of-vocabulary"):
+        native.gguf_witness(oov_meta, "w1m")
+
+    oov_output = _build(
+        "oov-output",
+        ids=[0, 1, 2, 12],
+        declared_size=4,
+        rows_only=False,
+        store_shortlist_tensor=False,
+        output_rows=12,
+    )
+    with pytest.raises(ValueError, match="out-of-vocabulary"):
+        native.gguf_witness(oov_output, "w1m")
+
+    oov_target_arg = _build("oov-target-arg", ids=[0, 1, 2, 8], declared_size=4)
+    with pytest.raises(ValueError, match="out-of-vocabulary"):
+        native.gguf_witness(oov_target_arg, "w1m", target_vocab_size=8)
+
+    # 3a. Stored shortlist column width mismatch rejected (1280 cols vs dflash.embedding_length=2560)
+    bad_width = _build(
+        "bad-width-1280",
+        ids=[0, 1, 2, 3],
+        declared_size=4,
+        sl_cols=1280,
+        embedding_length=2560,
+        tokens=[f"t{i}" for i in range(16)],
+    )
+    with pytest.raises(ValueError, match="column width differs from dflash.embedding_length"):
+        native.gguf_witness(bad_width, "w1m")
+
+    # 3b. Reduced d2t mapping on rows-only stored & derived shortlists rejected
+    d2t_stored = _build(
+        "d2t-stored",
+        ids=[0, 1, 2, 3],
+        declared_size=4,
+        tokens=[f"t{i}" for i in range(16)],
+        d2t_len=8,
+    )
+    with pytest.raises(ValueError, match="d2t"):
+        native.gguf_witness(d2t_stored, "w1m")
+
+    d2t_derived = _build(
+        "d2t-derived",
+        ids=[0, 1, 2, 3],
+        declared_size=4,
+        rows_only=True,
+        derived_type=12,
+        store_shortlist_tensor=False,
+        tokens=[f"t{i}" for i in range(16)],
+        d2t_len=8,
+    )
+    with pytest.raises(ValueError, match="d2t"):
+        native.gguf_witness(d2t_derived, "w1m")
+
+    # Vocab size mismatch on rows-only GGUF (vs tokenizer or explicit target_vocab_size) rejected
+    reduced_meta = _build(
+        "reduced-meta",
+        ids=[0, 1, 2, 3],
+        declared_size=4,
+        tokens=[f"t{i}" for i in range(16)],
+        dflash_vocab_size=8,
+    )
+    with pytest.raises(ValueError, match="inconsistent GGUF vocabulary size"):
+        native.gguf_witness(reduced_meta, "w1m")
+
+    reduced_vs_target = _build(
+        "reduced-vs-target",
+        ids=[0, 1, 2, 3],
+        declared_size=4,
+        rows_only=True,
+        derived_type=12,
+        store_shortlist_tensor=False,
+        dflash_vocab_size=8,
+    )
+    with pytest.raises(ValueError, match="differs from target vocabulary size"):
+        native.gguf_witness(reduced_vs_target, "w1m", target_vocab_size=16)
+
+
+@pytest.mark.parametrize("variant", ["derived", "full_table"])
+def test_e04_real_wsp_export_verify_derived_and_full_table_variants_through_verdict(
+    variant: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_tokenizer: Path,
+    fake_nvidia_smi: Path,
+) -> None:
+    from bitdraft.wsp.export import export_wsp_gguf, verify_wsp_gguf
+
+    assert fake_nvidia_smi.is_file()
+    for key in list(ENV) + [
+        "BITDRAFT_GPU_TOP1",
+        "BITDRAFT_PACK_DRAFT",
+        "BITDRAFT_PACK_PROCESS",
+        "BITDRAFT_PACK_FA_CONSISTENT",
+        "BITDRAFT_PACK_WSP_CONSISTENT",
+    ]:
+        monkeypatch.delenv(key, raising=False)
+
+    root = tmp_path
+    out, _, base_manifest, _ = _realistic_five_way_fixture(root, fake_tokenizer, monkeypatch)
+    runtime_manifest, _, rel_manifest = _attach_manifest_runtime(root, base_manifest)
+
+    bd_train_export_sha = "7" * 64
+    base_gguf = root / f"release-v2/bd-{variant}.gguf"
+    pkg_dir = root / f"release-v2/wsp-pkg-{variant}"
+    _build_e04_wsp_base_and_package(base_gguf, pkg_dir, variant=variant, seed=43)
+    compact_gguf = root / f"release-v2/bd-real-wsp-{variant}.gguf"
+    prov_dir = root / f"provenance-{variant}"
+    we_receipt = write_json(
+        prov_dir / "wsp-export.json",
+        export_wsp_gguf(base_gguf, pkg_dir, compact_gguf),
+    )
+    wv_receipt = write_json(
+        prov_dir / "wsp-verify.json",
+        verify_wsp_gguf(compact_gguf, base_gguf, pkg_dir),
+    )
+
+    sl_doc: Row = dict(
+        schema="vocabulary-shortlist-v1",
+        export=dict(path="exports/bd-raw.gguf", sha256=bd_train_export_sha, bytes=123),
+        drafter=dict(
+            path=base_gguf.relative_to(root).as_posix()
+            if variant == "full_table"
+            else "exports/bd-sl-full.gguf",
+            sha256=sha256_file(base_gguf) if variant == "full_table" else "8" * 64,
+            bytes=base_gguf.stat().st_size,
+        ),
+    )
+    if variant == "derived":
+        sl_doc["derived"] = dict(
+            drafter=dict(
+                path=base_gguf.relative_to(root).as_posix(),
+                sha256=sha256_file(base_gguf),
+                bytes=base_gguf.stat().st_size,
+            ),
+            derived_type="Q4_K",
+        )
+    sl_receipt = write_json(prov_dir / "bd-shortlist.json", sl_doc)
+
+    current_iso = read_json(root / "current.json")
+    iso_receipt_path = Path(str(record(current_iso["receipt"])["path"])).resolve()
+    iso_sha = sha256_file(iso_receipt_path)
+    iso_pin = dict(path=iso_receipt_path.relative_to(root).as_posix(), sha256=iso_sha)
+    target_sha = str(rel_manifest["arms"]["target"]["sha256"])
+    corpus_sha = str(rel_manifest["arms"]["bitdraft"]["training"]["corpus_sha256"])
+
+    hp_sha = str(rel_manifest["arms"]["higher_precision"]["sha256"])
+    comp_sha = str(rel_manifest["arms"]["one_bit_competitor"]["sha256"])
+    hp_tr = write_json(
+        prov_dir / "hp-train.json",
+        dict(
+            outcome="budget-reached",
+            updates=2000,
+            target_sha256=target_sha,
+            corpus_sha256=corpus_sha,
+            isolation_receipt_sha256=iso_sha,
+            recipe="a" * 64,
+            export=dict(path="exports/hp.gguf", sha256=hp_sha, bytes=123),
+        ),
+    )
+    comp_tr = write_json(
+        prov_dir / "comp-train.json",
+        dict(
+            outcome="budget-reached",
+            updates=2000,
+            target_sha256=target_sha,
+            corpus_sha256=corpus_sha,
+            isolation_receipt_sha256=iso_sha,
+            recipe="b" * 64,
+            export=dict(path="exports/comp.gguf", sha256=comp_sha, bytes=123),
+        ),
+    )
+    bd_tr = write_json(
+        prov_dir / "bd-train.json",
+        dict(
+            outcome="budget-reached",
+            updates=2500,
+            target_sha256=target_sha,
+            corpus_sha256=corpus_sha,
+            isolation_receipt_sha256=iso_sha,
+            recipe="c" * 64,
+            export=dict(path="exports/bd-raw.gguf", sha256=bd_train_export_sha, bytes=123),
+        ),
+    )
+
+    seam_manifest = copy.deepcopy(rel_manifest)
+    seam_manifest["arms"]["bitdraft"].update(
+        path=compact_gguf.relative_to(root).as_posix(),
+        sha256=sha256_file(compact_gguf),
+    )
+    seam_manifest["arms"]["higher_precision"]["training"].update(
+        train_result=dict(path=hp_tr.relative_to(root).as_posix(), sha256=sha256_file(hp_tr)),
+        isolation_receipt=iso_pin,
+    )
+    seam_manifest["arms"]["one_bit_competitor"]["training"].update(
+        train_result=dict(path=comp_tr.relative_to(root).as_posix(), sha256=sha256_file(comp_tr)),
+        isolation_receipt=iso_pin,
+    )
+    seam_manifest["arms"]["bitdraft"]["training"].update(
+        train_result=dict(path=bd_tr.relative_to(root).as_posix(), sha256=sha256_file(bd_tr)),
+        shortlist_receipt=dict(
+            path=sl_receipt.relative_to(root).as_posix(), sha256=sha256_file(sl_receipt)
+        ),
+        wsp_export=dict(
+            path=we_receipt.relative_to(root).as_posix(), sha256=sha256_file(we_receipt)
+        ),
+        wsp_verify=dict(
+            path=wv_receipt.relative_to(root).as_posix(), sha256=sha256_file(wv_receipt)
+        ),
+        isolation_receipt=iso_pin,
+    )
+    seam_spec = write_json(root / f"release-e04-{variant}.json", seam_manifest)
+
+    plan_obj = release_plan(root, seam_spec, v2=True, runtime=runtime_manifest)
+    assert plan_obj.manifest is not None
+    bd_gguf_info = record(record(record(plan_obj.manifest["arms"])["bitdraft"])["gguf"])
+    assert bd_gguf_info["has_embedded_shortlist"] is True
+    if variant == "derived":
+        assert bd_gguf_info["shortlist_rows_only"] is True
+        assert bd_gguf_info["shortlist_derived_type"] == "Q4_K"
+        assert bd_gguf_info["has_shortlist_tensor"] is False
+    else:
+        assert bd_gguf_info["shortlist_rows_only"] is False
+        assert bd_gguf_info["shortlist_derived_type"] is None
+        assert bd_gguf_info["has_shortlist_tensor"] is False
+
+    run = root / f"seam-verdict-{variant}"
+    for action in ("batch", "public"):
+        assert (
+            main(
+                [
+                    "suite13-v2",
+                    action,
+                    str(root),
+                    str(out),
+                    "--run",
+                    str(run),
+                    "--release",
+                    str(seam_spec),
+                    "--runtime",
+                    str(runtime_manifest),
+                ]
+            )
+            == 0
+        )
+    policy = write_json(
+        root / f"seam-policy-{variant}.json",
+        dict(
+            schema=POLICY_V2_SCHEMA,
+            approved=True,
+            approved_by="Philip",
+            workloads=dict(
+                general=[dict(metric="bitdraft/target/speed", bound="ci95_lower", min=0.5)]
+            ),
+        ),
+    )
+    res = verdict_v2(
+        root, out, run, seam_spec, policy, root / f"verdict-out-{variant}", runtime=runtime_manifest
+    )
+    assert res["passed"] is True
+    bd_prov = record(record(res["provenance"])["bitdraft"])
+    assert record(bd_prov["wsp_export"])["schema"] == "bitdraft-wsp-export-v1"
+    assert record(bd_prov["wsp_verify"])["schema"] == "bitdraft-wsp-verify-v1"
+    assert record(bd_prov["shortlist_receipt"])["schema"] == "vocabulary-shortlist-v1"
 
 
 @pytest.mark.runtime
@@ -2300,3 +4019,322 @@ def test_real_runtime_v15_manifest_and_sampler_validation() -> None:
     assert len(bundle.sampler_libraries) == 6
     sampler_digest = qualification(artifacts_root, bundle.sampler_dir, runtime=bundle)
     assert sampler_digest == sha256_file(artifacts_root / "runtime-v15/sampler/result.json")
+
+
+def test_wave5_gguf_witness_and_five_arm_vocab_preflight(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_tokenizer: Path
+) -> None:
+    # 1. Malformed 3D / 1D vocabulary tables (token_embd.weight and output.weight) are rejected
+    def _write_bad_table(
+        path: Path,
+        arch: str,
+        tensor_name: str,
+        shape: tuple[int, ...],
+        *,
+        with_d2t: bool = False,
+    ) -> Path:
+        writer = gguf.GGUFWriter(str(path), arch)
+        if arch == "dflash":
+            writer.add_uint32("dflash.block_count", 1)
+            writer.add_uint32("dflash.w1ax.version", 2)
+        writer.add_tensor(
+            tensor_name,
+            np.zeros(shape, dtype=np.float32),
+            raw_dtype=gguf.GGMLQuantizationType.F32,
+        )
+        if with_d2t:
+            writer.add_tensor(
+                "d2t",
+                np.arange(4, dtype=np.int64),
+                raw_dtype=gguf.GGMLQuantizationType.I64,
+            )
+        writer.write_header_to_file()
+        writer.write_kv_data_to_file()
+        writer.write_tensors_to_file()
+        writer.close()
+        return path
+
+    bad_te_3d = _write_bad_table(tmp_path / "te-3d.gguf", "qwen35", "token_embd.weight", (2, 16, 4))
+    with pytest.raises(ValueError, match="token_embd.weight must be a non-empty 2D"):
+        native.gguf_witness(bad_te_3d, "none")
+
+    bad_out_3d = _write_bad_table(tmp_path / "out-3d.gguf", "dflash", "output.weight", (2, 16, 4))
+    with pytest.raises(ValueError, match="output.weight must be a non-empty 2D"):
+        native.gguf_witness(bad_out_3d, "w1m")
+
+    bad_out_3d_d2t = _write_bad_table(
+        tmp_path / "out-3d-d2t.gguf", "dflash", "output.weight", (2, 16, 4), with_d2t=True
+    )
+    with pytest.raises(ValueError, match="output.weight must be a non-empty 2D"):
+        native.gguf_witness(bad_out_3d_d2t, "w1m")
+
+    bad_out_1d = _write_bad_table(tmp_path / "out-1d.gguf", "dflash", "output.weight", (16,))
+    with pytest.raises(ValueError, match="output.weight must be a non-empty 2D"):
+        native.gguf_witness(bad_out_1d, "w1m")
+
+    # 2. Stored shortlist GGUF without dflash.embedding_length is rejected
+    missing_el = tmp_path / "stored-no-el.gguf"
+    w_sl = gguf.GGUFWriter(str(missing_el), "dflash")
+    w_sl.add_uint32("dflash.block_count", 1)
+    w_sl.add_uint32("dflash.w1ax.version", 2)
+    w_sl.add_bool("dflash.component.tied", True)
+    w_sl.add_array("dflash.vocab_shortlist", [0, 1, 2, 3])
+    w_sl.add_uint32("dflash.vocab_shortlist.size", 4)
+    w_sl.add_bool("dflash.vocab_shortlist.rows_only", True)
+    q4_w = gguf.GGML_QUANT_SIZES[gguf.GGMLQuantizationType.Q4_K][1]
+    w_sl.add_tensor(
+        "token_embd.shortlist",
+        np.zeros((4, q4_w), dtype=np.uint8),
+        raw_dtype=gguf.GGMLQuantizationType.Q4_K,
+    )
+    w_sl.write_header_to_file()
+    w_sl.write_kv_data_to_file()
+    w_sl.write_tensors_to_file()
+    w_sl.close()
+    with pytest.raises(ValueError, match="stored shortlist GGUF requires dflash.embedding_length"):
+        native.gguf_witness(missing_el, "w1m")
+
+    # 3. Five-arm release preflight forwards target vocab_size (248,320) to every drafter arm
+    root = tmp_path / "five-arm"
+    _, _, manifest_data, _ = _realistic_five_way_fixture(root, fake_tokenizer, monkeypatch)
+
+    # Give target GGUF a 2D token_embd.weight with 248,320 vocab entries
+    target_path = root / MODELS["target"]
+    tw = gguf.GGUFWriter(str(target_path), "qwen35")
+    tw.add_string("general.name", "target")
+    tw.add_tensor(
+        "token_embd.weight",
+        np.zeros((248320, 1), dtype=np.float32),
+        raw_dtype=gguf.GGMLQuantizationType.F32,
+    )
+    tw.write_header_to_file()
+    tw.write_kv_data_to_file()
+    tw.write_tensors_to_file()
+    tw.close()
+    assert native.gguf_witness(target_path, "none")["vocab_size"] == 248320
+
+    target_sha = sha256_file(target_path)
+    files_map = {k: str(v) for k, v in record(read_json(native.INPUTS)["files"]).items()}
+    files_map[MODELS["target"]] = target_sha
+    new_inputs = write_json(root / "inputs-vocab.json", dict(files=files_map))
+    new_inputs_hash = sha256_file(new_inputs)
+    monkeypatch.setattr(native, "INPUTS", new_inputs)
+    monkeypatch.setattr(native, "INPUT_HASH", new_inputs_hash)
+    monkeypatch.setattr(runner, "INPUT_HASH", new_inputs_hash)
+
+    manifest_data["runtime"]["inputs"] = new_inputs_hash
+    manifest_data["arms"]["target"]["sha256"] = target_sha
+    for arm in ("higher_precision", "one_bit_competitor", "bitdraft"):
+        manifest_data["arms"][arm]["training"]["teacher_sha256"] = target_sha
+
+    def _write_derived_drafter(
+        rel: str, *, vocab_size: int | None, shortlist_ids: list[int]
+    ) -> tuple[str, str]:
+        p = root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        dw = gguf.GGUFWriter(str(p), "dflash")
+        dw.add_string("general.name", "bitdraft")
+        dw.add_uint32("dflash.block_count", 1)
+        dw.add_uint32("dflash.w1ax.version", 2)
+        dw.add_uint32("dflash.wsp.version", 1)
+        dw.add_bool("dflash.component.tied", True)
+        if vocab_size is not None:
+            dw.add_uint32("dflash.vocab_size", vocab_size)
+        dw.add_array("dflash.vocab_shortlist", shortlist_ids)
+        dw.add_uint32("dflash.vocab_shortlist.size", len(shortlist_ids))
+        dw.add_bool("dflash.vocab_shortlist.rows_only", True)
+        dw.add_uint32("dflash.vocab_shortlist.derived_type", 12)
+        _add_w1ax_tensors(dw, block_count=1, w1ax=2, wsp=1)
+        dw.write_header_to_file()
+        dw.write_kv_data_to_file()
+        dw.write_tensors_to_file()
+        dw.close()
+        return rel, sha256_file(p)
+
+    # Derived GGUF with 248,319 vocab entries against 248,320-token target is rejected
+    bad_rel, bad_sha = _write_derived_drafter(
+        "release-v2/bd-derived-248319.gguf", vocab_size=248319, shortlist_ids=[0, 1, 2, 3]
+    )
+    bad_manifest = copy.deepcopy(manifest_data)
+    bad_manifest["arms"]["bitdraft"].update(path=bad_rel, sha256=bad_sha)
+    with pytest.raises(ValueError, match="differs from target vocabulary size"):
+        release_plan(root, write_json(root / "rel-248319.json", bad_manifest), v2=True)
+
+    # Derived GGUF without vocab metadata but with OOV token ID 248,320 is rejected via target_vocab_size
+    oov_rel, oov_sha = _write_derived_drafter(
+        "release-v2/bd-derived-oov.gguf", vocab_size=None, shortlist_ids=[0, 1, 248320]
+    )
+    oov_manifest = copy.deepcopy(manifest_data)
+    oov_manifest["arms"]["bitdraft"].update(path=oov_rel, sha256=oov_sha)
+    with pytest.raises(ValueError, match="out-of-vocabulary"):
+        release_plan(root, write_json(root / "rel-oov.json", oov_manifest), v2=True)
+
+    # Derived GGUF with matching 248,320 vocab entries passes and records vocab_size in plan metadata
+    ok_rel, ok_sha = _write_derived_drafter(
+        "release-v2/bd-derived-248320.gguf", vocab_size=248320, shortlist_ids=[0, 1, 248319]
+    )
+    ok_manifest = copy.deepcopy(manifest_data)
+    ok_manifest["arms"]["bitdraft"].update(path=ok_rel, sha256=ok_sha)
+    plan = release_plan(root, write_json(root / "rel-248320.json", ok_manifest), v2=True)
+    assert plan.manifest is not None
+    arms_info = record(plan.manifest["arms"])
+    assert record(record(arms_info["target"])["gguf"])["vocab_size"] == 248320
+    assert record(record(arms_info["bitdraft"])["gguf"])["vocab_size"] == 248320
+
+    # Shortlist GGUF with dflash.d2t metadata is rejected by gguf_witness
+    d2t_meta = root / "release-v2/bd-d2t-meta.gguf"
+    dw = gguf.GGUFWriter(str(d2t_meta), "dflash")
+    dw.add_string("general.name", "bitdraft")
+    dw.add_uint32("dflash.block_count", 1)
+    dw.add_uint32("dflash.w1ax.version", 2)
+    dw.add_uint32("dflash.wsp.version", 1)
+    dw.add_bool("dflash.component.tied", True)
+    dw.add_uint32("dflash.vocab_size", 248320)
+    dw.add_array("dflash.vocab_shortlist", [0, 1, 2, 3])
+    dw.add_uint32("dflash.vocab_shortlist.size", 4)
+    dw.add_bool("dflash.vocab_shortlist.rows_only", True)
+    dw.add_uint32("dflash.vocab_shortlist.derived_type", 12)
+    dw.add_array("dflash.d2t", [0, 1, 2, 3])
+    dw.write_header_to_file()
+    dw.write_kv_data_to_file()
+    dw.write_tensors_to_file()
+    dw.close()
+    with pytest.raises(ValueError, match="d2t reduced vocabulary mapping"):
+        native.gguf_witness(d2t_meta, "wsp", target_vocab_size=248320)
+
+    # Wave 13 checks: W1AX version bounds, d2t + external shortlist, duplicate/OOV/capacity external shortlist
+    bad_w1ax3 = root / "release-v2/bad-w1ax3.gguf"
+    w3 = gguf.GGUFWriter(str(bad_w1ax3), "dflash")
+    w3.add_uint32("dflash.block_count", 1)
+    w3.add_uint32("dflash.w1ax.version", 3)
+    w3.write_header_to_file()
+    w3.write_kv_data_to_file()
+    w3.write_tensors_to_file()
+    w3.close()
+    with pytest.raises(ValueError, match="w1ax.version in \\{1, 2\\}"):
+        native.gguf_witness(bad_w1ax3, "w1m", target_vocab_size=248320)
+
+    bad_wsp_v1 = root / "release-v2/bad-wsp-w1ax1.gguf"
+    w1 = gguf.GGUFWriter(str(bad_wsp_v1), "dflash")
+    w1.add_uint32("dflash.block_count", 1)
+    w1.add_uint32("dflash.w1ax.version", 1)
+    w1.add_uint32("dflash.wsp.version", 1)
+    w1.write_header_to_file()
+    w1.write_kv_data_to_file()
+    w1.write_tensors_to_file()
+    w1.close()
+    with pytest.raises(ValueError, match="w1ax.version == 2"):
+        native.gguf_witness(bad_wsp_v1, "wsp", target_vocab_size=248320)
+
+    # Wave 14 checks: scalar UINT32 version markers and W1AX v1 forbidden tensors
+    bad_i32_w1ax = root / "release-v2/bad-i32-w1ax.gguf"
+    wi = gguf.GGUFWriter(str(bad_i32_w1ax), "dflash")
+    wi.add_uint32("dflash.block_count", 1)
+    wi.add_int32("dflash.w1ax.version", 2)
+    wi.write_header_to_file()
+    wi.write_kv_data_to_file()
+    wi.write_tensors_to_file()
+    wi.close()
+    with pytest.raises(ValueError, match="scalar UINT32"):
+        native.gguf_witness(bad_i32_w1ax, "w1m", target_vocab_size=248320)
+
+    bad_i32_wsp = root / "release-v2/bad-i32-wsp.gguf"
+    ws = gguf.GGUFWriter(str(bad_i32_wsp), "dflash")
+    ws.add_uint32("dflash.block_count", 1)
+    ws.add_uint32("dflash.w1ax.version", 2)
+    ws.add_int32("dflash.wsp.version", 1)
+    ws.write_header_to_file()
+    ws.write_kv_data_to_file()
+    ws.write_tensors_to_file()
+    ws.close()
+    with pytest.raises(ValueError, match="scalar UINT32"):
+        native.gguf_witness(bad_i32_wsp, "wsp", target_vocab_size=248320)
+
+    bad_v1_mid = root / "release-v2/bad-v1-midpoint.gguf"
+    vm = gguf.GGUFWriter(str(bad_v1_mid), "dflash")
+    vm.add_uint32("dflash.block_count", 1)
+    vm.add_uint32("dflash.w1ax.version", 1)
+    vm.add_tensor(
+        "blk.0.ffn_down.w1ax_midpoint",
+        np.zeros((8,), dtype=np.float32),
+        raw_dtype=gguf.GGMLQuantizationType.F32,
+    )
+    vm.write_header_to_file()
+    vm.write_kv_data_to_file()
+    vm.write_tensors_to_file()
+    vm.close()
+    with pytest.raises(ValueError, match="w1ax_midpoint"):
+        native.gguf_witness(bad_v1_mid, "w1m", target_vocab_size=248320)
+
+    bad_v1_out = root / "release-v2/bad-v1-output.gguf"
+    vo = gguf.GGUFWriter(str(bad_v1_out), "dflash")
+    vo.add_uint32("dflash.block_count", 1)
+    vo.add_uint32("dflash.w1ax.version", 1)
+    vo.add_tensor(
+        "output.weight",
+        np.zeros((4, 8), dtype=np.float32),
+        raw_dtype=gguf.GGMLQuantizationType.F32,
+    )
+    vo.write_header_to_file()
+    vo.write_kv_data_to_file()
+    vo.write_tensors_to_file()
+    vo.close()
+    with pytest.raises(ValueError, match="cannot carry output.weight"):
+        native.gguf_witness(bad_v1_out, "w1m")
+
+    dup_sl = root / "release-v2/dup-shortlist.i32"
+    dup_sl.write_bytes(b"".join(i.to_bytes(4, "little", signed=True) for i in (0, 0, 2, 3)))
+    dup_manifest = copy.deepcopy(ok_manifest)
+    dup_manifest["arms"]["higher_precision"]["shortlist"] = dict(
+        path="release-v2/dup-shortlist.i32", sha256=sha256_file(dup_sl)
+    )
+    with pytest.raises(ValueError, match="negative or duplicate"):
+        release_plan(root, write_json(root / "rel-dup-sl.json", dup_manifest), v2=True)
+
+    oov_sl = root / "release-v2/oov-shortlist.i32"
+    oov_sl.write_bytes(b"".join(i.to_bytes(4, "little", signed=True) for i in (0, 1, 248320)))
+    oov_sl_manifest = copy.deepcopy(ok_manifest)
+    oov_sl_manifest["arms"]["higher_precision"]["shortlist"] = dict(
+        path="release-v2/oov-shortlist.i32", sha256=sha256_file(oov_sl)
+    )
+    with pytest.raises(ValueError, match="exceed vocabulary size"):
+        release_plan(root, write_json(root / "rel-oov-sl.json", oov_sl_manifest), v2=True)
+
+    d2t_hp = root / "release-v2/hp-d2t.gguf"
+    hd = gguf.GGUFWriter(str(d2t_hp), "dflash")
+    hd.add_string("general.name", "higher_precision")
+    hd.add_uint32("dflash.block_count", 1)
+    hd.add_uint32("dflash.vocab_size", 248320)
+    q4k_row = gguf.GGML_QUANT_SIZES[gguf.GGMLQuantizationType.Q4_K][1]
+    for proj in ("gate", "up", "down"):
+        hd.add_tensor(
+            f"blk.0.ffn_{proj}.weight",
+            np.zeros((1, q4k_row), dtype=np.uint8),
+            raw_dtype=gguf.GGMLQuantizationType.Q4_K,
+        )
+    for pname in ("fc.weight",) + tuple(
+        f"blk.0.attn_{proj}.weight" for proj in ("q", "k", "v", "output")
+    ):
+        hd.add_tensor(
+            pname,
+            np.zeros((2, 2), dtype=np.float32),
+            raw_dtype=gguf.GGMLQuantizationType.F32,
+        )
+    hd.add_tensor(
+        "d2t", np.array([0, 7, 3], dtype=np.int64), raw_dtype=gguf.GGMLQuantizationType.I64
+    )
+    hd.add_tensor(
+        "output.weight",
+        np.zeros((3, q4k_row), dtype=np.uint8),
+        raw_dtype=gguf.GGMLQuantizationType.Q4_K,
+    )
+    hd.write_header_to_file()
+    hd.write_kv_data_to_file()
+    hd.write_tensors_to_file()
+    hd.close()
+    d2t_sl_manifest = copy.deepcopy(ok_manifest)
+    d2t_sl_manifest["arms"]["higher_precision"].update(
+        path="release-v2/hp-d2t.gguf", sha256=sha256_file(d2t_hp)
+    )
+    with pytest.raises(ValueError, match="carries a d2t mapping"):
+        release_plan(root, write_json(root / "rel-d2t-sl.json", d2t_sl_manifest), v2=True)

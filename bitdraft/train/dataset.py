@@ -17,6 +17,7 @@ from torch import Tensor
 
 from bitdraft.config import MAXIMUM_SLOTS, Grouping, Shape
 from bitdraft.data.protection import (
+    canonical_identity,
     has_heldout_identity,
     has_heldout_record_identity,
     is_family_alias,
@@ -172,6 +173,8 @@ def _load_soft(
     if fname not in files:
         raise ValueError("missing soft target file: " + fname)
     spath, expected_sha = files[fname]
+    if verify and (expected_sha is None or HEX64.fullmatch(expected_sha) is None):
+        raise ValueError("verified capture requires pinned sha256 file_ref for " + fname)
     row_bytes = k * 8
     if spath.stat().st_size != n_pos * row_bytes:
         raise ValueError("soft target file size mismatch: " + fname)
@@ -196,17 +199,80 @@ def _load_soft(
     return soft_ids, soft_lps, soft_index
 
 
-def _resolve_files(entry: Record, root: Path) -> dict[str, tuple[Path, str | None]]:
+def _require_pinned_ref(raw: object, label: str) -> Record:
+    if not isinstance(raw, dict):
+        raise ValueError("verified capture requires pinned file_ref with sha256 for " + label)
+    ref = record(raw)
+    string(ref["path"])
+    if "sha256" not in ref:
+        raise ValueError("verified capture requires pinned sha256 digest for " + label)
+    digest = string(ref["sha256"])
+    if HEX64.fullmatch(digest) is None:
+        raise ValueError("invalid sha256 digest for " + label)
+    return ref
+
+
+def _resolve_files(
+    entry: Record, root: Path, *, require_sha256: bool = False
+) -> dict[str, tuple[Path, str | None]]:
     files: dict[str, tuple[Path, str | None]] = {}
     for item in sequence(entry["files"]):
-        path = resolve_ref(item, root, verify=False)
-        digest = (
-            string(record(item)["sha256"]) if isinstance(item, dict) and "sha256" in item else None
-        )
+        if require_sha256:
+            ref = _require_pinned_ref(item, "files")
+            path = resolve_ref(ref, root, verify=False)
+            if "bytes" in ref and path.stat().st_size != integer(ref["bytes"]):
+                raise ValueError(f"size mismatch for {path}")
+            digest: str | None = string(ref["sha256"])
+        else:
+            path = resolve_ref(item, root, verify=False)
+            digest = (
+                string(record(item)["sha256"])
+                if isinstance(item, dict) and "sha256" in item
+                else None
+            )
         if path.name in files:
             raise ValueError("duplicate capture filename: " + path.name)
         files[path.name] = (path, digest)
     return files
+
+
+def _verify_token_stream(
+    path: Path,
+    expected_tokens: tuple[int, ...],
+    expected_tokens_sha: str,
+) -> None:
+    stream = read_json(path)
+    if "tokens" not in stream or "tokens_sha256" not in stream:
+        raise ValueError("verified token-stream.json missing tokens or tokens_sha256")
+    stream_tokens = tuple(integer(v) for v in sequence(stream["tokens"]))
+    stream_sha = string(stream["tokens_sha256"])
+    if stream_tokens != expected_tokens or stream_sha != expected_tokens_sha:
+        raise ValueError("token-stream.json disagrees with capture input_tokens")
+    if "origin" in stream and stream["origin"] is not None:
+        origin = record(stream["origin"])
+        if "source_metadata" in origin and origin["source_metadata"] is not None:
+            origin_ref = _require_pinned_ref(
+                origin["source_metadata"], "token-stream.origin.source_metadata"
+            )
+            resolve_ref(origin_ref, path.parent, verify=True)
+
+
+def _verify_fusion_measurement(
+    path: Path,
+    *,
+    fused: bool,
+    expected_target: Path | None,
+) -> None:
+    meas = read_json(path)
+    if "converted" in meas and meas["converted"] is not None:
+        conv_ref = _require_pinned_ref(meas["converted"], "fusion-measurement.converted")
+        conv_path = resolve_ref(conv_ref, path.parent, verify=True)
+        if expected_target is not None and conv_path.resolve() != expected_target.resolve():
+            raise ValueError("fusion-measurement.json converted target mismatch")
+    elif fused:
+        raise ValueError(
+            "verified fused capture fusion-measurement.json requires pinned converted ref"
+        )
 
 
 def load_capture(
@@ -222,6 +288,8 @@ def load_capture(
     load_soft: bool = False,
 ) -> Capture:
     record_id = string(entry["id"])
+    if verify:
+        _require_pinned_ref(entry["metadata"], "metadata")
     meta_path = resolve_ref(entry["metadata"], root, verify=verify)
     metadata = read_json(meta_path)
     semantics = string(metadata["feature_semantics"])
@@ -235,7 +303,112 @@ def load_capture(
     half = feature_dtype == "float16"
     width = 2 if half else 4
     n = len(tokens)
-    files = _resolve_files(entry, root)
+    files = _resolve_files(entry, root, require_sha256=verify)
+    if verify:
+        is_fused = semantics == FUSED_SEMANTICS
+        fused_name = "fused.f16" if half else "fused.f32"
+        expected_fused_path = files[fused_name][0] if is_fused and fused_name in files else None
+        verified_meas: set[Path] = set()
+        if "features" in entry and entry["features"] is not None:
+            raw_feats = entry["features"]
+            if isinstance(raw_feats, list):
+                for feat_item in raw_feats:
+                    _require_pinned_ref(feat_item, "features")
+            else:
+                _require_pinned_ref(raw_feats, "features")
+        for opt_key in ("soft_targets", "fusion_measurement", "raw_capture"):
+            if opt_key in entry and entry[opt_key] is not None:
+                ref = _require_pinned_ref(entry[opt_key], opt_key)
+                resolved_opt = resolve_ref(ref, root, verify=True)
+                if opt_key == "fusion_measurement":
+                    _verify_fusion_measurement(
+                        resolved_opt, fused=is_fused, expected_target=expected_fused_path
+                    )
+                    verified_meas.add(resolved_opt.resolve())
+        for meta_key in ("fusion_measurement", "raw_capture"):
+            if meta_key in metadata and metadata[meta_key] is not None:
+                ref = _require_pinned_ref(metadata[meta_key], meta_key)
+                resolved_meta = resolve_ref(ref, meta_path.parent, verify=True)
+                if meta_key == "fusion_measurement":
+                    _verify_fusion_measurement(
+                        resolved_meta, fused=is_fused, expected_target=expected_fused_path
+                    )
+                    verified_meas.add(resolved_meta.resolve())
+        if "soft_targets" in metadata and metadata["soft_targets"] is not None:
+            st_meta = record(metadata["soft_targets"])
+            if "path" in st_meta:
+                ref = _require_pinned_ref(st_meta, "soft_targets")
+                resolve_ref(ref, meta_path.parent, verify=True)
+        if "fused_source" in metadata and metadata["fused_source"] is not None:
+            fs = record(metadata["fused_source"])
+            if "metadata" in fs and fs["metadata"] is not None:
+                _require_pinned_ref(fs["metadata"], "fused_source.metadata")
+            if "features" in fs and fs["features"] is not None:
+                for feat_item in sequence(fs["features"]):
+                    _require_pinned_ref(feat_item, "fused_source.features")
+        if "fusion-measurement.json" in files:
+            mpath, msha = files["fusion-measurement.json"]
+            if msha is None or sha256_file(mpath) != msha:
+                raise ValueError("fusion-measurement.json sha256 mismatch: " + str(mpath))
+            _verify_fusion_measurement(mpath, fused=is_fused, expected_target=expected_fused_path)
+            verified_meas.add(mpath.resolve())
+        has_token_replay = "token_replay" in metadata and metadata["token_replay"] is not None
+        expected_tokens_sha = canonical_identity({"tokens": list(tokens)})
+        verified_token_streams: list[Path] = []
+        if "token-stream.json" in files:
+            ts_path, ts_sha = files["token-stream.json"]
+            if ts_sha is None or sha256_file(ts_path) != ts_sha:
+                raise ValueError("token-stream.json sha256 mismatch: " + str(ts_path))
+            _verify_token_stream(ts_path, tokens, expected_tokens_sha)
+            verified_token_streams.append(ts_path)
+        if "token_stream" in entry and entry["token_stream"] is not None:
+            ts_ref = _require_pinned_ref(entry["token_stream"], "token_stream")
+            ts_path = resolve_ref(ts_ref, root, verify=True)
+            _verify_token_stream(ts_path, tokens, expected_tokens_sha)
+            verified_token_streams.append(ts_path)
+        if "token_stream" in metadata and metadata["token_stream"] is not None:
+            ts_ref = _require_pinned_ref(metadata["token_stream"], "token_stream")
+            ts_path = resolve_ref(ts_ref, meta_path.parent, verify=True)
+            _verify_token_stream(ts_path, tokens, expected_tokens_sha)
+            verified_token_streams.append(ts_path)
+        if has_token_replay:
+            replay_meta = record(metadata["token_replay"])
+            if "source_metadata" not in replay_meta or replay_meta["source_metadata"] is None:
+                raise ValueError(
+                    "verified replay capture requires pinned token_replay.source_metadata"
+                )
+            source_ref = _require_pinned_ref(
+                replay_meta["source_metadata"], "token_replay.source_metadata"
+            )
+            resolve_ref(source_ref, meta_path.parent, verify=True)
+            if "tokens_sha256" in replay_meta and replay_meta["tokens_sha256"] is not None:
+                if string(replay_meta["tokens_sha256"]) != expected_tokens_sha:
+                    raise ValueError(
+                        "token_replay tokens_sha256 disagrees with capture input_tokens"
+                    )
+            if "token_stream" in replay_meta and replay_meta["token_stream"] is not None:
+                ts_ref = _require_pinned_ref(
+                    replay_meta["token_stream"], "token_replay.token_stream"
+                )
+                ts_path = resolve_ref(ts_ref, meta_path.parent, verify=True)
+                _verify_token_stream(ts_path, tokens, expected_tokens_sha)
+                verified_token_streams.append(ts_path)
+            if not verified_token_streams:
+                raise ValueError("verified replay capture requires pinned token-stream.json")
+        sidecar_meas = meta_path.parent / "fusion-measurement.json"
+        if is_fused and has_token_replay and not verified_meas:
+            raise ValueError(
+                "verified fused replay capture requires pinned file_ref for fusion-measurement.json"
+            )
+        if sidecar_meas.is_file() and sidecar_meas.resolve() not in verified_meas:
+            if has_token_replay:
+                raise ValueError(
+                    "verified replay capture requires pinned file_ref for fusion-measurement.json"
+                )
+            if is_fused:
+                _verify_fusion_measurement(
+                    sidecar_meas, fused=True, expected_target=expected_fused_path
+                )
     category = (
         string(entry["topic"])
         if isinstance(entry.get("topic"), str) and string(entry["topic"])
@@ -247,6 +420,8 @@ def load_capture(
         if fname not in files:
             raise ValueError("missing fused feature file: " + fname)
         fpath, expected_sha = files[fname]
+        if verify and (expected_sha is None or HEX64.fullmatch(expected_sha) is None):
+            raise ValueError("verified capture requires pinned sha256 file_ref for " + fname)
         if fpath.stat().st_size != n * hidden * width:
             raise ValueError("fused feature geometry mismatch")
         values: FeatureArray = (
@@ -290,6 +465,8 @@ def load_capture(
         if fname not in files:
             raise ValueError("missing tap feature file: " + fname)
         fpath, expected_sha = files[fname]
+        if verify and (expected_sha is None or HEX64.fullmatch(expected_sha) is None):
+            raise ValueError("verified capture requires pinned sha256 file_ref for " + fname)
         if fpath.stat().st_size != stride:
             raise ValueError("tap feature geometry mismatch: " + fname)
         parts.append(
@@ -462,9 +639,13 @@ class TrainingCorpus:
         verify: bool = False,
         calibration_only: bool = False,
         load_soft: bool = False,
+        clearance_bundle: Path | None = None,
+        clearance_bundle_sha256: str | None = None,
     ) -> None:
         self.calibration_only = calibration_only
         self.load_soft = load_soft
+        self.clearance_bundle = clearance_bundle
+        self.clearance_bundle_sha256 = clearance_bundle_sha256
         if type(seed) is not int or seed < 0:
             raise ValueError("nonnegative seed required")
         if type(slots) is not int or not 2 <= slots <= MAXIMUM_SLOTS:
@@ -581,7 +762,13 @@ class TrainingCorpus:
                 if previous != name and not (family and shared):
                     raise ValueError(f"duplicate training identity or alias: {previous} and {name}")
         rows: list[CorpusRecord] = []
-        guard = ScreenGuard(protected, "calibration" if self.calibration_only else "fit")
+        guard = ScreenGuard(
+            protected,
+            "calibration" if self.calibration_only else "fit",
+            clearance_bundle=self.clearance_bundle,
+            clearance_bundle_sha256=self.clearance_bundle_sha256,
+            clearance_phase="train",
+        )
         prompt_hashes: set[str] = set()
         for row, root in raw_items:
             record_id = string(row["id"]).strip()
@@ -641,6 +828,7 @@ class TrainingCorpus:
         self.screened = guard.screened is True
         self.screen_identities = guard.used
         self.screen_protected = protected if self.screened else set()
+        self.isolation_digest: str | None = guard.clearance_digest
         return tuple(rows)
 
     def _build_plan(self) -> None:

@@ -6,9 +6,16 @@ from pathlib import Path
 from typing import cast
 
 from bitdraft.config import TrainConfig
+from bitdraft.data.audit import audit_bank, audit_streams, export_option_a_dataset
 from bitdraft.data.bank import select_retrain
-from bitdraft.data.isolation import audit
-from bitdraft.data.replay import capture, replay_and_fuse, replay_tokens
+from bitdraft.data.isolation import audit, carry_forward_review, derive_worker_clearance
+from bitdraft.data.replay import (
+    assemble_fused_mixture,
+    capture,
+    plan_replay_chunks,
+    replay_and_fuse,
+    replay_tokens,
+)
 from bitdraft.data.writer import write_bank
 from bitdraft.eval.calibrate import calibrate_depth
 from bitdraft.eval.compare import run_comparison
@@ -18,11 +25,12 @@ from bitdraft.eval.live import run_live
 from bitdraft.eval.suite13_candidate import checked_histories, prepare_candidate
 from bitdraft.eval.suite13_report import report
 from bitdraft.eval.suite13_run import STAGES, prepare_suite, runtime_scope, stage_rows
+from bitdraft.eval.suite13_verdict import verdict_v2
 from bitdraft.eval.verifier import verify_greedy, verify_sampler
 from bitdraft.io import Record
 from bitdraft.model.shortlist import build_shortlist
 from bitdraft.runtime.build import build_helpers, local_runtime
-from bitdraft.train.diagnostics import evaluate_dev, replay_agreement
+from bitdraft.train.diagnostics import evaluate_dev_checkpoint, replay_agreement
 from bitdraft.train.fusing import fuse_corpus
 from bitdraft.train.trainer import run_training
 from bitdraft.wsp.export import export_wsp_gguf, verify_wsp_gguf
@@ -71,6 +79,24 @@ def _int(args: dict[str, object], key: str) -> int:
     return val
 
 
+def _opt_int(args: dict[str, object], key: str) -> int | None:
+    val = args[key]
+    if val is None:
+        return None
+    if type(val) is not int:
+        raise ValueError(f"expected int for {key}")
+    return val
+
+
+def _opt_str(args: dict[str, object], key: str) -> str | None:
+    val = args[key]
+    if val is None:
+        return None
+    if not isinstance(val, str):
+        raise ValueError(f"expected string for {key}")
+    return val
+
+
 def _float(args: dict[str, object], key: str) -> float:
     val = args[key]
     if not isinstance(val, (int, float)):
@@ -109,6 +135,8 @@ def build_parser() -> argparse.ArgumentParser:
     rf_p.add_argument("--rows", type=int, default=1024)
     rf_p.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
     rf_p.add_argument("--keep-raw", action="store_true")
+    rf_p.add_argument("--clearance-bundle", type=Path, default=None)
+    rf_p.add_argument("--clearance-bundle-sha256", type=str, default=None)
 
     short_p = sub.add_parser("shortlist")
     short_p.add_argument("export", type=Path)
@@ -116,11 +144,14 @@ def build_parser() -> argparse.ArgumentParser:
     short_p.add_argument("output", type=Path)
     short_p.add_argument("--size", type=int, default=65536)
     short_p.add_argument("--derived", action="store_true")
+    short_p.add_argument("--min-labels", type=int, default=None)
+    short_p.add_argument("--slots", type=int, default=None)
 
     eval_p = sub.add_parser("eval-dev")
     eval_p.add_argument("config", type=Path)
     eval_p.add_argument("dev_corpus", type=Path)
-    eval_p.add_argument("--slots", type=int, default=16)
+    eval_p.add_argument("--checkpoint", type=Path, default=None)
+    eval_p.add_argument("--slots", type=int, default=None)
 
     agree_p = sub.add_parser("replay-agreement")
     agree_p.add_argument("reference", type=Path)
@@ -175,6 +206,64 @@ def build_parser() -> argparse.ArgumentParser:
         cmd_p = sub.add_parser(name)
         cmd_p.add_argument("spec", type=Path)
         cmd_p.add_argument("output", type=Path)
+        if name in ("write-bank", "replay-tokens"):
+            cmd_p.add_argument("--clearance-bundle", type=Path, default=None)
+            cmd_p.add_argument("--clearance-bundle-sha256", type=str, default=None)
+
+    ba_p = sub.add_parser("bank-audit")
+    ba_p.add_argument("bank", type=Path)
+    ba_p.add_argument("output", type=Path, nargs="?", default=None)
+
+    sq_p = sub.add_parser("stream-quality")
+    sq_p.add_argument("writer_dir", type=Path)
+    sq_p.add_argument("vocab_gguf", type=Path)
+    sq_p.add_argument("output", type=Path, nargs="?", default=None)
+    sq_p.add_argument("--reserve-bank", type=Path, default=None)
+    sq_p.add_argument("--replacement-output", type=Path, default=None)
+
+    ed_p = sub.add_parser("export-dataset")
+    ed_p.add_argument("--banks", type=Path, nargs="+", required=True)
+    ed_p.add_argument("--writers", type=Path, nargs="+", required=True)
+    ed_p.add_argument("--replays", type=Path, nargs="+", required=True)
+    ed_p.add_argument("--vocab", type=Path, required=True)
+    ed_p.add_argument("--output", type=Path, required=True)
+    ed_p.add_argument("--format", choices=("jsonl", "parquet"), default=None)
+
+    wc_p = sub.add_parser("worker-clearance")
+    wc_p.add_argument("receipt", type=Path)
+    wc_p.add_argument("output", type=Path)
+    wc_p.add_argument("--phase", required=True)
+    wc_p.add_argument("--target", required=True)
+    wc_p.add_argument("--purpose", required=True)
+    wc_p.add_argument("--bank", type=Path, action="append", default=[])
+    wc_p.add_argument("--stream", type=Path, action="append", default=[])
+
+    cf_p = sub.add_parser("carry-forward-review")
+    cf_p.add_argument("prior_report", type=Path)
+    cf_p.add_argument("prior_review", type=Path)
+    cf_p.add_argument("new_report", type=Path)
+    cf_p.add_argument("output", type=Path)
+    cf_p.add_argument("--reviewer", required=True)
+    cf_p.add_argument("--prior-spec", type=Path, default=None)
+
+    prc_p = sub.add_parser("plan-replay-chunks")
+    prc_p.add_argument("writer_dir", type=Path)
+    prc_p.add_argument("output", type=Path)
+    prc_p.add_argument("--binary", type=Path, required=True)
+    prc_p.add_argument("--target", type=Path, required=True)
+    prc_p.add_argument("--chunk-size", type=int, default=1000)
+    prc_p.add_argument("--dtype", choices=("f16", "f32"), default="f16")
+    prc_p.add_argument("--rows", type=int, default=1024)
+    prc_p.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
+    prc_p.add_argument("--keep-raw", action="store_true")
+    prc_p.add_argument("--soft-top-k", type=int, default=0)
+
+    afm_p = sub.add_parser("assemble-fused-mixture")
+    afm_p.add_argument("output", type=Path)
+    afm_p.add_argument("inputs", type=Path, nargs="+")
+    afm_p.add_argument("--plan", type=Path, default=None)
+    afm_p.add_argument("--clearance-bundle", type=Path, default=None)
+    afm_p.add_argument("--clearance-bundle-sha256", type=str, default=None)
 
     freeze = sub.add_parser("freeze-isolation")
     freeze.add_argument("artifacts", type=Path)
@@ -186,7 +275,10 @@ def build_parser() -> argparse.ArgumentParser:
     scan.add_argument("--activate", action="store_true")
     for name, choices in (
         ("suite13", ("prepare", "candidate", "report", *STAGES)),
-        ("suite13-v2", ("histories", "public", "repeat", "reference", "batch", "report")),
+        (
+            "suite13-v2",
+            ("histories", "public", "repeat", "reference", "batch", "report", "verdict"),
+        ),
     ):
         suite = sub.add_parser(name)
         suite.add_argument("action", choices=choices)
@@ -198,6 +290,8 @@ def build_parser() -> argparse.ArgumentParser:
             suite.add_argument("--histories", type=Path)
         else:
             suite.add_argument("--runtime", type=Path)
+            suite.add_argument("--policy", type=Path)
+            suite.add_argument("--out", type=Path)
     return parser
 
 
@@ -249,8 +343,100 @@ def main(argv: Sequence[str] | None = None) -> int:
         if action == "report":
             with runtime_scope(runtime):
                 return _emit(report(root, out, run.resolve(), spec, v2=v2))
+        if action == "verdict":
+            raw_policy = _opt_path(args, "policy")
+            raw_out = _opt_path(args, "out")
+            if spec is None or raw_policy is None or raw_out is None:
+                raise ValueError("suite13-v2 verdict requires --release, --policy, and --out")
+            with runtime_scope(runtime):
+                verdict = verdict_v2(
+                    root,
+                    out,
+                    run.resolve(),
+                    spec,
+                    raw_policy.resolve(),
+                    raw_out.resolve(),
+                    runtime=runtime,
+                )
+            _emit(verdict)
+            return 0 if verdict["passed"] is True else 1
         rows = stage_rows(root, out, run.resolve(), action, spec, True, v2=v2, runtime=runtime)
         return _emit(dict(stage=action, requests=len(rows)))
+    if cmd == "bank-audit":
+        bank_report = audit_bank(_path(args, "bank"), _opt_path(args, "output"), strict_13=False)
+        _emit(bank_report)
+        return 0 if bank_report.get("status") == "passed" else 2
+    if cmd == "stream-quality":
+        stream_report = audit_streams(
+            _path(args, "writer_dir"),
+            _path(args, "vocab_gguf"),
+            _opt_path(args, "output"),
+            reserve_bank=_opt_path(args, "reserve_bank"),
+            replacement_output=_opt_path(args, "replacement_output"),
+        )
+        _emit(stream_report)
+        return 0 if stream_report.get("status") == "passed" else 2
+    if cmd == "export-dataset":
+        return _emit(
+            export_option_a_dataset(
+                _paths(args, "banks"),
+                _paths(args, "writers"),
+                _paths(args, "replays"),
+                _path(args, "vocab"),
+                _path(args, "output"),
+                format=_opt_str(args, "format"),
+            )
+        )
+    if cmd == "worker-clearance":
+        return _emit(
+            derive_worker_clearance(
+                _path(args, "receipt"),
+                _path(args, "output"),
+                phase=_str(args, "phase"),
+                target=_str(args, "target"),
+                purpose=_str(args, "purpose"),
+                banks=_paths(args, "bank"),
+                streams=_paths(args, "stream"),
+            )
+        )
+    if cmd == "carry-forward-review":
+        return _emit(
+            carry_forward_review(
+                _path(args, "prior_report"),
+                _path(args, "prior_review"),
+                _path(args, "new_report"),
+                _path(args, "output"),
+                reviewer=_str(args, "reviewer"),
+                prior_spec=_opt_path(args, "prior_spec"),
+            )
+        )
+    if cmd == "plan-replay-chunks":
+        return _emit(
+            plan_replay_chunks(
+                _path(args, "writer_dir"),
+                _path(args, "output"),
+                binary=_path(args, "binary"),
+                target=_path(args, "target"),
+                chunk_size=_int(args, "chunk_size"),
+                dtype=_str(args, "dtype"),
+                rows=_int(args, "rows"),
+                device=_str(args, "device"),
+                keep_raw=_bool(args, "keep_raw"),
+                soft_top_k=_int(args, "soft_top_k"),
+            )
+        )
+    if cmd == "assemble-fused-mixture":
+        inputs = _paths(args, "inputs")
+        plan_or_dirs: Path | Sequence[Path] = inputs[0] if len(inputs) == 1 else inputs
+        return _emit(
+            assemble_fused_mixture(
+                plan_or_dirs,
+                _path(args, "output"),
+                plan=_opt_path(args, "plan"),
+                clearance_bundle=_opt_path(args, "clearance_bundle"),
+                clearance_bundle_sha256=_opt_str(args, "clearance_bundle_sha256"),
+            )
+        )
     if cmd == "train":
         cfg = TrainConfig.from_file(_path(args, "config"), _opt_path(args, "output"))
         result = run_training(cfg)
@@ -277,6 +463,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 rows=_int(args, "rows"),
                 device=_str(args, "device"),
                 discard_raw=not _bool(args, "keep_raw"),
+                clearance_bundle=_opt_path(args, "clearance_bundle"),
+                clearance_bundle_sha256=_opt_str(args, "clearance_bundle_sha256"),
             )
         )
     if cmd == "shortlist":
@@ -288,26 +476,18 @@ def main(argv: Sequence[str] | None = None) -> int:
                 size=_int(args, "size"),
                 rows_only=True,
                 derived=_bool(args, "derived"),
+                min_labels=_opt_int(args, "min_labels"),
+                slots=_opt_int(args, "slots"),
             )
         )
     if cmd == "eval-dev":
-        from bitdraft.model.w1m import Geometry
-        from bitdraft.model.weights import load_w1m
-
         cfg = TrainConfig.from_file(_path(args, "config"))
-        geom = Geometry.from_dict(cfg.geometry) if cfg.geometry is not None else Geometry()
-        model = load_w1m(
-            cfg.source,
-            cfg.baseline,
-            cfg.vocabulary,
-            geometry=geom,
-            plain=cfg.plain,
-            features=cfg.features,
-            latent_multiple=cfg.optimization.latent_multiple,
-        )
         return _emit(
-            evaluate_dev(
-                model, _path(args, "dev_corpus"), slots=_int(args, "slots"), device=cfg.device
+            evaluate_dev_checkpoint(
+                cfg,
+                _path(args, "dev_corpus"),
+                checkpoint=_opt_path(args, "checkpoint"),
+                slots=_opt_int(args, "slots"),
             )
         )
     if cmd == "replay-agreement":
@@ -356,11 +536,25 @@ def main(argv: Sequence[str] | None = None) -> int:
     if cmd == "select-retrain":
         return _emit(select_retrain(spec, output))
     if cmd == "write-bank":
-        return _emit(write_bank(spec, output))
+        return _emit(
+            write_bank(
+                spec,
+                output,
+                clearance_bundle=_opt_path(args, "clearance_bundle"),
+                clearance_bundle_sha256=_opt_str(args, "clearance_bundle_sha256"),
+            )
+        )
     if cmd == "capture":
         return _emit(capture(spec, output))
     if cmd == "replay-tokens":
-        return _emit(replay_tokens(spec, output))
+        return _emit(
+            replay_tokens(
+                spec,
+                output,
+                clearance_bundle=_opt_path(args, "clearance_bundle"),
+                clearance_bundle_sha256=_opt_str(args, "clearance_bundle_sha256"),
+            )
+        )
     if cmd == "compare":
         return _emit(run_comparison(spec, output))
     if cmd == "live":

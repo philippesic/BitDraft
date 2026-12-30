@@ -2,6 +2,7 @@ from pathlib import Path
 
 import bitdraft.data.isolation as isolation
 from bitdraft.data.protection import (
+    admit_same_purpose_identities,
     canonical_identity,
     has_heldout_identity,
     has_heldout_record_identity,
@@ -61,14 +62,35 @@ def capture_source(row: Record, root: Path, *, verify_all: bool = False) -> Reco
 
 
 class ScreenGuard:
-    def __init__(self, protected: set[str], purpose: str | None = None) -> None:
+    def __init__(
+        self,
+        protected: set[str],
+        purpose: str | None = None,
+        *,
+        clearance_bundle: Path | None = None,
+        clearance_bundle_sha256: str | None = None,
+        clearance_phase: str | None = None,
+    ) -> None:
+        if (clearance_bundle is None) != (clearance_bundle_sha256 is None):
+            raise ValueError(
+                "clearance_bundle and clearance_bundle_sha256 must be supplied together"
+            )
         check_train_protection(protected)
         self.protected = protected
         self.purpose = purpose
         self.protection: str | None = None
         self.screened: bool | None = None
         self.used: set[str] = set()
+        self._identities: dict[str, tuple[str, bool]] = {}
+        self._seen_ids: set[str] = set()
+        self.clearance_bundle = clearance_bundle
+        self.clearance_bundle_sha256 = clearance_bundle_sha256
+        self.clearance_phase = clearance_phase
         self.clearance: isolation.Clearance | None = None
+
+    @property
+    def clearance_digest(self) -> str | None:
+        return None if self.clearance is None else self.clearance.digest
 
     def check(
         self,
@@ -102,7 +124,12 @@ class ScreenGuard:
             if "screen" not in row:
                 raise ValueError("1.3 requires screened TRAIN inputs")
             if self.clearance is None:
-                self.clearance = isolation.Clearance()
+                self.clearance = isolation.Clearance(
+                    bundle=self.clearance_bundle,
+                    expected_sha256=self.clearance_bundle_sha256,
+                    phase=self.clearance_phase,
+                    purpose=self.purpose,
+                )
             if metadata_root is not None:
                 self.clearance.capture(evidence, metadata_root)
             elif stream_tokens is not None:
@@ -139,7 +166,18 @@ class ScreenGuard:
             or evidence.get("screen_sha256") != canonical_identity(screen)
         ):
             raise ValueError("screen purpose, identity, target or exclusions differ")
+        if self.clearance is not None:
+            self.clearance.check_screen(self.purpose, self.protection)
         names = record_names(row) | {prompt}
-        if names & self.used or names & self.protected or has_heldout_identity(names):
-            raise ValueError("repeated or protected screening family")
+        try:
+            admit_same_purpose_identities(
+                row,
+                prompt,
+                self._identities,
+                self._seen_ids,
+                self.protected,
+                include_messages=False,
+            )
+        except ValueError as err:
+            raise ValueError("repeated or protected screening family: " + str(err)) from err
         self.used.update(names)

@@ -29,6 +29,34 @@ F32Array: TypeAlias = "np.ndarray[tuple[int, ...], np.dtype[np.float32]]"
 NativeArray: TypeAlias = (
     "np.ndarray[tuple[int, ...], np.dtype[np.uint8 | np.int8 | np.int32 | np.float32]]"
 )
+# Quantized GGML types accepted by native dflash.cpp for shortlist rows (stored or derived):
+# ggml_is_quantized(t) && !ggml_quantize_requires_imatrix(t).
+SHORTLIST_QUANT_TYPES: dict[int, str] = {
+    2: "Q4_0",
+    3: "Q4_1",
+    6: "Q5_0",
+    7: "Q5_1",
+    8: "Q8_0",
+    9: "Q8_1",
+    10: "Q2_K",
+    11: "Q3_K",
+    12: "Q4_K",
+    13: "Q5_K",
+    14: "Q6_K",
+    15: "Q8_K",
+    18: "IQ3_XXS",
+    20: "IQ4_NL",
+    21: "IQ3_S",
+    22: "IQ2_S",
+    23: "IQ4_XS",
+    29: "IQ1_M",
+    34: "TQ1_0",
+    35: "TQ2_0",
+    39: "MXFP4",
+    40: "NVFP4",
+    41: "Q1_0",
+    42: "Q2_0",
+}
 
 
 class _Kind(Protocol):
@@ -39,6 +67,8 @@ class _Kind(Protocol):
 class _TensorItem(Protocol):
     @property
     def name(self) -> str: ...
+    @property
+    def shape(self) -> Sequence[int]: ...
     @property
     def data(self) -> object: ...
     @property
@@ -211,7 +241,9 @@ def _pack_fusion(tensors: Mapping[str, Tensor], raw_fc: U8Array) -> U8Array:
             chunks.append(torch.cat(fields2, dim=-1).reshape(2560, -1))
         else:
             chunks.append(_pack_quant(tensors, key, 3, 3))
-    raw_tail = torch.from_numpy(cast(U8Array, np.ascontiguousarray(raw_fc[:, -1440:])))
+    raw_tail = torch.from_numpy(
+        cast(U8Array, np.array(raw_fc[:, -1440:], dtype=np.uint8, copy=True))
+    )
     tail_corr = torch.cat(corrections, dim=1).contiguous().view(torch.uint8)
     result = torch.cat((*chunks, raw_tail, tail_corr), dim=1).contiguous()
     if tuple(result.shape) != (2560, 5936):
@@ -345,6 +377,8 @@ def export_wsp_gguf(
         base, manifest, tensors, indices, shortlist_ids, output_gguf, compact=True
     )
     receipt: Record = {
+        "schema": "bitdraft-wsp-export-v1",
+        "base_sha256": sha256_file(base_gguf),
         "output_gguf": str(output_gguf),
         "compact_bytes": compact_bytes,
         "compact_sha256": compact_sha,
@@ -362,12 +396,73 @@ def export_wsp_gguf(
     return receipt
 
 
+def _gguf_vocab_size(reader: _Reader) -> int | None:
+    sizes: set[int] = set()
+    if "dflash.vocab_size" in reader.fields:
+        size = integer(reader.fields["dflash.vocab_size"].contents())
+        if size < 1:
+            raise ValueError("invalid dflash.vocab_size")
+        sizes.add(size)
+    if "tokenizer.ggml.tokens" in reader.fields:
+        tok_field = reader.fields["tokenizer.ggml.tokens"]
+        if list(tok_field.types) != [gguf.GGUFValueType.ARRAY, gguf.GGUFValueType.STRING]:
+            raise ValueError("tokenizer.ggml.tokens must be a STRING array")
+        tokens = sequence(tok_field.contents())
+        if not tokens or not all(isinstance(v, str) for v in tokens):
+            raise ValueError("invalid tokenizer.ggml.tokens field")
+        sizes.add(len(tokens))
+    tensors = {t.name: t for t in reader.tensors}
+    has_d2t = "d2t" in tensors
+    d2t_len: int | None = None
+    if has_d2t:
+        d2t_tensor = tensors["d2t"]
+        if d2t_tensor.tensor_type.name != "I64":
+            raise ValueError(f"d2t tensor must be I64, got {d2t_tensor.tensor_type.name}")
+        d2t_shape = tuple(int(d) for d in d2t_tensor.shape)
+        if len(d2t_shape) != 1 or d2t_shape[0] < 1:
+            raise ValueError("d2t tensor must be a non-empty 1D mapping")
+        d2t_len = d2t_shape[0]
+    for tname in ("output.weight", "token_embd.weight"):
+        if tname in tensors:
+            tshape = tuple(int(d) for d in tensors[tname].shape)
+            if len(tshape) != 2 or tshape[0] < 1 or tshape[1] < 1:
+                raise ValueError(f"invalid vocabulary table shape: {tname}")
+            if tname == "output.weight" and has_d2t:
+                assert d2t_len is not None
+                if tshape[1] != d2t_len:
+                    raise ValueError(
+                        f"output.weight rows ({tshape[1]}) disagree with d2t length ({d2t_len})"
+                    )
+            else:
+                sizes.add(tshape[1])
+    if len(sizes) > 1:
+        raise ValueError("inconsistent vocabulary size metadata or table shapes")
+    if sizes:
+        return next(iter(sizes))
+    return None
+
+
+def _validate_shortlist_ids(ids: list[int], vocab_size: int, label: str) -> None:
+    if not ids or len(set(ids)) != len(ids):
+        raise ValueError(f"invalid {label} shortlist IDs")
+    if any(tok < 0 or tok >= (1 << 31) for tok in ids):
+        raise ValueError(f"invalid {label} shortlist IDs")
+    if any(tok >= vocab_size for tok in ids):
+        raise ValueError(f"out-of-vocabulary {label} shortlist IDs (vocab_size={vocab_size})")
+
+
 def verify_wsp_gguf(
     compact_gguf: Path,
     base_gguf: Path,
     package_dir: Path,
     expand_binary: Path | None = None,
+    *,
+    target_vocab_size: int | None = None,
 ) -> Record:
+    if target_vocab_size is not None and (
+        type(target_vocab_size) is not int or target_vocab_size < 1
+    ):
+        raise ValueError("target_vocab_size must be a positive integer")
     manifest, tensors = load_package(package_dir)
     api = cast(_GgufAPI, gguf)
     compact_reader = api.GGUFReader(str(compact_gguf))
@@ -376,34 +471,364 @@ def verify_wsp_gguf(
     compact = {t.name: t for t in compact_reader.tensors}
     if set(compact) != set(original):
         raise ValueError("compact GGUF tensor inventory differs from base GGUF")
-    if integer(compact_reader.fields["dflash.wsp.version"].contents()) != 1:
-        raise ValueError("expected dflash.wsp.version == 1")
-    for key, field in base_reader.fields.items():
-        if key.startswith(("GGUF.", "dflash.vocab_shortlist")):
+    if "dflash.wsp.version" in base_reader.fields:
+        raise ValueError("base GGUF must not carry dflash.wsp.version")
+    if "dflash.wsp.version" not in compact_reader.fields:
+        raise ValueError("missing dflash.wsp.version in compact GGUF")
+    wsp_ver_field = compact_reader.fields["dflash.wsp.version"]
+    if (
+        list(wsp_ver_field.types) != [gguf.GGUFValueType.UINT32]
+        or integer(wsp_ver_field.contents()) != 1
+    ):
+        raise ValueError("expected scalar UINT32 dflash.wsp.version == 1")
+    for label, rdr in (("base", base_reader), ("compact", compact_reader)):
+        if "dflash.w1ax.version" not in rdr.fields:
+            raise ValueError(f"missing dflash.w1ax.version in {label} GGUF")
+        w1ax_ver_field = rdr.fields["dflash.w1ax.version"]
+        if (
+            list(w1ax_ver_field.types) != [gguf.GGUFValueType.UINT32]
+            or integer(w1ax_ver_field.contents()) != 2
+        ):
+            raise ValueError(f"{label} WSP GGUF requires scalar UINT32 dflash.w1ax.version == 2")
+        if "dflash.block_count" not in rdr.fields:
+            raise ValueError(f"missing dflash.block_count in {label} GGUF")
+        bc = integer(rdr.fields["dflash.block_count"].contents())
+        if bc < 1:
+            raise ValueError(f"invalid dflash.block_count in {label} GGUF")
+        if "dflash.w1ax.tensors" not in rdr.fields:
+            raise ValueError(f"missing dflash.w1ax.tensors in {label} GGUF")
+        decl_field = rdr.fields["dflash.w1ax.tensors"]
+        if list(decl_field.types) != [gguf.GGUFValueType.ARRAY, gguf.GGUFValueType.STRING]:
+            raise ValueError(f"{label} dflash.w1ax.tensors must be a STRING array")
+        decl_names = [string(v) for v in sequence(decl_field.contents())]
+        expected_decl = {
+            f"blk.{layer}.ffn_{proj}.weight"
+            for layer in range(bc)
+            for proj in ("gate", "up", "down")
+        }
+        if len(decl_names) != len(expected_decl) or set(decl_names) != expected_decl:
+            raise ValueError(f"{label} dflash.w1ax.tensors does not match 3*block_count FFN names")
+        tmap = original if label == "base" else compact
+        if any(
+            name.endswith((".ffn_gate.weight", ".ffn_up.weight", ".ffn_down.weight"))
+            for name in tmap
+        ):
+            raise ValueError(f"{label} WSP GGUF cannot carry unpacked FFN weight tensors")
+        expected_packed: set[str] = set()
+        for layer in range(bc):
+            for proj in ("gate", "up", "down"):
+                stem = f"blk.{layer}.ffn_{proj}"
+                expected_packed.add(f"{stem}.w1a1_packed")
+                expected_packed.add(f"{stem}.w1a1_scale")
+                expected_packed.add(f"{stem}.w1ax_midpoint")
+                if proj != "up":
+                    expected_packed.add(f"{stem}.w1ax_gain")
+        actual_packed = {
+            name
+            for name in tmap
+            if name.endswith((".w1a1_packed", ".w1a1_scale", ".w1ax_midpoint", ".w1ax_gain"))
+        }
+        if actual_packed != expected_packed:
+            raise ValueError(
+                f"{label} packed W1AX tensor inventory does not match declared FFN set"
+            )
+        for layer in range(bc):
+            for proj in ("gate", "up", "down"):
+                stem = f"blk.{layer}.ffn_{proj}"
+                if tmap[f"{stem}.w1a1_packed"].tensor_type.name != "I32":
+                    raise ValueError(f"{label} {stem}.w1a1_packed must be I32")
+                if tmap[f"{stem}.w1a1_scale"].tensor_type.name not in {"F32", "F16"}:
+                    raise ValueError(f"{label} {stem}.w1a1_scale must be F32 or F16")
+        attn_names = {
+            f"blk.{layer}.attn_{proj}.weight"
+            for layer in range(bc)
+            for proj in ("q", "k", "v", "output")
+        }
+        proj_names = {"fc.weight"} | attn_names
+        if not proj_names <= set(tmap):
+            raise ValueError(f"{label} missing required attention/fusion projection tensors")
+        if label == "compact":
+            pkg_matrices = set(record(manifest.get("matrices", {})))
+            if not attn_names <= pkg_matrices or not pkg_matrices <= proj_names:
+                raise ValueError(
+                    "WSP package matrices must cover all attention projections and optional fc.weight"
+                )
+        for pname in proj_names:
+            is_i8 = tmap[pname].tensor_type.name == "I8"
+            if label == "base" and is_i8:
+                raise ValueError(f"base GGUF projection {pname} must not be packed I8")
+            if label == "compact":
+                expected_i8 = pname in record(manifest.get("matrices", {}))
+                if is_i8 != expected_i8:
+                    raise ValueError(
+                        f"compact WSP GGUF projection {pname} I8 type ({is_i8}) "
+                        f"disagrees with package ({expected_i8})"
+                    )
+    for key in set(base_reader.fields) | set(compact_reader.fields):
+        if (
+            key.startswith("GGUF.")
+            or key == "dflash.vocab_shortlist"
+            or key.startswith("dflash.vocab_shortlist.")
+            or key == "dflash.wsp.version"
+        ):
             continue
+        if key not in base_reader.fields:
+            raise ValueError(f"unexpected metadata key in compact GGUF: {key}")
         if key not in compact_reader.fields:
             raise ValueError(f"missing metadata key in compact GGUF: {key}")
-        if compact_reader.fields[key].contents() != field.contents():
+        base_field = base_reader.fields[key]
+        comp_field = compact_reader.fields[key]
+        if list(comp_field.types) != list(base_field.types) or (
+            comp_field.contents() != base_field.contents()
+        ):
             raise ValueError(f"metadata mismatch for {key}")
     matrices = record(manifest.get("matrices", {}))
     norms = record(manifest.get("norms", {}))
-    if "dflash.vocab_shortlist" in base_reader.fields:
-        shortlist = [
-            integer(v) for v in sequence(compact_reader.fields["dflash.vocab_shortlist"].contents())
-        ]
-        if len(set(shortlist)) != len(shortlist) or len(shortlist) != integer(
-            compact_reader.fields["dflash.vocab_shortlist.size"].contents()
+    base_vocab = _gguf_vocab_size(base_reader)
+    compact_vocab = _gguf_vocab_size(compact_reader)
+    if base_vocab is not None and compact_vocab is not None and base_vocab != compact_vocab:
+        raise ValueError("base and compact GGUF vocabulary sizes differ")
+    resolved_vocab = base_vocab if base_vocab is not None else compact_vocab
+    if (
+        target_vocab_size is not None
+        and resolved_vocab is not None
+        and resolved_vocab != target_vocab_size
+    ):
+        raise ValueError(
+            f"GGUF vocabulary size ({resolved_vocab}) differs from "
+            f"target_vocab_size ({target_vocab_size})"
+        )
+    effective_full_vocab = target_vocab_size if target_vocab_size is not None else resolved_vocab
+    if (
+        "d2t" in original
+        or "d2t" in compact
+        or "dflash.d2t" in base_reader.fields
+        or "dflash.d2t" in compact_reader.fields
+    ):
+        raise ValueError("WSP/W1_M GGUF cannot carry reduced-vocabulary d2t mappings")
+    has_shortlist_signal = (
+        "dflash.vocab_shortlist" in base_reader.fields
+        or "dflash.vocab_shortlist" in compact_reader.fields
+        or any(
+            k.startswith("dflash.vocab_shortlist.")
+            for k in set(base_reader.fields) | set(compact_reader.fields)
+        )
+        or "token_embd.shortlist" in original
+        or "token_embd.shortlist" in compact
+        or "shortlist_trim_indices" in tensors
+    )
+    if has_shortlist_signal:
+        if (
+            "d2t" in original
+            or "d2t" in compact
+            or "dflash.d2t" in base_reader.fields
+            or "dflash.d2t" in compact_reader.fields
         ):
-            raise ValueError("invalid compact shortlist metadata")
+            raise ValueError("shortlist GGUF cannot carry reduced-vocabulary d2t mappings")
+        if (
+            "dflash.vocab_shortlist" not in base_reader.fields
+            or "dflash.vocab_shortlist" not in compact_reader.fields
+            or "dflash.vocab_shortlist.size" not in compact_reader.fields
+            or "dflash.vocab_shortlist.size" not in base_reader.fields
+        ):
+            raise ValueError("missing shortlist metadata in compact or base GGUF")
+        for label, sl_field in (
+            ("base", base_reader.fields["dflash.vocab_shortlist"]),
+            ("compact", compact_reader.fields["dflash.vocab_shortlist"]),
+        ):
+            if list(sl_field.types) != [gguf.GGUFValueType.ARRAY, gguf.GGUFValueType.INT32]:
+                raise ValueError(f"{label} dflash.vocab_shortlist must be an INT32 array")
+        if (
+            "dflash.component.tied" not in base_reader.fields
+            or "dflash.component.tied" not in compact_reader.fields
+            or base_reader.fields["dflash.component.tied"].contents() is not True
+            or compact_reader.fields["dflash.component.tied"].contents() is not True
+        ):
+            raise ValueError("shortlist GGUF requires dflash.component.tied == True")
+        for key in set(base_reader.fields) | set(compact_reader.fields):
+            if (
+                not key.startswith("dflash.vocab_shortlist.")
+                or key == "dflash.vocab_shortlist.size"
+            ):
+                continue
+            if key not in base_reader.fields or key not in compact_reader.fields:
+                raise ValueError(f"shortlist metadata key mismatch: {key}")
+            if list(compact_reader.fields[key].types) != list(base_reader.fields[key].types) or (
+                compact_reader.fields[key].contents() != base_reader.fields[key].contents()
+            ):
+                raise ValueError(f"shortlist metadata mismatch for {key}")
         base_sl = [
             integer(v) for v in sequence(base_reader.fields["dflash.vocab_shortlist"].contents())
         ]
-        index = {tok: i for i, tok in enumerate(base_sl)}
-        expected_rows = cast(U8Array, original["token_embd.shortlist"].data)[
-            [index[tok] for tok in shortlist]
+        shortlist = [
+            integer(v) for v in sequence(compact_reader.fields["dflash.vocab_shortlist"].contents())
         ]
-        if not np.array_equal(cast(U8Array, compact["token_embd.shortlist"].data), expected_rows):
-            raise ValueError("compact token_embd.shortlist rows mismatch")
+        if target_vocab_size is not None:
+            vocab_size = target_vocab_size
+        elif resolved_vocab is not None:
+            vocab_size = resolved_vocab
+        else:
+            raise ValueError("cannot resolve vocabulary size bound for shortlist verification")
+        _validate_shortlist_ids(base_sl, vocab_size, "base")
+        _validate_shortlist_ids(shortlist, vocab_size, "compact")
+        index = {tok: i for i, tok in enumerate(base_sl)}
+        if any(tok not in index for tok in shortlist):
+            raise ValueError("compact shortlist contains token absent from base shortlist")
+        compact_size = integer(compact_reader.fields["dflash.vocab_shortlist.size"].contents())
+        base_size = integer(base_reader.fields["dflash.vocab_shortlist.size"].contents())
+        if base_size < 0 or (base_size != 0 and base_size < len(base_sl)):
+            raise ValueError("invalid base shortlist size")
+        _, trimmed_ids = _extract_shortlist_trim(base_reader, tensors)
+        if trimmed_ids is not None:
+            if shortlist != trimmed_ids:
+                raise ValueError("compact shortlist IDs disagree with package trim indices")
+            if compact_size != len(shortlist):
+                raise ValueError("invalid compact shortlist size")
+        else:
+            if shortlist != base_sl:
+                raise ValueError("untrimmed compact shortlist IDs differ from base shortlist")
+            if compact_size != base_size or (compact_size != 0 and compact_size < len(shortlist)):
+                raise ValueError("invalid compact shortlist size")
+        has_rows_only = (
+            "dflash.vocab_shortlist.rows_only" in base_reader.fields
+            or "dflash.vocab_shortlist.rows_only" in compact_reader.fields
+        )
+        rows_only_val = False
+        if has_rows_only:
+            for label, rdr in (("base", base_reader), ("compact", compact_reader)):
+                if "dflash.vocab_shortlist.rows_only" not in rdr.fields:
+                    raise ValueError(f"missing dflash.vocab_shortlist.rows_only in {label} GGUF")
+                ro_field = rdr.fields["dflash.vocab_shortlist.rows_only"]
+                if (
+                    list(ro_field.types) != [gguf.GGUFValueType.BOOL]
+                    or ro_field.contents() is not True
+                ):
+                    raise ValueError(
+                        f"{label} dflash.vocab_shortlist.rows_only must be boolean true when present"
+                    )
+            rows_only_val = True
+        if (
+            "dflash.vocab_shortlist.derived_type" in base_reader.fields
+            or "dflash.vocab_shortlist.derived_type" in compact_reader.fields
+        ):
+            int_gguf_types = {
+                gguf.GGUFValueType.UINT8,
+                gguf.GGUFValueType.INT8,
+                gguf.GGUFValueType.UINT16,
+                gguf.GGUFValueType.INT16,
+                gguf.GGUFValueType.UINT32,
+                gguf.GGUFValueType.INT32,
+                gguf.GGUFValueType.UINT64,
+                gguf.GGUFValueType.INT64,
+            }
+            derived_vals: list[int] = []
+            for label, rdr in (("base", base_reader), ("compact", compact_reader)):
+                if "dflash.vocab_shortlist.derived_type" not in rdr.fields:
+                    raise ValueError(f"missing dflash.vocab_shortlist.derived_type in {label} GGUF")
+                dt_field = rdr.fields["dflash.vocab_shortlist.derived_type"]
+                if len(dt_field.types) != 1 or dt_field.types[0] not in int_gguf_types:
+                    raise ValueError(
+                        f"{label} dflash.vocab_shortlist.derived_type must be an integer metadata value"
+                    )
+                derived_val = integer(dt_field.contents())
+                if derived_val not in SHORTLIST_QUANT_TYPES:
+                    raise ValueError(f"invalid dflash.vocab_shortlist.derived_type: {derived_val}")
+                derived_vals.append(derived_val)
+            if derived_vals[0] != derived_vals[1]:
+                raise ValueError("base and compact dflash.vocab_shortlist.derived_type differ")
+            if not rows_only_val:
+                raise ValueError(
+                    "derived shortlist requires dflash.vocab_shortlist.rows_only == True"
+                )
+            if (
+                "token_embd.shortlist" in original
+                or "output.weight" in original
+                or "token_embd.weight" in original
+            ):
+                raise ValueError(
+                    "derived shortlist GGUF must omit token_embd.shortlist and full vocabulary tables"
+                )
+        elif rows_only_val:
+            if (
+                "token_embd.shortlist" not in original
+                or "output.weight" in original
+                or "token_embd.weight" in original
+            ):
+                raise ValueError(
+                    "rows-only shortlist GGUF requires token_embd.shortlist and must omit full vocabulary tables"
+                )
+            orig_sl = original["token_embd.shortlist"]
+            comp_sl = compact["token_embd.shortlist"]
+            if orig_sl.tensor_type.name not in SHORTLIST_QUANT_TYPES.values():
+                raise ValueError(
+                    f"unsupported token_embd.shortlist tensor type: {orig_sl.tensor_type.name}"
+                )
+            orig_sl_shape = tuple(int(d) for d in orig_sl.shape)
+            comp_sl_shape = tuple(int(d) for d in comp_sl.shape)
+            if len(orig_sl_shape) != 2 or orig_sl_shape[1] != len(base_sl):
+                raise ValueError("base token_embd.shortlist shape disagrees with shortlist length")
+            for label, rdr in (("base", base_reader), ("compact", compact_reader)):
+                if "dflash.embedding_length" in rdr.fields:
+                    emb_len = integer(rdr.fields["dflash.embedding_length"].contents())
+                    if emb_len < 1 or orig_sl_shape[0] != emb_len:
+                        raise ValueError(
+                            f"{label} token_embd.shortlist embedding width disagrees with dflash.embedding_length"
+                        )
+            if comp_sl.tensor_type != orig_sl.tensor_type:
+                raise ValueError(
+                    f"compact token_embd.shortlist tensor type mismatch: "
+                    f"{comp_sl.tensor_type.name} != {orig_sl.tensor_type.name}"
+                )
+            if comp_sl_shape != (orig_sl_shape[0], len(shortlist)):
+                raise ValueError("compact token_embd.shortlist shape mismatch")
+            expected_rows = cast(U8Array, orig_sl.data)[[index[tok] for tok in shortlist]]
+            if not np.array_equal(
+                np.ascontiguousarray(cast(U8Array, comp_sl.data)).view(np.uint8).reshape(-1),
+                np.ascontiguousarray(expected_rows).view(np.uint8).reshape(-1),
+            ):
+                raise ValueError("compact token_embd.shortlist rows mismatch")
+        else:
+            if (
+                "output.weight" not in original
+                or "token_embd.weight" in original
+                or "token_embd.shortlist" in original
+            ):
+                raise ValueError(
+                    "full-table tied shortlist GGUF requires output.weight and must omit "
+                    "token_embd.weight and token_embd.shortlist"
+                )
+    else:
+        for label, rdr in (("base", base_reader), ("compact", compact_reader)):
+            if (
+                "dflash.component.tied" in rdr.fields
+                and rdr.fields["dflash.component.tied"].contents() is True
+            ):
+                if "output.weight" not in original or "token_embd.weight" in original:
+                    raise ValueError(
+                        f"{label} tied full-table GGUF requires output.weight and must omit "
+                        "token_embd.weight"
+                    )
+                if (
+                    "d2t" in original
+                    and effective_full_vocab is not None
+                    and int(original["d2t"].shape[0]) != effective_full_vocab
+                ):
+                    raise ValueError(
+                        f"{label} tied head cannot use a reduced d2t vocabulary mapping"
+                    )
+    for label, rdr in (("base", base_reader), ("compact", compact_reader)):
+        if "dflash.embedding_length" in rdr.fields:
+            emb_len = integer(rdr.fields["dflash.embedding_length"].contents())
+            if emb_len < 1:
+                raise ValueError(f"invalid {label} dflash.embedding_length")
+            for tname in ("output.weight", "token_embd.weight"):
+                if tname in original:
+                    tshape = tuple(int(d) for d in original[tname].shape)
+                    if len(tshape) != 2 or tshape[0] != emb_len:
+                        raise ValueError(
+                            f"{label} {tname} width ({tshape[0] if tshape else 0}) disagrees "
+                            f"with dflash.embedding_length ({emb_len})"
+                        )
     packed_shapes: Record = {
         name: [int(d) for d in cast(U8Array, item.data).shape]
         for name, item in compact.items()
@@ -411,19 +836,71 @@ def verify_wsp_gguf(
     }
     if set(packed_shapes) != set(matrices):
         raise ValueError("packed I8 tensor set does not match package matrices")
+    for name in sorted(packed_shapes):
+        spec = record(matrices[name])
+        expected_packed_arr = (
+            _pack_fusion(tensors, cast(U8Array, original[name].data))
+            if name == "fc.weight"
+            else _pack_attention(tensors, name, spec)
+        )
+        compact_arr = np.asarray(compact[name].data)
+        if compact_arr.shape != expected_packed_arr.shape:
+            raise ValueError(
+                f"packed WSP matrix shape mismatch for {name}: "
+                f"{compact_arr.shape} != {expected_packed_arr.shape}"
+            )
+        if not np.array_equal(
+            np.ascontiguousarray(compact_arr).view(np.uint8),
+            np.ascontiguousarray(expected_packed_arr).view(np.uint8),
+        ):
+            raise ValueError(f"packed WSP matrix bytes mismatch for {name}")
     preserved_count = 0
     for name, orig_item in original.items():
         if name in packed_shapes or name == "token_embd.shortlist":
             continue
+        comp_item = compact[name]
         if name in norms:
-            expected_norm = cast(F32Array, tensors[string(norms[name])].numpy())
-            if not np.array_equal(cast(F32Array, compact[name].data), expected_norm):
+            if comp_item.tensor_type != orig_item.tensor_type:
+                raise ValueError(
+                    f"norm tensor type mismatch: {name} "
+                    f"({comp_item.tensor_type.name} != {orig_item.tensor_type.name})"
+                )
+            if tuple(int(d) for d in comp_item.shape) != tuple(int(d) for d in orig_item.shape):
+                raise ValueError(f"norm tensor shape mismatch: {name}")
+            expected_norm = tensors[string(norms[name])].detach().cpu().numpy()
+            compact_norm = np.asarray(comp_item.data)
+            if expected_norm.dtype != compact_norm.dtype:
+                raise ValueError(
+                    f"norm tensor dtype mismatch: {name} "
+                    f"({expected_norm.dtype} != {compact_norm.dtype})"
+                )
+            if expected_norm.shape != compact_norm.shape:
+                raise ValueError(
+                    f"norm tensor shape mismatch: {name} "
+                    f"({expected_norm.shape} != {compact_norm.shape})"
+                )
+            if not np.array_equal(
+                np.ascontiguousarray(expected_norm).view(np.uint8),
+                np.ascontiguousarray(compact_norm).view(np.uint8),
+            ):
                 raise ValueError(f"norm tensor mismatch: {name}")
             continue
-        if not np.array_equal(cast(U8Array, orig_item.data), cast(U8Array, compact[name].data)):
+        if comp_item.tensor_type != orig_item.tensor_type:
+            raise ValueError(
+                f"preserved tensor type mismatch: {name} "
+                f"({comp_item.tensor_type.name} != {orig_item.tensor_type.name})"
+            )
+        if tuple(int(d) for d in comp_item.shape) != tuple(int(d) for d in orig_item.shape):
+            raise ValueError(f"preserved tensor shape mismatch: {name}")
+        if not np.array_equal(
+            np.ascontiguousarray(cast(U8Array, orig_item.data)).view(np.uint8).reshape(-1),
+            np.ascontiguousarray(cast(U8Array, comp_item.data)).view(np.uint8).reshape(-1),
+        ):
             raise ValueError(f"preserved tensor modified: {name}")
         preserved_count += 1
     result: Record = {
+        "schema": "bitdraft-wsp-verify-v1",
+        "base_sha256": sha256_file(base_gguf),
         "compact_gguf": str(compact_gguf),
         "compact_bytes": compact_gguf.stat().st_size,
         "compact_sha256": sha256_file(compact_gguf),

@@ -1,10 +1,21 @@
 from bitdraft.ops.backup import BackupStore, select_artifacts
+from bitdraft.ops.cloud import (
+    COLAB_CHUNK_SCHEMA,
+    GCP_LAUNCH_SCHEMA,
+    GcpPreemptionWatcher,
+    PreemptionWatcher,
+    validate_cloud_spec,
+    validate_cloud_spec_file,
+    validate_colab_chunk_spec,
+    validate_gcp_launch_spec,
+)
 from bitdraft.ops.manifest import (
     ALLOWED_COMMANDS,
     PLAN_SCHEMA,
     STAGE_SCHEMA,
     ArtifactSelection,
     BackupPolicy,
+    ConcurrentWriteError,
     InputSpec,
     OpsPlan,
     PolicySpec,
@@ -13,6 +24,14 @@ from bitdraft.ops.manifest import (
     stage_workspace,
     verify_workspace,
 )
+from bitdraft.ops.remote import (
+    GcsCliTransport,
+    PreconditionFailedError,
+    RemoteObject,
+    RemoteSyncer,
+    RemoteSyncError,
+    RemoteTransport,
+)
 from bitdraft.ops.runner import jobwatch_command, run_workspace, workspace_status
 
 __all__ = [
@@ -20,10 +39,21 @@ __all__ = [
     "ArtifactSelection",
     "BackupPolicy",
     "BackupStore",
+    "COLAB_CHUNK_SCHEMA",
+    "ConcurrentWriteError",
+    "GCP_LAUNCH_SCHEMA",
+    "GcpPreemptionWatcher",
+    "GcsCliTransport",
     "InputSpec",
     "OpsPlan",
     "PLAN_SCHEMA",
     "PolicySpec",
+    "PreconditionFailedError",
+    "PreemptionWatcher",
+    "RemoteObject",
+    "RemoteSyncError",
+    "RemoteSyncer",
+    "RemoteTransport",
     "STAGE_SCHEMA",
     "StepSpec",
     "code_fingerprint",
@@ -31,6 +61,10 @@ __all__ = [
     "run_workspace",
     "select_artifacts",
     "stage_workspace",
+    "validate_cloud_spec",
+    "validate_cloud_spec_file",
+    "validate_colab_chunk_spec",
+    "validate_gcp_launch_spec",
     "verify_workspace",
     "workspace_status",
 ]

@@ -12,7 +12,7 @@ import torch
 from torch import Tensor
 
 from bitdraft.clock import cuda_sync, now
-from bitdraft.config import TrainConfig
+from bitdraft.config import MAXIMUM_SLOTS, TrainConfig
 from bitdraft.io import (
     Record,
     canonical_json,
@@ -31,7 +31,7 @@ from bitdraft.model.export import export_plain, export_w1m
 from bitdraft.model.w1m import W1M, Geometry, Projection, bound_latents, clamp_latents
 from bitdraft.model.weights import fusion_identity, load_w1m
 from bitdraft.train.dataset import Capture, TrainingCorpus, Window
-from bitdraft.train.diagnostics import evaluate_dev
+from bitdraft.train.diagnostics import evaluate_dev, verify_checkpoint_adam
 
 HEAD_ROWS = 128
 FINITE_SCAN_UPDATES = 32
@@ -268,6 +268,8 @@ class Trainer:
         self.recipe = config.recipe_hash()
         self.updates = 0
         self.cursor = 0
+        self.optimizer_age = 0
+        self._last_saved_checkpoint: tuple[int, Path] | None = None
         self.last_loss: float | None = None
         self.last_ce_loss: float | None = None
         self.last_kl_loss: float | None = None
@@ -524,6 +526,8 @@ class Trainer:
         for group in groups:
             group["lr"] = rates[str(group["name"])] * multiplier
         self.optimizer.step()
+        self.optimizer_age += 1
+        self._last_saved_checkpoint = None
         with torch.no_grad():
             if self._scales:
                 torch._foreach_clamp_min_(self._scales, 0.0)
@@ -574,7 +578,8 @@ class Trainer:
         self.verify_frozen()
         self.verify_finite()
         target = path or (self.checkpoints_dir / f"step-{self.updates:07d}.pt")
-        target.parent.mkdir(parents=True, exist_ok=True)
+        if self.config.parent is not None and target.resolve() == self.config.parent.resolve():
+            raise ValueError("refusing to overwrite parent checkpoint")
         device = self.model.vocabulary.device.type
         state: dict[str, object] = {
             "schema": "checkpoint-v2",
@@ -582,6 +587,7 @@ class Trainer:
             "resume_inputs": self._resume_inputs(),
             "updates": self.updates,
             "cursor": self.cursor,
+            "optimizer_age": self.optimizer_age,
             "last_loss": self.last_loss,
             "gradient_norm": self.last_gradient_norm,
             "geometry": self.model.geometry.to_dict(),
@@ -598,6 +604,13 @@ class Trainer:
             "rng": torch.get_rng_state(),
             "cuda_rng": torch.cuda.get_rng_state_all() if device == "cuda" else None,
         }
+        self._verify_adam(
+            cast(Record, state["optimizer"]),
+            self.updates,
+            self.cursor,
+            optimizer_age=self.optimizer_age,
+        )
+        target.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp_name = tempfile.mkstemp(prefix=".tmp-", dir=target.parent)
         tmp = Path(tmp_name)
         try:
@@ -615,8 +628,16 @@ class Trainer:
             tmp.unlink(missing_ok=True)
             raise
         if path is None:
+            self._last_saved_checkpoint = (self.updates, target)
             self._prune_checkpoints()
         return target
+
+    def _ensure_checkpoint(self) -> Path:
+        if self._last_saved_checkpoint is not None:
+            saved_updates, saved_path = self._last_saved_checkpoint
+            if saved_updates == self.updates and saved_path.is_file():
+                return saved_path
+        return self.save_checkpoint()
 
     def _prune_checkpoints(self) -> None:
         keep = self.config.keep_checkpoints
@@ -630,45 +651,26 @@ class Trainer:
                 continue
             old.unlink(missing_ok=True)
 
-    def _verify_adam(self, saved: Record, updates: int, cursor: int) -> None:
-        groups = sequence(saved["param_groups"])
-        current = sequence(cast(Record, self.optimizer.state_dict())["param_groups"])
-        if len(groups) != len(current):
-            raise ValueError("checkpoint Adam group count mismatch")
-        for group, fresh in zip(groups, current, strict=True):
-            for key in ("name", "params", "betas", "eps", "weight_decay", "amsgrad", "maximize"):
-                if record(group).get(key) != record(fresh)[key]:
-                    raise ValueError("checkpoint Adam group mismatch: " + key)
-        states = saved.get("state")
-        params = [p for group in self.optimizer.param_groups for p in group["params"]]
-        if not isinstance(states, dict):
-            raise ValueError("invalid checkpoint Adam state")
-        if not states and cursor == 0:
-            return
-        if set(states) != set(range(len(params))):
-            raise ValueError("checkpoint Adam parameter coverage mismatch")
-        age: float | None = None
-        for index, param in enumerate(params):
-            state = record(states[index])
-            step = state.get("step")
-            if not torch.is_tensor(step) or step.ndim != 0 or step.dtype != torch.float32:
-                raise ValueError("invalid checkpoint Adam step")
-            count = float(step)
-            if not count.is_integer() or not max(1, cursor) <= count <= updates:
-                raise ValueError("checkpoint Adam step outside update range")
-            if age is not None and count != age:
-                raise ValueError("inconsistent checkpoint Adam steps")
-            age = count
-            for key in ("exp_avg", "exp_avg_sq"):
-                value = state.get(key)
-                if (
-                    not torch.is_tensor(value)
-                    or value.shape != param.shape
-                    or value.dtype != param.dtype
-                    or not bool(torch.isfinite(value).all())
-                    or (key == "exp_avg_sq" and bool(value.amin() < 0))
-                ):
-                    raise ValueError("invalid checkpoint Adam moment: " + key)
+    def _verify_adam(
+        self,
+        saved: Record,
+        updates: int,
+        cursor: int,
+        *,
+        optimizer_age: int | None = None,
+    ) -> int:
+        current = [
+            record(group)
+            for group in sequence(cast(Record, self.optimizer.state_dict())["param_groups"])
+        ]
+        return verify_checkpoint_adam(
+            self.model,
+            saved,
+            updates,
+            cursor,
+            optimizer_groups=current,
+            optimizer_age=optimizer_age,
+        )
 
     def restore(self, path: Path, mode: Literal["resume", "continue", "branch"] = "resume") -> None:
         if mode not in ("resume", "continue", "branch"):
@@ -686,6 +688,15 @@ class Trainer:
             or state.get("mask") != self.model.mask
         ):
             raise ValueError("checkpoint geometry or mask mismatch")
+        if type(state.get("plain")) is not bool or state.get("plain") != self.model.plain:
+            raise ValueError("checkpoint plain mode mismatch")
+        current_inputs = self._resume_inputs()
+        if not isinstance(state.get("resume_inputs"), dict):
+            raise ValueError("checkpoint missing model identity")
+        saved_inputs = record(state["resume_inputs"])
+        for key in ("source", "baseline", "vocabulary"):
+            if saved_inputs.get(key) != current_inputs[key]:
+                raise ValueError("checkpoint model identity mismatch: " + key)
         saved_device = string(state["device"])
         current_device = self.model.vocabulary.device.type
         if mode in ("resume", "continue") and saved_device != current_device:
@@ -695,23 +706,36 @@ class Trainer:
             raise ValueError("resume recipe mismatch")
         saved_updates = integer(state["updates"])
         saved_cursor = integer(state["cursor"])
+        if saved_updates < 0 or saved_cursor < 0:
+            raise ValueError("invalid checkpoint update or cursor count")
         lineage = [string(v) for v in sequence(state.get("lineage", []))]
+        if not 0 <= saved_cursor <= saved_updates or (
+            not lineage and saved_cursor != saved_updates
+        ):
+            raise ValueError("checkpoint cursor and updates disagree")
         saved_loss = None
         if mode == "resume":
             saved_clocks = Clocks.parse(state.get("clocks", state.get("accounting")))
             if saved_clocks.dataset != self.corpus.dataset_sha256:
                 raise ValueError("resume dataset mismatch")
-            if "resume_inputs" in state and state["resume_inputs"] != self._resume_inputs():
+            if saved_inputs != current_inputs:
                 raise ValueError("resume input mismatch")
             if state.get("last_loss") is not None:
                 saved_loss = number(state["last_loss"])
+        saved_optimizer_age = (
+            integer(state["optimizer_age"])
+            if "optimizer_age" in state and state["optimizer_age"] is not None
+            else None
+        )
+        if not isinstance(state.get("optimizer"), dict):
+            raise ValueError("checkpoint missing optimizer state")
+        verified_age = self._verify_adam(
+            record(state["optimizer"]),
+            saved_updates,
+            saved_cursor,
+            optimizer_age=saved_optimizer_age,
+        )
         if mode in ("resume", "continue"):
-            if schema == "checkpoint-v2":
-                if not 0 <= saved_cursor <= saved_updates or (
-                    not lineage and saved_cursor != saved_updates
-                ):
-                    raise ValueError("checkpoint cursor and updates disagree")
-                self._verify_adam(record(state["optimizer"]), saved_updates, saved_cursor)
             rng = state["rng"]
             if (
                 not torch.is_tensor(rng)
@@ -737,6 +761,7 @@ class Trainer:
         if set(saved_model) != set(expected):
             raise ValueError("checkpoint parameter coverage mismatch")
         shared: dict[Tensor, Tensor] = {}
+        bounded_latents = self.config.optimization.latent_multiple is not None
         for name, value in saved_model.items():
             if (
                 not torch.is_tensor(value)
@@ -748,12 +773,17 @@ class Trainer:
             first = shared.setdefault(expected[name], value)
             if first is not value and not torch.equal(first, value):
                 raise ValueError("checkpoint tied parameter mismatch: " + name)
-            if (
-                self._binary is not None
-                and name.endswith(".latent_sign")
-                and bool(value.abs().amax() > 1)
-            ):
+            if bounded_latents and name.endswith(".latent_sign") and bool(value.abs().amax() > 1):
                 raise ValueError("checkpoint sign master outside [-1,1]")
+            if (
+                not self.model.plain
+                and (
+                    ("gain" in self.model.features.off and name.endswith(".log_gain"))
+                    or ("midpoint" in self.model.features.off and name.endswith(".midpoint"))
+                )
+                and bool((value != 0).any())
+            ):
+                raise ValueError("checkpoint off feature parameter not at identity: " + name)
         with torch.no_grad():
             for name, param in expected.items():
                 param.copy_(cast(Tensor, saved_model[name]))
@@ -768,31 +798,81 @@ class Trainer:
             )
             merged_groups = [
                 {
-                    **record(saved),
-                    "foreach": record(fresh)["foreach"],
-                    "fused": record(fresh)["fused"],
+                    **record(fresh),
+                    "lr": float(cast(float, record(saved)["lr"])),
                 }
                 for saved, fresh in zip(saved_groups, fresh_groups, strict=True)
             ]
+            raw_states = opt_state.get("state")
+            sanitized_state: dict[int, dict[str, Tensor]] = {}
+            if isinstance(raw_states, dict) and raw_states:
+                params = [
+                    param for values in self.model.parameter_groups().values() for param in values
+                ]
+                for index, param in enumerate(params):
+                    saved_entry = record(raw_states[index])
+                    step_tensor = cast(Tensor, saved_entry["step"]).detach().contiguous().clone()
+                    clean_entry: dict[str, Tensor] = {"step": step_tensor}
+                    for key in ("exp_avg", "exp_avg_sq"):
+                        moment = cast(Tensor, saved_entry[key]).detach()
+                        fresh_moment = torch.empty_like(
+                            param,
+                            dtype=param.dtype,
+                            device=moment.device,
+                            memory_format=torch.preserve_format,
+                        )
+                        fresh_moment.copy_(moment)
+                        clean_entry[key] = fresh_moment
+                    sanitized_state[index] = clean_entry
             self.optimizer.load_state_dict(
-                cast(dict[str, object], {**opt_state, "param_groups": merged_groups})
+                cast(
+                    dict[str, object],
+                    {"state": sanitized_state, "param_groups": merged_groups},
+                )
             )
             torch.set_rng_state(cast(Tensor, rng))
             if current_device == "cuda":
                 torch.cuda.set_rng_state_all(cuda_states)
             self.updates = saved_updates
             self.cursor = saved_cursor if mode == "resume" else 0
+            self.optimizer_age = verified_age
             self.lineage = lineage if mode == "resume" else [*lineage, parent_sha]
             if mode == "resume":
                 self.clocks = saved_clocks
                 self.last_loss = saved_loss
+                expected_ckpt = self.checkpoints_dir / f"step-{self.updates:07d}.pt"
+                self._last_saved_checkpoint = (
+                    (self.updates, expected_ckpt)
+                    if path.resolve() == expected_ckpt.resolve()
+                    else None
+                )
+            else:
+                self._last_saved_checkpoint = None
+            self.last_gradient_norm = number(state.get("gradient_norm", 0.0))
         else:
+            self.optimizer.state.clear()
+            self.optimizer.zero_grad(set_to_none=True)
             self.cursor = 0
+            self.optimizer_age = 0
             self.updates = (
                 0 if self.config.optimization.schedule.start_update == 0 else saved_updates
             )
             self.lineage = [*lineage, parent_sha]
-        self.last_gradient_norm = number(state.get("gradient_norm", 0.0))
+            self._last_saved_checkpoint = None
+            self.last_loss = None
+            self.last_ce_loss = None
+            self.last_kl_loss = None
+            self.soft_positions_used = 0
+            self.last_gradient_norm = 0.0
+            self.pieces = 0
+            self.split_steps = 0
+            self.max_pieces = 0
+            self.clocks = Clocks(dataset=self.corpus.dataset_sha256)
+            for key in self.binary_counts:
+                self.binary_counts[key] = 0
+            if self.telemetry is not None:
+                self.telemetry.signs = None
+                self.telemetry.reset()
         self.model.verify_features()
         self.verify_frozen()
 
@@ -811,6 +891,8 @@ class Trainer:
         cfg = self.config
         if self.updates > cfg.updates:
             raise ValueError("checkpoint exceeds requested update budget")
+        if self.updates >= cfg.updates and cfg.mode != "resume":
+            raise ValueError("checkpoint already reached requested update budget")
         stopped = False
 
         def _handle_signal(_signum: int, _frame: object) -> None:
@@ -825,6 +907,7 @@ class Trainer:
         last_dev = -1
         last_ckpt = self.updates
         losses: list[float] = []
+        dev_slots = min(MAXIMUM_SLOTS, self.model.geometry.slots)
         try:
             self._log(
                 {
@@ -885,20 +968,25 @@ class Trainer:
                     cfg.dev_corpus is not None
                     and cfg.dev_every > 0
                     and self.updates % cfg.dev_every == 0
+                    and self.updates < cfg.updates
+                    and not stop_requested()
                 ):
-                    dev_result = evaluate_dev(self.model, cfg.dev_corpus, device=cfg.device)
+                    dev_result = evaluate_dev(
+                        self.model, cfg.dev_corpus, slots=dev_slots, device=cfg.device
+                    )
                     self._log({"event": "dev", "updates": self.updates, "result": dev_result})
                     last_dev = self.updates
                 if (
                     cfg.checkpoint_every > 0
                     and self.updates - last_ckpt >= cfg.checkpoint_every
                     and self.updates < cfg.updates
+                    and not stop_requested()
                 ):
                     ckpt = self.save_checkpoint()
                     self._log({"event": "checkpoint", "updates": self.updates, "path": str(ckpt)})
                     last_ckpt = self.updates
-            if self.updates < cfg.updates:
-                checkpoint = self.save_checkpoint()
+
+            def _finish_interrupted(checkpoint: Path) -> Record:
                 interrupted: Record = {
                     "event": "interrupted",
                     "outcome": "signal-stop",
@@ -914,10 +1002,19 @@ class Trainer:
                     interrupted | {"checkpoint": str(checkpoint.relative_to(cfg.output))},
                 )
                 return interrupted
+
+            if self.updates < cfg.updates or (
+                stop_requested() and cfg.dev_corpus is not None and last_dev != self.updates
+            ):
+                return _finish_interrupted(self._ensure_checkpoint())
+            final_ckpt = self._ensure_checkpoint()
             if cfg.dev_corpus is not None and last_dev != self.updates:
-                dev_result = evaluate_dev(self.model, cfg.dev_corpus, device=cfg.device)
+                if stop_requested():
+                    return _finish_interrupted(final_ckpt)
+                dev_result = evaluate_dev(
+                    self.model, cfg.dev_corpus, slots=dev_slots, device=cfg.device
+                )
                 self._log({"event": "dev", "updates": self.updates, "result": dev_result})
-            final_ckpt = self.save_checkpoint()
             self.optimizer.zero_grad(set_to_none=True)
             final_export = self.export(cfg.output / "exports" / f"step-{self.updates:07d}.gguf")
             summary: Record = {
@@ -926,6 +1023,8 @@ class Trainer:
                 "binary_update": cfg.binary_update,
                 "binary_counts": self.binary_counts,
                 "recipe": self.recipe,
+                "target_sha256": self.corpus.target_sha256,
+                "isolation_receipt_sha256": self.corpus.isolation_digest,
                 "updates": self.updates,
                 "cursor": self.cursor,
                 "last_loss": self.last_loss,
@@ -979,6 +1078,8 @@ def run_training(config: TrainConfig) -> Record:
         allow_tails=config.allow_tails,
         verify=True,
         load_soft=bool(config.distillation is not None and config.distillation.active),
+        clearance_bundle=config.clearance_bundle,
+        clearance_bundle_sha256=config.clearance_bundle_sha256,
     ) as corpus:
         will_calibrate = config.mode == "fresh" and config.calibration is not None
         model = load_w1m(
@@ -999,6 +1100,15 @@ def run_training(config: TrainConfig) -> Record:
         if will_calibrate and config.calibration is not None:
             if corpus.screened and config.calibration_corpus is None:
                 raise ValueError("screened fits require separate calibration")
+            if (
+                config.calibration_corpus is not None
+                and config.clearance_bundle is not None
+                and config.calibration_clearance_bundle is None
+            ):
+                raise ValueError(
+                    "portable training with calibration_corpus requires "
+                    "calibration_clearance_bundle"
+                )
             with (
                 TrainingCorpus(
                     config.calibration_corpus,
@@ -1007,6 +1117,8 @@ def run_training(config: TrainConfig) -> Record:
                     min_labels=config.min_labels,
                     verify=True,
                     calibration_only=True,
+                    clearance_bundle=config.calibration_clearance_bundle,
+                    clearance_bundle_sha256=config.calibration_clearance_bundle_sha256,
                 )
                 if config.calibration_corpus
                 else nullcontext(corpus)
@@ -1023,6 +1135,13 @@ def run_training(config: TrainConfig) -> Record:
                     raise ValueError(
                         "calibration requires matched targets and disjoint screened families"
                     )
+                if (
+                    calibration is not corpus
+                    and corpus.isolation_digest is not None
+                    and calibration.isolation_digest is not None
+                    and corpus.isolation_digest != calibration.isolation_digest
+                ):
+                    raise ValueError("fit and calibration corpora isolation receipts disagree")
                 cal_record = calibrate(
                     model,
                     calibration,

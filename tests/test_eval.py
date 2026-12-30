@@ -3,13 +3,16 @@ from pathlib import Path
 
 import pytest
 
+from bitdraft.config import qualified_runtime_env
+from bitdraft.data import isolation
 from bitdraft.eval import gate
 from bitdraft.eval.calibrate import calibration_arm, predict, tokens_per_round
-from bitdraft.eval.compare import Arm, Comparison, FilePin
+from bitdraft.eval.compare import Arm, Comparison, FilePin, run_comparison
 from bitdraft.eval.gate import RULES, balanced_general, drift_margin, judge, require_roster
 from bitdraft.eval.live import Sandbox, calls
 from bitdraft.eval.metrics import (
     by_scenario,
+    compact_json,
     length_band,
     native_counts,
     reconcile,
@@ -21,8 +24,24 @@ from bitdraft.eval.metrics import (
 )
 from bitdraft.eval.stats import against_baseline, interval, paired
 from bitdraft.eval.verifier import reduce_verifier_trace
-from bitdraft.io import Record, number, record, write_json
-from bitdraft.runtime.server import completion_payload, server_argv
+from bitdraft.io import (
+    Record,
+    canonical_json,
+    file_ref,
+    number,
+    read_json,
+    record,
+    sha256_file,
+    write_json,
+)
+from bitdraft.runtime.server import (
+    completion_payload,
+    cuda_identity,
+    parse_resident_memory,
+    request,
+    resident_memory,
+    server_argv,
+)
 
 
 def _gen(payload: Record, speculative: bool) -> Record:
@@ -393,3 +412,374 @@ def test_request_weighting_and_named_control(control: str) -> None:
     pair = record(record(result["comparisons"])["candidate/" + control])
     assert pair["groups"] == 2 and pair["speed_ratio"] == 2
     assert pair["acceptance_difference"] == 0.4
+
+
+def test_server_proxy_bypass_nonzero_gpu_and_multiline_memory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import http.server
+    import os
+    import stat
+    import sys
+    import textwrap
+    import threading
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, fmt: str, *args: object) -> None:
+            return
+
+        def do_GET(self) -> None:
+            body = b'{"status":"ok"}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    srv.daemon_threads = False
+    port = int(srv.server_address[1])
+    thread = threading.Thread(target=srv.serve_forever, daemon=True)
+    thread.start()
+    try:
+        monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:1")
+        monkeypatch.setenv("http_proxy", "http://127.0.0.1:1")
+        monkeypatch.setenv("ALL_PROXY", "http://127.0.0.1:1")
+        assert request(port, "health", timeout=5.0) == {"status": "ok"}
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        thread.join(timeout=5.0)
+
+    bin_dir = tmp_path / "smi-bin"
+    bin_dir.mkdir()
+    smi = bin_dir / "nvidia-smi"
+    smi.write_text(
+        f"#!{sys.executable}\n"
+        + textwrap.dedent(
+            """
+            import sys
+            args = sys.argv[1:]
+            idx = args[args.index("-i") + 1] if "-i" in args else "ALL"
+            if any("memory.used" in a for a in args):
+                print("3072")
+                print("1024")
+            else:
+                print(f"GPU-{idx}, 570.00, 16384 MiB, UUID-{idx}")
+            """
+        ).lstrip(),
+        encoding="utf-8",
+    )
+    smi.chmod(smi.stat().st_mode | stat.S_IXUSR)
+    monkeypatch.setenv("PATH", str(bin_dir) + os.pathsep + os.environ.get("PATH", ""))
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "1,2")
+    assert cuda_identity().strip() == "GPU-1, 570.00, 16384 MiB, UUID-1"
+    assert resident_memory() == pytest.approx(3072.0)
+    assert parse_resident_memory("2048\n1024\n") == pytest.approx(2048.0)
+    with pytest.raises(ValueError, match="empty resident memory"):
+        parse_resident_memory(" \n ")
+
+
+def test_compare_v15_runtime_env_library_maps_isolation_and_sampler_trials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_nvidia_smi: Path
+) -> None:
+    import stat
+    import sys
+    import textwrap
+
+    from tests.test_gate import _qualification
+
+    assert fake_nvidia_smi.is_file()
+    bin_dir = tmp_path / "rt-bin"
+    bin_dir.mkdir()
+    lib = bin_dir / "libggml.so"
+    lib.write_bytes(b"ELF-lib" + b"\x00" * 4096)
+    srv = bin_dir / "llama-server"
+    srv.write_text(
+        f"#!{sys.executable}\n"
+        + textwrap.dedent(
+            """
+            import http.server, json, mmap, os, signal, sys
+            from pathlib import Path
+
+            argv = sys.argv[1:]
+            port = int(argv[argv.index("--port") + 1])
+            drafter = argv[argv.index("-md") + 1] if "-md" in argv else None
+            spec_type = argv[argv.index("--spec-type") + 1]
+            f = (Path(__file__).resolve().parent / "libggml.so").open("rb")
+            m = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
+            env_out = {k: v for k, v in sorted(os.environ.items()) if k.startswith("BITDRAFT_")}
+            print("ENV=" + json.dumps(env_out, sort_keys=True), flush=True)
+            state = {"calls": 0, "gen": 0, "acc": 0}
+
+            class Handler(http.server.BaseHTTPRequestHandler):
+                def log_message(self, fmt: str, *args: object) -> None:
+                    return
+                def _send(self, payload: dict[str, object]) -> None:
+                    raw = json.dumps(payload).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.end_headers()
+                    self.wfile.write(raw)
+                def do_GET(self) -> None:
+                    self._send({"status": "ok"})
+                def do_POST(self) -> None:
+                    body = json.loads(self.rfile.read(int(self.headers["Content-Length"])).decode())
+                    if self.path == "/apply-template":
+                        self._send({"prompt": "user:hi"})
+                        return
+                    if self.path == "/tokenize":
+                        self._send({"tokens": [10, 11]})
+                        return
+                    state["calls"] += 1
+                    draft_n = 3 if drafter else 0
+                    draft_acc = 2 if drafter else 0
+                    if drafter:
+                        state["gen"] += draft_n
+                        state["acc"] += draft_acc
+                        print(
+                            f"#calls(b,g,a) = {state['calls']} {state['calls']} {state['calls']}, "
+                            f"#gen drafts = {state['calls']}, #acc drafts = {state['calls']}, "
+                            f"#gen tokens = {state['gen']}, #acc tokens = {state['acc']}",
+                            flush=True,
+                        )
+                    self._send(
+                        {
+                            "tokens": [1, 2, 99],
+                            "content": "ok",
+                            "stop_type": "eos",
+                            "stopping_word": "",
+                            "truncated": False,
+                            "stop": True,
+                            "tokens_predicted": 3,
+                            "tokens_evaluated": 2,
+                            "generation_settings": {
+                                "seed": body["seed"],
+                                "top_k": body["top_k"],
+                                "n_predict": body["n_predict"],
+                                "temperature": body["temperature"],
+                                "top_p": body["top_p"],
+                                "min_p": body["min_p"],
+                                "ignore_eos": False,
+                                "grammar": "",
+                                "repeat_penalty": 1.0,
+                                "frequency_penalty": 0.0,
+                                "presence_penalty": 0.0,
+                                "dynatemp_range": 0.0,
+                                "speculative.types": spec_type,
+                            },
+                            "timings": {
+                                "draft_n": draft_n,
+                                "draft_n_accepted": draft_acc,
+                                "prompt_ms": 1.0,
+                                "predicted_ms": 2.0,
+                                "cache_n": 0,
+                                "prompt_n": 2,
+                                "predicted_n": 3,
+                            },
+                        }
+                    )
+
+            server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
+            signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(SystemExit(0)))
+            try:
+                server.serve_forever(poll_interval=0.01)
+            except SystemExit:
+                pass
+            finally:
+                server.server_close()
+                m.close()
+                f.close()
+            """
+        ).lstrip(),
+        encoding="utf-8",
+    )
+    srv.chmod(srv.stat().st_mode | stat.S_IXUSR)
+
+    target_path = tmp_path / "target.gguf"
+    target_path.write_bytes(b"q4km-target")
+    cand_path = tmp_path / "cand.gguf"
+    cand_path.write_bytes(b"q4km-cand")
+    wl_path = write_json(
+        tmp_path / "wl.json",
+        {
+            "schema": 1,
+            "tasks": [
+                {
+                    "id": "t0",
+                    "group": "g0",
+                    "role": "dev",
+                    "category": "math",
+                    "scenario": "general",
+                    "messages": [{"role": "user", "content": "hi"}],
+                    "output_cap": 8,
+                }
+            ],
+        },
+    )
+    binary_ref = file_ref(srv)
+    lib_ref = file_ref(lib)
+    source_ref = file_ref(
+        write_json(tmp_path / "runtime.json", {"artifacts": [binary_ref, lib_ref]})
+    )
+    base_spec: Record = {
+        "schema": "native-comparison-v1",
+        "source": source_ref,
+        "binary": binary_ref,
+        "libraries": [lib_ref],
+        "target": file_ref(target_path),
+        "arms": [
+            {"name": "target", "drafter": None},
+            {"name": "cand", "drafter": file_ref(cand_path)},
+        ],
+        "workload": file_ref(wl_path),
+        "role": "dev",
+        "tier": "pilot",
+        "repeats": 1,
+        "warmups": 0,
+        "context": 4096,
+        "depth": 3,
+        "runtime_env": "qualified",
+    }
+
+    # Reject p1f0 in runtime_env
+    bad_p1f0 = write_json(
+        tmp_path / "p1f0.json",
+        base_spec
+        | {"runtime_env": {"BITDRAFT_PACK_DRAFT": "1", "BITDRAFT_PACK_FA_CONSISTENT": "0"}},
+    )
+    with pytest.raises(ValueError, match="unsafe p1f0"):
+        Comparison.load(bad_p1f0)
+
+    # E02/E10: reject non-approved or non-BITDRAFT_* keys in runtime_env
+    for bad_key, bad_val in (
+        ("CUDA_VISIBLE_DEVICES", "1"),
+        ("GGML_CUDA_DECODE_CONSISTENT", "0"),
+        ("LD_LIBRARY_PATH", "/tmp/evil"),
+        ("BITDRAFT_GPU_TOP1_FORCE_FALLBACK", "1"),
+        ("UNAPPROVED_VAR", "1"),
+    ):
+        bad_env = write_json(
+            tmp_path / f"bad-env-{bad_key}.json",
+            base_spec | {"runtime_env": {bad_key: bad_val}},
+        )
+        with pytest.raises(ValueError, match="approved BITDRAFT_\\* variables"):
+            Comparison.load(bad_env)
+
+    # E02/E10: reject runtime_env on frozen v1 gate tier
+    gate_wl = write_json(
+        tmp_path / "gate-wl.json",
+        {
+            "schema": 1,
+            "tasks": [
+                {
+                    "id": "g0",
+                    "group": "g0",
+                    "role": "confirmation",
+                    "category": "math",
+                    "scenario": "general",
+                    "messages": [{"role": "user", "content": "hi"}],
+                    "output_cap": 8,
+                }
+            ],
+        },
+    )
+    gate_base = base_spec | {"role": "confirmation", "tier": "gate", "workload": file_ref(gate_wl)}
+    for bad_gate_env in ("qualified", {"BITDRAFT_GPU_TOP1": "1"}, None):
+        bad_gate = write_json(
+            tmp_path / f"bad-gate-{type(bad_gate_env).__name__}.json",
+            gate_base | {"runtime_env": bad_gate_env},
+        )
+        with pytest.raises(ValueError, match="not permitted on the frozen v1 gate"):
+            Comparison.load(bad_gate)
+
+    # Approved BITDRAFT_* dict in non-gate comparison is accepted
+    ok_custom_env = write_json(
+        tmp_path / "ok-custom-env.json",
+        base_spec | {"runtime_env": {"BITDRAFT_GPU_TOP1": "1", "BITDRAFT_PREFILL": "1"}},
+    )
+    assert Comparison.load(ok_custom_env).env_dict() == {
+        "BITDRAFT_GPU_TOP1": "1",
+        "BITDRAFT_PREFILL": "1",
+    }
+
+    # Reject mismatched sampler trials against sibling specification.json
+    sampler_dir = tmp_path / "sampler"
+    sampler_dir.mkdir()
+    qual = _qualification(base_spec) | {"library_sha256": {"libggml.so": lib_ref["sha256"]}}
+    qual_path = write_json(sampler_dir / "result.json", qual)
+    write_json(sampler_dir / "specification.json", {"schema": 1, "device": "cuda", "trials": 20000})
+    bad_trials_spec = write_json(
+        tmp_path / "bad-trials.json",
+        base_spec
+        | {
+            "sampling": {
+                "temperature": 0.7,
+                "top_p": 0.9,
+                "top_k": 0,
+                "min_p": 0.0,
+                "seeds": [9201],
+                "qualification": file_ref(qual_path),
+            }
+        },
+    )
+    with pytest.raises(ValueError, match="distribution test"):
+        Comparison.load(bad_trials_spec).verify()
+
+    # Run comparison with isolation.TARGET matched so isolation_sha256 is bound in result.json
+    monkeypatch.setattr(isolation, "TARGET", sha256_file(target_path))
+    monkeypatch.setattr(isolation, "CURRENT", tmp_path / "current.json")
+    monkeypatch.setattr(isolation, "SNAPSHOT", sha256_file(write_json(tmp_path / "snap", {})))
+    write_json(tmp_path / "bank", {})
+    iso_dir = tmp_path / "iso"
+    iso_raw: Record = {
+        "schema": isolation.POLICY,
+        "snapshot": file_ref(tmp_path / "snap"),
+        "banks": [file_ref(tmp_path / "bank")],
+        "workloads": [file_ref(wl_path)],
+        "streams": [],
+        "dev": [],
+    }
+    iso_spec = write_json(iso_dir / "plan.json", iso_raw)
+    from bitdraft.data.protection import canonical_identity
+
+    iso_rep = write_json(
+        iso_dir / "report.json", {"binding": canonical_identity([isolation.POLICY, iso_raw])}
+    )
+    iso_rev = write_json(
+        iso_dir / "review.json",
+        {
+            "report_sha256": sha256_file(iso_rep),
+            "semantic_review": "clear",
+            "reviewer": "fixture",
+        },
+    )
+    iso_rcpt = write_json(
+        iso_dir / "receipt.json",
+        {
+            "schema": isolation.POLICY,
+            "spec": file_ref(iso_spec),
+            "report": file_ref(iso_rep),
+            "review": file_ref(iso_rev),
+            "quarantined": [],
+            "dependencies": [],
+            "dev": [],
+            "admissions": [],
+        },
+    )
+    write_json(
+        tmp_path / "current.json",
+        {"inventory": isolation.inventory_hashes(iso_raw), "receipt": file_ref(iso_rcpt)},
+    )
+    out = tmp_path / "cmp-out"
+    res = run_comparison(write_json(tmp_path / "cmp.json", base_spec), out)
+    expected_env = qualified_runtime_env(1, speculative=True)
+    assert res["runtime_env"] == expected_env
+    assert res["isolation_sha256"] == sha256_file(iso_rcpt)
+    cmd = read_json(out / "0-0-target/command.json")
+    assert cmd["runtime_env"] == expected_env
+    log = (out / "0-0-cand/server.log").read_text(encoding="utf-8")
+    assert "ENV=" + json.dumps(expected_env, sort_keys=True) in log
+    assert read_json(out / "0-0-cand/release.json") == {"returncode": 0, "reaped": True}
+    assert compact_json(res) and canonical_json(res)

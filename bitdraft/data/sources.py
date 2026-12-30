@@ -45,7 +45,9 @@ TRAINING_FILES: dict[str, dict[str, str]] = {
         "07ea5d70a45c298c38fd518ecb8f4d8834b83ca58cff93f0f10a91874302b6f4": "data/chat-00009-of-00012.parquet",
         "13f27d0c2e84e60c22641ad7ffbeb6117ea1e7be24de12546e768db9e82fae3f": "data/code-00001-of-00002.parquet",
     },
-    "oasst1": {},
+    "oasst1": {
+        "bbfadf5ed1278ba2208c837fdcad865adf65f5df55d80abadab2745db13fcb5e": "data/train-00000-of-00001-b42a775f407cee45.parquet"
+    },
     "oasst2-trees": {
         "7a886a16ccfc1173c4f00a6897523e3c95b2785a86ee44a18a98f4f2807ee29b": "2023-11-05_oasst2_ready.trees.jsonl.gz"
     },
@@ -61,7 +63,22 @@ TRAINING_FILES: dict[str, dict[str, str]] = {
     "qasper": {
         "a28fdf966db827bcee3d873107d6b6669864fb7ca8fbf73a192f5e39191bdb5a": "qasper-train-dev-v0.3.tgz"
     },
-    "swe-hero": {},
+    "swe-hero": {
+        "5149ba06dc7bcfe2fc01a20036e35cd535fde91840253c15bc070d95cf217be6": "data/train-00000-of-00014.parquet",
+        "93eea922fc3b77176541ff51e4a7774a910332008c99a885ec9dfe6c3a501803": "data/train-00001-of-00014.parquet",
+        "82fa1c11dcb959bf7442a013202a0e2d0e13b010fa8f43a8374961734759fc59": "data/train-00002-of-00014.parquet",
+        "8951f4d4d2e3fc4c3355fbce296a774320be92d9a1a06fc4fe40ed5c9efca58a": "data/train-00003-of-00014.parquet",
+        "a086aea4c6e1336612cbe33ed381913aa2b3af8833b8f6880fc6b10f3f8c7f3f": "data/train-00004-of-00014.parquet",
+        "368086731fbc2be0325504dea98b2da246748a741bf7407c14a469334365519b": "data/train-00005-of-00014.parquet",
+        "a74b60b8eacdf5fe57b77dc90bcaf7498fc936d762c73e741d681e4c5089eaff": "data/train-00006-of-00014.parquet",
+        "c4cbe1709237ba81499de533b90d0007578797bebf61be571eba42f7bd88d123": "data/train-00007-of-00014.parquet",
+        "b523c6f9db86fc289d872558210db619b2ab3736f0592fdb4c56449efb4adc26": "data/train-00008-of-00014.parquet",
+        "e608a33f616ce1c5322c6e72981fc78cf9eb4e56ac3ccf8950099e2bfac299d3": "data/train-00009-of-00014.parquet",
+        "bf5e920077bf721832ab9fc34d1ea9275ed4cb8b5a2355bff2b6b2f598c199de": "data/train-00010-of-00014.parquet",
+        "2f80d4bdba8ca57af6f8740ebc6185c1d691afd39c92430a2cc18cadb58f0f8e": "data/train-00011-of-00014.parquet",
+        "529244ce0c3465c022565e8c6eeb3ef3d6b2981cabfb76dbed4f02c4f782722d": "data/train-00012-of-00014.parquet",
+        "936b195ed11b2b9be2e60cf9cb274dfc2f31d07745cbd6144658da988ce295a9": "data/train-00013-of-00014.parquet",
+    },
     "swe-rebench": {
         "14048dd1fcd22ce094b6e85f8a38f223a9ef1327031aaaad052804870212efa1": "trajectories.parquet"
     },
@@ -76,6 +93,10 @@ TRAINING_FILES: dict[str, dict[str, str]] = {
 }
 
 COMPANIONS: dict[str, tuple[str, str]] = {
+    "swe-hero": (
+        "tools.json",
+        "d0f46e87e8d6b6d4eef8c01d6add2674ecaaff1260e08df5a4c2b162824c593c",
+    ),
     "swe-rebench": (
         "tools.json",
         "d13c473da05d5cd18f6d2fb23146015585f4159fb64cb819fdc9dd8948caae9d",
@@ -87,6 +108,24 @@ COMPANIONS: dict[str, tuple[str, str]] = {
 }
 
 ADMITTED_LICENSES = {"cc by 4.0", "cc-by-4.0", "odc-by", "odc by"}
+CANONICAL_NEMOTRON_LICENSES: dict[str, str] = {
+    "cc by 4.0": "cc-by-4.0",
+    "cc-by-4.0": "cc-by-4.0",
+    "odc-by": "odc-by",
+    "odc by": "odc-by",
+}
+EXCLUDED_13_TRAIN_SOURCES = frozenset({"wildchat", "commitpack", "commitpackft"})
+EXCLUDED_13_TRAIN_REPOSITORIES = frozenset({"allenai/wildchat-4.8m", "bigcode/commitpackft"})
+
+
+def is_excluded_13_train_source(source: object, repository: object = None) -> bool:
+    if isinstance(source, str) and source.strip().lower() in EXCLUDED_13_TRAIN_SOURCES:
+        return True
+    return (
+        isinstance(repository, str) and repository.strip().lower() in EXCLUDED_13_TRAIN_REPOSITORIES
+    )
+
+
 COMPETITION_MATH = re.compile(r"\\boxed|olympiad|AIME|AMC\b|IMO\b", re.IGNORECASE)
 MULTILINGUAL_PROMPT_CHARACTERS = 4000
 NEMOTRON_LANGUAGES = {
@@ -100,12 +139,12 @@ PG19_TASKS = (
     (
         "documents",
         "summary",
-        "Summarize the following excerpt from a book. Cover the main events, characters and themes.\n\n",
+        "Summarize the following excerpt from a book. Cover the main topics, events, and themes.\n\n",
     ),
     (
         "documents",
         "question",
-        "Read the following excerpt from a book and answer: who are the main characters, and how does each change over the excerpt?\n\n",
+        "Read the following excerpt from a book and explain its main subject, key arguments or developments, and supporting details.\n\n",
     ),
     (
         "structured",
@@ -143,16 +182,78 @@ CLOSED_MODEL_GENERATORS = re.compile(
 OASST2_AMBIGUOUS_PII: ContextVar[int] = ContextVar("oasst2_ambiguous_pii", default=0)
 
 
-def _has_control_tokens(messages: list[Record]) -> bool:
+def has_control_tokens(messages: list[Record], tools: list[Record] | None = None) -> bool:
     for message in messages:
-        content = message.get("content")
-        if isinstance(content, str) and any(token in content for token in CONTROL_TOKENS):
-            return True
+        for field in ("content", "name"):
+            value = message.get(field)
+            if isinstance(value, str) and any(token in value for token in CONTROL_TOKENS):
+                return True
         if message.get("tool_calls"):
             serialized = json.dumps(message["tool_calls"], ensure_ascii=False)
             if any(token in serialized for token in CONTROL_TOKENS):
                 return True
+    if tools:
+        serialized_tools = json.dumps(tools, ensure_ascii=False)
+        if any(token in serialized_tools for token in CONTROL_TOKENS):
+            return True
     return False
+
+
+def _has_control_tokens(messages: list[Record]) -> bool:
+    return has_control_tokens(messages)
+
+
+_SENTENCE_END = re.compile(r"[.!?][\"'\)\]]*(?=\s)")
+
+
+def _snap_excerpt(text: str, start: int, length: int) -> str:
+    n = len(text)
+    if start < 0 or start >= n or length <= 0:
+        return ""
+    s = start
+    if s > 0:
+        search_end = min(n, s + max(256, length // 10))
+        window = text[s:search_end]
+        para = window.find("\n\n")
+        if para >= 0:
+            s = s + para + 2
+        else:
+            sent = _SENTENCE_END.search(window)
+            if sent is not None:
+                s = s + sent.end()
+            else:
+                nl = window.find("\n")
+                if nl >= 0:
+                    s = s + nl + 1
+                elif not text[s - 1].isspace():
+                    while s < n and not text[s].isspace():
+                        s += 1
+        while s < n and text[s].isspace():
+            s += 1
+    if s >= n:
+        return ""
+    raw_end = min(n, s + length)
+    e = raw_end
+    if e < n:
+        min_end = max(s + max(1, length // 2), raw_end - max(512, length // 5))
+        tail = text[min_end:raw_end]
+        para_idx = tail.rfind("\n\n")
+        if para_idx >= 0:
+            e = min_end + para_idx
+        else:
+            sent_matches = list(_SENTENCE_END.finditer(tail))
+            if sent_matches:
+                e = min_end + sent_matches[-1].end()
+            else:
+                nl_idx = tail.rfind("\n")
+                if nl_idx >= 0:
+                    e = min_end + nl_idx
+                elif not text[e].isspace():
+                    back = e
+                    while back > s and not text[back - 1].isspace():
+                        back -= 1
+                    e = back
+    return text[s:e].strip()
 
 
 def _unique_pairs(pairs: list[tuple[str, object]]) -> Record:
@@ -199,8 +300,10 @@ def candidate(
     subtype: str,
     messages: list[Record],
     tools: list[Record] | None = None,
+    *,
+    source_license: str | None = None,
 ) -> Record:
-    return {
+    row: Record = {
         "id": source + "-" + canonical_identity({"key": key})[:24],
         "source": source,
         "source_key": key,
@@ -211,6 +314,9 @@ def candidate(
         "tools": tools or [],
         "prior_use": "unknown",
     }
+    if source_license is not None:
+        row["source_license"] = source_license
+    return row
 
 
 def ultrachat_label(first: str) -> tuple[str, str] | None:
@@ -361,6 +467,7 @@ def glaive(path: Path) -> Iterator[Record]:
                 subtype,
                 prefixes[subtype][-1],
                 tools,
+                source_license="apache-2.0",
             )
 
 
@@ -396,7 +503,13 @@ def qasper(path: Path) -> Iterator[Record]:
             + question
         )
         yield candidate(
-            "qasper", key, key, "documents", "paper_qa", [{"role": "user", "content": content}]
+            "qasper",
+            key,
+            key,
+            "documents",
+            "paper_qa",
+            [{"role": "user", "content": content}],
+            source_license="cc-by-4.0",
         )
 
 
@@ -453,7 +566,10 @@ def commitpack(path: Path, *, repository_aliases: bool = False) -> Iterator[Reco
             "editing",
             [{"role": "user", "content": content}],
         )
-        result["source_license"] = row["license"]
+        row_license = string(row["license"])
+        result["source_license"] = row_license
+        result["repository_license"] = row_license
+        result["repo_name"] = names[0]
         if repository_aliases:
             result["aliases"] = components[group]
             result["split"] = "repository:" + group
@@ -553,7 +669,8 @@ def chat_label(text: str) -> tuple[str, str]:
 
 def nemotron(path: Path) -> Iterator[Record]:
     for row in parquet_rows(path):
-        if string(row["license"]).lower() not in ADMITTED_LICENSES:
+        canonical_license = CANONICAL_NEMOTRON_LICENSES.get(string(row["license"]).strip().lower())
+        if canonical_license is None:
             continue
         messages = prompt_messages([record(v) for v in sequence(row["messages"])])
         if messages is None:
@@ -573,7 +690,15 @@ def nemotron(path: Path) -> Iterator[Record]:
         else:
             continue
         key = string(row["uuid"])
-        yield candidate("nemotron-" + split, key, key, category, subtype, messages)
+        yield candidate(
+            "nemotron-" + split,
+            key,
+            key,
+            category,
+            subtype,
+            messages,
+            source_license=canonical_license,
+        )
 
 
 def wildchat(path: Path) -> Iterator[Record]:
@@ -593,7 +718,13 @@ def wildchat(path: Path) -> Iterator[Record]:
             category, subtype = chat_label(first)
         key = string(row["conversation_hash"])
         yield candidate(
-            "wildchat", key, key, category, subtype, [{"role": "user", "content": first}]
+            "wildchat",
+            key,
+            key,
+            category,
+            subtype,
+            [{"role": "user", "content": first}],
+            source_license="odc-by",
         )
 
 
@@ -665,7 +796,13 @@ def oasst2_trees(path: Path) -> Iterator[Record]:
             category, subtype = chat_label(text) if language == "en" else ("multilingual", language)
             key = string(tree["message_tree_id"])
             yield candidate(
-                "oasst2", key, key, category, subtype, [{"role": "user", "content": text}]
+                "oasst2",
+                key,
+                key,
+                category,
+                subtype,
+                [{"role": "user", "content": text}],
+                source_license="apache-2.0",
             )
 
 
@@ -815,7 +952,15 @@ def oasst1(
             ]
             if _has_control_tokens(messages):
                 continue
-            row = candidate("oasst1", tree_id, tree_id, category, subtype, messages)
+            row = candidate(
+                "oasst1",
+                tree_id,
+                tree_id,
+                category,
+                subtype,
+                messages,
+                source_license="apache-2.0",
+            )
             row["branch"] = ids
             row["aliases"] = ids
             yield row
@@ -823,7 +968,15 @@ def oasst1(
             single_messages: list[Record] = [{"role": "user", "content": root_text}]
             if _has_control_tokens(single_messages):
                 continue
-            row = candidate("oasst1", tree_id, tree_id, category, subtype, single_messages)
+            row = candidate(
+                "oasst1",
+                tree_id,
+                tree_id,
+                category,
+                subtype,
+                single_messages,
+                source_license="apache-2.0",
+            )
             row["aliases"] = [string(root["message_id"])]
             yield row
 
@@ -890,7 +1043,13 @@ def aya(path: Path) -> Iterator[Record]:
             continue
         key = canonical_identity({"aya": text})
         yield candidate(
-            "aya", key, key, "multilingual", language.lower(), [{"role": "user", "content": text}]
+            "aya",
+            key,
+            key,
+            "multilingual",
+            language.lower(),
+            [{"role": "user", "content": text}],
+            source_license="apache-2.0",
         )
 
 
@@ -899,7 +1058,13 @@ def gsm8k(path: Path) -> Iterator[Record]:
         text = text_field(row["question"]).strip()
         key = canonical_identity({"gsm8k": text})
         yield candidate(
-            "gsm8k", key, key, "reasoning", "arithmetic", [{"role": "user", "content": text}]
+            "gsm8k",
+            key,
+            key,
+            "reasoning",
+            "arithmetic",
+            [{"role": "user", "content": text}],
+            source_license="mit",
         )
 
 
@@ -910,7 +1075,13 @@ def orca_math(path: Path) -> Iterator[Record]:
             continue
         key = canonical_identity({"orca-math": text})
         yield candidate(
-            "orca-math", key, key, "reasoning", "arithmetic", [{"role": "user", "content": text}]
+            "orca-math",
+            key,
+            key,
+            "reasoning",
+            "arithmetic",
+            [{"role": "user", "content": text}],
+            source_license="mit",
         )
 
 
@@ -921,7 +1092,13 @@ def oss_instruct(path: Path) -> Iterator[Record]:
             continue
         key = canonical_identity({"oss-instruct": text})
         yield candidate(
-            "oss-instruct", key, key, "code", "generation", [{"role": "user", "content": text}]
+            "oss-instruct",
+            key,
+            key,
+            "code",
+            "generation",
+            [{"role": "user", "content": text}],
+            source_license="odc-by",
         )
 
 
@@ -937,7 +1114,9 @@ def pg19(path: Path) -> Iterator[Record]:
             lengths = [PG19_CHARACTERS[0]]
         index = int(canonical_identity({"book": book})[:8], 16) % len(lengths)
         characters = lengths[index]
-        excerpt = text[start : start + characters]
+        excerpt = _snap_excerpt(text, start, characters)
+        if len(excerpt) < PG19_CHARACTERS[0] // 3:
+            continue
         category, subtype, instruction = PG19_TASKS[
             int(canonical_identity({"book": book, "length": characters})[:4], 16) % len(PG19_TASKS)
         ]
@@ -948,6 +1127,7 @@ def pg19(path: Path) -> Iterator[Record]:
             category,
             subtype,
             [{"role": "user", "content": instruction + excerpt}],
+            source_license="apache-2.0; public-domain texts",
         )
 
 
@@ -958,7 +1138,7 @@ def govreport(path: Path) -> Iterator[Record]:
         choice = int(key[:4], 16)
         characters = GOVREPORT_CHARACTERS[choice % len(GOVREPORT_CHARACTERS)]
         category, subtype, instruction = GOVREPORT_TASKS[(choice // 7) % len(GOVREPORT_TASKS)]
-        excerpt = report[:characters]
+        excerpt = _snap_excerpt(report, 0, characters)
         if len(excerpt) < 4000:
             continue
         yield candidate(
@@ -968,6 +1148,7 @@ def govreport(path: Path) -> Iterator[Record]:
             category,
             subtype,
             [{"role": "user", "content": instruction + excerpt}],
+            source_license="US government works",
         )
 
 
@@ -1254,7 +1435,16 @@ def sharegpt_tools(
         first_key = canonical_identity({source: messages, "tools": tools})
         families = tool_families(tools)
         if not multi_turn:
-            item = candidate(source, first_key, first_key, "tools", "tool_request", messages, tools)
+            item = candidate(
+                source,
+                first_key,
+                first_key,
+                "tools",
+                "tool_request",
+                messages,
+                tools,
+                source_license="apache-2.0",
+            )
             item["split"] = families[0]
             item["aliases"] = families
             yield item
@@ -1269,18 +1459,36 @@ def sharegpt_tools(
                 preferred = "tool_result" if bucket < 7 else "tool_followup"
                 subtype = preferred if prefixes.get(preferred) else available[0]
                 candidate_messages = prefixes[subtype][-1]
-                if not _has_control_tokens(candidate_messages):
+                if not has_control_tokens(candidate_messages, tools):
                     chosen_messages = candidate_messages
         if chosen_messages is not None and len(chosen_messages) > 1:
             first_id = source + "-" + canonical_identity({"key": first_key})[:24]
             key = canonical_identity({source: chosen_messages, "tools": tools})
-            item = candidate(source, key, first_key, "tools", subtype, chosen_messages, tools)
+            item = candidate(
+                source,
+                key,
+                first_key,
+                "tools",
+                subtype,
+                chosen_messages,
+                tools,
+                source_license="apache-2.0",
+            )
             item["split"] = families[0]
             item["aliases"] = [*families, first_id, first_key]
             item["turn_count"] = len(chosen_messages)
             yield item
         else:
-            item = candidate(source, first_key, first_key, "tools", "tool_request", messages, tools)
+            item = candidate(
+                source,
+                first_key,
+                first_key,
+                "tools",
+                "tool_request",
+                messages,
+                tools,
+                source_license="apache-2.0",
+            )
             item["split"] = families[0]
             item["aliases"] = families
             item["turn_count"] = 1
@@ -1358,6 +1566,7 @@ def _openhands_trajectories(
         steps = [record(v) for v in sequence(raw_steps)]
         messages: list[Record] = []
         cuts: list[int] = []
+        pending_calls: list[str] = []
         size = 0
         for step in steps:
             role = string(step["role"])
@@ -1372,17 +1581,25 @@ def _openhands_trajectories(
                 if isinstance(calls, str) and calls.strip():
                     calls = parse_json(calls)
                 if calls:
-                    message["tool_calls"] = [openhands_call(v) for v in sequence(calls)]
+                    parsed_calls = [openhands_call(v) for v in sequence(calls)]
+                    message["tool_calls"] = parsed_calls
+                    pending_calls = [string(call["id"]) for call in parsed_calls]
+                else:
+                    pending_calls.clear()
                 messages.append(message)
             elif role == "tool":
+                call_id = text_field(step.get("tool_call_id"))
+                if not call_id and pending_calls:
+                    call_id = pending_calls.pop(0)
                 messages.append(
                     {
                         "role": "tool",
                         "content": content,
-                        "tool_call_id": text_field(step.get("tool_call_id")),
+                        "tool_call_id": call_id,
                     }
                 )
             elif role in {"system", "user"}:
+                pending_calls.clear()
                 messages.append({"role": role, "content": content})
             size += len(content)
         if not cuts:
@@ -1392,18 +1609,28 @@ def _openhands_trajectories(
             continue
         cut = cuts[int(canonical_identity({"cut": instance})[:4], 16) % len(cuts)]
         trimmed = messages[:cut]
-        if reject_control_tokens and _has_control_tokens(trimmed):
+        if reject_control_tokens and has_control_tokens(trimmed, tools):
             continue
         candidate_row = candidate(
-            source, instance, instance, "agentic", "session_turn", trimmed, tools
+            source,
+            instance,
+            instance,
+            "agentic",
+            "session_turn",
+            trimmed,
+            tools,
+            source_license="cc-by-4.0",
         )
         repo_alias = "repository:" + repository.lower()
         candidate_row["aliases"] = (
             [repo_alias, "issue:" + instance.lower()] if issue_alias else [repo_alias]
         )
         candidate_row["split"] = repo_alias
+        candidate_row["repo_name"] = repository
+        candidate_row["trajectory_sha256"] = canonical_identity(steps)
+        candidate_row["cut"] = cut
         if row.get("license") is not None:
-            candidate_row["source_license"] = string(row["license"])
+            candidate_row["repository_license"] = string(row["license"])
         yield candidate_row
 
 
@@ -1476,7 +1703,7 @@ ADAPTERS: dict[str, tuple[str, str, str, Callable[[Path], Iterator[Record]]]] = 
     "oasst1": (
         "OpenAssistant/oasst1",
         "apache-2.0",
-        "pending-pin",
+        "fdf72ae0827c1cda404aff25b6603abec9e3399b",
         oasst1,
     ),
     "oasst2-trees": (
@@ -1507,7 +1734,7 @@ ADAPTERS: dict[str, tuple[str, str, str, Callable[[Path], Iterator[Record]]]] = 
     "swe-hero": (
         "nvidia/SWE-Hero-openhands-trajectories",
         "cc-by-4.0",
-        "pending-pin",
+        "150bc119e52c647216fce285fd801f16b6fd745b",
         swe_hero_training,
     ),
     "swe-rebench": (

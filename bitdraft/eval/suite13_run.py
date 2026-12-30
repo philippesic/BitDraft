@@ -1,4 +1,5 @@
 import re
+import struct
 from collections import defaultdict
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -9,6 +10,7 @@ from pathlib import Path
 import bitdraft.data.isolation as isolation
 from bitdraft.data.protection import has_heldout_record_identity
 from bitdraft.data.tokenizer import Tokenizer
+from bitdraft.eval.compare import code_digest
 from bitdraft.eval.metrics import json_sha256
 from bitdraft.eval.suite13 import (
     BINS,
@@ -81,7 +83,19 @@ ARM_KEYS = frozenset({"path", "sha256", "format", "witness", "shortlist", "train
 TRAINING_REQUIRED = frozenset(
     {"mode", "teacher_sha256", "corpus_sha256", "precision_class", "training_run"}
 )
-TRAINING_OPTIONAL = frozenset({"parent_model_sha256"})
+TRAINING_OPTIONAL = frozenset(
+    {
+        "parent_model_sha256",
+        "train_result",
+        "shortlist_receipt",
+        "wsp_export",
+        "wsp_verify",
+        "isolation_receipt",
+    }
+)
+WSP_EXPORT_SCHEMA = "bitdraft-wsp-export-v1"
+WSP_VERIFY_SCHEMA = "bitdraft-wsp-verify-v1"
+SHORTLIST_RECEIPT_SCHEMA = "vocabulary-shortlist-v1"
 _ACTIVE_RUNTIME: ContextVar[Path | None] = ContextVar("_ACTIVE_RUNTIME", default=None)
 
 
@@ -147,6 +161,254 @@ def _manifest_bound_pin(
     return dict(path=rel, sha256=digest)
 
 
+def _parse_rel_pin(root: Path, raw: object, reason: str) -> tuple[str, Path, str]:
+    pin = record(raw)
+    require(set(pin) == {"path", "sha256"}, reason)
+    rel, resolved = _relative_under_root(root, pin["path"], reason)
+    digest = _hex64(pin["sha256"], reason)
+    require(sha256_file(resolved) == digest, reason)
+    return rel, resolved, digest
+
+
+def _parse_arm_provenance(
+    root: Path,
+    arm: str,
+    witness: str,
+    arm_sha: str,
+    target_sha: str,
+    corpus_sha: str,
+    block_count: int | None,
+    tr: Row,
+) -> Row | None:
+    has_tr = tr.get("train_result") is not None
+    has_sl = tr.get("shortlist_receipt") is not None
+    has_we = tr.get("wsp_export") is not None
+    has_wv = tr.get("wsp_verify") is not None
+    has_iso = tr.get("isolation_receipt") is not None
+    if not (has_tr or has_sl or has_we or has_wv or has_iso):
+        return None
+    if has_we or has_wv:
+        require(
+            witness == "wsp",
+            f"WSP provenance receipts are only allowed on WSP arms ({arm})",
+        )
+        require(has_tr, f"WSP provenance requires pinned train_result for {arm}")
+        require(
+            has_we and has_wv, f"WSP provenance requires both wsp_export and wsp_verify for {arm}"
+        )
+    if has_sl:
+        require(has_tr, f"shortlist_receipt requires pinned train_result for {arm}")
+    prov: Row = {}
+    tr_iso_sha: str | None = None
+    if has_tr:
+        tr_rel, tr_path, tr_sha = _parse_rel_pin(
+            root, tr["train_result"], f"invalid train_result pin for {arm}"
+        )
+        tr_doc = read_json(tr_path)
+        require(
+            tr_doc.get("outcome") == "budget-reached",
+            f"train_result for {arm} did not reach budget",
+        )
+        updates = integer(tr_doc["updates"])
+        require(updates > 0, f"train_result for {arm} requires positive updates")
+        tr_target = _hex64(
+            tr_doc.get("target_sha256"), f"train_result for {arm} missing target_sha256"
+        )
+        require(tr_target == target_sha, f"train_result target_sha256 mismatch for {arm}")
+        doc_corpus = tr_doc.get("corpus_sha256")
+        clocks_raw = tr_doc.get("clocks")
+        clocks_dataset = record(clocks_raw).get("dataset") if clocks_raw is not None else None
+        corpus_candidates: set[str] = set()
+        if doc_corpus is not None:
+            corpus_candidates.add(
+                _hex64(doc_corpus, f"invalid train_result corpus_sha256 for {arm}")
+            )
+        if clocks_dataset is not None:
+            corpus_candidates.add(
+                _hex64(clocks_dataset, f"invalid train_result clocks.dataset for {arm}")
+            )
+        require(
+            len(corpus_candidates) == 1 and next(iter(corpus_candidates)) == corpus_sha,
+            f"train_result corpus_sha256 mismatch for {arm}",
+        )
+        exp_rec = record(tr_doc["export"])
+        export_sha = _hex64(exp_rec.get("sha256"), f"train_result for {arm} missing export sha256")
+        recipe = (
+            _hex64(tr_doc["recipe"], f"invalid recipe in train_result for {arm}")
+            if tr_doc.get("recipe") is not None
+            else None
+        )
+        if tr_doc.get("isolation_receipt_sha256") is not None:
+            tr_iso_sha = _hex64(
+                tr_doc["isolation_receipt_sha256"],
+                f"invalid train_result isolation_receipt_sha256 for {arm}",
+            )
+        prov["train_result"] = dict(
+            path=tr_rel,
+            sha256=tr_sha,
+            outcome="budget-reached",
+            updates=updates,
+            target_sha256=tr_target,
+            corpus_sha256=corpus_sha,
+            export_sha256=export_sha,
+            **({"recipe": recipe} if recipe is not None else {}),
+            **({"isolation_receipt_sha256": tr_iso_sha} if tr_iso_sha is not None else {}),
+        )
+        valid_upstream_shas: set[str] = {export_sha}
+        if has_sl:
+            sl_rel, sl_path, sl_sha = _parse_rel_pin(
+                root, tr["shortlist_receipt"], f"invalid shortlist_receipt pin for {arm}"
+            )
+            sl_doc = read_json(sl_path)
+            require(
+                sl_doc.get("schema") == SHORTLIST_RECEIPT_SCHEMA,
+                f"invalid shortlist_receipt schema for {arm}",
+            )
+            sl_exp_sha = _hex64(
+                record(sl_doc["export"]).get("sha256"),
+                f"shortlist_receipt for {arm} missing export sha256",
+            )
+            require(
+                sl_exp_sha == export_sha,
+                f"shortlist_receipt export sha256 differs from train_result export sha256 for {arm}",
+            )
+            post_shortlist_shas: set[str] = {
+                _hex64(
+                    record(sl_doc["drafter"]).get("sha256"),
+                    f"shortlist_receipt for {arm} missing drafter sha256",
+                )
+            }
+            if sl_doc.get("rows_only") is not None:
+                post_shortlist_shas.add(
+                    _hex64(
+                        record(record(sl_doc["rows_only"])["drafter"]).get("sha256"),
+                        f"shortlist_receipt for {arm} missing rows_only.drafter sha256",
+                    )
+                )
+            if sl_doc.get("derived") is not None:
+                post_shortlist_shas.add(
+                    _hex64(
+                        record(record(sl_doc["derived"])["drafter"]).get("sha256"),
+                        f"shortlist_receipt for {arm} missing derived.drafter sha256",
+                    )
+                )
+            valid_upstream_shas = post_shortlist_shas
+            prov["shortlist_receipt"] = dict(
+                path=sl_rel,
+                sha256=sl_sha,
+                schema=SHORTLIST_RECEIPT_SCHEMA,
+                export_sha256=sl_exp_sha,
+                output_sha256s=sorted(post_shortlist_shas),
+            )
+        if witness == "wsp":
+            require(
+                has_we and has_wv,
+                f"WSP arm {arm} requires wsp_export and wsp_verify provenance",
+            )
+            we_rel, we_path, we_sha = _parse_rel_pin(
+                root, tr["wsp_export"], f"invalid wsp_export pin for {arm}"
+            )
+            wv_rel, wv_path, wv_sha = _parse_rel_pin(
+                root, tr["wsp_verify"], f"invalid wsp_verify pin for {arm}"
+            )
+            require(
+                we_path != wv_path and we_sha != wv_sha,
+                f"wsp_export and wsp_verify must be distinct receipts for {arm}",
+            )
+            we_doc = read_json(we_path)
+            wv_doc = read_json(wv_path)
+            require(
+                we_doc.get("schema") == WSP_EXPORT_SCHEMA,
+                f"wsp_export requires schema {WSP_EXPORT_SCHEMA} for {arm}",
+            )
+            require(
+                wv_doc.get("schema") == WSP_VERIFY_SCHEMA,
+                f"wsp_verify requires schema {WSP_VERIFY_SCHEMA} for {arm}",
+            )
+            we_compact = _hex64(
+                we_doc.get("compact_sha256"), f"invalid wsp_export compact_sha256 for {arm}"
+            )
+            wv_compact = _hex64(
+                wv_doc.get("compact_sha256"), f"invalid wsp_verify compact_sha256 for {arm}"
+            )
+            require(
+                we_compact == wv_compact == arm_sha,
+                f"WSP compact_sha256 mismatch for {arm}",
+            )
+            require(
+                wv_doc.get("shortlist_matches") is True,
+                f"wsp_verify shortlist_matches must be true for {arm}",
+            )
+            we_base = _hex64(we_doc.get("base_sha256"), f"invalid wsp_export base_sha256 for {arm}")
+            wv_base = _hex64(wv_doc.get("base_sha256"), f"invalid wsp_verify base_sha256 for {arm}")
+            require(
+                we_base == wv_base and we_base in valid_upstream_shas,
+                f"WSP provenance base_sha256 must match upstream export/shortlist sha256 for {arm}",
+            )
+            require(
+                block_count is not None and block_count > 0,
+                f"WSP arm {arm} requires positive block_count from validated witness",
+            )
+            assert block_count is not None
+            expected_packed = 1 + 4 * block_count
+            we_packed = integer(we_doc["packed_matrices"])
+            wv_packed = integer(wv_doc["packed_matrices"])
+            require(
+                we_packed == expected_packed and wv_packed == expected_packed,
+                f"WSP provenance packed_matrices mismatch for {arm}: expected {expected_packed}",
+            )
+            prov["wsp_export"] = dict(
+                path=we_rel,
+                sha256=we_sha,
+                schema=WSP_EXPORT_SCHEMA,
+                base_sha256=we_base,
+                compact_sha256=we_compact,
+                packed_matrices=we_packed,
+            )
+            prov["wsp_verify"] = dict(
+                path=wv_rel,
+                sha256=wv_sha,
+                schema=WSP_VERIFY_SCHEMA,
+                base_sha256=wv_base,
+                compact_sha256=wv_compact,
+                packed_matrices=wv_packed,
+                shortlist_matches=True,
+            )
+        else:
+            require(
+                arm_sha in valid_upstream_shas,
+                f"train_result export sha256 differs from model sha256 for {arm}",
+            )
+    iso_sha: str | None = None
+    if has_iso:
+        iso_rel, iso_path, iso_sha = _parse_rel_pin(
+            root, tr["isolation_receipt"], f"invalid isolation_receipt pin for {arm}"
+        )
+        iso_doc = read_json(iso_path)
+        require(
+            iso_doc.get("schema") in isolation.POLICIES,
+            f"invalid isolation_receipt schema for {arm}",
+        )
+        prov["isolation_receipt"] = dict(
+            path=iso_rel, sha256=iso_sha, schema=string(iso_doc["schema"])
+        )
+    if has_tr and has_iso:
+        require(
+            tr_iso_sha is not None,
+            f"train_result for {arm} missing non-null isolation_receipt_sha256",
+        )
+        require(
+            tr_iso_sha == iso_sha,
+            f"train_result isolation_receipt_sha256 conflicts with pinned isolation_receipt for {arm}",
+        )
+    elif tr_iso_sha is not None:
+        require(
+            iso_sha is not None and tr_iso_sha == iso_sha,
+            f"train_result isolation_receipt_sha256 conflicts with pinned isolation_receipt for {arm}",
+        )
+    return prov
+
+
 def _parse_manifest_runtime_env(raw_env: object) -> dict[str, dict[str, str]]:
     expected = runtime_env_matrix()
     if raw_env == "qualified":
@@ -157,13 +419,14 @@ def _parse_manifest_runtime_env(raw_env: object) -> dict[str, dict[str, str]]:
         check_no_p1f0(flat)
         raise ValueError("runtime manifest requires qualified runtime env")
     require(
-        set(env_obj) == {"single", "batch_target", "batch_draft"},
+        set(env_obj) == {"single", "batch_b1_draft", "batch_target", "batch_draft"},
         "runtime environment mismatch",
     )
-    for regime, width, speculative in (
-        ("single", 1, True),
-        ("batch_target", 2, False),
-        ("batch_draft", 2, True),
+    for regime, width, speculative, consistent_fa in (
+        ("single", 1, True, False),
+        ("batch_b1_draft", 1, True, True),
+        ("batch_target", 2, False, False),
+        ("batch_draft", 2, True, False),
     ):
         sub_raw = record(env_obj[regime])
         require(
@@ -171,7 +434,10 @@ def _parse_manifest_runtime_env(raw_env: object) -> dict[str, dict[str, str]]:
             f"invalid runtime env value in {regime}",
         )
         validate_runtime_env(
-            {k: str(v) for k, v in sub_raw.items()}, width, speculative=speculative
+            {k: str(v) for k, v in sub_raw.items()},
+            width,
+            speculative=speculative,
+            consistent_fa=consistent_fa,
         )
     return expected
 
@@ -434,6 +700,10 @@ def _parse_release_v2(
     corpora: set[str] = set()
     runs: set[str] = set()
     parents: dict[str, str] = {}
+    train_result_shas: list[str] = []
+    train_export_shas: list[str] = []
+    train_recipes: list[str] = []
+    target_vocab_size: int | None = None
     for arm in RELEASE5_ARMS:
         entry = record(arms_raw[arm])
         require(set(entry) == ARM_KEYS, f"unexpected fields for arm {arm}")
@@ -460,7 +730,12 @@ def _parse_release_v2(
             require(witness in ARM_WITNESSES[arm], f"invalid witness for {arm}")
         require(path not in expected or expected[path] == digest, "known model pin changed")
         require(sha256_file(resolved_model) == digest, f"model pin failed: {arm}")
-        gguf_info = gguf_witness(resolved_model, witness)
+        if arm == "target":
+            gguf_info = gguf_witness(resolved_model, witness)
+            raw_target_vocab = gguf_info["vocab_size"]
+            target_vocab_size = integer(raw_target_vocab) if raw_target_vocab is not None else None
+        else:
+            gguf_info = gguf_witness(resolved_model, witness, target_vocab_size=target_vocab_size)
         if arm in {"higher_precision", "one_bit_competitor"} and witness == "dflash":
             kinds = set(record(gguf_info["ffn_weights"]).values())
             allowed = (
@@ -471,7 +746,26 @@ def _parse_release_v2(
             require(bool(kinds) and kinds <= allowed, f"unexpected GGUF FFN precision for {arm}")
         sl_path: str | None = None
         sl_hash: str | None = None
+        arm_vocab_raw = gguf_info["vocab_size"]
+        arm_vocab: int | None = (
+            integer(arm_vocab_raw) if arm_vocab_raw is not None else target_vocab_size
+        )
+        req_rows = integer(rt["shortlist_request_rows"])
+        if gguf_info["has_embedded_shortlist"] and arm_vocab is not None:
+            emb_sl_len = integer(gguf_info["shortlist_size"])
+            require(
+                emb_sl_len <= arm_vocab and req_rows * 8 <= arm_vocab - emb_sl_len,
+                f"embedded shortlist and request rows exceed vocabulary capacity for {arm}",
+            )
         if entry["shortlist"] is not None:
+            require(
+                not gguf_info["has_embedded_shortlist"],
+                f"cannot supply external shortlist when {arm} has an embedded shortlist",
+            )
+            require(
+                not gguf_info["has_d2t"],
+                f"cannot supply external shortlist when {arm} carries a d2t mapping",
+            )
             sl = record(entry["shortlist"])
             require(set(sl) == {"path", "sha256"}, f"invalid shortlist pin for {arm}")
             sl_path, resolved_sl = _relative_under_root(
@@ -479,6 +773,11 @@ def _parse_release_v2(
             )
             sl_hash = _hex64(sl["sha256"], f"invalid shortlist sha256 for {arm}")
             require(sl_path not in expected or expected[sl_path] == sl_hash, "known pin changed")
+            sl_size = resolved_sl.stat().st_size
+            require(
+                sl_size > 0 and sl_size % 4 == 0,
+                f"external shortlist must be non-empty and 4-byte aligned for {arm}",
+            )
             require(sha256_file(resolved_sl) == sl_hash, f"shortlist pin failed: {arm}")
         training_meta: Row | None = None
         if arm not in ("target", "stock"):
@@ -505,6 +804,17 @@ def _parse_release_v2(
                     tr["parent_model_sha256"], f"invalid parent_model_sha256 for {arm}"
                 )
                 parents[arm] = parent_hash
+            raw_block_count = gguf_info["block_count"]
+            arm_block_count = integer(raw_block_count) if raw_block_count is not None else None
+            prov = _parse_arm_provenance(
+                root, arm, witness, digest, expected[MODELS["target"]], corpus, arm_block_count, tr
+            )
+            if prov is not None and "train_result" in prov:
+                tr_meta = record(prov["train_result"])
+                train_result_shas.append(string(tr_meta["sha256"]))
+                train_export_shas.append(string(tr_meta["export_sha256"]))
+                if tr_meta.get("recipe") is not None:
+                    train_recipes.append(string(tr_meta["recipe"]))
             training_meta = dict(
                 mode="trained",
                 teacher_sha256=expected[MODELS["target"]],
@@ -512,6 +822,7 @@ def _parse_release_v2(
                 precision_class=expected_class,
                 training_run=run_id,
                 **({"parent_model_sha256": parent_hash} if parent_hash is not None else {}),
+                **({"provenance": prov} if prov is not None else {}),
             )
         models[arm] = path
         hashes[arm] = digest
@@ -532,6 +843,29 @@ def _parse_release_v2(
         all(h not in hashes.values() for h in shortlist_hashes.values() if h is not None),
         "shortlist cannot alias a model",
     )
+    req_rows = integer(rt["shortlist_request_rows"])
+    for arm in RELEASE5_ARMS:
+        sl_rel = shortlists[arm]
+        if sl_rel is None:
+            continue
+        sl_file = (root / sl_rel).resolve()
+        sl_bytes = sl_file.read_bytes()
+        n_fixed = len(sl_bytes) // 4
+        sl_ids = struct.unpack(f"<{n_fixed}i", sl_bytes)
+        require(
+            min(sl_ids) >= 0 and len(set(sl_ids)) == n_fixed,
+            f"external shortlist contains negative or duplicate token IDs for {arm}",
+        )
+        arm_gguf = record(record(arms_meta[arm])["gguf"])
+        arm_vocab_raw = arm_gguf["vocab_size"]
+        arm_vocab = integer(arm_vocab_raw) if arm_vocab_raw is not None else target_vocab_size
+        if arm_vocab is not None:
+            require(
+                max(sl_ids) < arm_vocab
+                and n_fixed <= arm_vocab
+                and req_rows * 8 <= arm_vocab - n_fixed,
+                f"external shortlist IDs or capacity exceed vocabulary size for {arm}",
+            )
     require(len(corpora) == 1, "trained release arms must share the same pinned training corpus")
     require(
         len(runs) == 3,
@@ -540,6 +874,22 @@ def _parse_release_v2(
     trained_hashes = {hashes[k] for k in ("higher_precision", "one_bit_competitor", "bitdraft")}
     require(
         all(parent not in trained_hashes for parent in parents.values()),
+        "trained control or competitor cannot be derived from another trained release arm",
+    )
+    require(
+        len(set(train_result_shas)) == len(train_result_shas),
+        "trained release arms must have distinct train_result receipts",
+    )
+    require(
+        len(set(train_export_shas)) == len(train_export_shas),
+        "trained release arms must have distinct exported model digests",
+    )
+    require(
+        len(set(train_recipes)) == len(train_recipes),
+        "trained release arms must have distinct fit recipes",
+    )
+    require(
+        all(parent not in set(train_export_shas) for parent in parents.values()),
         "trained control or competitor cannot be derived from another trained release arm",
     )
     if bundle is not None:
@@ -650,6 +1000,8 @@ def stage_rows(
     verify_review(root, out / "assembled" if v2 else out)
     plan = release_plan(root, spec, v2=v2, runtime=effective_runtime)
     rt = plan.runtime
+    track_code = rt is not None
+    code_id = code_digest() if track_code else None
     arms = list(plan.models)
     blocks = schedule_blocks(tasks, arms, stage, five_way=plan.five_way)
     sampler_dir = (
@@ -662,6 +1014,8 @@ def stage_rows(
     )
     if rt is not None:
         receipt["runtime"] = rt.receipt_binding()
+    if code_id is not None:
+        receipt["code_sha256"] = code_id
     if plan.five_way:
         receipt.update(
             release_schema=RELEASE5_SCHEMA,
@@ -687,7 +1041,13 @@ def stage_rows(
     if measure and not dest.exists():
         dest.mkdir(parents=True)
         write_json(dest / "run.json", receipt)
-    require(read_json(dest / "run.json") == receipt, "stage changed")
+    existing_run = read_json(dest / "run.json")
+    if code_id is not None:
+        require(
+            existing_run.get("code_sha256") == code_id,
+            "code_sha256 mismatch: cannot resume or replay stage across code changes",
+        )
+    require(existing_run == receipt, "stage changed")
     result: list[Row] = []
     b1_by_id: dict[str, dict[str, Row]] = {arm: {} for arm in arms}
     wave_offsets: dict[tuple[int, str], int] = defaultdict(int)
@@ -700,6 +1060,7 @@ def stage_rows(
             name = f"b{width}-{arm}" if group is None else f"b{width}-g{group}-{arm}"
             expected_folders.add(name)
             folder = dest / name
+            use_consistent_fa = stage == "batch" and width == 1 and arm != "target"
             if measure and not folder.exists():
                 execute(
                     root,
@@ -713,6 +1074,7 @@ def stage_rows(
                     witness=plan.witnesses[arm],
                     runtime=rt,
                     sampler_sha256=sampler if rt is not None else None,
+                    consistent_fa=use_consistent_fa,
                 )
             rows = validate_session(
                 root,
@@ -726,6 +1088,7 @@ def stage_rows(
                 witness=plan.witnesses[arm],
                 runtime=rt,
                 sampler_sha256=sampler if rt is not None else None,
+                consistent_fa=use_consistent_fa,
             )
             gpus.add(string(read_json(folder / "launch.json")["gpu"]))
             if group is not None and stage == "batch":
@@ -783,10 +1146,13 @@ def stage_rows(
             set(sessions) == expected_folders and dirs == expected_folders,
             "unexpected or missing session directory",
         )
+    if code_id is not None:
+        require(code_digest() == code_id, "executed source changed during stage")
     bound = receipt | dict(
         gpu=gpus.pop(),
         rows=json_sha256(result),
         sessions=sessions,
+        **({"code_sha256": code_id} if code_id is not None else {}),
     )
     if measure and not (dest / "complete.json").exists():
         write_json(dest / "complete.json", bound)

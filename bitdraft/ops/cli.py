@@ -9,6 +9,7 @@ from typing import cast
 
 from bitdraft.io import Record, integer, read_json, record, sequence, string
 from bitdraft.ops.backup import BackupStore
+from bitdraft.ops.cloud import validate_cloud_spec_file
 from bitdraft.ops.manifest import (
     OpsPlan,
     code_fingerprint,
@@ -82,10 +83,15 @@ def _render_human_status(report: Record) -> str:
         work = record(report["work"])
         st = record(work["status"]) if work.get("status") is not None else {}
         prog = record(work["progress"])
+        shard_part = (
+            f" shards={prog['completed_shards']}"
+            if prog.get("completed_shards") is not None
+            else ""
+        )
         lines.append(
             f"Work root: {work['work_root']} | run={st.get('run_id', '?')} "
             f"| state={st.get('state', 'unknown')} "
-            f"| steps={prog['completed_steps']} updates={prog['train_updates']} "
+            f"| steps={prog['completed_steps']} updates={prog['train_updates']}{shard_part} "
             f"| latest_backup={st.get('latest_backup')}"
         )
         if st.get("error"):
@@ -162,6 +168,9 @@ def build_parser() -> argparse.ArgumentParser:
     jw_p.add_argument("--stall", type=str, default="30m")
     jw_p.add_argument("--deadline", type=str, default=None)
     jw_p.add_argument("--thread", type=str, default="$THREAD")
+
+    vc_p = sub.add_parser("validate-cloud")
+    vc_p.add_argument("spec", type=Path)
 
     return parser
 
@@ -265,4 +274,6 @@ def main(argv: Sequence[str] | None = None) -> int:
                 thread=_str(args, "thread"),
             )
         )
+    if cmd == "validate-cloud":
+        return _emit(validate_cloud_spec_file(_path(args, "spec")))
     raise ValueError(f"unknown command: {cmd}")

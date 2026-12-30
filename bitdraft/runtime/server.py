@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import cast
 
 from bitdraft.clock import now, pause
-from bitdraft.config import native_environment
+from bitdraft.config import native_environment, visible_cuda_device
 from bitdraft.io import (
     Record,
     atomic_write_bytes,
@@ -30,6 +30,7 @@ SPECULATION_TYPES: frozenset[str] = frozenset({DEFAULT_SPECULATION, "draft-dspar
 LIVE_TURNS: int = 16
 LIVE_SECONDS: float = 120.0
 MAX_RESPONSE_BYTES: int = 16 * 1024 * 1024
+_LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 def cuda_tool() -> str:
@@ -39,10 +40,39 @@ def cuda_tool() -> str:
     return found
 
 
+def _cuda_device_args() -> list[str]:
+    device = visible_cuda_device()
+    return ["-i", device] if device is not None else []
+
+
+def parse_resident_memory(raw: str) -> float:
+    lines = [line.strip() for line in raw.splitlines() if line.strip()]
+    if not lines:
+        raise ValueError("empty resident memory reading")
+    return float(lines[0])
+
+
+def resident_memory() -> float:
+    raw = subprocess.run(
+        [
+            cuda_tool(),
+            *_cuda_device_args(),
+            "--query-gpu=memory.used",
+            "--format=csv,noheader,nounits",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=15,
+    ).stdout
+    return parse_resident_memory(raw)
+
+
 def cuda_identity() -> str:
     return subprocess.run(
         [
             cuda_tool(),
+            *_cuda_device_args(),
             "--query-gpu=name,driver_version,memory.total,uuid",
             "--format=csv,noheader",
         ],
@@ -73,8 +103,12 @@ def request(port: int, endpoint: str, body: Record | None = None, timeout: float
         data=canonical_json(body) if body is not None else None,
         headers={"Content-Type": "application/json"},
     )
-    with cast(HTTPResponse, urllib.request.urlopen(query, timeout=timeout)) as response:
-        raw = response.read(MAX_RESPONSE_BYTES + 1)
+    try:
+        with cast(HTTPResponse, _LOCAL_OPENER.open(query, timeout=timeout)) as response:
+            raw = response.read(MAX_RESPONSE_BYTES + 1)
+    except urllib.error.HTTPError as exc:
+        exc.close()
+        raise
     if len(raw) > MAX_RESPONSE_BYTES:
         raise ValueError("native response exceeds 16 MiB; preserve attempt and inspect limits")
     return record(parse_json(raw.decode("utf-8")))
@@ -276,14 +310,24 @@ def launch_server(
                 Path(f"/proc/{process.pid}/maps").read_bytes(),
             )
             if device == "cuda":
+                raw_mem = subprocess.run(
+                    [
+                        cuda_tool(),
+                        *_cuda_device_args(),
+                        "--query-gpu=memory.used",
+                        "--format=csv,noheader,nounits",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                    timeout=15,
+                ).stdout
+                mem_lines = [line.strip() for line in raw_mem.splitlines() if line.strip()]
+                if not mem_lines:
+                    raise ValueError("empty resident memory reading")
                 atomic_write_bytes(
                     log_path.parent / "resident-memory.txt",
-                    subprocess.run(
-                        [cuda_tool(), "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
-                        capture_output=True,
-                        check=True,
-                        timeout=15,
-                    ).stdout,
+                    (mem_lines[0] + "\n").encode("utf-8"),
                 )
             yield port
         finally:

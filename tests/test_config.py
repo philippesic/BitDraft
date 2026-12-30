@@ -141,8 +141,27 @@ def test_cli_parser_all_subcommands() -> None:
     for expected, argv in (
         ("train", ["train", "cfg.json", "out"]),
         ("fuse", ["fuse", "corpus.json", "base.gguf", "out"]),
-        ("shortlist", ["shortlist", "exp.gguf", "corpus.json", "out"]),
-        ("eval-dev", ["eval-dev", "cfg.json", "dev.json"]),
+        (
+            "replay-fuse",
+            [
+                "replay-fuse",
+                "spec.json",
+                "base.gguf",
+                "out",
+                "--clearance-bundle",
+                "c.json",
+                "--clearance-bundle-sha256",
+                "a" * 64,
+            ],
+        ),
+        (
+            "shortlist",
+            ["shortlist", "exp.gguf", "corpus.json", "out", "--min-labels", "3", "--slots", "4"],
+        ),
+        (
+            "eval-dev",
+            ["eval-dev", "cfg.json", "dev.json", "--checkpoint", "ckpt.pt", "--slots", "4"],
+        ),
         ("replay-agreement", ["replay-agreement", "ref.json", "rep.json"]),
         ("wsp-export", ["wsp-export", "base.gguf", "pkg", "out.gguf"]),
         ("wsp-verify", ["wsp-verify", "compact.gguf", "base.gguf", "pkg"]),
@@ -150,9 +169,102 @@ def test_cli_parser_all_subcommands() -> None:
         ("local-runtime", ["local-runtime", "src", "build", "out"]),
         ("build-helpers", ["build-helpers", "rt", "out"]),
         ("select-retrain", ["select-retrain", "spec.json", "out"]),
-        ("write-bank", ["write-bank", "spec.json", "out"]),
+        (
+            "write-bank",
+            [
+                "write-bank",
+                "spec.json",
+                "out",
+                "--clearance-bundle",
+                "c.json",
+                "--clearance-bundle-sha256",
+                "a" * 64,
+            ],
+        ),
         ("capture", ["capture", "spec.json", "out"]),
-        ("replay-tokens", ["replay-tokens", "spec.json", "out"]),
+        (
+            "replay-tokens",
+            [
+                "replay-tokens",
+                "spec.json",
+                "out",
+                "--clearance-bundle",
+                "c.json",
+                "--clearance-bundle-sha256",
+                "a" * 64,
+            ],
+        ),
+        ("bank-audit", ["bank-audit", "bank.jsonl", "out.json"]),
+        ("stream-quality", ["stream-quality", "writer", "vocab.gguf", "out.json"]),
+        (
+            "export-dataset",
+            [
+                "export-dataset",
+                "--banks",
+                "b.jsonl",
+                "--writers",
+                "w",
+                "--replays",
+                "r",
+                "--vocab",
+                "v.gguf",
+                "--output",
+                "out",
+            ],
+        ),
+        (
+            "worker-clearance",
+            [
+                "worker-clearance",
+                "rcpt.json",
+                "out.json",
+                "--phase",
+                "write",
+                "--target",
+                "a",
+                "--purpose",
+                "train",
+            ],
+        ),
+        (
+            "carry-forward-review",
+            [
+                "carry-forward-review",
+                "p.json",
+                "pr.json",
+                "n.json",
+                "out.json",
+                "--reviewer",
+                "alice",
+                "--prior-spec",
+                "spec.json",
+            ],
+        ),
+        (
+            "plan-replay-chunks",
+            [
+                "plan-replay-chunks",
+                "w",
+                "out",
+                "--binary",
+                "bin",
+                "--target",
+                "t.gguf",
+                "--dtype",
+                "f16",
+                "--rows",
+                "512",
+                "--device",
+                "cpu",
+                "--keep-raw",
+                "--soft-top-k",
+                "64",
+            ],
+        ),
+        (
+            "assemble-fused-mixture",
+            ["assemble-fused-mixture", "out", "a", "b", "--plan", "plan.json"],
+        ),
         ("compare", ["compare", "spec.json", "out"]),
         ("live", ["live", "spec.json", "out"]),
         ("calibrate-depth", ["calibrate-depth", "spec.json", "out"]),
@@ -160,6 +272,23 @@ def test_cli_parser_all_subcommands() -> None:
         ("verify-greedy", ["verify-greedy", "spec.json", "out"]),
         ("prepare-gate", ["prepare-gate", "spec.json", "out"]),
         ("gate-verdict", ["gate-verdict", "spec.json", "out"]),
+        (
+            "suite13-v2",
+            [
+                "suite13-v2",
+                "verdict",
+                "art",
+                "prep",
+                "--run",
+                "run",
+                "--release",
+                "rel.json",
+                "--policy",
+                "pol.json",
+                "--out",
+                "out",
+            ],
+        ),
     ):
         assert parser.parse_args(argv, namespace=_Parsed()).command == expected
 
@@ -205,3 +334,429 @@ def test_qualified_runtime_env_profiles(tmp_path: Path) -> None:
     assert env["BITDRAFT_PACK_FA_CONSISTENT"] == "1"
     with pytest.raises(ValueError, match="positive slot count"):
         qualified_runtime_env(0)
+
+
+def test_train_config_t07_validation_and_recipe_stability(tmp_path: Path) -> None:
+    import stat
+
+    for name in ("source.gguf", "base.gguf", "vocab.gguf", "corpus.json", "dev.json", "parent.pt"):
+        (tmp_path / name).write_bytes(b"ok")
+    non_exec = tmp_path / "nonexec-quant"
+    non_exec.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    non_exec.chmod(0o644)
+    exec_quant = tmp_path / "exec-quant"
+    exec_quant.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    exec_quant.chmod(exec_quant.stat().st_mode | stat.S_IXUSR)
+
+    base_spec: Record = {
+        "source": "source.gguf",
+        "baseline": "base.gguf",
+        "vocabulary": "vocab.gguf",
+        "corpus": "corpus.json",
+        "output": "out",
+        "device": "cpu",
+        "updates": 20,
+        "optimization": {
+            "step_sizes": default_step_sizes(),
+            "schedule": {
+                "decay": "cosine",
+                "warmup_updates": 2,
+                "start_update": 0,
+                "final_update": 20,
+            },
+            "latent_scale": {"kind": "row", "multiple": 3.0},
+        },
+        "features": {
+            "scale": "learned",
+            "clip": "learned",
+            "gain": "learned",
+            "midpoint": "learned",
+        },
+    }
+
+    def parse(spec: Record, name: str = "cfg.json") -> TrainConfig:
+        return TrainConfig.from_file(write_json(tmp_path / name, spec))
+
+    valid_a = parse(base_spec, "valid_a.json")
+    valid_null_cal = parse(base_spec | {"calibration_corpus": None}, "valid_null_cal.json")
+    assert valid_null_cal.calibration_corpus is None
+    assert valid_a.recipe_hash() == valid_null_cal.recipe_hash()
+
+    valid_w1m = parse(base_spec | {"feed_forward": "w1m"}, "valid_w1m.json")
+    assert valid_w1m.recipe_hash() == valid_a.recipe_hash()
+
+    # Invalid schedule decay (direct and from_file)
+    with pytest.raises(ValueError, match="decay"):
+        Schedule(decay="linear")  # type: ignore[arg-type]
+    bad_decay = base_spec | {
+        "optimization": {
+            "step_sizes": default_step_sizes(),
+            "schedule": {
+                "decay": "linear",
+                "warmup_updates": 0,
+                "start_update": 0,
+                "final_update": 20,
+            },
+            "latent_scale": {"kind": "row", "multiple": 3.0},
+        }
+    }
+    with pytest.raises(ValueError, match="decay"):
+        parse(bad_decay)
+
+    # Invalid features switches (direct and from_file)
+    with pytest.raises(ValueError, match="feature"):
+        Features(scale="off")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="scale and clip"):
+        parse(base_spec | {"features": {"scale": "off"}})
+    with pytest.raises(ValueError, match="gain and midpoint"):
+        parse(base_spec | {"features": {"gain": "fixed"}})
+
+    # Invalid latent_scale.kind
+    bad_latent = base_spec | {
+        "optimization": {
+            "step_sizes": default_step_sizes(),
+            "schedule": {
+                "decay": "constant",
+                "warmup_updates": 0,
+                "start_update": 0,
+                "final_update": None,
+            },
+            "latent_scale": {"kind": "column", "multiple": 3.0},
+        }
+    }
+    with pytest.raises(ValueError, match="latent_scale kind"):
+        parse(bad_latent)
+
+    # Unknown top-level and nested keys
+    with pytest.raises(ValueError, match="unknown train config keys"):
+        parse(base_spec | {"unexpected_top": 1})
+    with pytest.raises(ValueError, match="unknown grouping keys"):
+        parse(base_spec | {"grouping": {"max_windows": 8, "extra": 1}})
+    with pytest.raises(ValueError, match="unknown optimization keys"):
+        parse(
+            base_spec
+            | {
+                "optimization": {
+                    "step_sizes": default_step_sizes(),
+                    "schedule": {
+                        "decay": "constant",
+                        "warmup_updates": 0,
+                        "start_update": 0,
+                        "final_update": None,
+                    },
+                    "latent_scale": {"kind": "raw"},
+                    "extra": True,
+                }
+            }
+        )
+    with pytest.raises(ValueError, match="unknown schedule keys"):
+        parse(
+            base_spec
+            | {
+                "optimization": {
+                    "step_sizes": default_step_sizes(),
+                    "schedule": {
+                        "decay": "constant",
+                        "warmup_updates": 0,
+                        "start_update": 0,
+                        "final_update": None,
+                        "extra": 1,
+                    },
+                    "latent_scale": {"kind": "raw"},
+                }
+            }
+        )
+    with pytest.raises(ValueError, match="unknown latent_scale keys"):
+        parse(
+            base_spec
+            | {
+                "optimization": {
+                    "step_sizes": default_step_sizes(),
+                    "schedule": {
+                        "decay": "constant",
+                        "warmup_updates": 0,
+                        "start_update": 0,
+                        "final_update": None,
+                    },
+                    "latent_scale": {"kind": "raw", "extra": 2},
+                }
+            }
+        )
+    with pytest.raises(ValueError, match="unknown features keys"):
+        parse(base_spec | {"features": {"scale": "learned", "extra": "on"}})
+    with pytest.raises(ValueError, match="unknown development keys"):
+        parse(base_spec | {"development": {"corpus": "dev.json", "extra": 1}})
+    with pytest.raises(ValueError, match="unknown distillation keys"):
+        parse(base_spec | {"distillation": {"alpha": 0.5, "extra": 1}})
+
+    # Cosine updates > final_update
+    with pytest.raises(ValueError, match="cosine schedule final_update"):
+        parse(base_spec | {"updates": 25})
+
+    # Invalid fresh start_update
+    bad_fresh_start = base_spec | {
+        "optimization": {
+            "step_sizes": default_step_sizes(),
+            "schedule": {
+                "decay": "cosine",
+                "warmup_updates": 2,
+                "start_update": 5,
+                "final_update": 20,
+            },
+            "latent_scale": {"kind": "row", "multiple": 3.0},
+        }
+    }
+    with pytest.raises(ValueError, match="start_update == 0"):
+        parse(bad_fresh_start)
+
+    # Plain mode: branch rejected, missing/non-executable table_quantizer rejected, executable accepted
+    plain_spec: Record = {
+        "source": "source.gguf",
+        "baseline": "base.gguf",
+        "vocabulary": "vocab.gguf",
+        "corpus": "corpus.json",
+        "output": "out-plain",
+        "device": "cpu",
+        "updates": 10,
+        "plain": True,
+    }
+    with pytest.raises(ValueError, match="executable table_quantizer"):
+        parse(plain_spec)
+    with pytest.raises(ValueError, match="executable table_quantizer"):
+        parse(plain_spec | {"table_quantizer": str(non_exec)})
+    with pytest.raises(ValueError, match="branch"):
+        parse(
+            plain_spec
+            | {"mode": "branch", "parent": "parent.pt", "table_quantizer": str(exec_quant)}
+        )
+    with pytest.raises(ValueError, match="disagree"):
+        parse(plain_spec | {"feed_forward": "binary", "table_quantizer": str(exec_quant)})
+    plain_ok = parse(plain_spec | {"table_quantizer": str(exec_quant)}, "plain_ok.json")
+    assert plain_ok.plain and plain_ok.table_quantizer == exec_quant.resolve()
+
+
+def test_train_config_wave2_aliases_blocks_clearance_and_native_env(tmp_path: Path) -> None:
+    from bitdraft.config import native_environment
+
+    for name in (
+        "source.gguf",
+        "base.gguf",
+        "base2.gguf",
+        "vocab.gguf",
+        "corpus.json",
+        "dev.json",
+        "dev2.json",
+    ):
+        (tmp_path / name).write_bytes(b"ok")
+    bundle = tmp_path / "clearance.json"
+    bundle.write_text('{"schema": "worker-clearance-v1"}\n', encoding="utf-8")
+
+    base_spec: Record = {
+        "source": "source.gguf",
+        "baseline": "base.gguf",
+        "vocabulary": "vocab.gguf",
+        "corpus": "corpus.json",
+        "output": "out",
+        "device": "cpu",
+        "updates": 20,
+    }
+
+    def parse(spec: Record, name: str = "cfg.json") -> TrainConfig:
+        return TrainConfig.from_file(write_json(tmp_path / name, spec))
+
+    # Conflicting aliases rejected; agreeing aliases accepted
+    with pytest.raises(ValueError, match="updates and budget.updates disagree"):
+        parse(base_spec | {"updates": 20, "budget": {"updates": 30}})
+    assert parse(base_spec | {"updates": 20, "budget": {"updates": 20}}).updates == 20
+
+    with pytest.raises(ValueError, match="slots and blocks.slots disagree"):
+        parse(base_spec | {"slots": 4, "blocks": {"slots": {"8": 1.0}}})
+    assert parse(base_spec | {"slots": 8, "blocks": {"slots": {"8": 1.0}}}).slots == 8
+
+    with pytest.raises(ValueError, match="baseline and frozen_baseline disagree"):
+        parse(base_spec | {"frozen_baseline": "base2.gguf"})
+
+    with pytest.raises(ValueError, match="logical_windows and grouping.logical_windows disagree"):
+        parse(base_spec | {"logical_windows": 4, "grouping": {"logical_windows": 8}})
+
+    with pytest.raises(ValueError, match="dev_corpus and development.corpus disagree"):
+        parse(base_spec | {"dev_corpus": "dev.json", "development": {"corpus": "dev2.json"}})
+
+    with pytest.raises(ValueError, match="dev_every and development cadence disagree"):
+        parse(
+            base_spec
+            | {
+                "dev_corpus": "dev.json",
+                "dev_every": 5,
+                "development": {"corpus": "dev.json", "cadence_updates": 10},
+            }
+        )
+
+    with pytest.raises(ValueError, match="cadence_updates and development.every disagree"):
+        parse(
+            base_spec | {"development": {"corpus": "dev.json", "cadence_updates": 5, "every": 10}}
+        )
+
+    # blocks.slots validation: bool / non-positive / non-digit / multi-slot rejected
+    for bad_slots in (
+        {"8": False},
+        {"8": True},
+        {"8": 0.0},
+        {"8": -1.0},
+        {"eight": 1.0},
+        {"4": 0.5, "8": 0.5},
+    ):
+        with pytest.raises(ValueError):
+            parse(base_spec | {"blocks": {"slots": bad_slots}})
+
+    # Unknown keys in calibration, sample, budget, blocks rejected
+    with pytest.raises(ValueError, match="unknown calibration keys"):
+        parse(
+            base_spec
+            | {
+                "calibration": {
+                    "sample": {"sequences": 2, "windows": 2, "seed": 7},
+                    "extra": 1,
+                }
+            }
+        )
+    with pytest.raises(ValueError, match="unknown calibration sample keys"):
+        parse(
+            base_spec
+            | {"calibration": {"sample": {"sequences": 2, "windows": 2, "seed": 7, "extra": 1}}}
+        )
+    with pytest.raises(ValueError, match="unknown calibration sample keys"):
+        parse(base_spec | {"calibration": {"sequences": 2, "windows": 2, "seed": 7, "extra": 1}})
+    with pytest.raises(ValueError, match="unknown budget keys"):
+        parse(base_spec | {"budget": {"updates": 20, "extra": 1}})
+    with pytest.raises(ValueError, match="unknown blocks keys"):
+        parse(base_spec | {"blocks": {"slots": {"8": 1.0}, "extra": 1}})
+
+    # clearance_bundle requires pinned sha256
+    with pytest.raises(ValueError):
+        parse(base_spec | {"clearance_bundle": "clearance.json"})
+    with pytest.raises(ValueError, match="pinned file_ref with sha256"):
+        parse(base_spec | {"clearance_bundle": {"path": "clearance.json"}})
+    pinned_ref = file_ref(bundle, tmp_path)
+    parsed_cb = parse(base_spec | {"clearance_bundle": pinned_ref}, "pinned_cb.json")
+    assert parsed_cb.clearance_bundle == bundle.resolve()
+    assert parsed_cb.clearance_bundle_sha256 == pinned_ref["sha256"]
+
+    with pytest.raises(ValueError, match="supplied together"):
+        TrainConfig(
+            source=tmp_path / "source.gguf",
+            baseline=tmp_path / "base.gguf",
+            vocabulary=tmp_path / "vocab.gguf",
+            corpus=tmp_path / "corpus.json",
+            output=tmp_path / "out",
+            clearance_bundle=bundle,
+        )
+    with pytest.raises(ValueError, match="64-character lowercase hex"):
+        TrainConfig(
+            source=tmp_path / "source.gguf",
+            baseline=tmp_path / "base.gguf",
+            vocabulary=tmp_path / "vocab.gguf",
+            corpus=tmp_path / "corpus.json",
+            output=tmp_path / "out",
+            clearance_bundle=bundle,
+            clearance_bundle_sha256="not-a-sha256",
+        )
+
+    # native_environment rejects non-BITDRAFT_* keys in extra_env
+    for forbidden_key in (
+        "CUDA_VISIBLE_DEVICES",
+        "GGML_CUDA_DECODE_CONSISTENT",
+        "LD_LIBRARY_PATH",
+    ):
+        with pytest.raises(ValueError, match="only permits BITDRAFT_\\*"):
+            native_environment(tmp_path, device="cpu", extra_env={forbidden_key: "1"})
+    ok_env = native_environment(tmp_path, device="cpu", extra_env={"BITDRAFT_TEST_FLAG": "1"})
+    assert ok_env["BITDRAFT_TEST_FLAG"] == "1"
+
+
+def test_train_config_calibration_clearance_bundle_validation(tmp_path: Path) -> None:
+    for name in ("source.gguf", "base.gguf", "vocab.gguf", "corpus.json", "cal.json"):
+        (tmp_path / name).write_bytes(b"ok")
+    fit_bundle = tmp_path / "fit-clearance.json"
+    fit_bundle.write_text('{"schema": "worker-clearance-v1", "purpose": "fit"}\n', encoding="utf-8")
+    cal_bundle = tmp_path / "cal-clearance.json"
+    cal_bundle.write_text(
+        '{"schema": "worker-clearance-v1", "purpose": "calibration"}\n', encoding="utf-8"
+    )
+    fit_ref = file_ref(fit_bundle, tmp_path)
+    cal_ref = file_ref(cal_bundle, tmp_path)
+
+    base_spec: Record = {
+        "source": "source.gguf",
+        "baseline": "base.gguf",
+        "vocabulary": "vocab.gguf",
+        "corpus": "corpus.json",
+        "output": "out",
+        "device": "cpu",
+        "updates": 10,
+        "calibration": {"sequences": 2, "windows": 2, "seed": 7},
+        "calibration_corpus": "cal.json",
+    }
+
+    def parse(spec: Record, name: str = "cfg.json") -> TrainConfig:
+        return TrainConfig.from_file(write_json(tmp_path / name, spec))
+
+    # Rejects bare string and dict missing sha256
+    with pytest.raises(ValueError):
+        parse(base_spec | {"calibration_clearance_bundle": "cal-clearance.json"})
+    with pytest.raises(ValueError, match="pinned file_ref with sha256"):
+        parse(base_spec | {"calibration_clearance_bundle": {"path": "cal-clearance.json"}})
+
+    # Rejects calibration_clearance_bundle without calibration_corpus
+    no_cal = {k: v for k, v in base_spec.items() if k != "calibration_corpus"}
+    with pytest.raises(
+        ValueError, match="calibration_clearance_bundle requires calibration_corpus"
+    ):
+        parse(no_cal | {"calibration_clearance_bundle": cal_ref})
+
+    # Accepts valid pinned fit + calibration clearance bundles
+    parsed = parse(
+        base_spec | {"clearance_bundle": fit_ref, "calibration_clearance_bundle": cal_ref},
+        "both_bundles.json",
+    )
+    assert parsed.clearance_bundle == fit_bundle.resolve()
+    assert parsed.clearance_bundle_sha256 == fit_ref["sha256"]
+    assert parsed.calibration_clearance_bundle == cal_bundle.resolve()
+    assert parsed.calibration_clearance_bundle_sha256 == cal_ref["sha256"]
+
+    # Direct constructor guards
+    with pytest.raises(ValueError, match="supplied together"):
+        TrainConfig(
+            source=tmp_path / "source.gguf",
+            baseline=tmp_path / "base.gguf",
+            vocabulary=tmp_path / "vocab.gguf",
+            corpus=tmp_path / "corpus.json",
+            output=tmp_path / "out",
+            calibration=Sample(2, 2, 7),
+            calibration_corpus=tmp_path / "cal.json",
+            calibration_clearance_bundle=cal_bundle,
+        )
+    with pytest.raises(ValueError, match="64-character lowercase hex"):
+        TrainConfig(
+            source=tmp_path / "source.gguf",
+            baseline=tmp_path / "base.gguf",
+            vocabulary=tmp_path / "vocab.gguf",
+            corpus=tmp_path / "corpus.json",
+            output=tmp_path / "out",
+            calibration=Sample(2, 2, 7),
+            calibration_corpus=tmp_path / "cal.json",
+            calibration_clearance_bundle=cal_bundle,
+            calibration_clearance_bundle_sha256="BAD",
+        )
+    with pytest.raises(
+        ValueError, match="calibration_clearance_bundle requires calibration_corpus"
+    ):
+        TrainConfig(
+            source=tmp_path / "source.gguf",
+            baseline=tmp_path / "base.gguf",
+            vocabulary=tmp_path / "vocab.gguf",
+            corpus=tmp_path / "corpus.json",
+            output=tmp_path / "out",
+            calibration_clearance_bundle=cal_bundle,
+            calibration_clearance_bundle_sha256=str(cal_ref["sha256"]),
+        )

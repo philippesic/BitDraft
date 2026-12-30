@@ -87,6 +87,8 @@ def capture_supervision(
     metadata: Record,
     min_labels: int = 15,
     allow_tails: bool = False,
+    *,
+    allow_legacy_fallback: bool = True,
 ) -> list[Window]:
     if not record_id.strip():
         raise ValueError("nonempty record_id required")
@@ -99,7 +101,11 @@ def capture_supervision(
     policy = string(metadata.get("window_policy", "full15"))
     if policy not in ("full15", "up-to-15"):
         raise ValueError("explicit supported supervision policy required")
-    effective_min = 1 if allow_tails or (policy == "up-to-15" and min_labels == 15) else min_labels
+    effective_min = (
+        1
+        if allow_tails or (allow_legacy_fallback and policy == "up-to-15" and min_labels == 15)
+        else min_labels
+    )
     prompt_tokens = integer(metadata["prompt_tokens"])
     if not 1 <= prompt_tokens <= len(tokens):
         raise ValueError("invalid prompt length")
