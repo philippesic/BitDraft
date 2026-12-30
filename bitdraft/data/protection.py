@@ -52,6 +52,13 @@ CONTACT = re.compile(
     r"[\w.+-]{1,64}@[\w.-]{1,255}\.[a-zA-Z]{2,}|-----BEGIN (?:RSA |OPENSSH |EC )?PRIVATE KEY"
     r"|\b(?:sk-|ghp_|github_pat_|AKIA)[a-zA-Z0-9_-]{16,}"
 )
+AGENTIC_REPO_SOURCES = frozenset({"swe-rebench", "swe-hero"})
+REPOSITORY_SPLIT_SOURCES = AGENTIC_REPO_SOURCES | frozenset({"commitpack"})
+TOOL_SCHEMA_SOURCES = frozenset({"hermes", "toolace", "glaive"})
+
+
+def is_agentic_repo_source(source: object) -> bool:
+    return isinstance(source, str) and source in AGENTIC_REPO_SOURCES
 
 
 def canonical_identity(value: object) -> str:
@@ -101,7 +108,7 @@ def is_family_alias(source: str, alias: str, aliases: Sequence[str]) -> bool:
     if alias.startswith("repository:"):
         return True
     return (
-        source in {"hermes", "toolace", "glaive"}
+        source in TOOL_SCHEMA_SOURCES
         and re.fullmatch(r"tool-function:[0-9a-f]{64}", alias) is not None
         and any(re.fullmatch(r"tool-schema:[0-9a-f]{64}", a.strip()) for a in aliases)
     )
@@ -184,7 +191,7 @@ def has_heldout_record_identity(row: Record) -> bool:
 
 def bind_bank_role(row: Record, roles: dict[str, str]) -> None:
     role = string(row["role"])
-    if row.get("source") in {"toolace", "hermes", "glaive"}:
+    if row.get("source") in TOOL_SCHEMA_SOURCES:
         check_tool_families(row)
     names = source_names(row)
     names.add(string(row["token_sha256"]).strip())
@@ -220,7 +227,7 @@ def sensitive_text(row: Record) -> bool:
             continue
         for match in CONTACT.finditer(text):
             if (
-                row.get("source") == "swe-rebench"
+                is_agentic_repo_source(row.get("source"))
                 and message.get("role") == "system"
                 and match.group() == "openhands@all-hands.dev"
             ):

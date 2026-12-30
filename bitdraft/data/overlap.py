@@ -1,21 +1,34 @@
 import re
 import unicodedata
 from collections import Counter, defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from functools import lru_cache
 
 from bitdraft.data.protection import (
+    AGENTIC_REPO_SOURCES,
     canonical_identity,
     code_tokens,
     family_identifiers,
+    is_agentic_repo_source,
     tool_families,
 )
 from bitdraft.io import Record, canonical_json, record, sequence, sha256_bytes, string
 
 OPENHANDS = "306a37cab04b93bcc62841c2e2b80443924644572059bb949764d5af55a70ef4"
+OPENHANDS_TOOL_SCHEMAS = frozenset({OPENHANDS})
+AGENTIC_PREFIXES = tuple(f"{source}:" for source in sorted(AGENTIC_REPO_SOURCES))
 STOP = frozenset(
     "about after before could create explain following given have into make please should that their there these this what when where which will with would write your".split()
 )
+
+
+def _is_openhands_tools(row: Record, tools: Sequence[object]) -> bool:
+    if canonical_identity(tools) in OPENHANDS_TOOL_SCHEMAS:
+        return True
+    if is_agentic_repo_source(row.get("source")):
+        return True
+    ancestry = row.get("ancestry")
+    return isinstance(ancestry, dict) and is_agentic_repo_source(record(ancestry).get("source"))
 
 
 def normalize(text: str) -> str:
@@ -26,7 +39,7 @@ def aliases(value: str) -> set[str]:
     key = normalize(value)
     names = {key}
     if key.startswith(
-        ("repository:", "commitpack:", "swe-rebench:", "document:", "issue:", "tree:")
+        ("repository:", "commitpack:", *AGENTIC_PREFIXES, "document:", "issue:", "tree:")
     ):
         key = key.split(":", 1)[1]
         names.add(key)
@@ -44,7 +57,7 @@ def identities(row: Record) -> set[str]:
     for value in family_identifiers(row):
         names.update(aliases(value))
     tools = [record(v) for v in sequence(row.get("tools", []))]
-    if tools and canonical_identity(tools) != OPENHANDS:
+    if tools and not _is_openhands_tools(row, tools):
         names.update(tool_families(tools))
         for tool in tools:
             function = record(tool.get("function", tool))
@@ -104,8 +117,9 @@ def passages(row: Record) -> set[str]:
         for text in fragments(row.get(key)):
             turns.add(text)
             parts.append(text)
-    if row.get("tools") and canonical_identity(row["tools"]) != OPENHANDS:
-        for raw in sequence(row["tools"]):
+    raw_tools = sequence(row.get("tools", [])) if row.get("tools") else []
+    if raw_tools and not _is_openhands_tools(row, raw_tools):
+        for raw in raw_tools:
             function = record(record(raw).get("function", raw))
             if function.get("description"):
                 turns.add(string(function["description"]))

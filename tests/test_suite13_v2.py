@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from bitdraft.cli import main
+from bitdraft.config import qualified_runtime_env
 from bitdraft.data import isolation
 from bitdraft.data.protection import canonical_identity
 from bitdraft.data.tokenizer import Tokenizer
@@ -19,7 +20,18 @@ from bitdraft.eval import suite13_roster as original
 from bitdraft.eval import suite13_run as runner
 from bitdraft.eval import suite13_v2 as v2
 from bitdraft.eval.metrics import json_sha256
-from bitdraft.eval.suite13 import BINS, ENV, FIXED, INPUT_HASH, MODELS, VERIFIER, Row
+from bitdraft.eval.suite13 import (
+    BINS,
+    ENV,
+    FIXED,
+    INPUT_HASH,
+    MODELS,
+    VERIFIER,
+    Row,
+    load_runtime_manifest,
+    qualification,
+    runtime_env_matrix,
+)
 from bitdraft.eval.suite13_run import (
     RELEASE5_ARMS,
     RELEASE5_SCHEMA,
@@ -570,6 +582,7 @@ def _write_realistic_server(path: Path) -> Path:
         import http.server
         import json
         import mmap
+        import os
         import signal
         import sys
         import threading
@@ -587,11 +600,15 @@ def _write_realistic_server(path: Path) -> Path:
 
         mmaps = []
         handles = []
-        for lib in sorted(Path(__file__).resolve().parent.glob("lib*.so")):
+        for lib in sorted(Path(__file__).resolve().parent.glob("lib*.so*")):
+            if not lib.is_file() or lib.is_symlink():
+                continue
             f = lib.open("rb")
             handles.append(f)
             mmaps.append(mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ))
 
+        bd_env = {k: v for k, v in sorted(os.environ.items()) if k.startswith("BITDRAFT_")}
+        print("BITDRAFT_ENV=" + json.dumps(bd_env, sort_keys=True), flush=True)
         print(
             f"n_slots = {slots}, n_ctx_slot = {ctx // slots}, kv_unified = 'false'",
             flush=True,
@@ -1662,3 +1679,624 @@ def test_audit_sources_retains_accepted_duplicate_id_trajectory(
     assert wl["ancestry"]["token_sha256"] == canonical_identity(
         dict(tokens=audit.tasks[0]["tokens"])
     )
+
+
+def _attach_manifest_runtime(
+    root: Path, base_manifest: Row, *, name: str = "runtime-v15"
+) -> tuple[Path, Path, Row]:
+    rt_root = root / name
+    bin_dir = rt_root / "build/bin"
+    server = _write_realistic_server(bin_dir / "llama-server")
+    lib_names = (
+        "libggml-base.so.0.28.0",
+        "libggml-cpu.so.0.28.0",
+        "libggml-cuda.so.0.28.0",
+        "libggml.so.0.28.0",
+        "libllama-common.so.0.8.0",
+        "libllama-server-impl.so",
+        "libllama.so.0.8.0",
+        "libmtmd.so.0.8.0",
+    )
+    lib_paths: list[Path] = []
+    for lib_name in lib_names:
+        lib_path = bin_dir / lib_name
+        lib_path.write_bytes(b"ELF-v15-" + lib_name.encode("utf-8") + b"\x00" * 4096)
+        lib_paths.append(lib_path)
+    (bin_dir / "libggml-base.so").symlink_to("libggml-base.so.0.28.0")
+    (bin_dir / "libllama.so").symlink_to("libllama.so.0.8.0")
+
+    cmake_cache = rt_root / "build/CMakeCache.txt"
+    cmake_cache.write_text("CMAKE_BUILD_TYPE:STRING=Release\n", encoding="utf-8")
+    source_bundle = rt_root / "manifest/source.tar.gz"
+    source_bundle.parent.mkdir(parents=True, exist_ok=True)
+    source_bundle.write_bytes(b"tar-gz-fixture-" + name.encode("utf-8"))
+    source_checkout = rt_root / "source"
+    source_checkout.mkdir(parents=True, exist_ok=True)
+
+    runtime_manifest = write_json(
+        rt_root / "manifest/runtime.json",
+        dict(
+            status="observed",
+            source_checkout=str(source_checkout.resolve()),
+            build_dir=str((rt_root / "build").resolve()),
+            source_commit="fffc2848460bfb4e58c6fcb31760d9f3f3c9523d",
+            source_bundle=file_ref(source_bundle),
+            cmake_cache=file_ref(cmake_cache),
+            artifacts=[file_ref(server), *[file_ref(p) for p in lib_paths]],
+            qualification="fixture runtime manifest",
+        ),
+    )
+
+    verifier = rt_root / "helpers/bin/binary-verifier-test"
+    verifier.parent.mkdir(parents=True, exist_ok=True)
+    verifier.write_bytes(b"ELF-verifier-" + name.encode("utf-8"))
+
+    sampler_dir = rt_root / "sampler"
+    sampler_libs = [p for p in lib_paths if not p.name.startswith(("libmtmd", "libllama-server"))]
+    write_json(
+        sampler_dir / "specification.json",
+        dict(
+            schema=1,
+            device="cuda",
+            trials=10000,
+            source=file_ref(runtime_manifest),
+            binary=file_ref(verifier),
+            target=file_ref(root / MODELS["target"]),
+            libraries=[file_ref(p) for p in sampler_libs],
+        ),
+    )
+    receipt = _qualification(
+        dict(
+            target=file_ref(root / MODELS["target"]),
+            source=file_ref(runtime_manifest),
+        )
+    ) | dict(
+        library_sha256={p.name: sha256_file(p) for p in sampler_libs},
+        verifier_sha256=sha256_file(verifier),
+    )
+    for stem in ("stdout", "result"):
+        write_json(sampler_dir / f"{stem}.json", receipt)
+    (sampler_dir / "library-maps.txt").write_text(
+        "\n".join(f"0000-0001 r-xp 0000 00:00 1 {p.resolve()}" for p in [verifier, *sampler_libs])
+        + "\n",
+        encoding="utf-8",
+    )
+
+    rel_manifest = copy.deepcopy(base_manifest)
+    rel_manifest["runtime"] = dict(
+        inputs=native.INPUT_HASH,
+        manifest=dict(
+            path=runtime_manifest.relative_to(root).as_posix(),
+            sha256=sha256_file(runtime_manifest),
+        ),
+        sampler=dict(
+            path=(sampler_dir / "result.json").relative_to(root).as_posix(),
+            sha256=sha256_file(sampler_dir / "result.json"),
+        ),
+        source=dict(
+            path=source_bundle.relative_to(root).as_posix(),
+            sha256=sha256_file(source_bundle),
+        ),
+        server=dict(
+            path=server.relative_to(root).as_posix(),
+            sha256=sha256_file(server),
+        ),
+        verifier=dict(
+            path=verifier.relative_to(root).as_posix(),
+            sha256=sha256_file(verifier),
+        ),
+        libraries={p.relative_to(root).as_posix(): sha256_file(p) for p in lib_paths},
+        env=runtime_env_matrix(),
+        consistent=32,
+        context=32768,
+        depth=3,
+        shortlist_request_rows=2048,
+        kv_type="f16",
+        speculation="draft-dflash",
+    )
+    spec_path = write_json(root / f"release-{name}.json", rel_manifest)
+    return runtime_manifest, spec_path, rel_manifest
+
+
+def _logged_bitdraft_env(server_log: Path) -> dict[str, str]:
+    import json
+
+    for line in server_log.read_text(encoding="utf-8").splitlines():
+        if line.startswith("BITDRAFT_ENV="):
+            parsed = record(json.loads(line.removeprefix("BITDRAFT_ENV=")))
+            return {k: str(v) for k, v in parsed.items()}
+    raise AssertionError(f"missing BITDRAFT_ENV line in {server_log}")
+
+
+def test_five_model_release_v2_manifest_runtime_live_and_replay(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_tokenizer: Path,
+    fake_nvidia_smi: Path,
+) -> None:
+    assert fake_nvidia_smi.is_file()
+    for key in list(ENV) + [
+        "BITDRAFT_GPU_TOP1",
+        "BITDRAFT_PACK_DRAFT",
+        "BITDRAFT_PACK_FA_CONSISTENT",
+        "BITDRAFT_PACK_WSP_CONSISTENT",
+    ]:
+        monkeypatch.delenv(key, raising=False)
+
+    root = tmp_path
+    out, _, base_manifest, _ = _realistic_five_way_fixture(root, fake_tokenizer, monkeypatch)
+    runtime_manifest, spec_path, rel_manifest = _attach_manifest_runtime(root, base_manifest)
+
+    # Shorthand "env": "qualified" is also accepted and resolves to the exact matrix
+    shorthand = copy.deepcopy(rel_manifest)
+    shorthand["runtime"]["env"] = "qualified"
+    shorthand_plan = release_plan(root, write_json(root / "shorthand.json", shorthand), v2=True)
+    assert shorthand_plan.runtime is not None
+    assert shorthand_plan.runtime.manifest_sha256 == sha256_file(runtime_manifest)
+
+    run = root / "release-v15-run"
+    assert (
+        main(
+            [
+                "suite13-v2",
+                "batch",
+                str(root),
+                str(out),
+                "--run",
+                str(run),
+                "--release",
+                str(spec_path),
+                "--runtime",
+                str(runtime_manifest),
+            ]
+        )
+        == 0
+    )
+    assert len(list((run / "batch").glob("*/seal.json"))) == 40
+
+    # Verify spawned server subprocesses actually received the exact qualified_runtime_env
+    assert _logged_bitdraft_env(run / "batch/b1-g0-target/server.log") == qualified_runtime_env(
+        1, speculative=False
+    )
+    assert _logged_bitdraft_env(run / "batch/b1-g0-bitdraft/server.log") == qualified_runtime_env(
+        1, speculative=True
+    )
+    assert _logged_bitdraft_env(run / "batch/b4-g0-target/server.log") == qualified_runtime_env(
+        4, speculative=False
+    )
+    assert _logged_bitdraft_env(run / "batch/b4-g0-bitdraft/server.log") == qualified_runtime_env(
+        4, speculative=True
+    )
+
+    # Verify cryptographic bindings in run.json and launch.json
+    bundle = load_runtime_manifest(runtime_manifest)
+    sampler_sha = sha256_file(bundle.sampler_dir / "result.json")
+    batch_run: Row = read_json(run / "batch/run.json")
+    assert batch_run["sampler"] == sampler_sha
+    assert batch_run["runtime"]["manifest_sha256"] == bundle.manifest_sha256
+    assert batch_run["runtime"]["server_sha256"] == bundle.server_sha256
+    assert batch_run["runtime"]["verifier_sha256"] == bundle.verifier_sha256
+    assert batch_run["runtime"]["libraries"] == bundle.library_hashes
+    assert batch_run["runtime"]["env"] == runtime_env_matrix()
+
+    b4_bd_launch: Row = read_json(run / "batch/b4-g0-bitdraft/launch.json")
+    assert b4_bd_launch["argv"][0] == str(bundle.server)
+    assert b4_bd_launch["env"] == qualified_runtime_env(4, speculative=True)
+    assert b4_bd_launch["runtime"] == bundle.launch_binding(sampler_sha)
+
+    # Execute public without repeating --runtime (manifest is bound inside spec_path)
+    assert (
+        main(
+            [
+                "suite13-v2",
+                "public",
+                str(root),
+                str(out),
+                "--run",
+                str(run),
+                "--release",
+                str(spec_path),
+            ]
+        )
+        == 0
+    )
+    assert len(list((run / "public").glob("*/seal.json"))) == 25
+
+    # Report works both with and without --runtime and is byte-identical
+    assert (
+        main(
+            [
+                "suite13-v2",
+                "report",
+                str(root),
+                str(out),
+                "--run",
+                str(run),
+                "--release",
+                str(spec_path),
+            ]
+        )
+        == 0
+    )
+    report_path = run / "report-v2.json"
+    first_hash = sha256_file(report_path)
+    assert (
+        main(
+            [
+                "suite13-v2",
+                "report",
+                str(root),
+                str(out),
+                "--run",
+                str(run),
+                "--release",
+                str(spec_path),
+                "--runtime",
+                str(runtime_manifest),
+            ]
+        )
+        == 0
+    )
+    assert sha256_file(report_path) == first_hash
+    rep: Row = read_json(report_path)
+    assert rep["release"]["runtime"]["manifest"]["sha256"] == bundle.manifest_sha256
+    assert rep["release"]["runtime"]["sampler"]["sha256"] == sampler_sha
+    assert rep["release"]["runtime"]["server"]["sha256"] == bundle.server_sha256
+    assert set(rep["concurrency_paired"]) == {"1", "2", "4", "8"}
+
+    # Verify --runtime also works cleanly on 4-way suite13-v2 batch/public/report via runtime_scope
+    prior = _write_gguf(root / "four-v15/prior.gguf", "dflash", name="prior")
+    cand = _write_gguf(root / "four-v15/cand.gguf", "dflash", name="cand")
+    four_spec = write_json(
+        root / "release-4way-v15.json",
+        dict(
+            prior=dict(path="four-v15/prior.gguf", sha256=sha256_file(prior)),
+            candidate=dict(path="four-v15/cand.gguf", sha256=sha256_file(cand)),
+        ),
+    )
+    run4 = root / "run-4way-v15"
+    for action in ("batch", "public", "report"):
+        assert (
+            main(
+                [
+                    "suite13-v2",
+                    action,
+                    str(root),
+                    str(out),
+                    "--run",
+                    str(run4),
+                    "--release",
+                    str(four_spec),
+                    "--runtime",
+                    str(runtime_manifest),
+                ]
+            )
+            == 0
+        )
+    # Replaying/reporting the manifest-bound 4-way run without --runtime must fail closed
+    with pytest.raises(ValueError, match="stage changed"):
+        main(
+            [
+                "suite13-v2",
+                "report",
+                str(root),
+                str(out),
+                "--run",
+                str(run4),
+                "--release",
+                str(four_spec),
+            ]
+        )
+
+
+def test_manifest_runtime_fail_closed_negatives(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_tokenizer: Path,
+    fake_nvidia_smi: Path,
+) -> None:
+    assert fake_nvidia_smi.is_file()
+    for key in list(ENV) + [
+        "BITDRAFT_GPU_TOP1",
+        "BITDRAFT_PACK_DRAFT",
+        "BITDRAFT_PACK_PROCESS",
+        "BITDRAFT_PACK_FA_CONSISTENT",
+        "BITDRAFT_PACK_WSP_CONSISTENT",
+    ]:
+        monkeypatch.delenv(key, raising=False)
+
+    root = tmp_path
+    out, legacy_spec, base_manifest, _ = _realistic_five_way_fixture(
+        root, fake_tokenizer, monkeypatch
+    )
+    runtime_manifest, spec_path, rel_manifest = _attach_manifest_runtime(root, base_manifest)
+    other_runtime, _, _ = _attach_manifest_runtime(root, base_manifest, name="runtime-other")
+
+    # 1. CLI / spec cross-checks
+    with pytest.raises(ValueError, match="histories use the pinned suite13 runtime"):
+        main(
+            [
+                "suite13-v2",
+                "histories",
+                str(root),
+                str(out),
+                "--run",
+                str(root / "bad-hist"),
+                "--runtime",
+                str(runtime_manifest),
+            ]
+        )
+    with pytest.raises(ValueError, match="--runtime disagrees with release manifest"):
+        release_plan(root, spec_path, v2=True, runtime=other_runtime)
+    with pytest.raises(ValueError, match="release manifest pins legacy runtime"):
+        release_plan(root, legacy_spec, v2=True, runtime=runtime_manifest)
+
+    # 2. p1f0 and mismatched env checks in release spec
+    def write_variant(tag: str, mutate: object) -> Path:
+        copy_m = copy.deepcopy(rel_manifest)
+        assert callable(mutate)
+        mutate(copy_m)
+        return write_json(root / f"bad-rt-{tag}.json", copy_m)
+
+    for tag, fn, match in (
+        (
+            "p1f0-fa",
+            lambda m: m["runtime"]["env"]["batch_draft"].__setitem__(
+                "BITDRAFT_PACK_FA_CONSISTENT", "0"
+            ),
+            "unsafe p1f0",
+        ),
+        (
+            "p1f0-wsp",
+            lambda m: m["runtime"]["env"]["batch_draft"].__setitem__(
+                "BITDRAFT_PACK_WSP_CONSISTENT", "0"
+            ),
+            "unsafe p1f0",
+        ),
+        (
+            "p1f0-flat",
+            lambda m: m["runtime"].__setitem__(
+                "env", {"BITDRAFT_PACK_DRAFT": "1", "BITDRAFT_PACK_FA_CONSISTENT": "0"}
+            ),
+            "unsafe p1f0",
+        ),
+        (
+            "legacy-env",
+            lambda m: m["runtime"].__setitem__("env", dict(ENV)),
+            "qualified runtime env",
+        ),
+        (
+            "wrong-single-env",
+            lambda m: m["runtime"]["env"]["single"].__setitem__("BITDRAFT_GPU_TOP1", "0"),
+            "runtime environment mismatch",
+        ),
+        (
+            "wrong-manifest-sha",
+            lambda m: m["runtime"]["manifest"].__setitem__("sha256", "0" * 64),
+            "runtime manifest sha256 mismatch",
+        ),
+        (
+            "wrong-sampler-sha",
+            lambda m: m["runtime"]["sampler"].__setitem__("sha256", "0" * 64),
+            "runtime sampler pin mismatch",
+        ),
+        (
+            "wrong-server-sha",
+            lambda m: m["runtime"]["server"].__setitem__("sha256", "0" * 64),
+            "runtime server pin mismatch",
+        ),
+        (
+            "missing-lib",
+            lambda m: m["runtime"]["libraries"].pop("runtime-v15/build/bin/libmtmd.so.0.8.0"),
+            "runtime libraries pin mismatch",
+        ),
+    ):
+        bad = write_variant(tag, fn)
+        with pytest.raises(ValueError, match=match):
+            release_plan(root, bad, v2=True)
+
+    # 3. Instrumented runtime & symlink in runtime.json rejected
+    rt_orig_bytes = runtime_manifest.read_bytes()
+    rt_data = read_json(runtime_manifest)
+    write_json(runtime_manifest, rt_data | dict(verification_trace=True))
+    with pytest.raises(ValueError, match="instrumented runtime"):
+        load_runtime_manifest(runtime_manifest)
+    symlink_artifacts = copy.deepcopy(rt_data)
+    symlink_lib = root / "runtime-v15/build/bin/libggml-base.so"
+    sequence(symlink_artifacts["artifacts"])[1] = dict(
+        path=str(symlink_lib),
+        sha256=sha256_file(symlink_lib),
+        bytes=symlink_lib.stat().st_size,
+    )
+    write_json(runtime_manifest, symlink_artifacts)
+    with pytest.raises(ValueError, match="symlink not allowed"):
+        load_runtime_manifest(runtime_manifest)
+    runtime_manifest.write_bytes(rt_orig_bytes)
+
+    # 4. Tampered llama-server, shared library, verifier, source bundle on disk
+    bundle = load_runtime_manifest(runtime_manifest)
+    for target_file, match in (
+        (bundle.server, "size mismatch|sha256 mismatch"),
+        (root / "runtime-v15/build/bin/libggml-cuda.so.0.28.0", "size mismatch|sha256 mismatch"),
+        (bundle.verifier, "size mismatch|sha256 mismatch"),
+        (bundle.source_bundle, "size mismatch|sha256 mismatch"),
+    ):
+        orig = target_file.read_bytes()
+        target_file.write_bytes(orig + b"tampered")
+        with pytest.raises(ValueError, match=match):
+            load_runtime_manifest(runtime_manifest)
+        target_file.write_bytes(orig)
+
+    # 5. Tampered sampler receipt / specification / library-maps / stdout
+    sampler_dir = bundle.sampler_dir
+    res_path = sampler_dir / "result.json"
+    res_orig = res_path.read_bytes()
+    for field, value, match in (
+        ("runtime_source_sha256", "0" * 64, "unbound CUDA result"),
+        ("target_sha256", "0" * 64, "unbound CUDA result"),
+        ("verifier_sha256", "0" * 64, "unbound CUDA result"),
+        ("library_sha256", {"libggml-base.so.0.28.0": "0" * 64}, "unbound CUDA result"),
+    ):
+        tampered = read_json(res_path) | {field: value}
+        write_json(res_path, tampered)
+        with pytest.raises(ValueError, match=match):
+            qualification(root, sampler_dir, runtime=bundle)
+        res_path.write_bytes(res_orig)
+
+    stdout_path = sampler_dir / "stdout.json"
+    stdout_orig = stdout_path.read_bytes()
+    write_json(stdout_path, read_json(stdout_path) | dict(eos_stopped=False))
+    with pytest.raises(ValueError, match="sampler stdout differs"):
+        qualification(root, sampler_dir, runtime=bundle)
+    stdout_path.write_bytes(stdout_orig)
+
+    maps_path = sampler_dir / "library-maps.txt"
+    maps_orig = maps_path.read_bytes()
+    maps_path.write_text(
+        "\n".join(
+            line
+            for line in maps_orig.decode("utf-8").splitlines()
+            if "libggml-cuda.so.0.28.0" not in line
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="unbound CUDA result"):
+        qualification(root, sampler_dir, runtime=bundle)
+    maps_path.write_bytes(maps_orig)
+
+    # 6. Ambient p1f0 / mismatched env rejected at execution time
+    tasks, _ = v2.expanded_roster(root, out, "batch")
+    batch_tasks = panel(tasks, "batch")[:4]
+    sampler_sha = qualification(root, sampler_dir, runtime=bundle)
+    monkeypatch.setenv("BITDRAFT_PACK_FA_CONSISTENT", "0")
+    with pytest.raises(ValueError, match="unsafe p1f0"):
+        native.execute(
+            root,
+            root / "exec-p1f0",
+            "bitdraft",
+            release_plan(root, spec_path, v2=True).models,
+            batch_tasks,
+            2,
+            runtime=bundle,
+            sampler_sha256=sampler_sha,
+        )
+    monkeypatch.delenv("BITDRAFT_PACK_FA_CONSISTENT")
+    monkeypatch.setenv("BITDRAFT_GPU_TOP1", "0")
+    with pytest.raises(ValueError, match="mismatched ambient runtime environment"):
+        native.execute(
+            root,
+            root / "exec-bad-env",
+            "bitdraft",
+            release_plan(root, spec_path, v2=True).models,
+            batch_tasks,
+            2,
+            runtime=bundle,
+            sampler_sha256=sampler_sha,
+        )
+    monkeypatch.delenv("BITDRAFT_GPU_TOP1")
+
+    # 7. Session-level tamper checks (p1f0 launch.json & missing library-maps entry)
+    run = root / "neg-v15-run"
+    assert (
+        main(
+            [
+                "suite13-v2",
+                "batch",
+                str(root),
+                str(out),
+                "--run",
+                str(run),
+                "--release",
+                str(spec_path),
+            ]
+        )
+        == 0
+    )
+    b2_bd = run / "batch/b2-g0-bitdraft"
+    launch_path = b2_bd / "launch.json"
+    launch_orig = launch_path.read_bytes()
+    tampered_launch = read_json(launch_path)
+    record(tampered_launch["env"])["BITDRAFT_PACK_FA_CONSISTENT"] = "0"
+    write_json(launch_path, tampered_launch)
+    _reseal(b2_bd)
+    with pytest.raises(ValueError, match="unsafe p1f0"):
+        main(
+            [
+                "suite13-v2",
+                "batch",
+                str(root),
+                str(out),
+                "--run",
+                str(run),
+                "--release",
+                str(spec_path),
+            ]
+        )
+    launch_path.write_bytes(launch_orig)
+    _reseal(b2_bd)
+
+    sess_maps = b2_bd / "library-maps.txt"
+    sess_maps_orig = sess_maps.read_bytes()
+    sess_maps.write_text(
+        "\n".join(
+            line
+            for line in sess_maps_orig.decode("utf-8").splitlines()
+            if "libmtmd.so.0.8.0" not in line
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    _reseal(b2_bd)
+    with pytest.raises(ValueError, match="process or library failure"):
+        main(
+            [
+                "suite13-v2",
+                "batch",
+                str(root),
+                str(out),
+                "--run",
+                str(run),
+                "--release",
+                str(spec_path),
+            ]
+        )
+    sess_maps.write_bytes(sess_maps_orig)
+    _reseal(b2_bd)
+    assert (
+        main(
+            [
+                "suite13-v2",
+                "batch",
+                str(root),
+                str(out),
+                "--run",
+                str(run),
+                "--release",
+                str(spec_path),
+            ]
+        )
+        == 0
+    )
+
+
+@pytest.mark.runtime
+def test_real_runtime_v15_manifest_and_sampler_validation() -> None:
+    artifacts_root = Path("artifacts").resolve()
+    manifest_path = artifacts_root / "runtime-v15/manifest/runtime.json"
+    assert manifest_path.is_file(), f"Missing local runtime-v15 manifest: {manifest_path}"
+    bundle = load_runtime_manifest(manifest_path)
+    assert bundle.manifest_sha256 == (
+        "c0c058f3d2a10e7f5e4d996b5b71d6bb8bc8e943f8bbde3a10fdecffe31b31fa"
+    )
+    assert bundle.source_commit == "fffc2848460bfb4e58c6fcb31760d9f3f3c9523d"
+    assert bundle.server_sha256 == (
+        "3840b87a5c475cf018507fa34d82c894d0578f657764583b71a8c21f7bf27bc2"
+    )
+    assert bundle.verifier_sha256 == (
+        "7d236464b237446b00dd8bd31250b4d8b43b8c4af87d9a8172dbbaaadd04ac47"
+    )
+    assert len(bundle.libraries) == 8
+    assert len(bundle.sampler_libraries) == 6
+    sampler_digest = qualification(artifacts_root, bundle.sampler_dir, runtime=bundle)
+    assert sampler_digest == sha256_file(artifacts_root / "runtime-v15/sampler/result.json")

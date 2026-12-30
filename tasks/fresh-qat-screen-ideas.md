@@ -133,22 +133,24 @@ stratified super-shards) until right before production QAT.
 
 ## Next
 
-1. **LR floor (`0.125×`/`0.18×`) + KL / soft-target distillation screen (pending go):**
+1. **LR floor (`0.125×`) + KL / soft-target distillation screen (pending go):**
    Replay v4 `d1`+`d2` with `bitdraft replay-fuse --soft-targets 64` (~11 min,
    227 MB `soft.bin`), add minimal `Distillation(alpha, temperature, top_k)` +
-   `soft.bin` verification checks, and screen `0.125×`/`0.18×` LR + KL alphas
-   against `T_lr025` on 512/384-cap DEV (plus `sampled-thinking` slice).
-2. **100K permissive source integration:** Add `nvidia/SWE-Hero-openhands-trajectories`
-   (CC-BY-4.0) and `OpenAssistant/oasst1` (Apache-2.0) + `toolace` multi-turn
-   hooks (generalizing the 6 hardcoded `swe-rebench` paths), update
-   `release/NOTICE.md`, and run license/rights + bidirectional isolation check.
+   `soft.bin` verification checks, and screen KL alphas (and optionally
+   `0.125×` LR) against `T_lr025` on 512/384-cap DEV (plus `sampled-thinking`).
+2. **100K permissive source pinning (adapters landed):** `swe-hero`, `oasst1`,
+   and `toolace-multiturn` adapters, generalized agentic repo/issue guards,
+   and `release/NOTICE.md` updates are merged; once HF parquet shards for
+   `SWE-Hero` and `OASST1` are downloaded, pin real commit/shard SHA-256s and
+   run bidirectional isolation.
 3. **Architecture & WSP v1 screening:** Port `398a40c6` WSP v1 stack (clean
    merge with `main`), compare frozen/joint/polish WSP and channel-gain
-   candidates against the updated `0.25×` (or lower) W1_M control, and price
-   matched 4-bit + `IQ1_S` release controls.
-4. **Release benchmark plumbing:** Wire `runtime-v15` manifest support into
-   `suite13.py`/`suite13_run.py`, finalize 1.3 release verdict rules, and run
-   a complete 5-way release rehearsal before production QAT.
+   candidates against the updated W1_M control, and price matched 4-bit +
+   `IQ1_S` release controls.
+4. **Release benchmark readiness (`runtime-v15` wiring landed):** `suite13-v2`
+   now supports manifest-bound `--runtime` (`artifacts/runtime-v15/manifest/runtime.json`)
+   with full fail-closed verification; finalize 1.3 release verdict rules and
+   run a complete 5-way release rehearsal before production QAT.
 
 The full original trial designs, unapproved 25–40 GPU-hour proposal and
 superseded handoffs are preserved at `ca8a46b2:tasks/fresh-qat-screen-ideas.md`.

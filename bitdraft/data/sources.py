@@ -1,6 +1,7 @@
 import ast
 import gzip
 import json
+import math
 import re
 import tarfile
 from collections.abc import Callable, Iterator
@@ -44,6 +45,7 @@ TRAINING_FILES: dict[str, dict[str, str]] = {
         "07ea5d70a45c298c38fd518ecb8f4d8834b83ca58cff93f0f10a91874302b6f4": "data/chat-00009-of-00012.parquet",
         "13f27d0c2e84e60c22641ad7ffbeb6117ea1e7be24de12546e768db9e82fae3f": "data/code-00001-of-00002.parquet",
     },
+    "oasst1": {},
     "oasst2-trees": {
         "7a886a16ccfc1173c4f00a6897523e3c95b2785a86ee44a18a98f4f2807ee29b": "2023-11-05_oasst2_ready.trees.jsonl.gz"
     },
@@ -59,10 +61,14 @@ TRAINING_FILES: dict[str, dict[str, str]] = {
     "qasper": {
         "a28fdf966db827bcee3d873107d6b6669864fb7ca8fbf73a192f5e39191bdb5a": "qasper-train-dev-v0.3.tgz"
     },
+    "swe-hero": {},
     "swe-rebench": {
         "14048dd1fcd22ce094b6e85f8a38f223a9ef1327031aaaad052804870212efa1": "trajectories.parquet"
     },
     "toolace": {"ba12c083fca7e8da48c67ad5b895e495447da7c66e39a2e19742c082e6cb537e": "data.json"},
+    "toolace-multiturn": {
+        "ba12c083fca7e8da48c67ad5b895e495447da7c66e39a2e19742c082e6cb537e": "data.json"
+    },
     "wildchat": {
         "8cafa7a6d3387f8f15edc77b98108cbd8dedca5a927dbdb626ec720a718bfb2b": "data/train-00002-of-00086.parquet",
         "b09ef3afceb329a0ff6696cda9312ed9b2a4cf5c7d2e0cb72829a3a2c14f101a": "data/train-00011-of-00086.parquet",
@@ -127,9 +133,26 @@ GOVREPORT_TASKS = (
     ),
 )
 SHAREGPT_ROLES = {"system": "system", "human": "user", "user": "user", "gpt": "assistant"}
+SHAREGPT_MULTITURN_ROLES = SHAREGPT_ROLES | {"assistant": "assistant", "tool": "tool"}
 TOOLS_BLOCK = re.compile(r"<tools>(.*?)</tools>", re.DOTALL)
 AGENT_CONTEXT_CHARACTERS = (8000, 70000)
+CONTROL_TOKENS = ("<|im_start|>", "<|im_end|>", "<|endoftext|>")
+CLOSED_MODEL_GENERATORS = re.compile(
+    r"\b(?:claude|gpt-[345]|openai|anthropic|gemini|o1|o3|o4)\b", re.IGNORECASE
+)
 OASST2_AMBIGUOUS_PII: ContextVar[int] = ContextVar("oasst2_ambiguous_pii", default=0)
+
+
+def _has_control_tokens(messages: list[Record]) -> bool:
+    for message in messages:
+        content = message.get("content")
+        if isinstance(content, str) and any(token in content for token in CONTROL_TOKENS):
+            return True
+        if message.get("tool_calls"):
+            serialized = json.dumps(message["tool_calls"], ensure_ascii=False)
+            if any(token in serialized for token in CONTROL_TOKENS):
+                return True
+    return False
 
 
 def _unique_pairs(pairs: list[tuple[str, object]]) -> Record:
@@ -588,9 +611,39 @@ def flagged_tree(prompt: Record) -> bool:
     return False
 
 
+def _oasst_label_entry(node: Record, label: str) -> tuple[float | None, int | None]:
+    raw_labels = node.get("labels")
+    if not isinstance(raw_labels, dict):
+        return None, None
+    labels = record(raw_labels)
+    if label in labels:
+        entry = labels[label]
+        if isinstance(entry, dict):
+            item = record(entry)
+            raw_val = item.get("value")
+            raw_cnt = item.get("count")
+            return (
+                None if raw_val is None else number(raw_val),
+                None if raw_cnt is None else int(number(raw_cnt)),
+            )
+        return (None if entry is None else number(entry)), None
+    names = sequence(labels.get("name") or [])
+    values = sequence(labels.get("value") or [])
+    counts = sequence(labels.get("count") or [])
+    for index, name in enumerate(names):
+        if name == label:
+            raw_val = values[index] if index < len(values) else None
+            raw_cnt = counts[index] if index < len(counts) else None
+            return (
+                None if raw_val is None else number(raw_val),
+                None if raw_cnt is None else int(number(raw_cnt)),
+            )
+    return None, None
+
+
 def _pii_consensus_clear(node: Record) -> bool:
-    pii = record(record(node.get("labels") or {}).get("pii") or {})
-    return pii.get("value") == 0 and number(pii.get("count", 0)) >= OASST2_MIN_PII_VOTES
+    value, count = _oasst_label_entry(node, "pii")
+    return value == 0 and count is not None and count >= OASST2_MIN_PII_VOTES
 
 
 def oasst2_trees(path: Path) -> Iterator[Record]:
@@ -627,8 +680,7 @@ def oasst_training(path: Path) -> Iterator[Record]:
 
 
 def _reviewed_human(node: Record, role: str, parent: str | None) -> bool:
-    labels = record(node.get("labels") or {})
-    fails_score = _label_score(labels["fails_task"]) if "fails_task" in labels else None
+    fails_score, _ = _oasst_label_entry(node, "fails_task")
     return (
         node.get("parent_id") == parent
         and node.get("role") == role
@@ -640,6 +692,140 @@ def _reviewed_human(node: Record, role: str, parent: str | None) -> bool:
         and (fails_score is None or fails_score <= 0)
         and bool(text_field(node.get("text")).strip())
     )
+
+
+def _oasst_trees_from_parquet(path: Path) -> Iterator[tuple[str, Record]]:
+    grouped: dict[str, list[Record]] = {}
+    for row in parquet_rows(path):
+        tree_id = string(row["message_tree_id"]).strip()
+        if tree_id:
+            grouped.setdefault(tree_id, []).append(row)
+    for tree_id in sorted(grouped):
+        rows = grouped[tree_id]
+        if any(row.get("tree_state") not in (None, "ready_for_export") for row in rows):
+            continue
+        nodes: dict[str, Record] = {}
+        roots: list[Record] = []
+        valid = True
+        for row in rows:
+            msg_id = string(row["message_id"]).strip()
+            if not msg_id or msg_id in nodes:
+                valid = False
+                break
+            node: Record = dict(row) | {"replies": []}
+            nodes[msg_id] = node
+            if node.get("parent_id") is None:
+                roots.append(node)
+        if not valid or len(roots) != 1:
+            continue
+        for node in nodes.values():
+            parent_id = node.get("parent_id")
+            if parent_id is None:
+                continue
+            parent = nodes.get(string(parent_id))
+            if parent is None:
+                valid = False
+                break
+            cast(list[Record], parent["replies"]).append(node)
+        if not valid:
+            continue
+        root = roots[0]
+        visited: set[str] = set()
+        pending = [root]
+        while pending:
+            current = pending.pop()
+            cid = string(current["message_id"])
+            if cid in visited:
+                valid = False
+                break
+            visited.add(cid)
+            pending.extend(cast(list[Record], current["replies"]))
+        if valid and len(visited) == len(nodes):
+            yield tree_id, root
+
+
+def _best_human_branch(prompter: Record, language: str) -> list[Record] | None:
+    best: list[Record] | None = None
+    prompter_id = string(prompter["message_id"])
+    replies = sorted(
+        (record(v) for v in sequence(prompter.get("replies") or [])),
+        key=lambda n: string(n.get("message_id", "")),
+    )
+    for reply in replies:
+        if (
+            not _reviewed_human(reply, "assistant", prompter_id)
+            or reply.get("rank") != 0
+            or text_field(reply.get("lang")).strip().lower() != language
+        ):
+            continue
+        reply_id = string(reply["message_id"])
+        followups = sorted(
+            (record(v) for v in sequence(reply.get("replies") or [])),
+            key=lambda n: string(n.get("message_id", "")),
+        )
+        for follow in followups:
+            if (
+                not _reviewed_human(follow, "prompter", reply_id)
+                or text_field(follow.get("lang")).strip().lower() != language
+            ):
+                continue
+            deeper = _best_human_branch(follow, language)
+            branch = [prompter, reply, *(deeper if deeper is not None else [follow])]
+            if best is None or len(branch) > len(best):
+                best = branch
+    return best
+
+
+def _oasst_trees_from_gzip(path: Path) -> Iterator[tuple[str, Record]]:
+    with gzip.open(path, "rt", encoding="utf-8") as source:
+        for line in source:
+            tree = record(parse_json(line))
+            yield string(tree["message_tree_id"]), record(tree["prompt"])
+
+
+def oasst1(
+    path: Path, *, require_multi_turn: bool = False, english_only: bool = False
+) -> Iterator[Record]:
+    trees = (
+        _oasst_trees_from_gzip(path) if path.suffix == ".gz" else _oasst_trees_from_parquet(path)
+    )
+    for tree_id, root in trees:
+        if flagged_tree(root) or not _reviewed_human(root, "prompter", None):
+            continue
+        language = text_field(root.get("lang")).strip().lower()
+        if not language or (english_only and language != "en"):
+            continue
+        root_text = text_field(root.get("text")).strip()
+        if not root_text:
+            continue
+        category, subtype = (
+            chat_label(root_text) if language == "en" else ("multilingual", language)
+        )
+        branch = _best_human_branch(root, language)
+        if branch is not None:
+            ids = [string(node["message_id"]) for node in branch]
+            if len(set(ids)) != len(ids):
+                continue
+            messages: list[Record] = [
+                {
+                    "role": "user" if node.get("role") == "prompter" else "assistant",
+                    "content": text_field(node.get("text")).strip(),
+                }
+                for node in branch
+            ]
+            if _has_control_tokens(messages):
+                continue
+            row = candidate("oasst1", tree_id, tree_id, category, subtype, messages)
+            row["branch"] = ids
+            row["aliases"] = ids
+            yield row
+        elif not require_multi_turn:
+            single_messages: list[Record] = [{"role": "user", "content": root_text}]
+            if _has_control_tokens(single_messages):
+                continue
+            row = candidate("oasst1", tree_id, tree_id, category, subtype, single_messages)
+            row["aliases"] = [string(root["message_id"])]
+            yield row
 
 
 def reviewed_branches(path: Path, roots: dict[str, Record]) -> Iterator[Record]:
@@ -842,7 +1028,213 @@ def glaive_training(path: Path) -> Iterator[Record]:
         yield row | {"split": families[0], "aliases": families}
 
 
-def sharegpt_tools(source: str, rows: list[Record]) -> Iterator[Record]:
+def _is_json_value(value: object) -> bool:
+    if value is None or isinstance(value, (str, bool, int)):
+        return True
+    if isinstance(value, float):
+        return math.isfinite(value)
+    if isinstance(value, list):
+        return all(_is_json_value(item) for item in value)
+    if isinstance(value, dict):
+        return all(isinstance(k, str) and _is_json_value(v) for k, v in value.items())
+    return False
+
+
+def _split_top_level(text: str, sep: str = ",") -> list[str]:
+    parts: list[str] = []
+    current: list[str] = []
+    depth = 0
+    quote: str | None = None
+    escaped = False
+    for ch in text:
+        if escaped:
+            current.append(ch)
+            escaped = False
+        elif quote is not None:
+            current.append(ch)
+            if ch == "\\":
+                escaped = True
+            elif ch == quote:
+                quote = None
+        else:
+            if ch in ('"', "'"):
+                quote = ch
+                current.append(ch)
+            elif ch in "([{":
+                depth += 1
+                current.append(ch)
+            elif ch in ")]}":
+                depth -= 1
+                current.append(ch)
+            elif ch == sep and depth == 0:
+                parts.append("".join(current).strip())
+                current = []
+            else:
+                current.append(ch)
+    if quote is not None or depth != 0:
+        raise ValueError("unbalanced delimiters")
+    tail = "".join(current).strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def _parse_toolace_literal(raw: str) -> object:
+    try:
+        value = cast(object, json.loads(raw, parse_constant=_reject_constant))
+    except ValueError:
+        value = cast(object, ast.literal_eval(raw))
+    if not _is_json_value(value):
+        raise ValueError("unsupported tool argument literal")
+    return value
+
+
+def _parse_toolace_calls(text: str, tool_names: list[str]) -> list[tuple[str, Record]] | None:
+    stripped = text.strip()
+    if not (stripped.startswith("[") and stripped.endswith("]")):
+        return None
+    inner = stripped[1:-1].strip()
+    if not inner:
+        return None
+    ordered = sorted(tool_names, key=len, reverse=True)
+    calls: list[tuple[str, Record]] = []
+    pos = 0
+    length = len(inner)
+    while pos < length:
+        while pos < length and inner[pos] in " \t\r\n,":
+            pos += 1
+        if pos >= length:
+            break
+        matched: tuple[str, int] | None = None
+        for name in ordered:
+            if inner.startswith(name, pos):
+                after = pos + len(name)
+                while after < length and inner[after] in " \t":
+                    after += 1
+                if after < length and inner[after] == "(":
+                    matched = (name, after)
+                    break
+        if matched is None:
+            return None
+        name, lparen = matched
+        depth = 0
+        quote: str | None = None
+        escaped = False
+        idx = lparen
+        while idx < length:
+            ch = inner[idx]
+            if escaped:
+                escaped = False
+            elif quote is not None:
+                if ch == "\\":
+                    escaped = True
+                elif ch == quote:
+                    quote = None
+            else:
+                if ch in ('"', "'"):
+                    quote = ch
+                elif ch == "(":
+                    depth += 1
+                elif ch == ")":
+                    depth -= 1
+                    if depth == 0:
+                        break
+            idx += 1
+        if depth != 0 or idx >= length or inner[idx] != ")":
+            return None
+        arg_str = inner[lparen + 1 : idx].strip()
+        args: Record = {}
+        if arg_str:
+            try:
+                items = _split_top_level(arg_str, ",")
+            except ValueError:
+                return None
+            for item in items:
+                eq = item.find("=")
+                if eq <= 0:
+                    return None
+                key = item[:eq].strip()
+                val_raw = item[eq + 1 :].strip()
+                try:
+                    args[key] = _parse_toolace_literal(val_raw)
+                except (ValueError, SyntaxError):
+                    return None
+        calls.append((name, args))
+        pos = idx + 1
+    return calls or None
+
+
+def _parse_toolace_multiturn(
+    turns: list[Record], tools: list[Record]
+) -> dict[str, list[list[Record]]]:
+    tool_names = [string(record(tool["function"])["name"]) for tool in tools]
+    messages: list[Record] = []
+    prefixes: dict[str, list[list[Record]]] = {"tool_result": [], "tool_followup": []}
+    calls = 0
+    for turn in turns:
+        role = SHAREGPT_MULTITURN_ROLES.get(string(turn.get("from", "")))
+        if role is None or role == "system":
+            continue
+        content = text_field(turn.get("value")).strip()
+        if not content:
+            continue
+        if role == "user":
+            messages.append({"role": "user", "content": content})
+            if len(messages) > 1:
+                prefixes["tool_followup"].append(list(messages))
+        elif role == "assistant":
+            if not messages or messages[-1]["role"] not in {"user", "tool"}:
+                return {}
+            parsed_calls = _parse_toolace_calls(content, tool_names)
+            if parsed_calls is not None:
+                turn_calls: list[Record] = []
+                for name, arguments in parsed_calls:
+                    calls += 1
+                    turn_calls.append(
+                        {
+                            "id": "call_" + str(calls),
+                            "type": "function",
+                            "function": {"name": name, "arguments": arguments},
+                        }
+                    )
+                messages.append({"role": "assistant", "content": "", "tool_calls": turn_calls})
+            else:
+                messages.append({"role": "assistant", "content": content})
+        elif role == "tool":
+            if (
+                not messages
+                or messages[-1]["role"] != "assistant"
+                or not messages[-1].get("tool_calls")
+            ):
+                return {}
+            pending_calls = [record(c) for c in sequence(messages[-1]["tool_calls"])]
+            try:
+                raw_results = parse_json(content)
+            except ValueError:
+                return {}
+            result_items = sequence(raw_results) if isinstance(raw_results, list) else [raw_results]
+            if len(result_items) != len(pending_calls):
+                return {}
+            for call_entry, result_item in zip(pending_calls, result_items, strict=True):
+                result_text = (
+                    result_item
+                    if isinstance(result_item, str)
+                    else json.dumps(result_item, ensure_ascii=False)
+                )
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": string(call_entry["id"]),
+                        "content": result_text,
+                    }
+                )
+            prefixes["tool_result"].append(list(messages))
+    return prefixes
+
+
+def sharegpt_tools(
+    source: str, rows: list[Record], *, multi_turn: bool = False
+) -> Iterator[Record]:
     for row in rows:
         turns = [record(v) for v in sequence(row.get("conversations", []))]
         system = text_field(row.get("system"))
@@ -859,12 +1251,40 @@ def sharegpt_tools(source: str, rows: list[Record]) -> Iterator[Record]:
         tools = tools_from_system(system)
         if not tools:
             continue
-        key = canonical_identity({source: messages, "tools": tools})
-        item = candidate(source, key, key, "tools", "tool_request", messages, tools)
+        first_key = canonical_identity({source: messages, "tools": tools})
         families = tool_families(tools)
-        item["split"] = families[0]
-        item["aliases"] = families
-        yield item
+        if not multi_turn:
+            item = candidate(source, first_key, first_key, "tools", "tool_request", messages, tools)
+            item["split"] = families[0]
+            item["aliases"] = families
+            yield item
+            continue
+        chosen_messages: list[Record] | None = None
+        subtype = "tool_request"
+        if len(turns) > 2:
+            prefixes = _parse_toolace_multiturn(turns, tools)
+            available = [name for name, values in prefixes.items() if values]
+            if available:
+                bucket = int(canonical_identity({"group": first_key, "seed": 8101})[:8], 16) % 10
+                preferred = "tool_result" if bucket < 7 else "tool_followup"
+                subtype = preferred if prefixes.get(preferred) else available[0]
+                candidate_messages = prefixes[subtype][-1]
+                if not _has_control_tokens(candidate_messages):
+                    chosen_messages = candidate_messages
+        if chosen_messages is not None and len(chosen_messages) > 1:
+            first_id = source + "-" + canonical_identity({"key": first_key})[:24]
+            key = canonical_identity({source: chosen_messages, "tools": tools})
+            item = candidate(source, key, first_key, "tools", subtype, chosen_messages, tools)
+            item["split"] = families[0]
+            item["aliases"] = [*families, first_id, first_key]
+            item["turn_count"] = len(chosen_messages)
+            yield item
+        else:
+            item = candidate(source, first_key, first_key, "tools", "tool_request", messages, tools)
+            item["split"] = families[0]
+            item["aliases"] = families
+            item["turn_count"] = 1
+            yield item
 
 
 def json_list(path: Path) -> list[Record]:
@@ -875,8 +1295,12 @@ def hermes(path: Path) -> Iterator[Record]:
     yield from sharegpt_tools("hermes", json_list(path))
 
 
-def toolace(path: Path) -> Iterator[Record]:
-    yield from sharegpt_tools("toolace", json_list(path))
+def toolace(path: Path, *, multi_turn: bool = False) -> Iterator[Record]:
+    yield from sharegpt_tools("toolace", json_list(path), multi_turn=multi_turn)
+
+
+def toolace_multiturn(path: Path) -> Iterator[Record]:
+    yield from toolace(path, multi_turn=True)
 
 
 def openhands_call(value: object) -> Record:
@@ -892,11 +1316,46 @@ def openhands_call(value: object) -> Record:
     }
 
 
-def swe_rebench(path: Path, *, require_history: bool = False) -> Iterator[Record]:
-    tools = json_list(path.parent / "tools.json")
+def _parse_openhands_tools(raw: object) -> list[Record]:
+    if isinstance(raw, str):
+        raw = parse_json(raw)
+    return [record(v) for v in sequence(raw)]
+
+
+def _openhands_trajectories(
+    path: Path,
+    source: str,
+    *,
+    require_history: bool = False,
+    issue_alias: bool = False,
+    reject_control_tokens: bool = False,
+    reject_closed_generators: bool = False,
+) -> Iterator[Record]:
+    tools_path = path.parent / "tools.json"
+    default_tools = json_list(tools_path) if tools_path.is_file() else None
     for row in parquet_rows(path):
-        repository = string(row["repo"])
-        steps = [record(v) for v in sequence(row["trajectory"])]
+        if reject_closed_generators:
+            generator = " ".join(
+                text_field(row.get(field))
+                for field in ("generator", "model", "model_name")
+                if row.get(field) is not None
+            )
+            if generator and CLOSED_MODEL_GENERATORS.search(generator):
+                continue
+        row_tools = row.get("tools")
+        tools = _parse_openhands_tools(row_tools) if row_tools else default_tools
+        if not tools:
+            raise ValueError("missing OpenHands tools definition for " + source)
+        raw_repo = row.get("repo") if row.get("repo") is not None else row.get("repository")
+        repository = string(raw_repo).strip()
+        if not repository:
+            continue
+        raw_steps = (
+            row.get("trajectory") if row.get("trajectory") is not None else row.get("messages")
+        )
+        if isinstance(raw_steps, str):
+            raw_steps = parse_json(raw_steps)
+        steps = [record(v) for v in sequence(raw_steps)]
         messages: list[Record] = []
         cuts: list[int] = []
         size = 0
@@ -910,6 +1369,8 @@ def swe_rebench(path: Path, *, require_history: bool = False) -> Iterator[Record
                     cuts.append(len(messages))
                 message: Record = {"role": "assistant", "content": content}
                 calls = step.get("tool_calls")
+                if isinstance(calls, str) and calls.strip():
+                    calls = parse_json(calls)
                 if calls:
                     message["tool_calls"] = [openhands_call(v) for v in sequence(calls)]
                 messages.append(message)
@@ -926,18 +1387,52 @@ def swe_rebench(path: Path, *, require_history: bool = False) -> Iterator[Record
             size += len(content)
         if not cuts:
             continue
-        instance = string(row["instance_id"])
+        instance = string(row["instance_id"]).strip()
+        if not instance:
+            continue
         cut = cuts[int(canonical_identity({"cut": instance})[:4], 16) % len(cuts)]
+        trimmed = messages[:cut]
+        if reject_control_tokens and _has_control_tokens(trimmed):
+            continue
         candidate_row = candidate(
-            "swe-rebench", instance, instance, "agentic", "session_turn", messages[:cut], tools
+            source, instance, instance, "agentic", "session_turn", trimmed, tools
         )
-        candidate_row["aliases"] = ["repository:" + repository.lower()]
-        candidate_row["split"] = "repository:" + repository.lower()
+        repo_alias = "repository:" + repository.lower()
+        candidate_row["aliases"] = (
+            [repo_alias, "issue:" + instance.lower()] if issue_alias else [repo_alias]
+        )
+        candidate_row["split"] = repo_alias
+        if row.get("license") is not None:
+            candidate_row["source_license"] = string(row["license"])
         yield candidate_row
+
+
+def swe_rebench(path: Path, *, require_history: bool = False) -> Iterator[Record]:
+    yield from _openhands_trajectories(
+        path,
+        "swe-rebench",
+        require_history=require_history,
+        issue_alias=require_history,
+    )
 
 
 def swe_rebench_training(path: Path) -> Iterator[Record]:
     yield from swe_rebench(path, require_history=True)
+
+
+def swe_hero(path: Path, *, require_history: bool = False) -> Iterator[Record]:
+    yield from _openhands_trajectories(
+        path,
+        "swe-hero",
+        require_history=require_history,
+        issue_alias=True,
+        reject_control_tokens=True,
+        reject_closed_generators=True,
+    )
+
+
+def swe_hero_training(path: Path) -> Iterator[Record]:
+    yield from swe_hero(path, require_history=True)
 
 
 ADAPTERS: dict[str, tuple[str, str, str, Callable[[Path], Iterator[Record]]]] = {
@@ -978,6 +1473,12 @@ ADAPTERS: dict[str, tuple[str, str, str, Callable[[Path], Iterator[Record]]]] = 
         "5c89e01dd720ae0f4058445ed49c5fb68a03c76e",
         nemotron,
     ),
+    "oasst1": (
+        "OpenAssistant/oasst1",
+        "apache-2.0",
+        "pending-pin",
+        oasst1,
+    ),
     "oasst2-trees": (
         "OpenAssistant/oasst2",
         "apache-2.0",
@@ -1003,6 +1504,12 @@ ADAPTERS: dict[str, tuple[str, str, str, Callable[[Path], Iterator[Record]]]] = 
         pg19,
     ),
     "qasper": ("allenai/qasper", "cc-by-4.0", "qasper-train-dev-v0.3", qasper),
+    "swe-hero": (
+        "nvidia/SWE-Hero-openhands-trajectories",
+        "cc-by-4.0",
+        "pending-pin",
+        swe_hero_training,
+    ),
     "swe-rebench": (
         "nebius/SWE-rebench-openhands-trajectories",
         "cc-by-4.0",
@@ -1014,6 +1521,12 @@ ADAPTERS: dict[str, tuple[str, str, str, Callable[[Path], Iterator[Record]]]] = 
         "apache-2.0",
         "6bda777c88d21e5a204703c1ee45597a8fa4f734",
         toolace,
+    ),
+    "toolace-multiturn": (
+        "Team-ACE/ToolACE",
+        "apache-2.0",
+        "6bda777c88d21e5a204703c1ee45597a8fa4f734",
+        toolace_multiturn,
     ),
     "wildchat": (
         "allenai/WildChat-4.8M",

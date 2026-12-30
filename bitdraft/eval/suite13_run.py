@@ -1,5 +1,8 @@
 import re
 from collections import defaultdict
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -17,14 +20,20 @@ from bitdraft.eval.suite13 import (
     TOKENIZER,
     VERIFIER,
     Row,
+    RuntimeBundle,
+    check_no_p1f0,
     execute,
     gguf_witness,
     libraries,
+    load_runtime_manifest,
     pins,
     qualification,
     require,
+    runtime_env_matrix,
+    validate_runtime_env,
     validate_session,
     verify_files,
+    verify_runtime_files,
 )
 from bitdraft.eval.suite13_data import DEV_CAPS, build, histories, order, verify_review
 from bitdraft.eval.suite13_roster import ROSTER, ROSTER_HASH, SIZES, manifest, roster
@@ -66,11 +75,23 @@ RUNTIME_KEYS = frozenset(
         "speculation",
     }
 )
+MANIFEST_RUNTIME_REQUIRED = RUNTIME_KEYS | {"manifest"}
+MANIFEST_RUNTIME_OPTIONAL = frozenset({"sampler"})
 ARM_KEYS = frozenset({"path", "sha256", "format", "witness", "shortlist", "training"})
 TRAINING_REQUIRED = frozenset(
     {"mode", "teacher_sha256", "corpus_sha256", "precision_class", "training_run"}
 )
 TRAINING_OPTIONAL = frozenset({"parent_model_sha256"})
+_ACTIVE_RUNTIME: ContextVar[Path | None] = ContextVar("_ACTIVE_RUNTIME", default=None)
+
+
+@contextmanager
+def runtime_scope(runtime: Path | None) -> Iterator[None]:
+    token = _ACTIVE_RUNTIME.set(runtime)
+    try:
+        yield
+    finally:
+        _ACTIVE_RUNTIME.reset(token)
 
 
 @dataclass(frozen=True)
@@ -83,6 +104,7 @@ class ReleasePlan:
     five_way: bool
     manifest_sha256: str | None = None
     manifest: Row | None = None
+    runtime: RuntimeBundle | None = None
 
 
 def _hex64(value: object, reason: str) -> str:
@@ -111,6 +133,160 @@ def _runtime_pin(
     require(path == expected_path and digest == expected_hash, reason)
     require(sha256_file(root / path) == digest, reason)
     return dict(path=path, sha256=digest)
+
+
+def _manifest_bound_pin(
+    raw: object, expected_path: Path, expected_hash: str, root: Path, reason: str
+) -> Row:
+    pin = record(raw)
+    require(set(pin) == {"path", "sha256"}, reason)
+    rel, resolved = _relative_under_root(root, pin["path"], reason)
+    digest = _hex64(pin["sha256"], reason)
+    require(resolved == expected_path and digest == expected_hash, reason)
+    require(sha256_file(resolved) == digest, reason)
+    return dict(path=rel, sha256=digest)
+
+
+def _parse_manifest_runtime_env(raw_env: object) -> dict[str, dict[str, str]]:
+    expected = runtime_env_matrix()
+    if raw_env == "qualified":
+        return expected
+    env_obj = record(raw_env)
+    if any(key.startswith("BITDRAFT_") for key in env_obj):
+        flat = {k: v for k, v in env_obj.items() if isinstance(v, str)}
+        check_no_p1f0(flat)
+        raise ValueError("runtime manifest requires qualified runtime env")
+    require(
+        set(env_obj) == {"single", "batch_target", "batch_draft"},
+        "runtime environment mismatch",
+    )
+    for regime, width, speculative in (
+        ("single", 1, True),
+        ("batch_target", 2, False),
+        ("batch_draft", 2, True),
+    ):
+        sub_raw = record(env_obj[regime])
+        require(
+            all(isinstance(v, str) for v in sub_raw.values()),
+            f"invalid runtime env value in {regime}",
+        )
+        validate_runtime_env(
+            {k: str(v) for k, v in sub_raw.items()}, width, speculative=speculative
+        )
+    return expected
+
+
+def _parse_manifest_runtime(
+    root: Path, rt: Row, runtime_override: Path | None
+) -> tuple[RuntimeBundle, Row]:
+    require(
+        MANIFEST_RUNTIME_REQUIRED
+        <= set(rt)
+        <= (MANIFEST_RUNTIME_REQUIRED | MANIFEST_RUNTIME_OPTIONAL),
+        "incomplete or unexpected runtime pins",
+    )
+    require(rt["inputs"] == INPUT_HASH, "runtime inputs hash mismatch")
+    manifest_pin = record(rt["manifest"])
+    require(set(manifest_pin) == {"path", "sha256"}, "invalid runtime manifest pin")
+    manifest_rel, manifest_resolved = _relative_under_root(
+        root, manifest_pin["path"], "invalid runtime manifest path"
+    )
+    manifest_hash = _hex64(manifest_pin["sha256"], "invalid runtime manifest sha256")
+    if runtime_override is not None:
+        require(
+            runtime_override.resolve() == manifest_resolved,
+            "--runtime disagrees with release manifest",
+        )
+    sampler_rel: str | None = None
+    sampler_hash: str | None = None
+    sampler_dir: Path | None = None
+    if rt.get("sampler") is not None:
+        sampler_pin = record(rt["sampler"])
+        require(set(sampler_pin) == {"path", "sha256"}, "invalid runtime sampler pin")
+        sampler_rel, sampler_resolved = _relative_under_root(
+            root, sampler_pin["path"], "invalid runtime sampler path"
+        )
+        require(
+            sampler_resolved.name == "result.json",
+            "runtime sampler pin must reference result.json",
+        )
+        sampler_hash = _hex64(sampler_pin["sha256"], "invalid runtime sampler sha256")
+        sampler_dir = sampler_resolved.parent
+    bundle = load_runtime_manifest(manifest_resolved, sampler_dir=sampler_dir)
+    require(bundle.manifest_sha256 == manifest_hash, "runtime manifest sha256 mismatch")
+    source_pin = _manifest_bound_pin(
+        rt["source"],
+        bundle.source_bundle,
+        bundle.source_bundle_sha256,
+        root,
+        "runtime source pin mismatch",
+    )
+    server_pin = _manifest_bound_pin(
+        rt["server"],
+        bundle.server,
+        bundle.server_sha256,
+        root,
+        "runtime server pin mismatch",
+    )
+    verifier_pin = _manifest_bound_pin(
+        rt["verifier"],
+        bundle.verifier,
+        bundle.verifier_sha256,
+        root,
+        "runtime verifier pin mismatch",
+    )
+    raw_libs = record(rt["libraries"])
+    libs_by_resolved: dict[Path, str] = {}
+    libs_record: dict[str, str] = {}
+    for raw_path, raw_digest in raw_libs.items():
+        rel, resolved = _relative_under_root(root, raw_path, "invalid runtime library path")
+        digest = _hex64(raw_digest, "invalid library hash")
+        require(resolved not in libs_by_resolved, "duplicate runtime library pin")
+        libs_by_resolved[resolved] = digest
+        libs_record[rel] = digest
+    require(libs_by_resolved == dict(bundle.libraries), "runtime libraries pin mismatch")
+    for lib_path, lib_hash in libs_by_resolved.items():
+        require(sha256_file(lib_path) == lib_hash, f"runtime pin failed: {lib_path.name}")
+    env_record = _parse_manifest_runtime_env(rt["env"])
+    require(
+        integer(rt["consistent"]) == 32
+        and integer(rt["context"]) == 32768
+        and integer(rt["depth"]) == 3
+        and integer(rt["shortlist_request_rows"]) == 2048
+        and string(rt["kv_type"]) == "f16"
+        and string(rt["speculation"]) == "draft-dflash",
+        "runtime serving policy mismatch",
+    )
+    verified_sampler_sha = qualification(root, bundle.sampler_dir, runtime=bundle)
+    if sampler_hash is not None:
+        require(verified_sampler_sha == sampler_hash, "runtime sampler pin mismatch")
+    sampler_result_path = (bundle.sampler_dir / "result.json").resolve()
+    resolved_root = root.resolve()
+    sampler_display = (
+        sampler_rel
+        if sampler_rel is not None
+        else sampler_result_path.relative_to(resolved_root).as_posix()
+        if sampler_result_path.is_relative_to(resolved_root)
+        else str(sampler_result_path)
+    )
+    runtime_record: Row = dict(
+        inputs=INPUT_HASH,
+        manifest=dict(path=manifest_rel, sha256=bundle.manifest_sha256),
+        source_commit=bundle.source_commit,
+        sampler=dict(path=sampler_display, sha256=verified_sampler_sha),
+        source=source_pin,
+        server=server_pin,
+        verifier=verifier_pin,
+        libraries=libs_record,
+        env=env_record,
+        consistent=32,
+        context=32768,
+        depth=3,
+        shortlist_request_rows=2048,
+        kv_type="f16",
+        speculation="draft-dflash",
+    )
+    return bundle, runtime_record
 
 
 def panel(tasks: list[Row], stage: str) -> list[Row]:
@@ -180,58 +356,73 @@ def schedule_blocks(
     return blocks
 
 
-def _parse_release_v2(root: Path, spec: Path, raw: Row, expected: dict[str, str]) -> ReleasePlan:
+def _parse_release_v2(
+    root: Path,
+    spec: Path,
+    raw: Row,
+    expected: dict[str, str],
+    *,
+    runtime_override: Path | None = None,
+) -> ReleasePlan:
     require(raw.get("schema") == RELEASE5_SCHEMA, "unsupported release manifest schema")
     require(set(raw) == {"schema", "runtime", "arms"}, "unexpected release manifest fields")
     rt = record(raw["runtime"])
-    require(set(rt) == RUNTIME_KEYS, "incomplete or unexpected runtime pins")
-    require(rt["inputs"] == INPUT_HASH, "runtime inputs hash mismatch")
-    pinned_libs = {k: v for k, v in expected.items() if k.startswith(BINS + "lib")}
-    raw_libs = record(rt["libraries"])
-    require(
-        {k: _hex64(v, "invalid library hash") for k, v in raw_libs.items()} == pinned_libs,
-        "runtime libraries pin mismatch",
-    )
-    for lib_path, lib_hash in pinned_libs.items():
-        require(sha256_file(root / lib_path) == lib_hash, f"runtime pin failed: {lib_path}")
-    runtime_record: Row = dict(
-        inputs=INPUT_HASH,
-        source=_runtime_pin(
-            rt["source"],
-            FIXED + "source.patch",
-            expected[FIXED + "source.patch"],
-            root,
-            "runtime source pin mismatch",
-        ),
-        server=_runtime_pin(
-            rt["server"],
-            BINS + "llama-server",
-            expected[BINS + "llama-server"],
-            root,
-            "runtime server pin mismatch",
-        ),
-        verifier=_runtime_pin(
-            rt["verifier"], VERIFIER, expected[VERIFIER], root, "runtime verifier pin mismatch"
-        ),
-        libraries=pinned_libs,
-        env=ENV,
-        consistent=32,
-        context=32768,
-        depth=3,
-        shortlist_request_rows=2048,
-        kv_type="f16",
-        speculation="draft-dflash",
-    )
-    require(
-        record(rt["env"]) == ENV
-        and integer(rt["consistent"]) == 32
-        and integer(rt["context"]) == 32768
-        and integer(rt["depth"]) == 3
-        and integer(rt["shortlist_request_rows"]) == 2048
-        and string(rt["kv_type"]) == "f16"
-        and string(rt["speculation"]) == "draft-dflash",
-        "runtime serving policy mismatch",
-    )
+    bundle: RuntimeBundle | None = None
+    if "manifest" in rt:
+        bundle, runtime_record = _parse_manifest_runtime(root, rt, runtime_override)
+    else:
+        require(
+            runtime_override is None,
+            "release manifest pins legacy runtime; add runtime.manifest to use --runtime",
+        )
+        require(set(rt) == RUNTIME_KEYS, "incomplete or unexpected runtime pins")
+        require(rt["inputs"] == INPUT_HASH, "runtime inputs hash mismatch")
+        pinned_libs = {k: v for k, v in expected.items() if k.startswith(BINS + "lib")}
+        raw_libs = record(rt["libraries"])
+        require(
+            {k: _hex64(v, "invalid library hash") for k, v in raw_libs.items()} == pinned_libs,
+            "runtime libraries pin mismatch",
+        )
+        for lib_path, lib_hash in pinned_libs.items():
+            require(sha256_file(root / lib_path) == lib_hash, f"runtime pin failed: {lib_path}")
+        runtime_record = dict(
+            inputs=INPUT_HASH,
+            source=_runtime_pin(
+                rt["source"],
+                FIXED + "source.patch",
+                expected[FIXED + "source.patch"],
+                root,
+                "runtime source pin mismatch",
+            ),
+            server=_runtime_pin(
+                rt["server"],
+                BINS + "llama-server",
+                expected[BINS + "llama-server"],
+                root,
+                "runtime server pin mismatch",
+            ),
+            verifier=_runtime_pin(
+                rt["verifier"], VERIFIER, expected[VERIFIER], root, "runtime verifier pin mismatch"
+            ),
+            libraries=pinned_libs,
+            env=ENV,
+            consistent=32,
+            context=32768,
+            depth=3,
+            shortlist_request_rows=2048,
+            kv_type="f16",
+            speculation="draft-dflash",
+        )
+        require(
+            record(rt["env"]) == ENV
+            and integer(rt["consistent"]) == 32
+            and integer(rt["context"]) == 32768
+            and integer(rt["depth"]) == 3
+            and integer(rt["shortlist_request_rows"]) == 2048
+            and string(rt["kv_type"]) == "f16"
+            and string(rt["speculation"]) == "draft-dflash",
+            "runtime serving policy mismatch",
+        )
     arms_raw = record(raw["arms"])
     require(set(arms_raw) == set(RELEASE5_ARMS), "expected all five approved release arms")
     models: dict[str, str] = {}
@@ -351,7 +542,10 @@ def _parse_release_v2(root: Path, spec: Path, raw: Row, expected: dict[str, str]
         all(parent not in trained_hashes for parent in parents.values()),
         "trained control or competitor cannot be derived from another trained release arm",
     )
-    verify_files(root, [k for k in expected if k.startswith(FIXED) or k == VERIFIER])
+    if bundle is not None:
+        verify_runtime_files(bundle)
+    else:
+        verify_files(root, [k for k in expected if k.startswith(FIXED) or k == VERIFIER])
     digest = sha256_file(spec)
     return ReleasePlan(
         models=models,
@@ -367,16 +561,20 @@ def _parse_release_v2(root: Path, spec: Path, raw: Row, expected: dict[str, str]
             runtime=runtime_record,
             arms=arms_meta,
         ),
+        runtime=bundle,
     )
 
 
-def release_plan(root: Path, spec: Path | None, *, v2: bool = False) -> ReleasePlan:
+def release_plan(
+    root: Path, spec: Path | None, *, v2: bool = False, runtime: Path | None = None
+) -> ReleasePlan:
     expected = pins()
+    effective_runtime = _ACTIVE_RUNTIME.get() if runtime is None else runtime
     if spec is not None:
         raw = read_json(spec)
         if "schema" in raw:
             require(v2, "five-model release requires suite13-v2")
-            return _parse_release_v2(root, spec, raw, expected)
+            return _parse_release_v2(root, spec, raw, expected, runtime_override=effective_runtime)
         require(set(raw) == {"prior", "candidate"}, "expected prior and candidate")
         models = {k: MODELS[k] for k in ("target", "stock")}
         for arm in ("prior", "candidate"):
@@ -397,7 +595,13 @@ def release_plan(root: Path, spec: Path | None, *, v2: bool = False) -> ReleaseP
         and all(sha256_file(root / path) == hashes[k] for k, path in models.items()),
         "model pins or distinctness",
     )
-    verify_files(root, [k for k in pins() if k.startswith(FIXED) or k == VERIFIER])
+    bundle: RuntimeBundle | None = None
+    if effective_runtime is not None:
+        require(v2, "runtime manifest requires suite13-v2")
+        bundle = load_runtime_manifest(effective_runtime)
+        qualification(root, bundle.sampler_dir, runtime=bundle)
+    else:
+        verify_files(root, [k for k in pins() if k.startswith(FIXED) or k == VERIFIER])
     return ReleasePlan(
         models=models,
         hashes=hashes,
@@ -405,13 +609,14 @@ def release_plan(root: Path, spec: Path | None, *, v2: bool = False) -> ReleaseP
         shortlists={arm: None for arm in models},
         shortlist_hashes={arm: None for arm in models},
         five_way=False,
+        runtime=bundle,
     )
 
 
 def models_for(
-    root: Path, spec: Path | None, *, v2: bool = False
+    root: Path, spec: Path | None, *, v2: bool = False, runtime: Path | None = None
 ) -> tuple[dict[str, str], dict[str, str]]:
-    plan = release_plan(root, spec, v2=v2)
+    plan = release_plan(root, spec, v2=v2, runtime=runtime)
     return plan.models, plan.hashes
 
 
@@ -435,21 +640,28 @@ def stage_rows(
     measure: bool,
     *,
     v2: bool = False,
+    runtime: Path | None = None,
 ) -> list[Row]:
     require(stage in STAGES and (not spec or stage in ("public", "batch")), "wrong scope")
     require(not v2 or stage != "dev", "DEV is outside candidate validation")
+    effective_runtime = _ACTIVE_RUNTIME.get() if runtime is None else runtime
     all_tasks, proof = expanded_roster(root, out, stage) if v2 else (roster(out), {})
     tasks = panel(all_tasks, stage)
     verify_review(root, out / "assembled" if v2 else out)
-    plan = release_plan(root, spec, v2=v2)
+    plan = release_plan(root, spec, v2=v2, runtime=effective_runtime)
+    rt = plan.runtime
     arms = list(plan.models)
     blocks = schedule_blocks(tasks, arms, stage, five_way=plan.five_way)
-    sampler_dir = (root / "suite13" if v2 else out) / "sampler"
-    sampler = qualification(root, sampler_dir)
+    sampler_dir = (
+        rt.sampler_dir if rt is not None else (root / "suite13" if v2 else out) / "sampler"
+    )
+    sampler = qualification(root, sampler_dir, runtime=rt)
     dest = run / stage
     receipt: Row = dict(
         stage=stage, models=plan.hashes, roster=ROSTER_HASH, sampler=sampler, inputs=INPUT_HASH
     )
+    if rt is not None:
+        receipt["runtime"] = rt.receipt_binding()
     if plan.five_way:
         receipt.update(
             release_schema=RELEASE5_SCHEMA,
@@ -499,6 +711,8 @@ def stage_rows(
                     binding,
                     shortlist=plan.shortlists[arm],
                     witness=plan.witnesses[arm],
+                    runtime=rt,
+                    sampler_sha256=sampler if rt is not None else None,
                 )
             rows = validate_session(
                 root,
@@ -510,6 +724,8 @@ def stage_rows(
                 binding,
                 shortlist=plan.shortlists[arm],
                 witness=plan.witnesses[arm],
+                runtime=rt,
+                sampler_sha256=sampler if rt is not None else None,
             )
             gpus.add(string(read_json(folder / "launch.json")["gpu"]))
             if group is not None and stage == "batch":
@@ -547,8 +763,8 @@ def stage_rows(
         )
     require(
         len(gpus) == 1
-        and release_plan(root, spec, v2=v2) == plan
-        and qualification(root, sampler_dir) == sampler,
+        and release_plan(root, spec, v2=v2, runtime=effective_runtime) == plan
+        and qualification(root, sampler_dir, runtime=rt) == sampler,
         "hardware or pins changed",
     )
     if v2:

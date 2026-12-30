@@ -17,7 +17,7 @@ from bitdraft.eval.isolation13 import snapshot
 from bitdraft.eval.live import run_live
 from bitdraft.eval.suite13_candidate import checked_histories, prepare_candidate
 from bitdraft.eval.suite13_report import report
-from bitdraft.eval.suite13_run import STAGES, prepare_suite, stage_rows
+from bitdraft.eval.suite13_run import STAGES, prepare_suite, runtime_scope, stage_rows
 from bitdraft.eval.verifier import verify_greedy, verify_sampler
 from bitdraft.io import Record
 from bitdraft.model.shortlist import build_shortlist
@@ -196,6 +196,8 @@ def build_parser() -> argparse.ArgumentParser:
         suite.add_argument("--release", type=Path)
         if name == "suite13":
             suite.add_argument("--histories", type=Path)
+        else:
+            suite.add_argument("--runtime", type=Path)
     return parser
 
 
@@ -221,6 +223,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         action = _str(args, "action")
         raw_spec = _opt_path(args, "release")
         spec = None if raw_spec is None else raw_spec.resolve()
+        raw_runtime = _opt_path(args, "runtime") if v2 else None
+        runtime = None if raw_runtime is None else raw_runtime.resolve()
         run = _opt_path(args, "run")
         histories = None if v2 else _opt_path(args, "histories")
         if histories and action != "candidate":
@@ -236,13 +240,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         if action == "histories":
             if spec:
                 raise ValueError("histories require target only")
+            if runtime:
+                raise ValueError("histories use the pinned suite13 runtime, not --runtime")
             answers = checked_histories(root, out, run.resolve(), measure=True)
             return _emit(
                 dict(stage=action, requests=len(answers), cap_hits=sum(r["hit"] for r in answers))
             )
         if action == "report":
-            return _emit(report(root, out, run.resolve(), spec, v2=v2))
-        rows = stage_rows(root, out, run.resolve(), action, spec, True, v2=v2)
+            with runtime_scope(runtime):
+                return _emit(report(root, out, run.resolve(), spec, v2=v2))
+        rows = stage_rows(root, out, run.resolve(), action, spec, True, v2=v2, runtime=runtime)
         return _emit(dict(stage=action, requests=len(rows)))
     if cmd == "train":
         cfg = TrainConfig.from_file(_path(args, "config"), _opt_path(args, "output"))

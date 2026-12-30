@@ -16,7 +16,11 @@ import torch
 from torch import Tensor
 
 from bitdraft.config import MAXIMUM_SLOTS, Grouping, Shape
-from bitdraft.data.protection import has_heldout_identity, has_heldout_record_identity
+from bitdraft.data.protection import (
+    has_heldout_identity,
+    has_heldout_record_identity,
+    is_family_alias,
+)
 from bitdraft.data.screen import ScreenGuard, capture_source
 from bitdraft.io import (
     Record,
@@ -45,8 +49,6 @@ FINITE_BLOCK = 128 * 1024
 TAP_SEMANTICS = "zero_based_pre_block_input_all_tokens"
 FUSED_SEMANTICS = "fused_pre_encoder_norm_v1"
 HEX64 = re.compile(r"[0-9a-f]{64}")
-_TOOL_FUNCTION_RE = re.compile(r"tool-function:[0-9a-f]{64}")
-_TOOL_SCHEMA_RE = re.compile(r"tool-schema:[0-9a-f]{64}")
 
 
 @overload
@@ -80,16 +82,6 @@ def position_count(items: Sequence[Window] | Sequence[int], lengths: Sequence[in
         total += max(0, anchor + width - max(end, anchor))
         end = max(end, anchor + width)
     return total
-
-
-def _is_family_alias(source: str, alias: str, aliases: Sequence[str]) -> bool:
-    if alias.startswith("repository:"):
-        return True
-    return (
-        source in {"hermes", "toolace", "glaive"}
-        and _TOOL_FUNCTION_RE.fullmatch(alias) is not None
-        and any(_TOOL_SCHEMA_RE.fullmatch(a.strip()) for a in aliases)
-    )
 
 
 def check_train_record(row: Record, protected: frozenset[str] = frozenset({"heldout24"})) -> None:
@@ -501,7 +493,7 @@ class TrainingCorpus:
                 raise ValueError("duplicate training identity: " + name)
             identities[name] = (name, False)
             for alias in aliases:
-                family = _is_family_alias(source, alias, aliases)
+                family = is_family_alias(source, alias, aliases)
                 previous, shared = identities.setdefault(alias, (name, family))
                 if previous != name and not (family and shared):
                     raise ValueError(f"duplicate training identity or alias: {previous} and {name}")

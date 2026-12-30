@@ -8,10 +8,12 @@ import bitdraft.data.isolation as isolation
 from bitdraft.clock import now
 from bitdraft.config import fixed_slot_environment
 from bitdraft.data.protection import (
+    REPOSITORY_SPLIT_SOURCES,
     bind_bank_role,
     canonical_identity,
     has_heldout_identity,
     has_heldout_record_identity,
+    is_agentic_repo_source,
     is_family_alias,
     protected_names,
     source_names,
@@ -157,11 +159,15 @@ def validate_training_row(row: Record) -> None:
         or row.get("inherited_role", "train") != "train"
         or row.get("ancestry") != "verified"
         or (
-            row.get("source") in {"swe-rebench", "commitpack"}
+            row.get("source") in REPOSITORY_SPLIT_SOURCES
             and (
                 not string(row.get("split")).startswith("repository:")
                 or row["split"] not in sequence(row.get("aliases", []))
             )
+        )
+        or (
+            is_agentic_repo_source(row.get("source"))
+            and row.get("convention", "native") != "native"
         )
     ):
         raise ValueError("invalid TRAIN bank row")

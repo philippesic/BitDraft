@@ -11,6 +11,7 @@ from bitdraft.data.protection import (
     canonical_identity,
     has_heldout_identity,
     has_heldout_record_identity,
+    is_agentic_repo_source,
     sensitive_text,
     source_names,
 )
@@ -78,7 +79,7 @@ def user_turns(row: Record) -> list[str]:
 
 
 def comparison_texts(row: Record) -> set[str]:
-    if row.get("source") != "swe-rebench":
+    if not is_agentic_repo_source(row.get("source")):
         return {text_of(row), *user_turns(row)}
     parts: list[str] = []
     turns: set[str] = set()
@@ -165,7 +166,7 @@ def finalize(
     tools = [record(v) for v in sequence(row["tools"])]
     names = source_names(row) | text_fingerprints(row)
     convention = "native"
-    if tools and row.get("source") != "swe-rebench":
+    if tools and not is_agentic_repo_source(row.get("source")):
         choices = [string(v) for v in sequence(raw["conventions"])]
         if not choices or any(choice not in CONVENTIONS or choice == "react" for choice in choices):
             raise ValueError("TRAIN conventions exclude the held-out ReAct convention")
@@ -355,7 +356,7 @@ def select_retrain(specification: Path, output: Path) -> Record:
                     families = {family} | {
                         name
                         for name in source_names(row)
-                        if name.startswith(("tool-function:", "repository:"))
+                        if name.startswith(("tool-function:", "repository:", "issue:"))
                     }
                     if families & reserved_families:
                         rejected["reserved_family"] += 1
@@ -372,8 +373,12 @@ def select_retrain(specification: Path, output: Path) -> Record:
                         reserved_families.update(families)
                         for content in comparisons:
                             withheld.add(content)
-                    elif family.startswith("tool-schema:"):
-                        reserved_families.add(family)
+                    else:
+                        if family.startswith("tool-schema:"):
+                            reserved_families.add(family)
+                        reserved_families.update(
+                            name for name in families if name.startswith("issue:")
+                        )
                     selected.append(final)
                     taken += 1
                 filled[role + ":" + cell] = {

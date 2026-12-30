@@ -1329,3 +1329,170 @@ def test_replay_and_fuse_matches_two_step_and_resumes(
     assert resumed["arrays"] == 2
     assert resumed["feature_bytes"] == summary["feature_bytes"]
     assert len(sequence(read_json(fused_dir / "measurements.json")["arrays"])) == 2
+
+
+def test_swe_hero_and_rebench_cross_source_selection_isolation(
+    tmp_path: Path,
+    fake_tokenizer: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    target = tmp_path / "target.gguf"
+    target.write_bytes(b"fake-target-model")
+    tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": "execute_bash",
+                "description": "Run shell command.",
+                "parameters": {"type": "object", "properties": {"command": {"type": "string"}}},
+            },
+        }
+    ]
+    sys_prompt = "OpenHands instructions openhands@all-hands.dev " + ("x" * 8500)
+
+    def _traj(desc: str) -> list[Record]:
+        return [
+            {"role": "system", "content": sys_prompt, "tool_calls": None, "tool_call_id": None},
+            {
+                "role": "user",
+                "content": f"Repo wrapper <issue_description>{desc}</issue_description>",
+                "tool_calls": None,
+                "tool_call_id": None,
+            },
+            {
+                "role": "assistant",
+                "content": "Checking files.",
+                "tool_calls": [
+                    {
+                        "id": "c1",
+                        "type": "function",
+                        "function": {"name": "execute_bash", "arguments": '{"command":"ls"}'},
+                    }
+                ],
+                "tool_call_id": None,
+            },
+            {"role": "tool", "content": "README.md", "tool_calls": None, "tool_call_id": "c1"},
+            {"role": "assistant", "content": "Patching.", "tool_calls": None, "tool_call_id": None},
+        ]
+
+    rebench_dir = tmp_path / "rebench"
+    hero_dir = tmp_path / "hero"
+    rebench_dir.mkdir()
+    hero_dir.mkdir()
+    (rebench_dir / "tools.json").write_text(json.dumps(tools), encoding="utf-8")
+    (hero_dir / "tools.json").write_text(json.dumps(tools), encoding="utf-8")
+
+    # Shared duplicate issue present in both sources + distinct repos across train/dev
+    rebench_rows = [
+        ("org__shared-1", "org/shared", _traj("Shared issue version A with unique wording alpha.")),
+        *[
+            (
+                f"org__rb{i}-1",
+                f"org/rb{i}",
+                _traj(f"Rebench unique bug number {i} in module alpha_{i}."),
+            )
+            for i in range(1, 16)
+        ],
+    ]
+    hero_rows = [
+        ("org__shared-1", "org/shared", _traj("Shared issue version B with reworded prompt beta.")),
+        *[
+            (
+                f"org__hr{i}-1",
+                f"org/hr{i}",
+                _traj(f"Hero unique bug number {i} in module omega_{i}."),
+            )
+            for i in range(1, 16)
+        ],
+    ]
+    rebench_pq = rebench_dir / "trajectories.parquet"
+    hero_pq = hero_dir / "swe_hero.parquet"
+    pq.write_table(
+        pa.table(
+            {
+                "instance_id": [r[0] for r in rebench_rows],
+                "repo": [r[1] for r in rebench_rows],
+                "trajectory": [r[2] for r in rebench_rows],
+            }
+        ),
+        rebench_pq,
+    )
+    pq.write_table(
+        pa.table(
+            {
+                "instance_id": [r[0] for r in hero_rows],
+                "repo": [r[1] for r in hero_rows],
+                "messages": [r[2] for r in hero_rows],
+            }
+        ),
+        hero_pq,
+    )
+
+    from bitdraft.data.sources import COMPANIONS
+
+    monkeypatch.setitem(TRAINING_FILES["swe-rebench"], sha256_file(rebench_pq), rebench_pq.name)
+    monkeypatch.setitem(
+        COMPANIONS, "swe-rebench", ("tools.json", sha256_file(rebench_dir / "tools.json"))
+    )
+    monkeypatch.setitem(TRAINING_FILES["swe-hero"], sha256_file(hero_pq), hero_pq.name)
+
+    rb_repo, rb_lic, rb_rev, _ = ADAPTERS["swe-rebench"]
+    hr_repo, hr_lic, hr_rev, _ = ADAPTERS["swe-hero"]
+    exclusions = write_json(tmp_path / "exclusions.json", {"identities": ["heldout24", "sentinel"]})
+    gate = tmp_path / "gate.jsonl"
+    gate.write_text(
+        canonical_json({"text": "Unrelated confirmation benchmark prompt."}).decode("utf-8"),
+        encoding="utf-8",
+    )
+    spec = write_json(
+        tmp_path / "agentic-spec.json",
+        {
+            "schema": "retrain-bank-v1",
+            "target": file_ref(target, base=tmp_path),
+            "tokenizer": file_ref(fake_tokenizer, base=tmp_path),
+            "seed": 8101,
+            "sources": [
+                {
+                    "kind": "swe-rebench",
+                    "artifact": file_ref(rebench_pq, base=tmp_path),
+                    "repository": rb_repo,
+                    "revision": rb_rev,
+                    "license": rb_lic,
+                    "limit": len(rebench_rows),
+                },
+                {
+                    "kind": "swe-hero",
+                    "artifact": file_ref(hero_pq, base=tmp_path),
+                    "repository": hr_repo,
+                    "revision": hr_rev,
+                    "license": hr_lic,
+                    "limit": len(hero_rows),
+                },
+            ],
+            "exclusions": [file_ref(exclusions, base=tmp_path)],
+            "gate": [file_ref(gate, base=tmp_path)],
+            "dev_permille": 300,
+            "quotas": {"agentic/session_turn": 12},
+            "dev_quotas": {"agentic/session_turn": 3},
+            "thinking": {"agentic": 0.0},
+            "sampled": {"share": 0.0, "temperature": 0.7, "top_p": 0.9},
+            "output_caps": {"default": 64},
+            "conventions": ["json"],
+            "maximum_input_tokens": 16384,
+        },
+    )
+    out = tmp_path / "agentic-bank"
+    summary = select_retrain(spec, out)
+    assert summary["train"] == 12 and summary["dev"] == 3
+
+    train_rows, _ = load_bank(out / "bank.jsonl", "train", 8101)
+    dev_rows, _ = load_bank(out / "bank.jsonl", "dev", 8101)
+    all_rows = [*train_rows, *dev_rows]
+    assert {str(r["source"]) for r in all_rows} == {"swe-rebench", "swe-hero"}
+    assert all(r["convention"] == "native" for r in all_rows)
+
+    train_repos = {str(r["split"]) for r in train_rows}
+    dev_repos = {str(r["split"]) for r in dev_rows}
+    assert train_repos.isdisjoint(dev_repos)
+    shared_count = sum(1 for r in all_rows if r["source_key"] == "org__shared-1")
+    assert shared_count <= 1
