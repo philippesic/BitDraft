@@ -50,8 +50,38 @@ Reduced 2,560-wide FFNs with 48 windows reached 747/1,121 overlapping
 labels/s at d3/d5 and resumed exactly. Full-width frozen signs fit locally.
 Unrestricted full QAT is projected at 37.63 GiB before workspaces.
 
+## Follow-up on local NVFP4 placement
+
+2026-12-31 Pacific. [RTX 5080 settings](../../native/glimmer/README.md#rtx-5080-at-2048-context)
+for B1 d3 with 2,048 context. The target has Q8_0 CPU input embeddings
+and 14,225.73 MiB of GPU weights. The four short synthetic inputs total
+709 tokens. The separate long input has 1,863. Each request produced 160
+tokens. Pooled HTTP tok/s include prefill and exclude startup and a
+32-token warmup. Ran target, hybrid, matched and then reversed the order.
+
+| Placement | Short | Long | Short accepted / proposed per pass | Min free MiB |
+| --- | ---: | ---: | ---: | ---: |
+| Target only | 51.29 | 40.07 | — | 924.75 |
+| W1A8 final down Q4_K, selected projections on CPU | 70.40 | 47.16 | 352 / 848 | 230.75 |
+| Matched Q4_K, four draft blocks on CPU | 56.92 | 42.45 | 410 / 674 | 394.75 |
+
+Both drafters matched target-only IDs, text and stops for every request
+in both orders. Acceptance counts repeated and matched server counters.
+These are local placement results. Matched Q4_K accepted more tokens and
+paid for much more CPU work. A less aggressive hybrid placement reached
+122.75 MiB free during long prefill and tripped the 128 MiB stop guard.
+
+At 1,024 context, moving target blocks 0–3 to CPU with
+`-ot '^blk\.[0-3]\.=CPU'` kept both draft bodies on GPU. One short pass
+reached 26.70 target, 36.55 hybrid and 44.58 matched tok/s. Both matched
+that target, which differed from the GPU target on one of four responses
+at output index 82. Keep placement fixed during comparisons.
+
 ## Artifact disposition
 
+Keep local command lines, logs, metrics, memory samples and replies in
+`artifacts/glimmer/nvfit01` through `nvfit04`. The 2,048-context comparison
+uses the target in 02, drafters in 03 and all three in 04.
 Preserve the local runtime controls, source assets, labels, captures, restart
 states, model exports and job receipts under `artifacts/`. The [guide](../../docs/glimmer.md)
 describes offline checks and the [native runtime](../../native/glimmer/README.md).

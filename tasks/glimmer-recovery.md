@@ -22,6 +22,12 @@ screen needs approved data, model equivalence and matched live benchmarks.
 
 ## State
 
+2026-12-31. Philip requested a local NVFP4 feasibility check. The 5080
+ran both drafters with the same GPU target at B1, 2,048 context and depth 3.
+Use the [placement settings](../native/glimmer/README.md#rtx-5080-at-2048-context)
+for local development. Different amounts of CPU work affect the ranking.
+The Q8-embedding GGUF is separate from the official NVFP4 supervision path.
+
 2026-12-31. [Development guide](../docs/glimmer.md) and [workflow catalog](../glimmer/README.md)
 cover the maintained package, pinned historical scripts and native profiles.
 [Overnight evidence](../results/local-qualification/glimmer-1231.md) summarizes

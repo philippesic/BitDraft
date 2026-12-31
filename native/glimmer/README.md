@@ -101,3 +101,24 @@ outputs and last-row-only prefill. Check dispatch counters. A short
 all-output prefill can look like verification. Do not assume exactness
 under other schedules, across different targets or after changing Flash
 Attention. Keep the official NVFP4 target and this local GGUF distinct.
+
+## RTX 5080 at 2048 context
+
+For the local NVFP4 GGUF keep all target blocks and the output head on
+GPU. Start with the command above and change to `-c 2048 -t 8 -tb 8 -td 8 -tbd 8`.
+Use **one** of these replacements for `-ngld` and `-otd` at depth 3.
+
+```sh
+# W1A8 with Q4_K final down projection
+-ngld 99 -otd 'selector_(predecessor|successor)\.weight=CPU,^fc\.weight=CPU,^blk\.4\.ffn_down\.weight=CPU,^blk\.[0-2]\.attn_(q|k|v|output)\.weight=CPU'
+# Matched Q4_K DFlash 2
+-ngld 2 -otd 'selector_(predecessor|successor)\.weight=CPU'
+```
+
+The first recipe leaves 512.92 MiB of assistant weights on CUDA. The
+second leaves 415.09 MiB, with four draft blocks in RAM. Check actual
+buffer sizes, available VRAM during long prefill, and exact target-only
+responses. The target-only control omits all assistant flags as above.
+The [local measurements](../../results/local-qualification/glimmer-1231.md)
+used the retained NVFP4 live server with the compact-down loader. Recheck
+after a rebuild. Timing the two placements measures fit on this device.
