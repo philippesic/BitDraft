@@ -9,6 +9,8 @@ import gguf
 import numpy as np
 import torch
 
+from bitdraft.glimmer.trainer.synthetic_fixtures import encode_q4_k as encode_q4_k
+from bitdraft.glimmer.trainer.synthetic_fixtures import encode_q6_k as encode_q6_k
 from bitdraft.io import (
     Record,
     atomic_write_bytes,
@@ -60,85 +62,6 @@ def tiny_geometry(
         slots=slots,
         taps=len(TAPS),
         window=window,
-    )
-
-
-def encode_q4_k(matrix: FloatArray) -> ByteArray:
-    rows, cols = int(matrix.shape[0]), int(matrix.shape[1])
-    x = np.ascontiguousarray(matrix, dtype=np.float32).reshape(-1, 8, 32)
-    nb = x.shape[0]
-    low = np.minimum(x.min(axis=-1), np.float32(0.0))
-    sub_s, sub_m = np.maximum(x.max(axis=-1) - low, np.float32(0.0)) / np.float32(15.0), -low
-    d_f16 = (sub_s.max(axis=-1, keepdims=True) / np.float32(63.0)).astype(np.float16)
-    dm_f16 = (sub_m.max(axis=-1, keepdims=True) / np.float32(63.0)).astype(np.float16)
-    dv, dmv = d_f16.astype(np.float32), dm_f16.astype(np.float32)
-    sc = (
-        np.where(dv > 0, np.rint(sub_s / np.where(dv > 0, dv, 1.0)), 0).clip(0, 63).astype(np.uint8)
-    )
-    mn = (
-        np.where(dmv > 0, np.rint(sub_m / np.where(dmv > 0, dmv, 1.0)), 0)
-        .clip(0, 63)
-        .astype(np.uint8)
-    )
-    scales = np.zeros((nb, 12), dtype=np.uint8)
-    scales[:, 0:4] = (sc[:, 0:4] & 0x3F) | ((sc[:, 4:8] & 0x30) << 2)
-    scales[:, 4:8] = (mn[:, 0:4] & 0x3F) | ((mn[:, 4:8] & 0x30) << 2)
-    scales[:, 8:12] = (sc[:, 4:8] & 0x0F) | ((mn[:, 4:8] & 0x0F) << 4)
-    ed, edm = (dv * sc.astype(np.float32))[:, :, None], (dmv * mn.astype(np.float32))[:, :, None]
-    q = (
-        np.where(ed > 0, np.rint((x + edm) / np.where(ed > 0, ed, np.float32(1.0))), 0)
-        .clip(0, 15)
-        .astype(np.uint8)
-    )
-    qp = q.reshape(nb, 4, 2, 32)
-    qs = (qp[:, :, 0, :] | (qp[:, :, 1, :] << np.uint8(4))).reshape(nb, 128)
-    return cast(
-        ByteArray,
-        np.ascontiguousarray(
-            np.concatenate(
-                [d_f16.view(np.uint8), dm_f16.view(np.uint8), scales, qs], axis=1
-            ).reshape(rows, (cols // 256) * 144)
-        ),
-    )
-
-
-def encode_q6_k(matrix: FloatArray) -> ByteArray:
-    rows, cols = int(matrix.shape[0]), int(matrix.shape[1])
-    x = np.ascontiguousarray(matrix, dtype=np.float32).reshape(-1, 16, 16)
-    nb = x.shape[0]
-    sub_s = np.abs(x).max(axis=-1) / np.float32(31.0)
-    d_f16 = (sub_s.max(axis=-1, keepdims=True) / np.float32(127.0)).astype(np.float16)
-    dv = d_f16.astype(np.float32)
-    sc = (
-        np.where(dv > 0, np.rint(sub_s / np.where(dv > 0, dv, 1.0)), 0)
-        .clip(-127, 127)
-        .astype(np.int8)
-    )
-    ed = (dv * sc.astype(np.float32))[:, :, None]
-    q = (
-        np.where(ed > 0, np.rint(x / np.where(ed > 0, ed, np.float32(1.0))), 0).clip(-32, 31) + 32
-    ).astype(np.uint8)
-    q8 = q.reshape(nb, 2, 4, 32)
-    ql = np.concatenate(
-        [
-            (q8[:, :, 0, :] & 0x0F) | ((q8[:, :, 2, :] & 0x0F) << np.uint8(4)),
-            (q8[:, :, 1, :] & 0x0F) | ((q8[:, :, 3, :] & 0x0F) << np.uint8(4)),
-        ],
-        axis=2,
-    ).reshape(nb, 128)
-    qh = (
-        ((q8[:, :, 0, :] >> np.uint8(4)) & 0x03)
-        | (((q8[:, :, 1, :] >> np.uint8(4)) & 0x03) << np.uint8(2))
-        | (((q8[:, :, 2, :] >> np.uint8(4)) & 0x03) << np.uint8(4))
-        | (((q8[:, :, 3, :] >> np.uint8(4)) & 0x03) << np.uint8(6))
-    ).reshape(nb, 64)
-    return cast(
-        ByteArray,
-        np.ascontiguousarray(
-            np.concatenate([ql, qh, sc.view(np.uint8), d_f16.view(np.uint8)], axis=1).reshape(
-                rows, (cols // 256) * 210
-            )
-        ),
     )
 
 

@@ -1,0 +1,8 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+sha256sum --quiet -c SHA256SUMS
+(cd ../short-parity && sha256sum --quiet -c SHA256SUMS)
+python3 -B smoke.py
+python3 -B report.py selector-cuda03 | cmp - report.json
+python3 -B recount.py selector-cuda03 report.json

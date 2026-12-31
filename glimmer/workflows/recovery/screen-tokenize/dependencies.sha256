@@ -1,0 +1,8 @@
+711cfba1b3d1b87db37870488425aa0b00ae17adafb73ca0decf3a8c5758eaaf  ../screen-audit/audit.py
+af6e4d6520d45c83e32626d6eb3e52138936b99eb69d97ad036575d9894947b8  ../screen-audit/pins.sha256
+6f0b3409ac0ce3eae5f2c47051233794913855d1e65972ce7c0069ba28b9c5ff  ../screen-audit/dependencies.sha256
+d9b8b5e288eecf36852ee324730607d5b5bc53692e2bf734d5d5ef0f14dd76a3  ../writer/glimmer_writer/spec.py
+b4b63c449e8e1321af4ffe73efe1c89089bfa9133740600e90d4f4fab2c6d2e5  ../writer/glimmer_writer/template.py
+02c599838a45c6c05e716f020cd6a529772232dbeecedf9e072fd4c899b4416f  ../writer/glimmer_writer/writer.py
+0d6fb8f74d8cd1ed25ac641e29e3cfbfbc367dce25fac87661513628c4c97893  ../../../bitdraft/data/writer.py
+12f85f4eae26725fbb9d235280069556a23b6a15d9bf6f5e1f42dd4b84d67893  ../bank/build_provisional_clean_bank.py

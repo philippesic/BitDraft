@@ -1,0 +1,19 @@
+set -eu
+export BITDRAFT_PACK_TRACE=1
+for config in "$@"; do
+  dir=${config%:*}
+  export BITDRAFT_PACK_W1WIDE=${config#*:}
+  echo "case $config"
+  LD_LIBRARY_PATH=$PWD/$dir ldd ./chain | grep libggml-cuda
+  LD_LIBRARY_PATH=$PWD/$dir ./chain
+done
+N=../../native
+W=$N/tests/work
+for dir in hybrid duo;do
+ for mode in off on; do
+  LD_LIBRARY_PATH=$PWD/$dir BITDRAFT_PACK_W1WIDE=2 $N/tests/bin/test_dflash2_native --run-parity $W/dflash2_5l_a8_w1ax.gguf $W/dflash2_5l_a8_target.gguf $W/fix_5l_in.bin $dir/$mode.bin --ngl 99 --fa $mode >$dir/$mode.log 2>&1
+  tail -3 $dir/$mode.log
+  cmp $W/cuda_dflash2_5l_b16_fa_${mode}_out.bin $dir/$mode.bin
+ done
+done
+echo finished

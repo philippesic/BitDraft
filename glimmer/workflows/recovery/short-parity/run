@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+ulimit -c 0
+cd "$(dirname "$0")/../../.."
+R=$PWD/artifacts/recovery
+D=$R/short-parity
+N=$R/native
+export PATH="$HOME/.local/bin:$PATH"
+export PYTHONPATH="$D:$R/frozen-roundtrip:$R/frozen-sign:$R/train-profile:$R/train-input:$R/official-run/deps:$R/writer:$R:$PWD:$R/compact:$PWD/bitdraft/model:$R/parity-trace"
+export CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=3 MKL_NUM_THREADS=3 OPENBLAS_NUM_THREADS=1 OMP_THREAD_LIMIT=3
+export PYTHONDONTWRITEBYTECODE=1 HF_HUB_OFFLINE=1 TMPDIR=$D TORCHINDUCTOR_CACHE_DIR=$D/cache
+if [[ ${1:-} == verify ]]; then
+    exec taskset -c 4,5,6 python3 -B "$D/report.py" "${2:-original}" "${3:-full}"
+fi
+exec 9>"$D/lock"
+flock -n 9
+guard() {
+    timeout 8 python3 artifacts/recovery/astra_remaining.py | python3 -c 'import ast,sys; v=ast.literal_eval(sys.stdin.read()); print(v); sys.exit(0 if v["primary"] >= 10 else 10)'
+    if [[ $tag == original && $(date +%Y%m%d%H%M) > 202612310638 ]]; then exit 12; fi
+}
+tag=${2:-original}
+mode=${1:-quick}
+[[ $tag =~ ^(original|repeat[0-9]+)$ && $mode =~ ^(smoke|quick|full|build)$ ]]
+guard
+if [[ ! -x "$D/resident" || "$D/resident.cpp" -nt "$D/resident" ]]; then
+    taskset -c 4,5,6 g++ -O2 -std=c++17 -I"$N/src/include" -I"$N/src/ggml/include" "$D/resident.cpp" -L"$N/build/bin" -Wl,-rpath,"$N/build/bin" -lllama -o "$D/resident.tmp"
+    mv "$D/resident.tmp" "$D/resident"
+fi
+if [[ $mode == build ]]; then exit 0; fi
+mkdir -p "$D/$tag"
+for phase in raw-native step2-native raw-python step2-python; do
+    if [[ $mode == smoke && $phase != raw-native ]]; then break; fi
+    until [[ -s "$D/$tag/$mode-$phase.done" ]]; do
+        guard
+        if ! awk '/MemAvailable/ {print $0; exit ($2 < 18*1024*1024)}' /proc/meminfo || pgrep -x llama-server >/dev/null || ! flock -s -w 4 "$R/fast-writer/synthetic/mixed01" true; then
+            echo "Yielding to host"
+            sleep 15
+            continue
+        fi
+        nice -n 10 taskset -c 4,5,6 timeout -k 5 360 .venv/bin/python -Bu "$D/measure.py" "$R/frozen-roundtrip/v1" "$phase" "$tag" "$mode"
+    done
+done
+echo "SHORT_COMPLETE $mode $tag"

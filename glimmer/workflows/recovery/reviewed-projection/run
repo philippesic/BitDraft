@@ -1,0 +1,22 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/../../.."
+source artifacts/recovery/official-run/env
+R=$PWD/artifacts/recovery
+D=$R/reviewed-projection
+export PYTHONPATH=$D:$R/reviewed-input:$R/fast-writer:$R/projection-screen:$R/acceptance:$R/fusion-binding:$R/train-input:$O:$PYTHONPATH:$R/screen-tokenize:$R/screen-audit:$R/bank:$R
+export PYTHONHASHSEED=0 TOKENIZERS_PARALLELISM=false OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1 RAYON_NUM_THREADS=1
+export TMPDIR=$D HF_HOME=$D/hf XDG_CACHE_HOME=$D/cache TRITON_CACHE_DIR=$D/triton CUDA_CACHE_PATH=$D/cuda
+export TRANSFORMERS_SDPA_FORCE_GQA=0
+(cd "$D" && sha256sum --quiet -c dependencies.sha256)
+(cd "$R/projection-screen" && sha256sum --quiet -c references.sha256)
+cpus=$(.venv/bin/python -B -c 'import os; print(",".join(map(str,sorted(os.sched_getaffinity(0))[-2:])))')
+case "${1-}" in
+    prepare|verify|test) export CUDA_VISIBLE_DEVICES="" ;;
+    replay) [[ "${REVIEWED_PROJECTION_JOB-}" == gpu ]] ;;
+    *) exit 2 ;;
+esac
+script=$1
+shift
+exec taskset -c "$cpus" .venv/bin/python -B -u "$D/$script.py" "$@"

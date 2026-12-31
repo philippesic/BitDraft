@@ -1,0 +1,11 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")"
+export RAYON_NUM_THREADS=1
+bash -n run && bash -n qualify
+../../../.venv/bin/ruff check --no-cache *.py
+../../../.venv/bin/ruff format --check --no-cache *.py
+./run "$PWD/compare.py"
+./run "$PWD/test_live.py" standalone
+./run "$PWD/test_live.py"

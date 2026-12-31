@@ -1,0 +1,18 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")"
+sha256sum --quiet -c inputs.sha256
+./run pins
+./run build
+L=$(realpath ../integrated/build/bin)
+LD_LIBRARY_PATH=$L ldd ./probe | awk -v lib="$L/" '/lib(llama|ggml)/ {if(index($3,lib)!=1) exit 1; print $3; ++n} END{if(n<6) exit 1}'
+for model in q4 w1; do
+    ./run "$model" >"$model.log" 2>&1
+    grep -E 'DFlash W1A8|adding speculative|loading draft model|n_max=|block_size=16|DFlash target|bitdraft_dc_summary|demand paging|2304 cells, +5 layers|^maxrss_kib' "$model-runtime.log" >"$model-dispatch.log"
+    test "$(grep -c "implementation 'draft-dflash2'" "$model-dispatch.log")" = 2
+    test "$(grep -c '^PASS flash=' "$model.log")" = 2
+    rm "$model-runtime.log"
+    grep -E '^anchor|^PASS|^prefix|^peak_cgroup' "$model.log"
+done
+./run refs | tee refs.log

@@ -1,0 +1,23 @@
+#!/bin/bash
+source "$(dirname "$0")/env"
+export PATH="$HOME/.local/bin:$PATH"
+timeout 8 python3 artifacts/recovery/astra_remaining.py | python3 -c 'import ast,sys; q=ast.literal_eval(sys.stdin.read()); print(q); sys.exit(q["primary"] < 10)'
+if [[ $1 == check ]]; then exit 0; fi
+[[ $1 =~ ^(main|input|large|resume)$ && $2 =~ ^[a-z0-9-]+$ ]]
+cg=/sys/fs/cgroup/$(cut -d: -f3- /proc/self/cgroup)
+[[ $(cat "$cg/memory.max") == 15032385536 && $(cat "$cg/memory.swap.max") == 0 ]]
+pueue status --json | python3 -c 'import json,sys; assert json.load(sys.stdin)["groups"]["gpu"]["parallel_tasks"] == 1'
+nvidia-smi --query-gpu=name,memory.free,memory.total,driver_version --format=csv
+apps=$(nvidia-smi --query-compute-apps=pid --format=csv,noheader)
+[[ -z "$apps" ]] || { echo "busy $apps"; exit 2; }
+work=$(mktemp -d "$D"/work.XXXXXXXX)
+export TMPDIR="$work" CUDA_CACHE_PATH="$work/cuda" XDG_CACHE_HOME="$work/cache"
+trap 'echo "scope peak bytes $(cat "$cg/memory.peak")"; rm -rf -- "$work"' EXIT
+if [[ $1 == resume ]]; then
+    .venv/bin/python -Bu "$D/qualify.py" save "$D/$2-save.json"
+    "$D/run" check
+    .venv/bin/python -Bu "$D/qualify.py" restore "$D/$2-restore.json"
+else
+    .venv/bin/python -Bu "$D/qualify.py" "$1" "$D/$2.json"
+fi
+echo 'qualification complete'

@@ -1,0 +1,2 @@
+native/glimmer/patches/*.patch -text whitespace=-blank-at-eol,-space-before-tab
+glimmer/workflows/** -text whitespace=-blank-at-eol,-space-before-tab,-blank-at-eof

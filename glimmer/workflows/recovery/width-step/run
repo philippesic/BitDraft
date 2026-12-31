@@ -1,0 +1,26 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+ulimit -c 0
+cd "$(dirname "$0")/../../.."
+R=$PWD/artifacts/recovery
+D=$R/width-step
+(cd "$D" && sha256sum --quiet -c inputs.sha256)
+(cd "$R/width-training" && sha256sum --quiet -c verification.sha256 && sha256sum --quiet -c inputs.sha256)
+work=$(mktemp -d "$D"/tmp.XXXXXXXX)
+trap 'rm -rf -- "$work"' EXIT
+unset PYTHONOPTIMIZE
+export PYTHONPATH="$D:$R/width-training:$R/train-input:$R/official-run/deps:$R/writer:$R:$PWD"
+export CUDA_VISIBLE_DEVICES="" HF_HUB_OFFLINE=1 PYTHONDONTWRITEBYTECODE=1 PYTHONHASHSEED=0
+export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1
+export TMPDIR="$work" TORCHINDUCTOR_CACHE_DIR="$work/inductor" XDG_CACHE_HOME="$work/cache"
+cpu=$(.venv/bin/python -B -c 'import os; print(max(os.sched_getaffinity(0)))')
+systemd-run --user --scope --quiet -p MemoryMax=5G -p MemorySwapMax=0 -p CPUQuota=100% \
+  taskset -c "$cpu" timeout 120 bash -eu -c '
+    cg=/sys/fs/cgroup/$(cut -d: -f3 /proc/self/cgroup)
+    [[ $(cat "$cg/memory.max") == 5368709120 ]]
+    for phase in measure restart; do
+      .venv/bin/python -B -u "$1/verify.py" "$phase"
+    done
+    echo "scope peak bytes $(cat "$cg/memory.peak")"
+  ' bash "$D"

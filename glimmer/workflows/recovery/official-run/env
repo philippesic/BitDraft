@@ -1,0 +1,3 @@
+O=$PWD/artifacts/recovery/official-run
+export PYTHONPATH=$O/deps:$PWD/artifacts/recovery/writer:$PWD
+export HF_HUB_OFFLINE=1 HF_HOME=$O/hf TRITON_CACHE_DIR=$O/triton PYTHONDONTWRITEBYTECODE=1 OMP_NUM_THREADS=4 PYTORCH_ALLOC_CONF=expandable_segments:True

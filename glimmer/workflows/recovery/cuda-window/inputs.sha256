@@ -1,0 +1,10 @@
+aed044bbec0d438417d0d3d90e9f3782d032a880d9d2e3bf6bb3f310f7958aa5  ../native-window/inputs.sha256
+bbae3d803d2886766499e5779696b8ccbb5b259b04aee8b8acaa848cb5c6d609  ../native-window/demand.cpp
+02c8e10e68c5c18d57d8ef796345abae8709c5d22437011ad3ece72b16a89c36  ../native-window/fixture.py
+77d1ac7ef771c4e5756cad6a980d771f00dc7bf494e365713077c00777870ad5  ../native-window/trace.hpp
+20a7e0ddc2f1786b0084560962562977646e44e3b2d4476c94da5fcdbda6f119  ../native-window/probe.cpp
+acd2ce0e9484233fad4c3b7978341dce2bf6c6c6eae9728598b6718fc04b7dda  ../native-window/q4-mask-2060-4.txt
+acd2ce0e9484233fad4c3b7978341dce2bf6c6c6eae9728598b6718fc04b7dda  ../native-window/w1-mask-2060-4.txt
+c2dab91f4d21df8beced6ccab46c88a8362942a7ce2995e9780b3d03b960990b  ../raw-head/v1/manifest.json
+04dbe552e48b72f8039b7ef84b02493a2f58b89ef75f9b8467e3544e80792f71  ../raw-head/v1/w1a8-Q4_K.gguf
+bfc34dba6264b76ca11fe3536107f9b4ca28fcb2c76d7b1c7dc4757870b6a7bb  ../raw-head/v1/matched-Q4_K.gguf

@@ -1,0 +1,222 @@
+--- a/ggml/src/ggml-cuda/decode-consistent.cuh
++++ b/ggml/src/ggml-cuda/decode-consistent.cuh
+@@ -30,6 +30,8 @@
+     return enabled;
+ }
+ 
++inline thread_local int64_t bitdraft_nvfp4_outputs = 0;
++
+ struct bitdraft_dc_counters {
+     std::atomic<uint64_t> mmvq_total{0};
+     std::atomic<uint64_t> mmvq_multi{0};
+--- a/ggml/src/ggml-cuda/ggml-cuda.cu
++++ b/ggml/src/ggml-cuda/ggml-cuda.cu
+@@ -3042,7 +3042,21 @@
+         CUDA_CHECK(cudaStreamBeginCapture(cuda_ctx->stream(), cudaStreamCaptureModeRelaxed));
+     }
+ 
++    static const bool nvfp4_exact = [] {
++        const char * v = std::getenv("GGML_CUDA_NVFP4_EXACT");
++        return v && strcmp(v, "1") == 0;
++    }();
++    if (nvfp4_exact && ggml_cuda_decode_consistent_limit() > 4) {
++        for (int i = cgraph->n_nodes - 1; i >= 0; --i) {
++            const ggml_tensor * node = cgraph->nodes[i];
++            if (strcmp(node->name, "result_output") == 0) {
++                bitdraft_nvfp4_outputs = node->ne[1];
++                break;
++            }
++        }
++    }
+     ggml_cuda_graph_evaluate_and_capture(cuda_ctx, cgraph, use_cuda_graph, cuda_graph_update_required, graph_key);
++    bitdraft_nvfp4_outputs = 0;
+ 
+     // [TAG_CONVERT_SCRATCH]
+     cuda_ctx->convert_scratch_clear();
+--- a/ggml/src/ggml-cuda/mm.cu
++++ b/ggml/src/ggml-cuda/mm.cu
+@@ -1,6 +1,9 @@
+ #include "common-arch.cuh"
+ #include "decode-consistent.cuh"
+ #include "common-context.cuh"
++#include "common-launch.cuh"
++#include "common-reduce.cuh"
++#include "quantize.cuh"
+ #include "mm.cuh"
+ #include "convert.cuh"
+ #include "fp8.cuh"
+@@ -9,7 +12,7 @@
+ #include "getrows.cuh"
+ #include "mmq-few.cuh"
+ #include "mmvf.cuh"
+-#include "mmvq.cuh"
++#include "mmvq-config.cuh"
+ #include "mm-small-k.cuh"
+ #include "mm-small-m.cuh"
+ 
+@@ -494,6 +497,152 @@
+     return src1->type == GGML_TYPE_F32 && ggml_cuda_is_aligned(src0, 4) && ggml_cuda_is_aligned(src1, 2*sizeof(float));
+ }
+ 
++template<int I, int J>
++static __global__ __launch_bounds__(128) void nvfp4_dc_kernel(
++        const block_nvfp4 * __restrict__ x, const block_q8_1 * __restrict__ y,
++        const float * __restrict__ scale, float * __restrict__ out, int blocks, int rows, int width, int stride) {
++    const int lane = threadIdx.x;
++    const int warp = threadIdx.y;
++    const int tid = 32*warp + lane;
++    const int row = (32*blockIdx.y + blockIdx.x%32)*I;
++    const int col = (blockIdx.x/32)*J;
++    if (row >= rows) {
++        return;
++    }
++    ggml_cuda_pdl_sync();
++    float sum[J][I] = {};
++    constexpr int lanes = QI_NVFP4/4;
++    for (int k = tid/lanes; k < blocks; k += 128/lanes) {
++#pragma unroll
++        for (int j = 0; j < J; ++j) {
++            const auto * q = y + min(col+j, width-1)*stride + k*(QK_NVFP4/QK8_1);
++#pragma unroll
++            for (int i = 0; i < I; ++i) {
++                sum[j][i] += vec_dot_nvfp4_q8_1<4>(x, q, (row+i)*blocks + k, 4*(tid%lanes));
++            }
++        }
++    }
++    if constexpr (I == 2) {
++        __shared__ float partial[3][J][I][32];
++        if (warp) {
++#pragma unroll
++            for (int j = 0; j < J; ++j) {
++#pragma unroll
++                for (int i = 0; i < I; ++i) {
++                    partial[warp-1][j][i][lane] = sum[j][i];
++                }
++            }
++        }
++        __syncthreads();
++        if (warp) {
++            return;
++        }
++#pragma unroll
++        for (int j = 0; j < J; ++j) {
++#pragma unroll
++            for (int i = 0; i < I; ++i) {
++#pragma unroll
++                for (int l = 0; l < 3; ++l) {
++                    sum[j][i] += partial[l][j][i][lane];
++                }
++                const float z = warp_reduce_sum<32>(sum[j][i]);
++                if (lane == i && col+j < width) {
++                    out[(col+j)*rows + row+i] = z * scale[0];
++                }
++            }
++        }
++    } else {
++        __shared__ float partial[4][J*I][32];
++#pragma unroll
++        for (int j = 0; j < J; ++j) {
++#pragma unroll
++            for (int i = 0; i < I; ++i) {
++                partial[warp][j*I+i][lane] = sum[j][i];
++            }
++        }
++        __syncthreads();
++#pragma unroll
++        for (int t = 0; t < J*I; t += 4) {
++            const int idx = t + warp;
++            if (idx < J*I) {
++                float v = partial[0][idx][lane];
++#pragma unroll
++                for (int l = 1; l < 4; ++l) {
++                    v += partial[l][idx][lane];
++                }
++                const float z = warp_reduce_sum<32, true>(v);
++                if (!lane && col+idx/I < width) {
++                    out[(col+idx/I)*rows + row+idx%I] = z * scale[0];
++                }
++            }
++        }
++    }
++}
++
++static bool nvfp4_dc(ggml_backend_cuda_context & ctx, const ggml_tensor * x, const ggml_tensor * y,
++                     const ggml_tensor * scale, ggml_tensor * dst, int cc) {
++    constexpr auto one = ggml_cuda_mmvq_get_config_blackwell(GGML_TYPE_NVFP4, 1, GGML_CUDA_MMVQ_K_DEFAULT);
++    constexpr auto small = ggml_cuda_mmvq_get_config_blackwell(GGML_TYPE_NVFP4, 1, GGML_CUDA_MMVQ_K_SMALL);
++    constexpr auto large = ggml_cuda_mmvq_get_config_blackwell(GGML_TYPE_NVFP4, 1, GGML_CUDA_MMVQ_K_LARGE);
++    if (one.nthreads != 128 || one.vdr != 4 || small.nthreads != 128 || small.vdr != 4 ||
++            large.type != GGML_TYPE_COUNT || cc != GGML_CUDA_CC_BLACKWELL || ggml_cuda_highest_compiled_arch(cc) != GGML_CUDA_CC_BLACKWELL ||
++            x->type != GGML_TYPE_NVFP4 || scale->type != GGML_TYPE_F32 || dst->type != GGML_TYPE_F32 ||
++            !ggml_is_matrix(x) || !ggml_is_matrix(y) || !ggml_is_matrix(dst) ||
++            !ggml_is_contiguous(x) || !ggml_is_contiguous(y) || !ggml_is_contiguous(dst) ||
++            x->ne[1] % 4 || x->ne[1] > 32*65535 || x->ne[0] > 65536) {
++        return false;
++    }
++    const int width = y->ne[1];
++    const int rows = x->ne[1];
++    const int padded = GGML_PAD(y->ne[0], MATRIX_ROW_PADDING);
++    const int stride = padded/QK8_1;
++    const int size = ggml_type_size(y->type);
++    ggml_cuda_pool_alloc<char> scratch(ctx.pool());
++    const void * q = ggml_cuda_convert_lookup(ctx, y, GGML_TYPE_Q8_1);
++    if (!q) {
++        scratch.alloc(size_t(width)*stride*sizeof(block_q8_1));
++        quantize_row_q8_1_cuda(y->data, y->type, scratch.get(), y->ne[0], y->nb[1]/size, y->nb[2]/size,
++                              y->nb[3]/size, padded, width, 1, 1, ctx.stream());
++        q = scratch.get();
++    }
++    auto launch = [&](auto i, auto j) {
++        constexpr int I = decltype(i)::value;
++        constexpr int J = decltype(j)::value;
++        const dim3 grid(32*((width+J-1)/J), (rows/I+31)/32);
++        const ggml_cuda_kernel_launch_params params(grid, dim3(32,4), 0, ctx.stream());
++        ggml_cuda_kernel_launch(nvfp4_dc_kernel<I,J>, params, (const block_nvfp4 *) x->data, (const block_q8_1 *) q,
++                (const float *) scale->data, (float *) dst->data, int(x->ne[0]/QK_NVFP4), rows, width, stride);
++        static std::atomic<bool> seen[33]{};
++        if (!seen[width].load(std::memory_order_relaxed) && !seen[width].exchange(true, std::memory_order_relaxed)) {
++            std::fprintf(stderr, "nvfp4_dc width=%d rows=%d tile=%d threads=128 vdr=4 scalar=1\n", width, I, J);
++        }
++    };
++    const int groups = (width+7)/8;
++    const int tile = (width+groups-1)/groups;
++    using two = std::integral_constant<int, 2>;
++    using four = std::integral_constant<int, 4>;
++    switch (tile) {
++        case 5: launch(two{}, std::integral_constant<int, 5>{}); break;
++        case 6:
++            if (width == 6) launch(two{}, std::integral_constant<int, 6>{});
++            else launch(four{}, std::integral_constant<int, 6>{});
++            break;
++        case 7:
++            if (width == 7) launch(two{}, std::integral_constant<int, 7>{});
++            else launch(four{}, std::integral_constant<int, 7>{});
++            break;
++        case 8:
++            if (width == 8) launch(two{}, std::integral_constant<int, 8>{});
++            else launch(four{}, std::integral_constant<int, 8>{});
++            break;
++        default: GGML_ABORT("unexpected NVFP4 tile");
++    }
++    auto & dc = bitdraft_dc_get_counters();
++    dc.mmvq_total.fetch_add(1, std::memory_order_relaxed);
++    dc.mmvq_multi.fetch_add(1, std::memory_order_relaxed);
++    return true;
++}
++
+ // returns true if a scaled matmul applied its weight scale in-kernel (mmvq/mmq epilogue, cuBLASLt fp8 fold or cuBLAS alpha),
+ // so the caller can skip the separate ggml_cuda_op_mul_mat_scale pass
+ static bool ggml_cuda_mul_mat(ggml_backend_cuda_context & ctx, const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst) {
+@@ -531,6 +680,12 @@
+ 
+     const int cc        = ggml_cuda_info().devices[ctx.device].cc;
+     const int warp_size = ggml_cuda_info().devices[ctx.device].warp_size;
++
++    if (scale_fold && ne11 > 4 && ne11 <= 32 && ne11 == bitdraft_nvfp4_outputs &&
++            ne11 <= ggml_cuda_decode_consistent_limit() &&
++            nvfp4_dc(ctx, src0, src1, fusion.x_scale, dst, cc)) {
++        return true;
++    }
+ 
+     if (ne11 <= ggml_cuda_decode_consistent_limit() && !scale_fold &&
+             ggml_is_matrix(src0) && ggml_is_matrix(src1) && ggml_is_matrix(dst) &&

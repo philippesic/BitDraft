@@ -1,0 +1,16 @@
+--- a/src/llama-batch.cpp
++++ b/src/llama-batch.cpp
+@@ -730,6 +730,13 @@
+ }
+ 
+ llama_ubatch llama_batch_allocr::split_simple(uint32_t n_ubatch) {
++    if (get_n_tokens() > 32 && std::getenv("GLIMMER_ISOLATE")) {
++        if (get_n_used() == 0) {
++            std::fprintf(stderr, "GLIMMER_ISOLATE rows=%u\n", get_n_tokens());
++        }
++        return split_seq(n_ubatch);
++    }
++
+     // find the first unused token
+     uint32_t cur_idx = 0;
+     while (cur_idx < used.size() && used[cur_idx]) {

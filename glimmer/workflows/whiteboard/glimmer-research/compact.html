@@ -1,0 +1,30 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glimmer · Compact drafter comparison</title>
+<style>
+:root{color-scheme:dark light;--line:var(--border,#8885)}
+body{margin:0;font:13px/1.45 var(--font-sans,system-ui);color:var(--foreground,inherit);font-variant-numeric:tabular-nums}
+header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:7px}
+strong{font-size:15px}
+select{background:var(--secondary,Canvas);color:inherit;font:inherit;padding:5px;border:1px solid var(--line);border-radius:6px}
+.row{display:grid;grid-template-columns:116px minmax(0,1fr) 52px;align-items:center;gap:8px;height:32px;border-bottom:1px solid var(--line)}
+i{display:block;height:14px;background:var(--chart-1,#499bd4);border-radius:0 3px 3px 0}
+.row:first-child i{background:var(--muted-foreground,#969696)}
+.row:nth-child(3) i{background:var(--chart-2,#23aa87)}
+b{text-align:right}footer{margin-top:9px;font-size:12px;opacity:.82}
+</style>
+<header><strong>Glimmer 1.5 · IQ3 development</strong><select aria-label="Metric"><option>HTTP tokens/s</option><option>Proposals accepted</option><option>Extra GPU memory · MiB</option><option>Drafter file · MB</option></select></header>
+<section aria-live="polite"></section>
+<footer>Batch 1 · depth 3 · five synthetic greedy prompts in both orders. GPU memory is the last server sample minus target-only. W1A8 uses Q4_K attention and projection unless marked Q6_K.</footer>
+<script>
+const data=[['Target only',64.609,null,0,0],['W1A8 scaled',74.826,28.504,1212,1014.2],['W1A8 fixed',85.616,39.011,1212,1014.2],['W1A8 fixed Q6_K',85.001,38.884,1350,1159.2],['Matched Q4_K',103.515,61.144,2042,1884.0]]
+const menu=document.querySelector('select')
+function render(){
+ const m=menu.selectedIndex+1,max=Math.max(...data.map(row=>row[m]))
+ document.querySelector('section').innerHTML=data.map(row=>{
+ const x=row[m],v=x===null?'—':x.toFixed([0,2,1,0,1][m])+(m===2?'%':'')
+ return '<div class="row"><span>'+row[0]+'</span><i style="width:'+100*x/max+'%"></i><b>'+v+'</b></div>'
+ }).join('')
+}
+menu.onchange=render
+render()
+</script></html>

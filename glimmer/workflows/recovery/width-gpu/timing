@@ -1,0 +1,17 @@
+#!/usr/bin/env python3
+import datetime
+import json
+import sys
+
+tasks=json.load(sys.stdin)["tasks"]
+rows=[]
+for k in ("1388","1389","1391","1392","1393"):
+    t=tasks[k]
+    status=t["status"]["Done"]
+    assert t["group"]=="gpu" and t["label"].startswith("jw:bitdraft:width-gpu-")
+    start,end = (datetime.datetime.fromisoformat(status[p]) for p in ("start","end"))
+    assert not rows or rows[-1]["end"] < str(start)
+    rows.append(dict(id=k, label=t["label"], start=str(start), end=str(end), result=status["result"],seconds=(end-start).total_seconds()))
+seconds=sum(row["seconds"] for row in rows)
+assert seconds<720 and all(r["result"]=="Success" for r in rows[1:])
+print(json.dumps(dict(seconds=seconds,jobs=rows),indent=2))

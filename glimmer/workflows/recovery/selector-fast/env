@@ -1,0 +1,19 @@
+set -euo pipefail
+umask 077
+ulimit -c 0
+cd "$(dirname "$0")"
+D=$PWD
+R=$(realpath ..)
+B=$(realpath ../../..)
+N=$R/integrated
+A=$R/selector-cuda
+S=$R/short-parity
+export PATH="$HOME/.local/bin:$PATH"
+export PYTHONPATH="$D:$A:$S:$R/frozen-roundtrip:$R/frozen-sign:$R/train-profile:$R/train-input:$R/official-run/deps:$R/writer:$R:$B:$R/compact:$B/bitdraft/model:$R/parity-trace"
+export CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=3 MKL_NUM_THREADS=3 OPENBLAS_NUM_THREADS=1 OMP_THREAD_LIMIT=3
+export PYTHONDONTWRITEBYTECODE=1 HF_HUB_OFFLINE=1 TMPDIR=$D TORCHINDUCTOR_CACHE_DIR=$D/cache CUDA_CACHE_PATH=$D/cuda XDG_CACHE_HOME=$D/cache
+export GGML_CUDA_DECODE_CONSISTENT=32 GGML_CUDA_DECODE_CONSISTENT_SPLIT_KV=8 GGML_CUDA_DC_TILE=4 GGML_CUDA_DC_W1AX_FUSION=0 BITDRAFT_PACK_W1WIDE=0
+sha256sum --quiet -c inputs.sha256
+(cd "$A" && sha256sum --quiet -c SHA256SUMS inputs.sha256)
+(cd "$S" && sha256sum --quiet -c SHA256SUMS runtime.sha256)
+(cd "$N" && sha256sum --quiet -c runtime.sha256)

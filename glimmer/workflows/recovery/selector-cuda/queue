@@ -1,0 +1,15 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")"
+mode=$1
+job=$2
+seconds=$3
+[[ $mode =~ ^(smoke|full)$ && $job =~ ^selector-cuda[0-9]+$ && ! -e $job && ! -e $job.log ]]
+[[ $seconds =~ ^[0-9]+$ && $seconds -gt 20 && $seconds -le 600 ]]
+timeout 8 python3 ../astra_remaining.py | python3 -c 'import ast,sys; d=ast.literal_eval(sys.stdin.read()); print(d); assert d["primary"]>=10'
+JW=$HOME/.codex/skills/jobwatch/jobwatch.py
+python3 "$JW" start --job "$job" --project bitdraft --thread "${CODEX_THREAD_ID:?}" --group gpu --memory 12G \
+  --cmd "timeout -k 3s ${seconds}s taskset -c 4-6 ./run $mode $job" --cwd "$PWD" --log "$PWD/$job.log" \
+  --done "SELECTOR_OK $mode $job" --fail 'Traceback|out of memory|CUDA error|Assertion .* failed' --deadline "$((seconds+10))s" --stall 65s --poll 3s --inbox-only
+exec python3 "$JW" wait --job "bitdraft:$job"

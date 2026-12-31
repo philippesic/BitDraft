@@ -1,0 +1,79 @@
+#include "mmvq-config.cuh"
+#include "common-reduce.cuh"
+#include "quantize.cuh"
+
+template<ggml_type T, int W>
+static __global__ void dc_wide(const void * __restrict__ x, const block_q8_1 * __restrict__ y,
+                               float * __restrict__ dst, int blocks, int stride) {
+    constexpr auto cfg = ggml_cuda_mmvq_get_config_blackwell(T, 1, GGML_CUDA_MMVQ_K_DEFAULT);
+    constexpr int lanes = ggml_cuda_type_traits<T>::qi / cfg.vdr;
+    constexpr int qk = ggml_cuda_type_traits<T>::qk;
+    constexpr auto dot = cfg.get_vec_dot();
+    static_assert(cfg.nthreads == 128 && dot != nullptr);
+    const int row = blockIdx.x;
+    const int col = blockIdx.y * W;
+    const int tid = threadIdx.x;
+    const int warp = tid / 32;
+    const int lane = tid % 32;
+    float acc[W] = {};
+    for (int k = tid / lanes; k < blocks; k += 128 / lanes) {
+#pragma unroll
+        for (int j = 0; j < W; ++j) {
+            acc[j] += dot(x, y + (col+j)*stride + k*(qk/QK8_1), row*blocks+k, (tid%lanes)*cfg.vdr);
+        }
+    }
+    __shared__ float sums[4][W][32];
+#pragma unroll
+    for (int j = 0; j < W; ++j) {
+        sums[warp][j][lane] = acc[j];
+    }
+    __syncthreads();
+#pragma unroll
+    for (int j = 0; j < W/4; ++j) {
+        const int c = j*4 + warp;
+        float sum = sums[0][c][lane];
+#pragma unroll
+        for (int i = 1; i < 4; ++i) {
+            sum += sums[i][c][lane];
+        }
+        sum = warp_reduce_sum<32, true>(sum);
+        if (lane == 0) {
+            dst[(col+c)*gridDim.x+row] = sum;
+        }
+    }
+}
+
+static bool dc_wide_launch(ggml_backend_cuda_context & ctx, const ggml_tensor * x, const ggml_tensor * y, ggml_tensor * dst, int w) {
+    if (dst->type != GGML_TYPE_F32 || !ggml_is_contiguous(x) || y->ne[1] % w) {
+        return false;
+    }
+    auto stream = ctx.stream();
+    const int padded = GGML_PAD(y->ne[0], MATRIX_ROW_PADDING);
+    ggml_cuda_pool_alloc<char> buf(ctx.pool());
+    const void * q = ggml_cuda_convert_lookup(ctx, y, GGML_TYPE_Q8_1);
+    if (!q) {
+        const size_t ts = ggml_type_size(y->type);
+        buf.alloc(y->ne[1]*padded*sizeof(block_q8_1)/QK8_1);
+        quantize_row_q8_1_cuda(y->data, y->type, buf.get(), y->ne[0], y->nb[1]/ts, y->nb[2]/ts, y->nb[3]/ts,
+                padded, y->ne[1], 1, 1, stream);
+        q = buf.get();
+    }
+    const dim3 grid(x->ne[1], y->ne[1]/w);
+    const int blocks = x->ne[0]/ggml_blck_size(x->type);
+#define LAUNCH(T,W) dc_wide<T,W><<<grid,128,0,stream>>>(x->data, (const block_q8_1 *) q, (float *) dst->data, blocks, padded/QK8_1)
+#define RUN(T) case GGML_TYPE_##T: if (w == 8) { LAUNCH(GGML_TYPE_##T,8); } else { LAUNCH(GGML_TYPE_##T,4); } break
+    switch (x->type) {
+        RUN(IQ1_S); RUN(IQ1_M); RUN(IQ2_XXS); RUN(IQ2_XS); RUN(IQ2_S);
+        RUN(IQ3_S); RUN(IQ3_XXS); RUN(IQ4_XS); RUN(Q2_0); RUN(Q2_K);
+        RUN(Q3_K); RUN(Q4_K); RUN(Q8_0);
+        default: return false;
+    }
+#undef RUN
+#undef LAUNCH
+    static std::atomic<bool> seen[GGML_TYPE_COUNT][9] {};
+    if (!seen[x->type][w].exchange(true)) {
+        std::fprintf(stderr, "dc_wide width=%lld tile=%d type=%s\n", (long long) y->ne[1], w, ggml_type_name(x->type));
+    }
+    return true;
+}
+

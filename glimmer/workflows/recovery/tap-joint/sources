@@ -1,0 +1,4 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+sha256sum masks.py ../tap-replay/SHA256SUMS env run queue measure.py report.py ../candidate-replay/command.sha256 ../{official-writer,fast-writer}/capture.py

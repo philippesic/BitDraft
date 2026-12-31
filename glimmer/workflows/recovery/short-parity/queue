@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/../../.."
+D=artifacts/recovery/short-parity
+JW=$HOME/.codex/skills/jobwatch/jobwatch.py
+mode=${1:?quick or full}
+tag=${2:?repeat followed by digits}
+job=${3:?unique job name}
+[[ $mode =~ ^(quick|full)$ && $tag =~ ^(repeat[0-9]+|original)$ && $job =~ ^[a-z0-9-]+$ ]]
+duration=75m
+if [[ $mode == quick ]]; then duration=25m; fi
+(cd "$D" && sha256sum --quiet -c runtime.sha256)
+timeout 8 python3 artifacts/recovery/astra_remaining.py | python3 -c 'import ast,sys; d=ast.literal_eval(sys.stdin.read());print(d);sys.exit(0 if d["primary"]>=10 else 10)'
+python3 "$JW" start --job "$job" --project bitdraft --thread "${CODEX_THREAD_ID:?}" \
+    --cmd "timeout -k 8 $duration taskset -c 4,5,6 $D/run $mode $tag" \
+    --cwd "$PWD" --group default --memory 14G --log "$D/$job.log" \
+    --done "SHORT_COMPLETE $mode $tag" --fail 'Traceback|AssertionError|out of memory' \
+    --stall 5m --deadline "$duration" --poll 10s --inbox-only
+exec python3 "$JW" wait --job "bitdraft:$job" --timeout "$duration"

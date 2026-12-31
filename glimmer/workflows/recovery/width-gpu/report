@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+import hashlib
+import json
+import math
+import sys
+from pathlib import Path
+from statistics import mean, median
+
+D = Path(__file__).resolve().parent
+M = 2**20
+data = D.parent/"fast-writer/synthetic/mixed01"
+def digest(p):
+    return hashlib.file_digest(p.open("rb"), "sha256").hexdigest()
+
+def read(path):
+    return json.loads(path.read_text())
+
+def load(tag):
+    r = read(D/(tag+".json"))
+    assert r["inputs"] == digest(D/"inputs.sha256")
+    assert r["free"] >= r["cap"]+1024*M and r["cap"] == 14080*M
+    assert r["geometry"]["layers"] == 5 and r["geometry"]["intermediate"] == 2560
+    assert r["rss_kib"] < 14*1024**2
+    for name, sha in r["sources"].items():
+        assert digest(D/name) == sha or name == "qualify.py" and sha == digest(D/"main2.driver")
+    assert digest(data/"rows/00001/record.json") == r["rows"][1]["record_sha256"]
+    return r["cases"]
+
+def metrics(c):
+    w,d = c["arm"]
+    p = c["policy"]
+    n = p["group_windows"]
+    assert p["piece_limit"] is None and p["min_labels"] == 15
+    tr = c["witness"]
+    assert tr["anchors"] == list(range(3824,3824+n))
+    assert tr["context"] == [1777,3823+n]
+    assert tr["counts"] == dict(embedded=n*w, attend=5, conv=20, labels=n*d, head=math.ceil(n*d/128),
+                                backward=n*d, hidden_backward=n*d, pieces=1)
+    assert tr["targets"] == [ids[a+j] for a in tr["anchors"] for j in range(1,d+1)]
+    rows = c["samples"]
+    assert len(rows)*n == 192 and len(c["warm"]) == 1+48//n
+    for i,x in enumerate(c["warm"]+rows):
+        assert x["cursor"] == i and x["windows"] == (n if i else 13)
+        assert x["labels"] == d*x["windows"]
+        assert 0 < x["norm"] < math.inf and math.isfinite(x["loss"])
+        assert x["wall"] >= x["data"] + x["update"] > 0
+    assert len(c["changed"]) == c["timed"]["state"]["tensors"] == 87
+    for j,stage in enumerate(("timed","final")):
+        s = c[stage]
+        b = s["binary"]
+        assert b["adam"] == b["clamps"] == 1+240//n+j
+        assert b["tf32_calls"] == b["packs"] == b["recomputed"] == b["adam"]*15
+        assert s["clocks"]["observed_labels"] == s["clocks"]["dataset_labels"] == (253+n*j)*d
+        assert s["memory"]["peak_reserved"] <= 14080*M
+    times = [x["wall"] for x in rows]
+    rate = 192*d / sum(times)
+    assert rate == c["labels_s"]
+    m = c["timed"]["memory"]
+    allrow = c["warm"][1:] + rows
+    return dict(width=w,depth=d,n=n,storage=p["storage"],cache=p["reuse_row"],pinned=p["pinned"],
+                mean_ms=1000*mean(times),median_ms=1000*median(times),
+                data_ms=1000*mean(x["data"] for x in rows),update_ms=1000*mean(x["update"] for x in rows),
+                first_row_ms=1000*allrow[0]["wall"],rate=rate,anchors_s=rate/d,labels_per_step=n*d,
+                incl_first_rate=240*d/sum(x["wall"] for x in allrow),
+                allocated=m["peak_allocated"]/M,reserved=m["peak_reserved"]/M,
+                free=c["timed"]["free"]/M,retries=c["final"]["retries"])
+
+def trajectory(c):
+    return [(x["loss"],x["norm"]) for x in c["warm"]+c["samples"]]
+
+ids = read(data/"rows/00001/record.json")["stream_row"]["stream"]["tokens"]
+base, bigger, other, resume = sys.argv[1:]
+a,b,c = map(load,(base,bigger,other))
+assert [x["arm"] for x in a] == [[4,3],[6,5],[16,15],[16,3],[16,5]]
+assert [x["arm"] for x in b] == [[4,3],[6,5]]
+assert [x["arm"] for x in c] == [[4,3],[6,5],[16,15],[4,3],[4,3]]
+assert all(x["policy"]["storage"]=="bf16" for x in c[:3])
+assert all(x["policy"]["storage"]=="int8" for x in a+b+c[3:])
+assert trajectory(a[0]) == trajectory(c[3]) == trajectory(c[4])
+runs = a+b+c
+save, restore = load(resume+"-save"),load(resume+"-restore")
+assert len(save)==len(restore)==2
+for j,(s,r) in enumerate(zip(save,restore,strict=True)):
+    assert s["arm"]==r["arm"]==a[j]["arm"] and s["binding"]==r["binding"]==a[j]["binding"]
+    assert s["checkpoint"]==r["checkpoint"] and r["restored"] and r["exact"]
+    assert s["after"]==r["after"] and s["after"]["updates"]==4 and s["before"]["updates"]==3
+    assert s["after"]["labels"]==61*s["arm"][1] and s["before"]["labels"]==45*s["arm"][1]
+    assert (s["after"]["loss"],s["after"]["norm"])==trajectory(a[j])[3]
+for key in ("initial_parameters","frozen_buffers"):
+    assert len({x["binding"][key] for x in runs+save+restore})==1
+print(json.dumps([metrics(x) for x in runs],indent=2))

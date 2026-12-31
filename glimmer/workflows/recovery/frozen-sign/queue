@@ -1,0 +1,13 @@
+#!/bin/bash
+set -euo pipefail
+D=artifacts/recovery/frozen-sign
+JW="$HOME/.codex/skills/jobwatch/jobwatch.py"
+[[ "$1" =~ ^[a-z0-9-]+$ && "$2" =~ ^[0-9]+$ ]] || exit 2
+[[ ! -e "$D/$1.json" && ! -e "$D/$1.log" ]] || exit 3
+(( $(date +%s) + 155 < $2 )) || exit 4
+"$D/run" check
+python3 "$JW" start --project bitdraft --job "frozen-$1" --thread "$T3CODE_THREAD_ID" --cwd "$PWD" \
+    --cmd "timeout -k 5s 150s $D/run pilot $1 $2" --log "$D/$1.log" --memory 18G \
+    --poll 3s --stall 140s --deadline 160s --done 'frozen sign verified pilot' \
+    --fail 'Traceback|out of memory' --inbox-only
+python3 "$JW" wait --job "bitdraft:frozen-$1" --timeout 8m

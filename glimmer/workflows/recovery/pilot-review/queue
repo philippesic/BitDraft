@@ -1,0 +1,16 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/../../.."
+source artifacts/recovery/pilot-review/args
+JW=$HOME/.codex/skills/jobwatch/jobwatch.py
+[[ $# = 3 && $1 =~ ^[0-9]+$ && $2 =~ ^[0-9a-f]{64}$ && $3 =~ ^[0-9a-f]{64}$ ]]
+name=real-pilot-score$1
+[[ ! -e $D/$name.log && ! -e $D/diagnostic.json ]]
+timeout 8 python3 artifacts/recovery/astra_remaining.py | python3 -c 'import ast,sys; r=ast.literal_eval(sys.stdin.read()); print(r); sys.exit(r["primary"] < 10)'
+printf -v cmd '%q ' "$D/diagnose" score "$2" "$3"
+python3 "$JW" start --job "$name" --project bitdraft --thread glimmer-fast-writer --group gpu --memory 12G \
+    --cwd "$PWD" --cmd "PILOT_GPU=1 timeout -k 5 240 $cmd" --log "$PWD/$D/$name.log" \
+    --stall 150s --deadline 8m --fail 'out of memory|Traceback' --done 'diagnostic_verified' --inbox-only
+python3 "$JW" wait --job "bitdraft:$name"
+grep '^diagnostic_verified' "$D/$name.log"

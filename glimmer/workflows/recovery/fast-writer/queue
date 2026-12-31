@@ -1,0 +1,22 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/../../.."
+W=$PWD/artifacts/recovery/fast-writer
+JW=$HOME/.codex/skills/jobwatch/jobwatch.py
+name=fw-$1
+shift
+[[ "$name" =~ ^fw-[a-zA-Z0-9_-]+$ && "$1" =~ ^(generate|replay|qualify|control)$ && ! -e "$W/$name.log" ]]
+limit=${FW_TIMEOUT:-540}
+[[ "$limit" =~ ^[1-9][0-9]{0,2}$ ]] || exit 2
+python3 "$W/../astra_remaining.py" | python3 -c 'import ast,sys; quota=ast.literal_eval(sys.stdin.read()); print(quota); sys.exit(quota["primary"] < 10)'
+done_pattern="^writer complete$"
+if [[ "$1" = qualify || "$1" = control ]]; then done_pattern="^qualification complete$"; fi
+after=()
+if [[ -n "${FW_AFTER:-}" ]]; then after=(--after "fw-$FW_AFTER"); fi
+printf -v cmd '%q ' "$W/run" "$@"
+python3 "$JW" start --job "$name" --project bitdraft --thread glimmer-fast-writer --group gpu --memory 14G "${after[@]}" \
+    --cwd "$PWD" --cmd "timeout -k 5 $limit $cmd" --log "$W/$name.log" \
+    --stall 3m --deadline 15m --fail 'out of memory|Traceback' --done "$done_pattern" --inbox-only
+python3 "$JW" wait --job "bitdraft:$name"
+grep -q "$done_pattern" "$W/$name.log"

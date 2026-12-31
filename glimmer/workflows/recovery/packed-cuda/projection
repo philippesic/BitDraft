@@ -1,0 +1,12 @@
+#!/bin/bash
+source "$(dirname "$0")/env"
+export CUDA_VISIBLE_DEVICES=""
+systemd-run --quiet --user --scope -p MemoryMax=4G -p MemorySwapMax=0 .venv/bin/python -B - <<'PY'
+import torch
+from probe import Tensors, SEED, V, dflash2_shapes, narrow
+from bitdraft.model.weights import fusion_identity
+torch.manual_seed(SEED)
+tables = Tensors()
+tables.shapes = dflash2_shapes(narrow, V)
+print(SEED, tables.shapes["fc.weight"], fusion_identity(tables["fc.weight"]))
+PY

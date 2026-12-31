@@ -1,0 +1,11 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/../../.."
+R=$PWD/artifacts/recovery
+D=$R/fused-store
+export PYTHONPATH="$D:$R/fusion-binding:$R/int8-store:$R/train-input:$R/official-run/deps:$R/writer:$R:$PWD:$R/official-run"
+export CUDA_VISIBLE_DEVICES="" HF_HUB_OFFLINE=1 PYTHONDONTWRITEBYTECODE=1 PYTHONHASHSEED=0
+export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1 RAYON_NUM_THREADS=1
+export TMPDIR="$D" XDG_CACHE_HOME="$D/cache" TORCHINDUCTOR_CACHE_DIR="$D/inductor" HF_HOME="$D/hf" TRITON_CACHE_DIR="$D/triton" CUDA_CACHE_PATH="$D/cuda"
+exec systemd-run --user --scope --quiet -p MemoryMax=5G -p MemoryHigh=4G -p MemorySwapMax=0 taskset -c 0-2 .venv/bin/python -B -u "$@"

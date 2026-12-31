@@ -1,0 +1,9 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/../../.."
+source artifacts/recovery/official-run/env
+W=$PWD/artifacts/recovery/fast-writer
+export TMPDIR=$W/tmp HF_HOME=$W/hf PYTHONHASHSEED=0 CUDA_VISIBLE_DEVICES="" TOKENIZERS_PARALLELISM=false
+export PYTHONPATH=$O:$PYTHONPATH:$W/../screen-tokenize:$W/../screen-audit:$W/../bank
+exec .venv/bin/python -B -u "$W/recheck.py" "$@"

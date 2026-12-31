@@ -1,0 +1,12 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/../../.."
+source artifacts/recovery/official-run/env
+R=$PWD/artifacts/recovery
+D=$R/packed-pilot
+(cd "$R/live-packed" && sha256sum --quiet -c verification.sha256)
+(cd "$R/pilot-review" && sha256sum --quiet -c inputs.sha256 verification.sha256)
+export PYTHONPATH=$R/live-packed:$R/fast-writer:$O:$PYTHONPATH:$R/screen-tokenize:$R/screen-audit:$R/bank:$R/train-input:$R/int8-store
+export OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONHASHSEED=0 CUDA_VISIBLE_DEVICES="" TMPDIR=$D
+exec systemd-run --quiet --user --scope -p MemoryMax=4G -p MemorySwapMax=0 taskset -c 2,3 .venv/bin/python -BP "$D/check.py"

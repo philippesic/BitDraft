@@ -1,0 +1,8 @@
+W=artifacts/recovery/fast-writer
+D=artifacts/recovery/pilot-review
+AUDIT_SHA=b20ee79ed3456279131a08b93c3ae3fb8676859ac4e2cee1ba8e57f67bebc24e
+REVIEW_SHA=79e1eb418e796929aeadf25709725ac899dbc81b831f4ceff50cff26cb48dd48
+SCREEN_SHA=12c011998155ef46342e513359b9d1aab8aa68c3dab58def5e3db99b13a9e214
+PILOT=pilot01
+REVIEW=review-v1
+args=("$PILOT" --review "$REVIEW" --audit-sha256 "$AUDIT_SHA" --review-sha256 "$REVIEW_SHA" --screen-sha256 "$SCREEN_SHA" --first 0 --count 2 --budget-gib 1 --features raw --head resident)

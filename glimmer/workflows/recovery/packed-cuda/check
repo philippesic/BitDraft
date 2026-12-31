@@ -1,0 +1,5 @@
+#!/bin/bash
+source "$(dirname "$0")/env"
+(cd "$D" && sha256sum --quiet -c inputs.sha256 && sha256sum --quiet -c verification.sha256)
+.venv/bin/python -B "$D/report" trial1 | diff -u "$D/trial1/summary.json" -
+echo 'verified both depths, dispatch, seals, checkpoints and matched trajectories'

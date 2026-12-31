@@ -1,0 +1,30 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/../../.."
+D=$PWD/artifacts/recovery/packed-mixed
+JW=$HOME/.codex/skills/jobwatch/jobwatch.py
+quota() {
+  timeout 8 python3 artifacts/recovery/astra_remaining.py | python3 -c 'import ast,sys; q=ast.literal_eval(sys.stdin.read()); print(q);sys.exit(q["primary"]<10)'
+}
+[[ ! -e "$D/mixed01" ]]
+case "${1-}" in
+  start)
+    [[ ! -e "$D/job.log" ]]
+    quota
+    python3 "$JW" start --job packed-mixed-01 --project bitdraft --thread glimmer-packed-mixed --group gpu --memory 14G --cwd "$PWD" \
+      --cmd "timeout -k 5 385 $D/qualify worker" --log "$D/job.log" --stall 5m --deadline 7m \
+      --fail 'out of memory|Traceback' --done '^packed mixed complete$' --inbox-only
+    python3 "$JW" wait --job bitdraft:packed-mixed-01
+    grep -q '^packed mixed complete$' "$D/job.log"
+    ;;
+  worker)
+    quota
+    /usr/bin/time -f 'wall=%e cpu=%P peak_rss_kib=%M' strace --seccomp-bpf -f -s 500 \
+      -e trace=open,openat,openat2,creat,rename,renameat,renameat2 -o "$D/write.trace" "$D/run" generate | tee "$D/write.log"
+    if grep -Eq 'capture\.safetensors|/synthetic/|/archives/|/packed-writer/banks/|/fast-writer/runs/|\.bf16"' "$D/write.trace"; then exit 1; fi
+    grep -q '^result .*"sealed": true' "$D/write.log"
+    echo "packed mixed complete"
+    ;;
+  *) exit 2 ;;
+esac

@@ -1,0 +1,11 @@
+#!/bin/bash
+set -euo pipefail
+D=artifacts/recovery/train-profile
+export PYTHONPATH="$PWD:$PWD/artifacts/recovery" CUDA_VISIBLE_DEVICES="" PYTHONDONTWRITEBYTECODE=1
+bash -n "$D/queue"
+bash -n "$D/run"
+.venv/bin/ruff check --no-cache "$D"/*.py
+.venv/bin/ruff format --no-cache --check "$D"/*.py
+.venv/bin/python -B "$D/budget.py" | cmp "$D/budget.json" -
+.venv/bin/python -B "$D/report.py" "$D/wide2.json" "$D/narrow2.json" "$D/activation1.json" | cmp "$D/summary.json" -
+(cd "$D" && sha256sum -c SHA256SUMS)

@@ -1,0 +1,53 @@
+--- a/src/llama-batch.cpp
++++ b/src/llama-batch.cpp
+@@ -764,6 +764,13 @@
+ }
+ 
+ llama_ubatch llama_batch_allocr::split_equal(uint32_t n_ubatch, bool sequential, uint32_t n_keep_tail) {
++    if (n_keep_tail == 0 && get_n_tokens() > 32 && std::getenv("GLIMMER_ISOLATE")) {
++        if (get_n_used() == 0) {
++            std::fprintf(stderr, "GLIMMER_ISOLATE rows=%u\n", get_n_tokens());
++        }
++        return split_seq(n_ubatch);
++    }
++
+     if (sequential && has_cpl) {
+         LLAMA_LOG_ERROR("%s: sequential split is not supported when there are coupled sequences in the input batch (you may need to use the -kvu flag)\n", __func__);
+ 
+--- a/ggml/src/ggml-cuda/fattn.cu
++++ b/ggml/src/ggml-cuda/fattn.cu
+@@ -1097,11 +1097,15 @@
+     // the vec kernel cases with an indexed bias are selected above
+     const bool can_use_vector_kernel = !bias_indexed && Q->ne[0] <= 256 && Q->ne[0] % 64 == 0 && Q->ne[0] != 192 && K->ne[1] % FATTN_KQ_STRIDE == 0;
+ 
+-    if (can_use_vector_kernel && (Q->ne[0] == 128 || Q->ne[0] == 256) && Q->ne[3] == 1 &&
++    if (can_use_vector_kernel && (Q->ne[0] == 128 || Q->ne[0] == 256) && (Q->ne[3] == 1 || std::getenv("GLIMMER_MULTI")) &&
+             Q->ne[1] <= ggml_cuda_decode_consistent_limit() &&
+             K->type == GGML_TYPE_F16 && V->type == GGML_TYPE_F16 &&
+             ggml_cuda_get_fattn_vec_case(Q->ne[0], K->type, V->type)) {
+         auto & dc = bitdraft_dc_get_counters();
++            if (Q->ne[3] > 1) {
++                static const bool seen = (std::fprintf(stderr, "GLIMMER_MULTI vec nseq=%d\n", int(Q->ne[3])), true);
++                (void) seen;
++            }
+         dc.fattn_vec_total.fetch_add(1, std::memory_order_relaxed);
+         if (Q->ne[1] > 1) {
+             dc.fattn_vec_multi.fetch_add(1, std::memory_order_relaxed);
+--- a/ggml/src/ggml-cuda/fattn-common.cuh
++++ b/ggml/src/ggml-cuda/fattn-common.cuh
+@@ -1031,10 +1031,14 @@
+         }
+ 
+         if (Q->ne[1] <= ggml_cuda_decode_consistent_limit() && (Q->ne[0] == 128 || Q->ne[0] == 256) &&
+-                Q->ne[3] == 1 && !bias_indexed && !kv_rows && !use_sparse &&
++                (Q->ne[3] == 1 || std::getenv("GLIMMER_MULTI")) && !bias_indexed && !kv_rows && !use_sparse &&
+                 K->type == GGML_TYPE_F16 && V->type == GGML_TYPE_F16) {
+             parallel_blocks = std::min(ggml_cuda_dc_split_kv(), ntiles_KV);
+             auto & dc = bitdraft_dc_get_counters();
++            if (Q->ne[3] > 1) {
++                static const bool seen = (std::fprintf(stderr, "GLIMMER_MULTI split nseq=%d\n", int(Q->ne[3])), true);
++                (void) seen;
++            }
+             dc.fattn_split_total.fetch_add(1, std::memory_order_relaxed);
+             if (Q->ne[1] > 1) {
+                 dc.fattn_split_multi.fetch_add(1, std::memory_order_relaxed);

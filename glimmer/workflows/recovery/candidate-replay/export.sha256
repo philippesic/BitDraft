@@ -1,0 +1,11 @@
+1b76985f13f247bdd0868e60a283141cd7e47a907c3ac04dadd63f3a22f01d62  convert
+c306c1dbad94652459926d8fb17e3cba14902f4db709b8beb8ea5dd991a1f71f  env
+25a2fff4d15420fc18290838fa712c141acd1e8b20e4f7f1d6837cb2477aafdc  export_step1.py
+ef262d5ecbfc6df19b5bf0cbd917d48d5191c3b5d049025cd4ac93fc5db2cc77  ../frozen-roundtrip/common.py
+4714a2490fc5401cd58cb0c331e7c090da71acc12dd84ec2fe8b590cf5d88256  ../frozen-roundtrip/export.py
+8673a07333a352230345fc85b6af131bda0a5301d9c16c0042eda9c75a8c26d1  ../frozen-roundtrip/v1/reference.json
+97b019bd329af3c7324785ef759fbef1ec773b8f28af5bdccf6cda305dd24847  ../frozen-roundtrip/v1/step1.pt
+4d522e3e9807468641536ca6f94263bbe48685477753b02f09cdd8cd393406cf  ../trainer/dflash2_gguf.py
+a1824026ee95717de6c783424a6f78c3657e61f1c9bcee1ab37baabd634335e8  ../trainer/dflash2_model.py
+3a0048967131e400d7f3d1f698985cff1b6611e14742e6f22408eb7a0431bfa5  ../../../bitdraft/model/gguf_io.py
+bc1c4bb7810f88be695e5ed7213a06c756949af2218a5df31a5d1fb500d55d43  ../../../bitdraft/model/export.py

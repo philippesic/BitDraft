@@ -1,0 +1,119 @@
+--- a/src/llama-batch.cpp
++++ b/src/llama-batch.cpp
+@@ -764,6 +764,13 @@
+ }
+ 
+ llama_ubatch llama_batch_allocr::split_equal(uint32_t n_ubatch, bool sequential, uint32_t n_keep_tail) {
++    if (n_keep_tail == 0 && get_n_tokens() > 32 && std::getenv("GLIMMER_ISOLATE")) {
++        if (get_n_used() == 0) {
++            std::fprintf(stderr, "GLIMMER_ISOLATE rows=%u\n", get_n_tokens());
++        }
++        return split_seq(n_ubatch);
++    }
++
+     if (sequential && has_cpl) {
+         LLAMA_LOG_ERROR("%s: sequential split is not supported when there are coupled sequences in the input batch (you may need to use the -kvu flag)\n", __func__);
+ 
+--- a/ggml/src/ggml-cuda/fattn.cu
++++ b/ggml/src/ggml-cuda/fattn.cu
+@@ -1097,11 +1097,15 @@
+     // the vec kernel cases with an indexed bias are selected above
+     const bool can_use_vector_kernel = !bias_indexed && Q->ne[0] <= 256 && Q->ne[0] % 64 == 0 && Q->ne[0] != 192 && K->ne[1] % FATTN_KQ_STRIDE == 0;
+ 
+-    if (can_use_vector_kernel && (Q->ne[0] == 128 || Q->ne[0] == 256) && Q->ne[3] == 1 &&
++    if (can_use_vector_kernel && (Q->ne[0] == 128 || Q->ne[0] == 256) && (Q->ne[3] == 1 || std::getenv("GLIMMER_MULTI")) &&
+             Q->ne[1] <= ggml_cuda_decode_consistent_limit() &&
+             K->type == GGML_TYPE_F16 && V->type == GGML_TYPE_F16 &&
+             ggml_cuda_get_fattn_vec_case(Q->ne[0], K->type, V->type)) {
+         auto & dc = bitdraft_dc_get_counters();
++            if (Q->ne[3] > 1) {
++                static const bool seen = (std::fprintf(stderr, "GLIMMER_MULTI vec nseq=%d\n", int(Q->ne[3])), true);
++                (void) seen;
++            }
+         dc.fattn_vec_total.fetch_add(1, std::memory_order_relaxed);
+         if (Q->ne[1] > 1) {
+             dc.fattn_vec_multi.fetch_add(1, std::memory_order_relaxed);
+--- a/ggml/src/ggml-cuda/fattn-common.cuh
++++ b/ggml/src/ggml-cuda/fattn-common.cuh
+@@ -1031,10 +1031,14 @@
+         }
+ 
+         if (Q->ne[1] <= ggml_cuda_decode_consistent_limit() && (Q->ne[0] == 128 || Q->ne[0] == 256) &&
+-                Q->ne[3] == 1 && !bias_indexed && !kv_rows && !use_sparse &&
++                (Q->ne[3] == 1 || std::getenv("GLIMMER_MULTI")) && !bias_indexed && !kv_rows && !use_sparse &&
+                 K->type == GGML_TYPE_F16 && V->type == GGML_TYPE_F16) {
+             parallel_blocks = std::min(ggml_cuda_dc_split_kv(), ntiles_KV);
+             auto & dc = bitdraft_dc_get_counters();
++            if (Q->ne[3] > 1) {
++                static const bool seen = (std::fprintf(stderr, "GLIMMER_MULTI split nseq=%d\n", int(Q->ne[3])), true);
++                (void) seen;
++            }
+             dc.fattn_split_total.fetch_add(1, std::memory_order_relaxed);
+             if (Q->ne[1] > 1) {
+                 dc.fattn_split_multi.fetch_add(1, std::memory_order_relaxed);
+--- a/ggml/src/ggml-cuda/mm.cu
++++ b/ggml/src/ggml-cuda/mm.cu
+@@ -9,13 +9,39 @@
+ #include "getrows.cuh"
+ #include "mmq-few.cuh"
+ #include "mmvf.cuh"
+-#include "mmvq.cuh"
++#include "mmvq-config.cuh"
+ #include "mm-small-k.cuh"
+ #include "mm-small-m.cuh"
+ 
+ #include <cctype>
+ #include <cstring>
+ 
++static int dc_mmvq_tile(const ggml_tensor * x, int64_t width, int cc) {
++    static const int cap = [] {
++        const char * v = std::getenv("GGML_CUDA_DC_TILE");
++        return v ? std::atoi(v) : 1;
++    }();
++    if (cap <= 1 || width <= 1 || cc != GGML_CUDA_CC_BLACKWELL ||
++            ggml_cuda_highest_compiled_arch(cc) != GGML_CUDA_CC_BLACKWELL) {
++        return 1;
++    }
++    const auto one = ggml_cuda_mmvq_get_config_blackwell(x->type, 1, GGML_CUDA_MMVQ_K_DEFAULT);
++    const auto small = ggml_cuda_mmvq_get_config_blackwell(x->type, 1, GGML_CUDA_MMVQ_K_SMALL);
++    const auto large = ggml_cuda_mmvq_get_config_blackwell(x->type, 1, GGML_CUDA_MMVQ_K_LARGE);
++    if (one.type == GGML_TYPE_COUNT || large.type != GGML_TYPE_COUNT ||
++            (small.type != GGML_TYPE_COUNT && (small.nthreads != one.nthreads || small.vdr != one.vdr))) {
++        return 1;
++    }
++    for (int t = std::min(cap, 4); t > 1; --t) {
++        const auto wide = ggml_cuda_mmvq_get_config_blackwell(x->type, t, GGML_CUDA_MMVQ_K_DEFAULT);
++        if (width % t == 0 && wide.type == one.type && x->ne[1] % wide.I == 0 &&
++                wide.nthreads == one.nthreads && wide.vdr == one.vdr) {
++            return t;
++        }
++    }
++    return 1;
++}
++
+ static __global__ void k_compute_batched_ptrs(
+         const void * src0_as_f16, const void * src1_as_f16, char * dst,
+         const void ** ptrs_src, void ** ptrs_dst,
+@@ -540,10 +566,18 @@
+         if (use_q || use_f) {
+             ggml_tensor columns = *src1;
+             ggml_tensor outputs = *dst;
+-            columns.ne[2] = outputs.ne[2] = ne11;
+-            columns.ne[1] = outputs.ne[1] = 1;
+-            columns.nb[2] = columns.nb[1];
+-            outputs.nb[2] = outputs.nb[1];
++            const int tile = use_q ? dc_mmvq_tile(src0, ne11, cc) : 1;
++            columns.ne[2] = outputs.ne[2] = ne11 / tile;
++            columns.ne[1] = outputs.ne[1] = tile;
++            columns.nb[2] = columns.nb[1] * tile;
++            outputs.nb[2] = outputs.nb[1] * tile;
++            if (use_q && ne11 > 1 && ne11 <= 32) {
++                static std::atomic<bool> seen[33][5] {};
++                if (!seen[ne11][tile].load(std::memory_order_relaxed) &&
++                        !seen[ne11][tile].exchange(true, std::memory_order_relaxed)) {
++                    std::fprintf(stderr, "dc_tile width=%lld tile=%d type=%s\n", (long long) ne11, tile, ggml_type_name(src0->type));
++                }
++            }
+             auto & dc = bitdraft_dc_get_counters();
+             if (use_q) {
+                 ggml_cuda_mul_mat_vec_q(ctx, src0, &columns, nullptr, &outputs);

@@ -1,0 +1,5 @@
+#!/bin/bash
+source "$(dirname "$0")/env"
+g++ -Wall -Wextra -O2 -std=c++17 -I"$N/src/src" -I"$N/src/include" -I"$N/src/ggml/include" replay.cpp -L"$N/build/bin" -Wl,-rpath,"$N/build/bin" -lllama -lggml-base -o replay.tmp
+mv replay.tmp replay
+ldd replay | grep -E 'llama|ggml'

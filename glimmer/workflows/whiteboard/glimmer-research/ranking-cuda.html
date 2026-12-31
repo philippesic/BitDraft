@@ -1,0 +1,78 @@
+<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glimmer · CUDA checkpoint comparison</title><style>
+:root{color-scheme:light dark}
+header{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+select{background:var(--secondary,Canvas);color:inherit;border:1px solid var(--border,#87878788);border-radius:6px;font:inherit;padding:4px}
+
+body{font-family:var(--font-sans,system-ui);color:var(--foreground);margin:0;font-size:13px}
+.legend{font-size:12px;line-height:1.5;color:var(--muted-foreground,#828282);margin:4px 0 10px}
+main{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px}
+h3{margin:0 0 10px;font-size:13px;font-weight:600}
+.row,.axis{display:grid;grid-template-columns:98px 1fr 27px;align-items:center;gap:8px}
+.row{height:31px}.row:first-of-type{font-weight:650}
+.track{position:relative;height:100%;background:linear-gradient(to right,transparent calc(50% - .6px),var(--muted-foreground,#828282) calc(50% - .6px),var(--muted-foreground,#828282) calc(50% + .6px),transparent calc(50% + .6px))}
+b,i{position:absolute;display:block;top:50%;color:var(--bar)}
+b{border-top:3px solid;opacity:.65;transform:translateY(-50%)}
+b:before,b:after{position:absolute;top:-6px;width:1.5px;height:9px;content:"";background:currentColor}
+b:after{right:0}i{background:currentColor;width:10px;height:10px;border-radius:50%;transform:translate(-50%,-50%)}
+.val{font-variant-numeric:tabular-nums;text-align:right;font-weight:600}
+.axis{font-size:11px;color:var(--muted-foreground,#828282);margin:4px 0}
+.axis div{display:grid;grid-template-columns:1fr 1fr 1fr;text-align:center}
+.axis div span:first-child{text-align:left}.axis div span:last-child{text-align:right}
+@media(max-width:595px){main{grid-template-columns:1fr;gap:14px}}
+</style></head><body>
+<header><strong>Change in matching prefix tokens after two updates</strong>
+<select aria-label="Omit one start"><option value="">All 59 starts</option></select></header>
+<div class="legend">Dots show the selected result. Lines show the range after omitting one of 59 starts. Positive favors the update. Three synthetic prompts. FA means Flash Attention.</div><main>
+<section><h3>4 slots · depth 3</h3>
+<div class="row" style="--bar:var(--chart-2,#199980)" title="CUDA · FA on · 110 → 110 · omit one [+0, +0]">
+        <span>CUDA · FA on</span><div class="track"><b style="left:50.0%;width:0.0%"></b>
+        <i style="left:50.0%"></i></div><span class="val">0</span></div>
+<div class="row" style="--bar:var(--chart-1,#498aca)" title="CUDA · FA off · 109 → 110 · omit one [+0, +1]">
+        <span>CUDA · FA off</span><div class="track"><b style="left:50.0%;width:8.333333333333334%"></b>
+        <i style="left:58.333333333333336%"></i></div><span class="val">+1</span></div>
+<div class="row" style="--bar:var(--chart-1,#498aca)" title="CPU GGML · 110 → 111 · omit one [-2, +2]">
+        <span>CPU GGML</span><div class="track"><b style="left:33.33333333333333%;width:33.333333333333336%"></b>
+        <i style="left:58.333333333333336%"></i></div><span class="val">+1</span></div>
+<div class="row" style="--bar:var(--chart-1,#498aca)" title="PyTorch · 104 → 109 · omit one [+2, +6]">
+        <span>PyTorch</span><div class="track"><b style="left:66.66666666666667%;width:33.333333333333336%"></b>
+        <i style="left:91.66666666666666%"></i></div><span class="val">+5</span></div>
+<div class="axis"><span></span><div><span>−6</span><span>0</span><span>+6</span></div></div></section>
+<section><h3>6 slots · depth 5</h3>
+<div class="row" style="--bar:var(--chart-2,#199980)" title="CUDA · FA on · 152 → 153 · omit one [-2, +3]">
+        <span>CUDA · FA on</span><div class="track"><b style="left:33.33333333333333%;width:41.666666666666664%"></b>
+        <i style="left:58.333333333333336%"></i></div><span class="val">+1</span></div>
+<div class="row" style="--bar:var(--chart-1,#498aca)" title="CUDA · FA off · 147 → 149 · omit one [-1, +4]">
+        <span>CUDA · FA off</span><div class="track"><b style="left:41.666666666666664%;width:41.666666666666664%"></b>
+        <i style="left:66.66666666666667%"></i></div><span class="val">+2</span></div>
+<div class="row" style="--bar:var(--chart-1,#498aca)" title="CPU GGML · 153 → 149 · omit one [-5, +1]">
+        <span>CPU GGML</span><div class="track"><b style="left:8.333333333333336%;width:50.0%"></b>
+        <i style="left:16.666666666666664%"></i></div><span class="val">-4</span></div>
+<div class="row" style="--bar:var(--chart-1,#498aca)" title="PyTorch · 157 → 153 · omit one [-4, -2]">
+        <span>PyTorch</span><div class="track"><b style="left:16.666666666666664%;width:16.666666666666668%"></b>
+        <i style="left:16.666666666666664%"></i></div><span class="val">-4</span></div>
+<div class="axis"><span></span><div><span>−6</span><span>0</span><span>+6</span></div></div></section>
+</main><script>
+const effects=[{}, {"long-2304": 1}, {"padded-2055": -1, "long-2048": -1, "long-2304": -1, "long-2560": 3, "long-2816": 1}, {"long-2304": 1, "long-2432": 1, "long-2816": 1, "long-3392": 3, "long-3904": -1}, {"padded-2066": -2, "long-4032": 3}, {"leaves-149": 1, "padded-2066": -2, "long-4032": 3}, {"long-2560": -5, "long-3648": 1}, {"padded-2066": -2, "padded-2067": -2}]
+const picker=document.querySelector('select')
+const names={long:'Long thinking',leaves:'Short thinking',padded:'Direct'}
+const keys=[...new Set(['long-4032','padded-2066','long-2560',...effects.flatMap(e=>Object.keys(e))])]
+for(const k of keys){
+ const [stream,id]=k.split('-')
+ picker.add(new Option('Omit '+names[stream]+' · '+id,k))
+}
+const signed=n=>n>0?'+'+n:String(n)
+const rows=Array.from(document.querySelectorAll('.row'))
+for(const row of rows)row.dataset.original=row.title
+function update(){
+ rows.forEach((row,i)=>{
+  const change=effects[i],total=Object.values(change).reduce((x,y)=>x+y,0)
+  const result=total-(change[picker.value]||0)
+  row.querySelector('i').style.left=(50+result*50/6)+'%'
+  row.querySelector('.val').textContent=signed(result)
+  row.title=picker.value?'58 starts · '+signed(result):row.dataset.original
+ })
+}
+picker.onchange=update;update()
+</script></body></html>

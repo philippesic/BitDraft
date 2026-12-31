@@ -1,0 +1,5 @@
+#!/bin/bash
+set -euo pipefail
+nvidia-smi --query-gpu=name,memory.free,memory.used,utilization.gpu --format=csv
+test -z "$(nvidia-smi --query-compute-apps=pid --format=csv,noheader)"
+test "$(nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits)" -ge 14336

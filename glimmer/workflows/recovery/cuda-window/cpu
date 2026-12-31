@@ -1,0 +1,21 @@
+#!/bin/bash
+cd "$(dirname "$0")"
+source env.sh
+if [[ $1 != inner ]]; then
+   exec systemd-run --user --scope -q -p MemoryMax=10G -p MemorySwapMax=0 -p AllowedCPUs=12-14 -p CPUQuota=300% taskset -c 12-14 timeout 135 ./cpu inner "$@"
+fi
+shift
+export CUDA_VISIBLE_DEVICES=''
+C=/sys/fs/cgroup$(cut -d: -f3- /proc/self/cgroup)
+trap 'echo peak_cgroup_bytes=$(cat "$C/memory.peak")' EXIT
+if [[ $1 == prepare ]]; then
+   (cd ../native-window && sha256sum -c inputs.sha256)
+   (cd ../integrated && sha256sum -c runtime.sha256 && head -1 models.sha256 | sha256sum -c -)
+   sha256sum -c inputs.sha256
+   OMP_NUM_THREADS=1 ../../../.venv/bin/python -B ../native-window/fixture.py | python3 -c 'import sys; f=sys.stdin.buffer; ids=f.read(16384); assert len(ids)==16384 and sum(len(b) for b in iter(lambda:f.read(1048576),b""))==4096*33280*2; open("ids.bin","wb").write(ids)'
+   sha256sum ids.bin
+elif [[ $1 == build ]]; then
+   g++ -std=c++17 -Wall -Wextra -O2 -DGGML_SHARED -DLLAMA_SHARED -DLLAMA_SUBPROCESS -I$S/include -I$S/ggml/include -I$S/common -I$S/vendor probe.cpp ../native-window/demand.cpp -Wl,--export-dynamic-symbol=mmap -L$L -lllama-common -lllama -lggml -lggml-base -o probe
+   ldd ./probe | awk -v lib="$L/" '/lib(llama|ggml)/ {if(index($3,lib)!=1) exit 1; print $3; ++n} END{if(n<6) exit 1}'
+else exit 2
+fi

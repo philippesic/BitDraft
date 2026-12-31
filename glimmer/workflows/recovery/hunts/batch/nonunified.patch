@@ -1,0 +1,16 @@
+--- a/src/llama-batch.cpp
++++ b/src/llama-batch.cpp
+@@ -764,6 +764,13 @@
+ }
+ 
+ llama_ubatch llama_batch_allocr::split_equal(uint32_t n_ubatch, bool sequential, uint32_t n_keep_tail) {
++    if (n_keep_tail == 0 && get_n_tokens() > 32 && std::getenv("GLIMMER_ISOLATE")) {
++        if (get_n_used() == 0) {
++            std::fprintf(stderr, "GLIMMER_ISOLATE rows=%u\n", get_n_tokens());
++        }
++        return split_seq(n_ubatch);
++    }
++
+     if (sequential && has_cpl) {
+         LLAMA_LOG_ERROR("%s: sequential split is not supported when there are coupled sequences in the input batch (you may need to use the -kvu flag)\n", __func__);
+ 

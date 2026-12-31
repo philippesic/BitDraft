@@ -15,6 +15,10 @@
 
 </div>
 
+**Active development** · [Glimmer 1.5 30B](docs/glimmer.md) is the 1.3 research target.
+Run `.venv/bin/python -m bitdraft glimmer --help` for data, QAT, export, replay and runtime commands.
+The released Qwen3.5-4B models below remain supported.
+
 **BitDraft W1_M with weight-space programming (WSP)** drafts tokens for Qwen3.5-4B.
 The target verifies each draft and can still emit any token. WSP cuts the drafter from
 **279 MB to 166 MB** (40.6% smaller) while keeping the original one-bit feed-forward layers.

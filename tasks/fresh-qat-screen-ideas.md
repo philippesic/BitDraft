@@ -11,6 +11,11 @@ Carry fast and compact WSP options separately if neither dominates.
 
 All dates are Pacific. Philip's latest decisions supersede earlier holds.
 
+- **2026-12-30.** Philip opened 1.3 architecture brainstorming to a full
+  redesign, including replacing the base model. Treat W1_A8 as a reference
+  during exploration. Production choices and compute remain separate decisions.
+  Shared local sketches live in `artifacts/whiteboard/board.json`.
+
 - **2026-12-30, 11:00.** Philip locked full-A8 training & shipping and approved
   merging verified overnight wins:
   1. **Train & ship full A8 (`col_gptq`):** Use `gate_up_bits=8` with
@@ -118,6 +123,17 @@ Philip selects additional pre-QAT trials or retires the proposal. Production
 requires independent comparisons, a complete rehearsal and a separate go.
 
 ## State
+
+2026-12-31. [Glimmer](glimmer-recovery.md) supersedes the target discussion below.
+Preserve this Qwen work as a fallback.
+
+2026-12-30. Philip prefers reserving GCP credits for production training.
+Use the 5080 and available Colab capacity for Qwen4 feasibility and
+architecture screens. Target switch remains under discussion.
+
+2026-12-30. Colab G4 screening access unconfirmed. Four allocation attempts
+returned HTTP 503 via ADC. No active assignments, balance unchanged at
+2,615.49 CU. Verify hardware and hourly rate on first successful allocation.
 
 2026-12-30. Full-A8 (`col_gptq`) training, unified A8/guarded compact export + fast GGUF I/O, opt-in greedy B1 `q8_rs_cg0`, tools-only `d=5`, and verified C++ `target-table-guard` + `fast-topp-v2` patches are merged (F091). Datagen, base training recipe (`0.25×` LR + hard CE + `lw=116` + fast `w1m.py`), `suite13-v2` + `runtime-v15` wiring, GCP `bitdraft` billing kill-switch, and 100K permissive source pinning are complete.
 - **Overnight 1.3 R&D & qualification (F091):** Merged full-A8 `col_gptq` training (`44.36% / 61.87% / 65.10% / 87.39%` on 2-draw v4 DEV, `0%` latency overhead), unified A8/compact export stack (`185.1 MB` `W1_A8` default; `130.7 MB` unpolished WSP size-only), full 128-family greedy B1 `q8_rs_cg0` (`+2.64/+2.95/+1.02/+2.17%`, `0/128` diffs, `+4 MiB`), tools-only B1 `depth=5` (`+14.17%`), and verified C++ `native/target-table-guard.patch` + `native/fast-topp-v2.patch` (`+21.0%` normal, `+30.1%` `top_p=0.99`, `+33.0%` B4, `+6.4%` forced tail, `0` diffs on `verifier-test`/`post_sampling_probs`/B4). See [overnight-1230-integration.md](../results/local-qualification/overnight-1230-integration.md).

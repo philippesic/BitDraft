@@ -6,6 +6,11 @@ and the local backup outside this repository.
 
 ## Summary index
 
+2026-12-31. [Glimmer development screens](results/local-qualification/glimmer-1231.md)
+favor four-column verification, raw selector logits and a Q4_K final FFN down
+projection. Preserve all five target taps for training research. Matched Q4_K
+still wins speed in the IQ3 comparison. [Development guide](docs/glimmer.md).
+
 2026-12-28. [Independent review](results/local-qualification/isolation.md#december-28-combined-inventory)
 blocked the first 1.3 screening bank. Five likely task rewrites escaped
 retrieval, including two in proposed confirmation. The rebuild replaced

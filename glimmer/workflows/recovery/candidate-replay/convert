@@ -1,0 +1,6 @@
+#!/bin/bash
+source "$(dirname "$0")/env"
+test ! -e synthetic-step1.gguf
+sha256sum --quiet -c export.sha256
+systemd-run --user --scope --quiet -p MemoryHigh=4G -p MemoryMax=6G -p MemorySwapMax=0 \
+  timeout 60 taskset -c 4-6 "$B/.venv/bin/python" -Bu export_step1.py "$R/frozen-roundtrip/v1" export

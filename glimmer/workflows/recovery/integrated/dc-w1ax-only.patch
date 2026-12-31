@@ -1,0 +1,163 @@
+diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
+index 4c5bb87..56adf71 100644
+--- a/ggml/src/ggml-cuda/fusion.cu
++++ b/ggml/src/ggml-cuda/fusion.cu
+@@ -92,6 +92,15 @@ void ggml_cuda_fusion_info_set_enabled(struct ggml_cuda_fusion_info * finfo, boo
+     finfo->enabled.store(enabled, std::memory_order_relaxed);
+ }
+ 
++bool ggml_cuda_dc_w1ax_enabled(int device) {
++    static const bool requested = [] {
++        const char * v = std::getenv("GGML_CUDA_DC_W1AX_FUSION");
++        return v && v[0] == '1' && v[1] == '\0';
++    }();
++    return requested && ggml_cuda_decode_consistent_limit() > 0 && !ggml_cuda_fusion_env_disabled() &&
++           ggml_cuda_fusion_info_get(device)->enabled.load(std::memory_order_relaxed);
++}
++
+ bool ggml_cuda_fusion_disabled(int device) {
+     if (ggml_cuda_decode_consistent_limit() > 0) {
+         bitdraft_dc_get_counters().fusion_disabled.fetch_add(1, std::memory_order_relaxed);
+@@ -2297,7 +2306,40 @@ static int ggml_cuda_try_fuse_mul_mat_vec_q_group(ggml_backend_cuda_context * cu
+ }
+ 
+ // try and fuse nodes and return the number of nodes to skip
++static int ggml_cuda_try_fuse_w1ax_pack(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph, int i) {
++    if (ggml_can_fuse_subgraph(cgraph, i, { GGML_OP_W1A1_MUL_MAT, GGML_OP_W1A1_MUL_MAT, GGML_OP_UNARY, GGML_OP_MUL, GGML_OP_W1AX_PACK }, { i + 3, i + 4 })) {
++        auto * up        = cgraph->nodes[i];
++        auto * gate      = cgraph->nodes[i + 1];
++        auto * silu      = cgraph->nodes[i + 2];
++        auto * mul       = cgraph->nodes[i + 3];
++        auto * down_pack = cgraph->nodes[i + 4];
++        const int mul_uses = ggml_node_get_use_count(cgraph, i + 3);
++        const bool mul_dead_after_pack =
++            (mul->flags & GGML_TENSOR_FLAG_OUTPUT) == 0 &&
++            (mul_uses == 1 ||
++             (mul_uses == 2 && i + 5 < cgraph->n_nodes &&
++              cgraph->nodes[i + 5]->op == GGML_OP_W1A1_MUL_MAT &&
++              cgraph->nodes[i + 5]->src[2] == mul &&
++              cgraph->nodes[i + 5]->src[3] == down_pack));
++        const int outputs[] = { i + 4 };
++        if (mul_dead_after_pack &&
++                up->src[3] == gate->src[3] && ggml_are_same_shape(up, gate) &&
++                ggml_get_unary_op(silu) == GGML_UNARY_OP_SILU && silu->src[0] == gate &&
++                ((mul->src[0] == up && mul->src[1] == silu) || (mul->src[0] == silu && mul->src[1] == up)) &&
++                down_pack->src[0] == mul &&
++                ggml_cuda_check_fusion_memory_ranges(cgraph, i, 5, outputs, 1) &&
++                ggml_cuda_exec_joint_swiglu_pack(*cuda_ctx, up, gate, down_pack)) {
++            ggml_cuda_fusion_count(cuda_ctx->device, "W1A1_JOINT_SWIGLU_PACK");
++            return 4;
++        }
++    }
++    return 0;
++}
++
+ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph, int i) {
++    if (ggml_cuda_decode_consistent_limit() > 0) {
++        return ggml_cuda_try_fuse_w1ax_pack(cuda_ctx, cgraph, i);
++    }
+     if (int n = ggml_cuda_try_fuse_inkling2(cuda_ctx, cgraph, i)) {
+         return n;
+     }
+@@ -2305,31 +2347,8 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
+     ggml_tensor * node = cgraph->nodes[i];
+ 
+     if (node->op == GGML_OP_W1A1_MUL_MAT) {
+-        if (ggml_can_fuse_subgraph(cgraph, i, { GGML_OP_W1A1_MUL_MAT, GGML_OP_W1A1_MUL_MAT, GGML_OP_UNARY, GGML_OP_MUL, GGML_OP_W1AX_PACK }, { i + 3, i + 4 })) {
+-            auto * up        = cgraph->nodes[i];
+-            auto * gate      = cgraph->nodes[i + 1];
+-            auto * silu      = cgraph->nodes[i + 2];
+-            auto * mul       = cgraph->nodes[i + 3];
+-            auto * down_pack = cgraph->nodes[i + 4];
+-            const int mul_uses = ggml_node_get_use_count(cgraph, i + 3);
+-            const bool mul_dead_after_pack =
+-                (mul->flags & GGML_TENSOR_FLAG_OUTPUT) == 0 &&
+-                (mul_uses == 1 ||
+-                 (mul_uses == 2 && i + 5 < cgraph->n_nodes &&
+-                  cgraph->nodes[i + 5]->op == GGML_OP_W1A1_MUL_MAT &&
+-                  cgraph->nodes[i + 5]->src[2] == mul &&
+-                  cgraph->nodes[i + 5]->src[3] == down_pack));
+-            const int outputs[] = { i + 4 };
+-            if (mul_dead_after_pack &&
+-                    up->src[3] == gate->src[3] && ggml_are_same_shape(up, gate) &&
+-                    ggml_get_unary_op(silu) == GGML_UNARY_OP_SILU && silu->src[0] == gate &&
+-                    ((mul->src[0] == up && mul->src[1] == silu) || (mul->src[0] == silu && mul->src[1] == up)) &&
+-                    down_pack->src[0] == mul &&
+-                    ggml_cuda_check_fusion_memory_ranges(cgraph, i, 5, outputs, 1) &&
+-                    ggml_cuda_exec_joint_swiglu_pack(*cuda_ctx, up, gate, down_pack)) {
+-                ggml_cuda_fusion_count(cuda_ctx->device, "W1A1_JOINT_SWIGLU_PACK");
+-                return 4;
+-            }
++        if (int n = ggml_cuda_try_fuse_w1ax_pack(cuda_ctx, cgraph, i)) {
++            return n;
+         }
+         if (ggml_can_fuse_subgraph(cgraph, i, { GGML_OP_W1A1_MUL_MAT, GGML_OP_W1A1_MUL_MAT }, { i, i + 1 })) {
+             auto * a = cgraph->nodes[i];
+@@ -3008,6 +3027,9 @@ void ggml_cuda_fusion_add_alloc_deps(ggml_backend_cuda_context * cuda_ctx, ggml_
+             i += 4;
+         }
+     }
++    if (ggml_cuda_decode_consistent_limit() > 0) {
++        return;
++    }
+     for (int i = 0; i < cgraph->n_nodes; ++i) {
+         ggml_cuda_gather_ssm_conv_state(cgraph, i, params);
+         ggml_cuda_gather_gdn_prologue(cgraph, i, params);
+diff --git a/ggml/src/ggml-cuda/fusion.cuh b/ggml/src/ggml-cuda/fusion.cuh
+index 501a423..fe269c8 100644
+--- a/ggml/src/ggml-cuda/fusion.cuh
++++ b/ggml/src/ggml-cuda/fusion.cuh
+@@ -36,6 +36,7 @@ int  ggml_cuda_fusion_info_stats_get  (struct ggml_cuda_fusion_info * finfo, con
+ void ggml_cuda_fusion_info_set_enabled(struct ggml_cuda_fusion_info * finfo, bool enabled);
+ 
+ bool ggml_cuda_fusion_disabled(int device);
++bool ggml_cuda_dc_w1ax_enabled(int device);
+ bool ggml_cuda_fusion_stats_enabled(int device);
+ void ggml_cuda_fusion_count(int device, const char * label);
+ 
+diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
+index 87bd6ca..f3ad15c 100644
+--- a/ggml/src/ggml-cuda/ggml-cuda.cu
++++ b/ggml/src/ggml-cuda/ggml-cuda.cu
+@@ -307,8 +307,8 @@ bitdraft_dc_counters & bitdraft_dc_get_counters() {
+ static ggml_cuda_device_info ggml_cuda_init() {
+     if (ggml_cuda_decode_consistent_limit() > 0) {
+         std::atexit(bitdraft_dc_print_summary);
+-        std::fprintf(stderr, "bitdraft_dc limit=%d split_kv_cap=%d moe=%d fusion=off\n",
+-                ggml_cuda_decode_consistent_limit(), ggml_cuda_dc_split_kv(), int(ggml_cuda_dc_moe()));
++        std::fprintf(stderr, "bitdraft_dc limit=%d split_kv_cap=%d moe=%d fusion=off dc_w1ax=%d\n",
++                ggml_cuda_decode_consistent_limit(), ggml_cuda_dc_split_kv(), int(ggml_cuda_dc_moe()), int(ggml_cuda_dc_w1ax_enabled(0)));
+         std::fflush(stderr);
+     }
+     ggml_cuda_device_info info = {};
+@@ -2585,7 +2585,7 @@ static bool ggml_cuda_graph_update_required(ggml_backend_cuda_context * cuda_ctx
+     const void * graph_key = ggml_cuda_graph_get_key(cgraph);
+     ggml_cuda_graph * graph = cuda_ctx->cuda_graph(graph_key);
+ 
+-    const bool disable_fusion = ggml_cuda_fusion_disabled(cuda_ctx->device);
++    const bool disable_fusion = ggml_cuda_fusion_disabled(cuda_ctx->device) && !ggml_cuda_dc_w1ax_enabled(cuda_ctx->device);
+     const bool fusion_changed = graph->disable_fusion != disable_fusion;
+     graph->disable_fusion = disable_fusion;
+     bool res = fusion_changed;
+@@ -2892,7 +2892,9 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
+ 
+                 ggml_cuda_internal_async_join(*cuda_ctx, node);
+ 
+-                int nodes_to_skip = ggml_cuda_fusion_disabled(cuda_ctx->device) ? 0 : ggml_cuda_try_fuse(cuda_ctx, cgraph, i);
++                const bool fuse = !ggml_cuda_fusion_disabled(cuda_ctx->device) ||
++                        (node->op == GGML_OP_W1A1_MUL_MAT && ggml_cuda_dc_w1ax_enabled(cuda_ctx->device));
++                int nodes_to_skip = fuse ? ggml_cuda_try_fuse(cuda_ctx, cgraph, i) : 0;
+ 
+                 // only the first node of a fused group can join
+                 for (int j = i + 1; j <= i + nodes_to_skip; ++j) {
+@@ -3093,7 +3095,9 @@ static void ggml_backend_cuda_graph_optimize(ggml_backend_t backend, ggml_cgraph
+ 
+     ggml_cuda_internal_async_reorder(cgraph);
+ 
+-    if (!ggml_cuda_fusion_disabled(cuda_ctx->device)) {
++    if (ggml_cuda_dc_w1ax_enabled(cuda_ctx->device)) {
++        ggml_cuda_fusion_add_alloc_deps(cuda_ctx, cgraph, params);
++    } else if (!ggml_cuda_fusion_disabled(cuda_ctx->device)) {
+         // add alloc deps for performance positive fusions. This may increase the overall compute buffer size.
+         // TODO: consolidate fusion paths in graph_optimize and graph_compute
+         ggml_cuda_fusion_add_alloc_deps(cuda_ctx, cgraph, params);

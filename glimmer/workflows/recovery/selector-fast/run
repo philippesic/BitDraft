@@ -1,0 +1,15 @@
+#!/bin/bash
+source "$(dirname "$0")/env"
+mode=$1
+tag=$2
+exec 9>lock
+flock -n 9
+mkdir "$tag"
+sha256sum --quiet -c command.sha256
+timeout 8 python3 ../astra_remaining.py | python3 -c 'import ast,sys; d=ast.literal_eval(sys.stdin.read()); print(d); assert d["primary"]>=10'
+nvidia-smi --query-gpu=name,memory.free,memory.used,utilization.gpu --format=csv
+test -z "$(nvidia-smi --query-compute-apps=pid --format=csv,noheader)"
+test "$(nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits)" -ge 14000
+cp fast fast.cpp measure.py run queue env build inputs.sha256 "$tag/"
+"$B/.venv/bin/python" -Bu "$tag/measure.py" "$R/frozen-roundtrip/v1" raw "$tag" "$mode"
+echo "FAST_OK $mode $tag"

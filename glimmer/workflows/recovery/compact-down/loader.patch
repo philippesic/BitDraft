@@ -1,0 +1,87 @@
+--- a/src/models/dflash.cpp
++++ b/src/models/dflash.cpp
+@@ -207,6 +207,7 @@
+     uint32_t w1ax_version = 0;
+     const bool binary = ml->get_key("dflash.w1ax.version", w1ax_version, false);
+     std::set<std::string> declared;
++    int q4_last = 0;
+ 
+     if (binary) {
+         uint32_t bits = 0;
+@@ -231,6 +232,11 @@
+         }
+         declared.insert(names.begin(), names.end());
+ 
++        if (variant == VARIANT_DFLASH2 && n_layer == 5 && w1ax_version == 2) {
++            if (profile == "dflash2_ffn14_q4k_down") q4_last = 1;
++            if (profile == "dflash2_ffn13_q4k_up_down") q4_last = 2;
++            if (profile == "dflash2_ffn12_q4k_last") q4_last = 3;
++        }
+         std::set<std::string> expected;
+         for (int i = 0; i < n_layer; ++i) {
+             for (const char * p : { "gate", "up", "down" }) {
+@@ -238,10 +244,13 @@
+             }
+         }
+ 
++        if (q4_last >= 1) expected.erase("blk.4.ffn_down.weight");
++        if (q4_last >= 2) expected.erase("blk.4.ffn_up.weight");
++        if (q4_last >= 3) expected.erase("blk.4.ffn_gate.weight");
+         const std::string ffn_profile     = "ffn" + std::to_string(n_layer * 3);
+         const std::string dflash2_profile = "dflash2_" + ffn_profile;
+         const bool profile_ok =
+-            profile == ffn_profile ||
++            q4_last || profile == ffn_profile ||
+             (variant == VARIANT_DFLASH2 && profile == dflash2_profile);
+ 
+         bool ok = (w1ax_version == 1 || w1ax_version == 2) &&
+@@ -289,8 +298,11 @@
+     };
+ 
+     auto load_binary = [&](llm_tensor tensor, int bid, int64_t k, int64_t rows, ggml_tensor *& dense, llama_w1a8_linear & packed) {
+-        if (!binary) {
++        if (!binary || (q4_last && bid == 4 && !declared.count(tn(tensor, "weight", bid).str()))) {
+             dense = create_tensor(tn(tensor, "weight", bid), { k, rows }, 0);
++            if (q4_last && dense->type != GGML_TYPE_Q4_K) {
++                throw std::runtime_error("DFlash mixed profile requires Q4_K at layer 4");
++            }
+             return;
+         }
+         const std::string name = tn(tensor, "weight", bid).str();
+@@ -382,7 +394,7 @@
+         load_binary(LLM_TENSOR_FFN_GATE, i, n_embd, n_ff_i, layer.ffn_gate, layer.ffn_gate_w1a8);
+         load_binary(LLM_TENSOR_FFN_DOWN, i, n_ff_i, n_embd, layer.ffn_down, layer.ffn_down_w1a8);
+         load_binary(LLM_TENSOR_FFN_UP,   i, n_embd, n_ff_i, layer.ffn_up,   layer.ffn_up_w1a8);
+-        if (binary && w1ax_version == 2) {
++        if (binary && w1ax_version == 2 && layer.ffn_up_w1a8.packed) {
+             if (layer.ffn_gate_w1a8.bits != layer.ffn_up_w1a8.bits ||
+                     layer.ffn_gate_w1a8.mode != layer.ffn_up_w1a8.mode ||
+                     std::memcmp(&layer.ffn_gate_w1a8.clip, &layer.ffn_up_w1a8.clip, sizeof(float)) != 0) {
+@@ -759,8 +771,9 @@
+             cb(cur, "ffn_conv_in", il);
+         }
+ 
+-        if (layer.ffn_up_w1a8.packed) {
+-            GGML_ASSERT(layer.ffn_gate_w1a8.packed && layer.ffn_down_w1a8.packed);
++        if (layer.ffn_gate_w1a8.packed) {
++            GGML_ASSERT(layer.ffn_up_w1a8.packed || layer.ffn_up);
++            GGML_ASSERT(layer.ffn_down_w1a8.packed || layer.ffn_down);
+             auto to_f32 = [&](ggml_tensor * t) -> ggml_tensor * {
+                 return (t && t->type != GGML_TYPE_F32) ? ggml_cast(ctx0, t, GGML_TYPE_F32) : t;
+             };
+@@ -783,12 +796,12 @@
+             };
+ 
+             ggml_tensor * packed      = pack(cur, layer.ffn_gate_w1a8, gate_gain);
+-            ggml_tensor * up          = project(layer.ffn_up_w1a8, up_scales, up_mid, packed);
++            ggml_tensor * up          = layer.ffn_up ? build_lora_mm(layer.ffn_up, cur) : project(layer.ffn_up_w1a8, up_scales, up_mid, packed);
+             ggml_tensor * gate        = project(layer.ffn_gate_w1a8, gate_scales, gate_mid, packed);
+             ggml_tensor * silu        = ggml_silu(ctx0, gate);
+             ggml_tensor * mul         = ggml_mul(ctx0, up, silu);
+-            ggml_tensor * down_packed = pack(mul, layer.ffn_down_w1a8, down_gain);
+-            cur                       = project(layer.ffn_down_w1a8, down_scales, down_mid, down_packed);
++            ggml_tensor * down_packed = layer.ffn_down ? nullptr : pack(mul, layer.ffn_down_w1a8, down_gain);
++            cur                       = layer.ffn_down ? build_lora_mm(layer.ffn_down, mul) : project(layer.ffn_down_w1a8, down_scales, down_mid, down_packed);
+         } else {
+             cur = build_ffn(cur,
+                     layer.ffn_up,   NULL,

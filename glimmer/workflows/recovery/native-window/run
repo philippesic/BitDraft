@@ -1,0 +1,33 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")"
+if [[ ${1:-} != inner ]]; then
+    exec systemd-run --user --scope -q -p MemoryMax=10G -p MemorySwapMax=0 -p AllowedCPUs=12-15 -p CPUQuota=400% taskset -c 12-15 timeout 150 ./run inner "$@"
+fi
+shift
+ulimit -c 0
+C=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)
+test "$(cat "$C/memory.max")" = 10737418240
+test "$(grep Cpus_allowed_list /proc/self/status | cut -f2)" = 12-15
+trap 'echo peak_cgroup_bytes=$(cat "$C/memory.peak")' EXIT
+D=$PWD
+R=$(realpath ..)
+L=$R/integrated/build/bin
+S=$R/integrated/src
+export CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=4 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=2 NUMEXPR_NUM_THREADS=1 RAYON_NUM_THREADS=1
+export XDG_CACHE_HOME=$D/cache TMPDIR=$D HF_HOME=$D/hf TRITON_CACHE_DIR=$D/triton CUDA_CACHE_PATH=$D/cuda HF_HUB_OFFLINE=1 PYTHONDONTWRITEBYTECODE=1 TOKENIZERS_PARALLELISM=false
+export LLAMA_DFLASH_DEV=0 GGML_CUDA_DECODE_CONSISTENT=32 LD_LIBRARY_PATH=$L:${LD_LIBRARY_PATH:-}
+O=$R/official-run
+export PYTHONPATH=$R/reviewed-projection:$R/reviewed-input:$R/fast-writer:$R/projection-screen:$R/acceptance:$R/fusion-binding:$R/train-input:$O:$O/deps:$R/writer:$R/../..:$R/screen-tokenize:$R/screen-audit:$R/bank:$R
+case $1 in
+build)
+    g++ -std=c++17 -Wall -Wextra -O2 -DGGML_SHARED -DLLAMA_SHARED -DLLAMA_SUBPROCESS -I$S/include -I$S/ggml/include -I$S/common -I$S/vendor probe.cpp demand.cpp -Wl,--export-dynamic-symbol=mmap -L$L -lllama-common -lllama -lggml -lggml-base -o probe ;;
+q4|w1)
+    OMP_NUM_THREADS=2 ../../../.venv/bin/python -B fixture.py | /usr/bin/time -f "maxrss_kib=%M elapsed=%e" ./probe "$1" 2>"$1-runtime.log" ;;
+pins)
+    (cd ../integrated && sha256sum -c runtime.sha256 && sha256sum -c models.sha256) ;;
+refs)
+    OMP_NUM_THREADS=2 ../../../.venv/bin/python -B refs.py ;;
+*) exit 2 ;;
+esac

@@ -1,0 +1,18 @@
+#!/bin/bash
+source env.sh
+C=/sys/fs/cgroup$(cut -d: -f3- /proc/self/cgroup)
+cat "$C/memory.max" "$C/memory.swap.max"
+test "$(cat "$C/memory.max")" -le 11811160064
+test "$(cat "$C/memory.swap.max")" = 0
+test "$(grep Cpus_allowed_list /proc/self/status | cut -f2)" = 12-14
+trap 'echo peak_cgroup_bytes=$(cat "$C/memory.peak")' EXIT
+./idle
+echo 'c683aece965e817e3ddc78899ea0aaca61009a7f8332a1fc95452e2b00c67e93  ids.bin' |sha256sum -c -
+sha256sum probe probe.cpp trace.hpp
+/usr/bin/time -f "maxrss_kib=%M elapsed=%e" ./probe "$2" <ids.bin 2>"$1-runtime.log"
+grep -E 'target features via device buffer|n_max=3|adding speculative|bitdraft_dc_summary|^maxrss_kib|layer_inp_dev|W1A8 v2|loading draft model' "$1-runtime.log"
+grep -q 'target features via device buffer' "$1-runtime.log"
+cmp "$2-clean.txt" "../native-window/$2-mask-2060-4.txt"
+cmp "$2-clean.f16" "$2-rollback.f16"
+cmp "$2-clean.txt" "$2-rollback.txt"
+echo CUDA_WINDOW_PASS

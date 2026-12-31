@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+ulimit -c 0
+cd "$(dirname "$0")/../../.."
+R=$PWD/artifacts/recovery
+D=$R/context-parity
+N=$R/native
+export PYTHONPATH="$R/frozen-roundtrip:$R/frozen-sign:$R/train-profile:$R/train-input:$R/official-run/deps:$R/writer:$R:$PWD:$R/compact:$PWD/bitdraft/model:$R/parity-trace"
+export CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=3 MKL_NUM_THREADS=3 OPENBLAS_NUM_THREADS=1 OMP_THREAD_LIMIT=3
+exec 9>"$D/lock"
+flock -n 9
+if [[ -n ${CONTEXT_REPEAT:-} ]]; then
+    [[ $CONTEXT_REPEAT =~ ^repeat[0-9]+$ ]]
+    if [[ ! -d "$D/$CONTEXT_REPEAT" ]]; then
+        mkdir "$D/$CONTEXT_REPEAT"
+        cp "$D/"*.py "$D/$CONTEXT_REPEAT/"
+    fi
+    [[ ! -L "$D/$CONTEXT_REPEAT" ]]
+    D=$D/$CONTEXT_REPEAT
+fi
+export PYTHONDONTWRITEBYTECODE=1 HF_HUB_OFFLINE=1 TMPDIR=$D TORCHINDUCTOR_CACHE_DIR=$D/cache
+guard() {
+    for wait_step in {1..90}; do
+        other=$(ps -eo pid=,rss=,comm=,args= | awk '$2>3145728 || $3=="llama-server" { print $1; exit }' || :)
+        [[ -n $other ]] || break
+        echo "Waiting on process $other"
+        timeout 10 tail --pid="$other" -f /dev/null || :
+    done
+    flock -s -w 60 "$R/fast-writer/synthetic/mixed01" true
+    [[ -n ${CONTEXT_REPEAT:-} || $(date +%Y%m%d%H%M) < 202612310441 ]] || exit 12
+    timeout 8 python3 artifacts/recovery/astra_remaining.py | python3 -c 'import ast,sys; v=ast.literal_eval(sys.stdin.read()); print(v); sys.exit(0 if v["primary"] >= 10 else 10)'
+    awk '/MemAvailable/ {print $0; exit ($2 < 18*1024*1024)}' /proc/meminfo
+    (( $(df --output=avail -k "$D" | tail -1) > 10 * 1024 * 1024 ))
+    ps -eo rss,comm --sort=-rss | head -6 || :
+    if [[ $phase == build ]]; then return; fi
+    if pgrep -x llama-server >/dev/null; then echo "active model server"; guard; return; fi
+    ps -eo rss=,comm= | awk '$1>3145728 {print "large process", $0; exit 1}'
+}
+scope() {
+    systemd-run --user --scope --quiet -p MemoryHigh=14G -p MemoryMax=16G -p MemorySwapMax=0 -p CPUQuota=300% timeout -k 5 155 taskset -c 4,5,6 "$@"
+}
+if [[ $# == 0 ]]; then set -- build raw-native raw-python step2-native step2-python verify; fi
+for phase; do
+    if [[ $phase == verify ]]; then
+        scope .venv/bin/python -B "$D/analyze.py"
+        scope .venv/bin/python -B "$D/verify.py"
+        scope .venv/bin/python -B "$D/details.py" > "$D/details.json"
+        continue
+    fi
+    if [[ $phase == build ]]; then
+        if [[ -x "$D/test3" ]]; then continue; fi
+        guard
+        echo "02a3bf89fdb7bdb1355a99f7886574095acc8d6a8ad316a81812b018b7ef4338  $N/tests/test_dflash2_native.cpp" | sha256sum -c
+        sed -E 's/(\.n_threads(_batch)? +)= 4;/\1= 3;/' "$N/tests/test_dflash2_native.cpp" > "$D/three.cpp"
+        [[ $(grep -c 'n_threads.*= 3;' "$D/three.cpp") == 4 ]]
+        scope g++ -O2 -std=c++17 -I"$N/src/include" -I"$N/src/ggml/include" "$D/three.cpp" -L"$N/build/bin" -Wl,-rpath,"$N/build/bin" -lllama -o "$D/test3"
+        continue
+    fi
+    [[ $phase =~ ^(raw|step2)-(native|python)$ ]]
+    while [[ ! -f "$D/$phase.done" ]]; do
+        if [[ $phase == *-python ]]; then
+            waiting=$(find "$D/${phase%-python}" -name '*.bin' | wc -l)
+            if (( waiting == 0 )); then break; fi
+        fi
+        guard
+        scope .venv/bin/python -Bu "$D/probe_context.py" "$R/frozen-roundtrip/v1" "$phase"
+    done
+done

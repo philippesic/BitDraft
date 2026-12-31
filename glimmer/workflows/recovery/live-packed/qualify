@@ -1,0 +1,46 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/../../.."
+D=$PWD/artifacts/recovery/live-packed
+quota() {
+  timeout 8 python3 artifacts/recovery/astra_remaining.py | python3 -c 'import ast,sys; q=ast.literal_eval(sys.stdin.read());print(q);sys.exit(q["primary"]<10)'
+}
+if [[ "$#" == 1 ]]; then
+  [[ "$1" =~ ^[a-z0-9]+$ ]]
+  job="live-packed-$1"
+  JW=$HOME/.codex/skills/jobwatch/jobwatch.py
+  [[ ! -e "$D/$job.log" && ! -e "$D/restart" && ! -e "$D/short02" ]]
+  quota
+  python3 "$JW" start --job "$job" --project bitdraft --thread glimmer-live-packed --group gpu --memory 14G --cwd "$PWD" \
+    --cmd "timeout -k 5 260 $D/qualify" --log "$D/$job.log" --stall 2m --deadline 8m \
+    --fail 'out of memory|Traceback' --done '^qualification complete$' --inbox-only
+  python3 "$JW" wait --job "bitdraft:$job"
+  grep -q '^qualification complete$' "$D/$job.log"
+  exit
+fi
+[[ "$#" == 0 && ! -e "$D/restart" && ! -e "$D/short02" ]]
+phase() {
+  local step=$1
+  shift
+  quota
+  /usr/bin/time -f "$step wall=%e cpu=%P peak_rss_kib=%M" strace --seccomp-bpf -f -s 500 \
+    -e trace=open,openat,openat2,creat,rename,renameat,renameat2 -o "$D/$step.trace" "$D/run" "$@" | tee "$D/$step.log"
+  ! grep -Eq 'capture\.safetensors|/synthetic/|/archives/|/packed-writer/banks/|/fast-writer/runs/|\.bf16"' "$D/$step.trace" || exit 1
+  grep -q '^result ' "$D/$step.log"
+}
+pin() {
+  sed -n 's/^result //p' "$D/$1.log" | python3 -c 'import sys,json; print(json.load(sys.stdin)["pin"])'
+}
+fingerprint() {
+  (cd "$D/restart/rows/00000" && stat -c '%n %i %y' * && sha256sum *)
+}
+phase first generate restart --limit 1
+fingerprint >"$D/before"
+phase resume generate restart --pin "$(pin first)"
+fingerprint >"$D/after"
+cmp "$D/before" "$D/after"
+phase full generate short02
+cmp "$D/restart/complete.json" "$D/short02/complete.json"
+phase replay replay short02 --pin "$(pin full)"
+echo "qualification complete"

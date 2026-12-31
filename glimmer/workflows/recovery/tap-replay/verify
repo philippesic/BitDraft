@@ -1,0 +1,9 @@
+#!/bin/bash
+source "$(dirname "$0")/env"
+job=${1:-tap-01}
+[[ $job =~ ^tap-[0-9]+$ ]]
+sha256sum --quiet -c offline.sha256 "$job/command.sha256"
+(cd "$job" && sha256sum --quiet -c evidence.sha256)
+(cd ../candidate-replay && sha256sum --quiet -c command.sha256)
+(cd "$N" && sha256sum --quiet -c runtime.sha256)
+"$B/.venv/bin/python" -B recount.py "$job"

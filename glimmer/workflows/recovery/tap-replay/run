@@ -1,0 +1,16 @@
+#!/bin/bash
+source "$(dirname "$0")/env"
+job=$1
+sha256sum --quiet -c "$job/command.sha256"
+(cd ../candidate-replay && sha256sum --quiet -c command.sha256)
+(cd "$N" && sha256sum --quiet -c runtime.sha256)
+../candidate-replay/quota
+nvidia-smi --query-gpu=name,driver_version,memory.free,memory.used,utilization.gpu --format=csv
+test -z "$(nvidia-smi --query-compute-apps=pid --format=csv,noheader)"
+test "$(nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits)" -ge 14000
+"$B/.venv/bin/python" -Bu measure.py "$job"
+python3 -B report.py "$job" > "$job/summary.txt"
+cat "$job/summary.txt"
+sha256sum --quiet -c "$job/command.sha256"
+(cd "$job" && sha256sum command.sha256 *.log *.jsonl *.packed *.json summary.txt > evidence.sha256)
+echo "TAP_OK $job"

@@ -1,0 +1,8 @@
+fb10f1973a0b4b815253bc363368b7c1f3a00ab7af4f6d4fbb481b42da509498  ../verify/bench
+becd290528d0065ce2d6a5665a52fd9d837ce3341a1d57ef3ac1038c5def9a44  ../verify/stock/bin/libllama.so
+f9a6017c4eb375b0c91015b23225b3dedb46e0bd6e7f3ac7493fc3435bcaf7eb  ../verify/stock/bin/libggml-cuda.so
+8595e16e8ff150b38844b61266ffd4dd63d6af47891a90671fcc9fc98c728ea9  ../verify/stock/bin/libggml.so
+7903c3624b217eb0faf86d79e01cab3ea93e4cbe75528dc0721418e658223d15  ../verify/stock/bin/libggml-base.so
+24af79fc20e437a11de945409e99cf94cc9021e55974e529943d41c8f88133ed  ../verify/stock/bin/libggml-cpu.so
+92bfa513dd60122162cf27844c1e308f81cc40ffe70d43d5ed87c3e262cc1bd1  ./greedy
+a51c1a48dbe75f6f30491546c4d031643209716da887c99a6ac823fa85279293  ./trace.so

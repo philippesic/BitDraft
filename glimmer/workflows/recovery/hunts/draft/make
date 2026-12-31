@@ -1,0 +1,6 @@
+set -eu
+dir=$1
+shift
+python3 gen.py "$@"
+python3 build.py "$dir" > "$dir.log" 2>&1
+cp w1a1.cu "$dir/"

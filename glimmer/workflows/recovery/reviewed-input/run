@@ -1,0 +1,19 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/../../.."
+source artifacts/recovery/official-run/env
+R=$PWD/artifacts/recovery
+D=$R/reviewed-input
+export CUDA_VISIBLE_DEVICES="" PYTHONHASHSEED=0 TOKENIZERS_PARALLELISM=false
+export OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1 NUMEXPR_NUM_THREADS=2 RAYON_NUM_THREADS=1
+export TMPDIR=$D HF_HOME=$D/hf TRITON_CACHE_DIR=$D/triton CUDA_CACHE_PATH=$D/cuda
+export PYTHONPATH=$D:$R/fast-writer:$O:$PYTHONPATH:$R/screen-tokenize:$R/screen-audit:$R/bank
+cpus=$(.venv/bin/python -B -c 'import os; print(",".join(map(str, sorted(os.sched_getaffinity(0))[-2:])))')
+python=(taskset -c "$cpus" .venv/bin/python -B -u)
+case "${1-}" in
+    test) shift; exec "${python[@]}" "$D/test_reviewed.py" "$@" ;;
+    python) shift; exec "${python[@]}" "$@" ;;
+    verify) shift; exec "${python[@]}" "$D/reviewed_input.py" "$@" ;;
+    *) echo "usage: $0 test|verify|python ..." >&2; exit 2 ;;
+esac

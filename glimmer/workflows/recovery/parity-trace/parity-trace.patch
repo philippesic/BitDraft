@@ -1,0 +1,885 @@
+diff --git a/artifacts/recovery/parity-trace/trace.hpp b/artifacts/recovery/parity-trace/trace.hpp
+new file mode 100644
+index 0000000..6c3027e
+--- /dev/null
++++ b/artifacts/recovery/parity-trace/trace.hpp
+@@ -0,0 +1,28 @@
++
++static bool capture(ggml_tensor * t, bool ask, void *) {
++    if (ask) return true;
++    static std::ofstream log("nodes.tsv");
++    static int id = 0;
++    log << id << '\t' << t->name << '\t' << ggml_op_name(t->op) << '\t' << ggml_type_name(t->type);
++    for (auto v : t->ne) log << '\t' << v;
++    for (auto s : t->src) {
++        if (!s) break;
++        log << '\t' << s->name;
++    }
++    log << std::endl;
++    if (ggml_nelements(t) <= 4000000 && ggml_blck_size(t->type) == 1) {
++        std::ofstream out(std::to_string(id) + ".bin", std::ios::binary);
++        const char * data = static_cast<const char *>(t->data);
++        const size_t width = ggml_type_size(t->type);
++        for (int64_t l = 0; l < t->ne[3]; ++l)
++            for (int64_t k = 0; k < t->ne[2]; ++k)
++                for (int64_t j = 0; j < t->ne[1]; ++j) {
++                    const char * p = data + l*t->nb[3] + k*t->nb[2] + j*t->nb[1];
++                    if (t->nb[0] == width) out.write(p, width*t->ne[0]);
++                    else for (int64_t i = 0; i < t->ne[0]; ++i) out.write(p + i*t->nb[0], width);
++                }
++        if (!out) std::abort();
++    }
++    ++id;
++    return true;
++}
+diff --git a/artifacts/recovery/parity-trace/build.sh b/artifacts/recovery/parity-trace/build.sh
+new file mode 100755
+index 0000000..d2af0b9
+--- /dev/null
++++ b/artifacts/recovery/parity-trace/build.sh
+@@ -0,0 +1,9 @@
++#!/usr/bin/env bash
++set -eu
++cd "$(dirname "$0")"
++n=$(realpath ../native)
++sed '/^int main/i #include "trace.hpp"
++    /llama_context_params dc =/a\    dc.cb_eval = capture;
++' "$n/tests/test_dflash2_native.cpp" > harness.cpp
++g++ -std=c++17 -O2 -I"$n/src/include" -I"$n/src/ggml/include" harness.cpp -L"$n/build/bin" -Wl,-rpath,"$n/build/bin" -lllama -lggml-base -o trace
++g++ -std=c++17 -O3 -march=native -fopenmp -fPIC -shared arithmetic.cpp -L"$n/build/bin" -Wl,-rpath,"$n/build/bin" -lggml-cpu -o libarithmetic.so
+diff --git a/artifacts/recovery/parity-trace/run-native.py b/artifacts/recovery/parity-trace/run-native.py
+new file mode 100644
+index 0000000..241f754
+--- /dev/null
++++ b/artifacts/recovery/parity-trace/run-native.py
+@@ -0,0 +1,58 @@
++import json
++import os
++import sys
++import tempfile
++from pathlib import Path
++
++import numpy as np
++from gguf import GGMLQuantizationType as Kind
++
++from artifacts.recovery.compression.assets import OUT, TABLES, D, V
++from bitdraft.io import sha256_file
++from bitdraft.model.export import write_gguf
++from bitdraft.model.gguf_io import FastGGUFWriter, open_gguf
++
++base = Path(__file__).resolve().parent
++tag = sys.argv[1]
++path = OUT / (tag + "-native.gguf")
++assert sha256_file(path) == json.loads((OUT / "audit.json").read_text())[tag]["sha256"]
++receipt = json.loads((OUT / "assets.json").read_text())
++sink = tempfile.TemporaryFile(dir=base, buffering=0)
++files = []
++with open_gguf(path) as source:
++    w = FastGGUFWriter(None, "dflash")
++    w.copy_fields(source, skip=["general.architecture", "dflash.w1ax.private_head"])
++    w.add_bool("dflash.w1ax.private_head", True)
++    for t in source.tensors:
++        w.add_tensor(t.name, t.data, raw_dtype=t.tensor_type)
++        files.append((path, t.data_offset, t.n_bytes))
++    for name, key in zip(("token_embd.weight", "output.weight"), TABLES, strict=True):
++        item = OUT / (key + ".bf16")
++        assert item.stat().st_size == V * D * 2 and sha256_file(item) == receipt[key]["sha256"]
++        data = np.memmap(item, mode="r", dtype=np.uint8, shape=(V, D * 2))
++        w.add_tensor(name, data, raw_dtype=Kind.BF16)
++        files.append((item, 0, item.stat().st_size))
++    write_gguf(w, sink, [])
++    for item, offset, size in files:
++        with item.open("rb") as f:
++            f.seek(offset)
++            remain = size
++            while remain:
++                n = sink.write(f.read(min(4 << 20, remain)))
++                assert n
++                remain -= n
++        w.write_padding(sink, size)
++os.set_inheritable(sink.fileno(), True)
++os.execl(
++    base / "trace",
++    "trace",
++    "--run-parity",
++    f"/proc/self/fd/{sink.fileno()}",
++    "none",
++    OUT / "native-input.bin",
++    "out.bin",
++    "--ngl",
++    "0",
++    "--fa",
++    "off",
++)
+diff --git a/artifacts/recovery/parity-trace/arithmetic.cpp b/artifacts/recovery/parity-trace/arithmetic.cpp
+new file mode 100644
+index 0000000..e894e2c
+--- /dev/null
++++ b/artifacts/recovery/parity-trace/arithmetic.cpp
+@@ -0,0 +1,88 @@
++#include <algorithm>
++#include <cmath>
++#include <cstdint>
++#include <immintrin.h>
++
++extern "C" double ggml_vec_soft_max_f32(int, float *, const float *, float);
++extern "C" void ggml_vec_silu_f32(int, float *, const float *);
++
++extern "C" void bf16_dot(const uint16_t * a, const uint16_t * w, float * out, int n, int m, int k) {
++    #pragma omp parallel for num_threads(4)
++    for (int j = 0; j < m; ++j) {
++        __m512 sums[16] = {};
++        for (int d = 0; d < k; d += 32) {
++            auto v = (__m512bh)_mm512_loadu_si512(w + j*k + d);
++            for (int i = 0; i < n; ++i) {
++                auto x = (__m512bh)_mm512_loadu_si512(a + i*k + d);
++                sums[i] = _mm512_dpbf16_ps(sums[i], x, v);
++            }
++        }
++        for (int i = 0; i < n; ++i) out[i*m+j] = _mm512_reduce_add_ps(sums[i]);
++    }
++}
++
++extern "C" void grouped_dot(const float * a, const float * w, float * out,
++                            int heads, int groups, int n, int m, int k, int lanes) {
++    for (int h = 0; h < heads; ++h) {
++        for (int i = 0; i < n; ++i) {
++            for (int j = 0; j < m; ++j) {
++                __m512 parts[4] = {};
++                for (int d = 0; d < k; d += 16) {
++                    auto v = _mm512_loadu_ps(w + (h/groups*m+j)*k + d);
++                    auto x = _mm512_loadu_ps(a + (h*n+i)*k + d);
++                    auto & z = parts[d / 16 % lanes];
++                    z = _mm512_fmadd_ps(x, v, z);
++                }
++                auto sum = n == 1 ? (parts[0] + parts[2]) + (parts[1] + parts[3]) : (parts[0] + parts[1]) + (parts[2] + parts[3]);
++                out[(h*n+i)*m+j] = _mm512_reduce_add_ps(sum);
++            }
++        }
++    }
++}
++
++extern "C" void rotate(float * a, int n, int heads, int k, int start, float base) {
++    const float step = powf(base, -2.f/k);
++    for (int i = 0; i < n; ++i) {
++        float theta = i + start;
++        for (int d = 0; d < k/2; ++d) {
++            float c = cosf(theta), s = sinf(theta);
++            for (int h = 0; h < heads; ++h) {
++                float * row = a + (i*heads+h)*k;
++                float x = row[d], y = row[d+k/2];
++                row[d] = x*c - y*s;
++                row[d+k/2] = x*s + y*c;
++            }
++            theta *= step;
++        }
++    }
++}
++
++extern "C" void softmax(float * a, int rows, int n, int width) {
++    float scale = 1.f/sqrtf(width);
++    for (int i = 0; i < rows; ++i) {
++        float * row = a + n*i;
++        for (int j = 0; j < n; ++j) row[j] *= scale;
++        float max = *std::max_element(row, row+n);
++        float inverse = 1.0/ggml_vec_soft_max_f32(n, row, row, max);
++        for (int j = 0; j < n; ++j) row[j] *= inverse;
++    }
++}
++
++extern "C" void silu(float * a, int n) {
++    ggml_vec_silu_f32(n, a, a);
++}
++
++extern "C" void softcap(float * a, int n, float scale, float cap) {
++    for (int i = 0; i < n; ++i) a[i] = tanhf((a[i]*scale)*(1.f/cap))*cap;
++}
++
++extern "C" void rms(float * a, int rows, int k, float eps) {
++    for (int i = 0; i < rows; ++i) {
++        float * row = a + i*k;
++        double sum = 0;
++        for (int j = 0; j < k; ++j) sum += row[j]*row[j];
++        float mean = sum/k;
++        float scale = 1.f/sqrtf(mean + eps);
++        for (int j = 0; j < k; ++j) row[j] *= scale;
++    }
++}
+diff --git a/artifacts/recovery/parity-trace/arithmetic.py b/artifacts/recovery/parity-trace/arithmetic.py
+new file mode 100644
+index 0000000..9508cfe
+--- /dev/null
++++ b/artifacts/recovery/parity-trace/arithmetic.py
+@@ -0,0 +1,72 @@
++import ctypes as ct
++from pathlib import Path
++
++import torch
++import torch.nn.functional as F
++
++lib = ct.CDLL(str(Path(__file__).with_name("libarithmetic.so")))
++
++
++calls = 0
++for fn in ("bf16_dot", "grouped_dot", "rotate", "softmax", "silu", "softcap", "rms"):
++    getattr(lib, fn).restype = None
++
++
++def ptr(x, dtype=torch.float32):
++    assert x.is_contiguous() and x.dtype == dtype and x.device.type == "cpu"
++    return ct.c_void_p(x.data_ptr())
++
++
++def linear(x, w):
++    x = x.bfloat16().contiguous()
++    n, k = x.shape
++    m = len(w)
++    assert n <= 16 and k % 32 == 0 and w.shape == (m, k) and w.dtype == torch.bfloat16
++    out = torch.empty(n, m)
++    global calls
++    lib.bf16_dot(ptr(x, torch.bfloat16), ptr(w, torch.bfloat16), ptr(out), n, m, k)
++    calls += 1
++    return out
++
++
++def grouped(x, w, lanes=1):
++    h, n, k = x.shape
++    g, m, width = w.shape
++    assert lanes in (1, 4)
++    assert k == width and k % 16 == 0 and h % g == 0 and x.dtype == w.dtype == torch.float32
++    x, w = x.contiguous(), w.contiguous()
++    out = torch.empty(h, n, m)
++    lib.grouped_dot(ptr(x), ptr(w), ptr(out), h, h // g, n, m, k, lanes)
++    return out
++
++
++def rotate(x, start, base):
++    out = x.contiguous().clone()
++    lib.rotate(ptr(out), *out.shape, start, ct.c_float(base))
++    return out
++
++
++def softmax(x, width):
++    out = F.pad(x, (0, (-x.shape[-1]) % 16), value=-torch.inf)
++    lib.softmax(ptr(out), out.numel() // out.shape[-1], out.shape[-1], width)
++    return out[..., : x.shape[-1]]
++
++
++def silu(x):
++    out = x.clone()
++    lib.silu(ptr(out), out.numel())
++    return out
++
++
++def softcap(x, cfg):
++    out = x.clone()
++    lib.softcap(
++        ptr(out), out.numel(), ct.c_float(cfg.logit_scale), ct.c_float(cfg.final_logit_softcapping)
++    )
++    return out
++
++
++def rms(x, eps):
++    out = x.contiguous().clone()
++    lib.rms(ptr(out), out.numel() // out.shape[-1], out.shape[-1], ct.c_float(eps))
++    return out
+diff --git a/artifacts/recovery/parity-trace/replay.py b/artifacts/recovery/parity-trace/replay.py
+new file mode 100644
+index 0000000..c673d80
+--- /dev/null
++++ b/artifacts/recovery/parity-trace/replay.py
+@@ -0,0 +1,317 @@
++import json
++import math
++import struct
++import sys
++from pathlib import Path
++
++import arithmetic as cpu
++import head
++import numpy as np
++import torch
++import torch.nn.functional as F
++
++from artifacts.recovery.compression.assets import MASK, OUT, TABLES, D, V
++from artifacts.recovery.compression.control import sample
++from artifacts.recovery.trainer import dflash2_gguf as gg
++from artifacts.recovery.trainer.dflash2_model import dflash2_conv
++from bitdraft.model.gguf_io import open_gguf
++from bitdraft.model.w1m import Projection, rms, rope
++
++torch.set_num_threads(5)
++torch.set_grad_enabled(False)
++tag, mode = sys.argv[1:3]
++assert tag in ("w1a4", "w1a8")
++assert mode in ("python", "local", "rounded", "codes", "cpu", "cpu_fc", "cpu_sum")
++local = mode == "local"
++match = mode.startswith("cpu")
++rounded = mode in ("local", "rounded")
++trace = "--blind" not in sys.argv
++assert trace or mode in ("cpu", "python", "rounded")
++if trace:
++    nodes = [line.split("\t") for line in Path("nodes.tsv").read_text().splitlines()]
++    assert len(nodes) == 679 and nodes[0][8:] == ["fc.weight", "inp_target_features"]
++    assert nodes[678][1] == "dflash2_lattice"
++report = {}
++x = sample(20261231)
++features = x.features[:8]
++tokens = [x.tokens[8]] + [MASK] * 15
++fixture = struct.pack("<Iiiii", 0x49324644, 8, D * 5, 1, 16) + features.numpy().tobytes()
++fixture += struct.pack("<40i", *range(8), *tokens, *range(8, 24))
++assert fixture == (OUT / "native-input.bin").read_bytes()
++
++
++def native(i):
++    row = nodes[i]
++    assert int(row[0]) == i
++    dtype = {"f32": np.float32, "i32": np.int32, "f16": np.float16}[row[3]]
++    return (
++        torch.from_numpy(np.fromfile(f"{i}.bin", dtype=dtype))
++        .reshape(*map(int, row[4:8][::-1]))
++        .squeeze()
++    )
++
++
++def measure(key, actual, expected):
++    a, b = actual.float().reshape(-1), expected.float().reshape(-1)
++    assert a.shape == b.shape and torch.isfinite(a).all() and torch.isfinite(b).all()
++    delta = a - b
++    report[key] = dict(
++        neq=int((a != b).sum()),
++        n=a.numel(),
++        max_abs=float(delta.abs().max()),
++        rel=float(delta.norm() / b.norm().clamp_min(1e-20)),
++    )
++    return report[key]
++
++
++def compare(key, actual, i):
++    if not trace:
++        return actual
++    expected = native(i).reshape_as(actual)
++    measure(key, actual, expected)
++    return expected if local else actual
++
++
++def table(name):
++    return torch.from_file(str(OUT / (name + ".bf16")), size=V * D, dtype=torch.bfloat16).view(V, D)
++
++
++def weight(name, raw=False):
++    item = records[name]
++    if item.tensor_type.name == "BF16":
++        offset = item.data_offset // 2
++        data = torch.from_file(
++            str(OUT / (tag + "-native.gguf")), size=offset + item.n_elements, dtype=torch.bfloat16
++        )
++        w = data[offset:].reshape(tuple(map(int, item.shape[::-1])))
++        return w if raw else w.float()
++    return gg._decode_any_tensor(item, tuple(map(int, item.shape[::-1])))
++
++
++def dense(key, a, i, name):
++    if trace:
++        assert nodes[i][2] == "MUL_MAT" and nodes[i][8] == name
++    assert records[name].tensor_type.name == "BF16"
++    if key == "fusion" and mode in ("cpu_fc", "cpu_sum"):
++        x = a if mode == "cpu_fc" else a.bfloat16().float()
++        return compare(key, F.linear(x, weight(name)), i)
++    if match:
++        return compare(key, cpu.linear(a, weight(name, raw=True)), i)
++    w = weight(name)
++    if local:
++        measure(key + ".unrounded", F.linear(a, w), native(i))
++    return compare(key, F.linear(a.bfloat16().float() if rounded else a, w), i)
++
++
++def norm(key, a, name, i):
++    if match:
++        return compare(key, cpu.rms(a, cfg.epsilon) * weight(name), i)
++    return compare(key, rms(a, weight(name), cfg.epsilon), i)
++
++
++def conv(key, a, dyn, name, side, i):
++    result = dflash2_conv(
++        a, dyn, weight(name), side, n_blocks=1, block_size=16, group_size=cfg.conv_group_size
++    )
++    return compare(key, result, i)
++
++
++def pack(key, a, i, name):
++    if trace:
++        assert nodes[i][2] == "W1AX_PACK" and nodes[i][9] == name + ".w1ax_gain"
++    bits = int(reader.fields[name + ".w1ax.bits"].contents())
++    bound = float(reader.fields[name + ".w1ax.clip"].contents())
++    gain = weight(name + ".w1ax_gain")
++    p = Projection(
++        torch.ones((1, 1)),
++        bits,
++        torch.nn.Parameter(gain.log()),
++        torch.nn.Parameter(torch.tensor(math.log(bound))),
++    )
++    if not match:
++        codes, _, step, _ = p._quantize_detail(a)
++    else:
++        codes = (a * gain * torch.tensor(p.maximum / bound)).clamp(-p.maximum, p.maximum).round()
++        step = torch.tensor(bound / p.maximum)
++    if not trace:
++        return codes, step
++    packed = native(i)
++    expected = packed.view(torch.int8)[: a.numel()].view_as(a).float()
++    beta, sums = packed.view(torch.float32)[-32:].chunk(2)
++    assert (beta == beta[0]).all() and torch.equal(expected.sum(-1) * beta, sums)
++    measure(key, codes, expected)
++    measure(key + ".step", step, beta[0])
++    if local:
++        inv = torch.tensor(p.maximum / bound, dtype=torch.float32)
++        exact = (a * gain * inv).clamp(-p.maximum, p.maximum).round()
++        measure(key + ".direct", exact, expected)
++        assert torch.equal(exact, expected)
++        assert torch.equal(torch.tensor(bound / p.maximum), beta[0])
++    if local or mode == "codes":
++        return expected, beta[0]
++    return codes, step
++
++
++def binary(key, packed, i, name):
++    if trace:
++        assert nodes[i][2] == "W1A1_MUL_MAT" and nodes[i][8] == name + ".w1a1_packed"
++    codes, step = packed
++    scale = weight(name + ".w1a1_scale")
++    mid = weight(name + ".w1ax_midpoint")
++    raw = records[name + ".w1a1_packed"].data.view(np.uint8).reshape(len(scale), -1)
++    dots = []
++    for start in range(0, len(scale), 512):
++        signs = (
++            torch.from_numpy(np.unpackbits(raw[start : start + 512], axis=-1, bitorder="little"))
++            .float()
++            .mul_(2)
++            .sub_(1)
++        )
++        dots.append(F.linear(codes, signs))
++    dot = torch.cat(dots, -1)
++    scaled = (dot * scale) * step
++    sums = codes.sum(-1, keepdim=True) * step
++    out = torch.addcmul(scaled, sums, mid) if match else scaled + sums * mid
++    return compare(key, out, i)
++
++
++def layer(j, enc, state):
++    p, k = f"blk.{j}.", f"{j}."
++    c, b = 3 + j * 13, 69 + j * 109
++    if trace:
++        assert nodes[b + 108 + (j == 4)][1] == f"l_out-{j}"
++
++    def qk(label, a, at, name, start):
++        h = cfg.heads if name == "q" else cfg.kv_heads
++        v = dense(k + label, a, at, p + "attn_" + name + ".weight").view(len(a), h, 128)
++        v = norm(k + label + "_norm", v, p + "attn_" + name + "_norm.weight", at + 3)
++        if match:
++            return compare(k + label + "_rope", cpu.rotate(v, start, cfg.theta), at + 4)
++        return compare(
++            k + label + "_rope", rope(v, torch.arange(start, start + len(a)), cfg.theta), at + 4
++        )
++
++    ck = qk("context.k", enc, c, "k", 0)
++    cv = dense(k + "context.v", enc, c + 7, p + "attn_v.weight").view(8, 8, 128)
++    a = norm(k + "noise_norm", state, p + "attn_norm.weight", b + 1)
++    dyn = dense(k + "attn_dyn", a, b + 2, p + "attn_conv_proj.weight")
++    a = conv(k + "attn_conv_in", a, dyn, p + "attn_conv_base", 0, b + 18)
++    q = qk("q", a, b + 19, "q", 8)
++    sk = qk("k", a, b + 24, "k", 8)
++    sv = dense(k + "v", a, b + 29, p + "attn_v.weight").view(16, 8, 128)
++    keys = torch.cat([ck, sk]).half().float().permute(1, 0, 2)
++    values = torch.cat([cv, sv]).half().float().permute(1, 0, 2)
++    if local:
++        assert torch.equal(keys, native(b + 40)[:, :24].float())
++        assert torch.equal(values, native(b + 38).transpose(1, 2)[:, :24].float())
++    q = q.view(16, 8, 4, 128).permute(1, 2, 0, 3).reshape(8, 64, 128)
++    if local:
++        measure(k + "qk.half", q.half().float() @ keys.transpose(1, 2), native(b + 43)[:, :, :24])
++    ctx, blk = keys.split([8, 16], dim=1)
++    scores = torch.cat([q @ ctx.transpose(1, 2), q @ blk.transpose(1, 2)], -1)
++    if match:
++        scores = cpu.grouped(q, keys, lanes=4)
++    if trace:
++        raw = native(b + 43)[:, :, :24].reshape_as(scores)
++        measure(k + "qk", scores, raw)
++    weights = ((raw if local else scores) / math.sqrt(128)).softmax(-1)
++    if match:
++        weights = cpu.softmax(raw if local else scores, 128)
++    if trace:
++        probs = native(b + 44)
++        assert not probs[:, :, 24:].count_nonzero()
++        measure(k + "softmax", weights, probs[:, :, :24])
++    if local:
++        weights = probs[:, :, :24].reshape_as(weights)
++    if local:
++        measure(k + "kqv.half", weights.half().float() @ values, native(b + 45))
++    wc, ws = weights.split([8, 16], dim=-1)
++    vc, vs = values.split([8, 16], dim=1)
++    attended = wc @ vc + ws @ vs
++    if match:
++        attended = cpu.grouped(F.pad(weights, (0, 8)), F.pad(values.transpose(1, 2), (0, 8)))
++    attended = attended.view(8, 4, 16, 128).permute(2, 0, 1, 3).reshape(16, -1)
++    a = compare(k + "kqv", attended, b + 47)
++    b += j == 4
++    a = dense(k + "attn_proj", a, b + 55, p + "attn_output.weight")
++    a = conv(k + "attn_conv_out", a, dyn, p + "attn_conv_base", 1, b + 64)
++    residual = compare(k + "residual", state + a, b + 65)
++    a = norm(k + "ffn_norm", residual, p + "ffn_norm.weight", b + 67)
++    dyn = dense(k + "ffn_dyn", a, b + 68, p + "ffn_conv_proj.weight")
++    a = conv(k + "ffn_conv_in", a, dyn, p + "ffn_conv_base", 0, b + 91)
++    shared = pack(k + "gate_codes", a, b + 92, p + "ffn_gate")
++    up = binary(k + "up", shared, b + 93, p + "ffn_up")
++    gate = binary(k + "gate", shared, b + 94, p + "ffn_gate")
++    silu = compare(k + "silu", cpu.silu(gate) if match else F.silu(gate), b + 95)
++    mul = compare(k + "mul", up * silu, b + 96)
++    down = binary(
++        k + "down", pack(k + "down_codes", mul, b + 97, p + "ffn_down"), b + 98, p + "ffn_down"
++    )
++    a = conv(k + "ffn_conv_out", down, dyn, p + "ffn_conv_base", 1, b + 107)
++    return compare(k + "out", residual + a, b + 108)
++
++
++def body():
++    enc = dense("fusion", features, 0, "fc.weight")
++    enc = norm("encoder_norm", enc, "enc.output_norm.weight", 2)
++    state = compare("embedding", table(TABLES[0])[tokens].float(), 68)
++    for i in range(5):
++        state = layer(i, enc, state)
++        if trace:
++            print(i, report[f"{i}.out"], flush=True)
++    return norm("hidden", state, "output_norm.weight", 616)
++
++
++with open_gguf(OUT / (tag + "-native.gguf")) as reader:
++    records = gg._tensor_map(reader, tag)
++    cfg, mask = gg._geometry_from_reader(reader)
++    assert mask == MASK and int(tag[-1]) == int(
++        reader.fields["blk.0.ffn_gate.w1ax.bits"].contents()
++    )
++    assert (
++        cfg.hidden,
++        cfg.intermediate,
++        cfg.heads,
++        cfg.kv_heads,
++        cfg.head_dim,
++        cfg.layers,
++        cfg.slots,
++        cfg.selector_top_k,
++        cfg.selector_rank,
++    ) == (D, D * 3, 32, 8, 128, 5, 16, 16, 256)
++    assert cfg.window > 24 and not cfg.selector_softcap_after_correction
++    h = body()
++    expected_calls = 40 + int(mode == "cpu") if match else 0
++    print("CPU BF16 body matrix multiplies", cpu.calls)
++    assert cpu.calls == expected_calls
++    if not local:
++        scores = head.logits(h, cfg, match)
++        lattice = head.selector(h, scores, tokens[0], weight, match)
++        draft = head.walk(lattice)
++        ref = torch.load(OUT / (tag + "-single.pt"), weights_only=True)
++        nh, ns, nl = head.baseline(tag)
++        nd = head.walk(nl)
++        print("draft", draft.tolist())
++        for name, value, target in [
++            ("native.hidden", h, nh),
++            ("native.logits", scores, ns),
++            ("native.ids", lattice[1:, :16], nl[1:, :16]),
++            ("native.lattice", lattice, nl),
++            ("native.drafts", draft, nd),
++            ("python.hidden", h, ref["hidden"]),
++            ("python.logits", scores, ref["logits"]),
++            ("python.drafts", draft, ref["draft"]),
++        ]:
++            print(name, measure(name, value, target))
++        if mode == "cpu":
++            aligned = head.align(lattice, nl)
++            print("aligned", measure("native.aligned", aligned, nl))
++            assert torch.equal(head.walk(aligned), draft)
++            assert torch.equal(aligned, nl)
++            assert report["python.drafts"]["neq"] == 15
++            for name in ("hidden", "logits", "drafts"):
++                assert not report["native." + name]["neq"]
++        if mode == "python":
++            for name in ("hidden", "logits", "drafts"):
++                assert not report["python." + name]["neq"]
++    Path(mode + ".json").write_text(json.dumps(report, indent=2) + "\n")
+diff --git a/artifacts/recovery/parity-trace/head.py b/artifacts/recovery/parity-trace/head.py
+new file mode 100644
+index 0000000..f9c65f9
+--- /dev/null
++++ b/artifacts/recovery/parity-trace/head.py
+@@ -0,0 +1,77 @@
++import struct
++
++import arithmetic as cpu
++import torch
++import torch.nn.functional as F
++
++from artifacts.recovery.compression.assets import OUT, TABLES, D, V
++from artifacts.recovery.trainer.dflash2_model import greedy_walk_lattice
++
++
++def logits(h, cfg, match):
++    chunks = []
++    with (OUT / (TABLES[1] + ".bf16")).open("rb") as f:
++        for start in range(0, V, 2048):
++            count = min(2048, V - start)
++            buf = bytearray(count * D * 2)
++            assert f.readinto(buf) == len(buf)
++            w = torch.frombuffer(buf, dtype=torch.bfloat16).view(count, D)
++            chunks.append(cpu.linear(h, w) if match else F.linear(h.bfloat16(), w).float())
++        assert not f.read(1)
++    raw = torch.cat(chunks, -1)
++    if match:
++        return cpu.softcap(raw, cfg)
++    cap = cfg.final_logit_softcapping
++    return cap * torch.tanh(raw * cfg.logit_scale / cap)
++
++
++def selector(h, scores, anchor, weight, match):
++    w = weight("selector_hidden.weight", raw=True)
++    gate = cpu.linear(h, w) if match else F.linear(h, w.float())
++    unary, cand = scores.topk(16)
++    prev = weight("selector_predecessor.weight", raw=True)[cand[:-1]].float()
++    succ = weight("selector_successor.weight", raw=True)[cand[1:]].float()
++    prev[0] = weight("selector_predecessor.weight", raw=True)[anchor].float()
++    cond = prev * gate[1:, None]
++    if match:
++        first = cpu.grouped(cond[:1, :1], succ[:1], lanes=4)
++        rest = cpu.grouped(cond[1:], succ[1:])
++        correction = torch.cat([first.expand(1, 16, 16), rest])
++    else:
++        first = cond[:1, :1] @ succ[:1].transpose(1, 2)
++        rest = cond[1:] @ succ[1:].transpose(1, 2)
++        correction = torch.cat([first.expand(1, 16, 16), rest])
++    lattice = torch.zeros(16, D)
++    lattice[1:, :16] = cand[1:]
++    lattice[1:, 16:272] = (correction + unary[1:, None]).reshape(15, 256)
++    return lattice
++
++
++def walk(lattice):
++    ids = lattice[:, :16].long().view(1, 16, 16)
++    scores = lattice[:, 16:272].reshape(1, 16, 16, 16)
++    return torch.tensor(greedy_walk_lattice(ids, scores)[0])
++
++
++def baseline(tag):
++    with (OUT / (tag + "-output.bin")).open("rb") as f:
++        assert struct.unpack("<Iiiii", f.read(20)) == (0x4F324644, 16, D, V, 1)
++        data = [
++            torch.frombuffer(bytearray(f.read(16 * n * 4)), dtype=torch.float32).reshape(16, n)
++            for n in (D, V, D)
++        ]
++        assert not f.read(1)
++    return data
++
++
++def align(lattice, target):
++    order = target[1:, :16, None] == lattice[1:, None, :16]
++    assert (order.sum(-1) == 1).all() and (order.sum(-2) == 1).all()
++    successor = order.long().argmax(-1)
++    predecessor = torch.cat([torch.arange(16)[None], successor[:-1]])
++    scores = lattice[1:, 16:272].reshape(15, 16, 16)
++    rows = scores[torch.arange(15)[:, None, None], predecessor[:, :, None], successor[:, None, :]]
++    out = lattice.clone()
++    out[1:, :16] = lattice[1:, :16].gather(1, successor)
++    out[1:, 16:272] = rows.reshape(15, 256)
++    return out
+diff --git a/artifacts/recovery/parity-trace/verify.py b/artifacts/recovery/parity-trace/verify.py
+new file mode 100644
+index 0000000..2cef5de
+--- /dev/null
++++ b/artifacts/recovery/parity-trace/verify.py
+@@ -0,0 +1,46 @@
++import json
++from pathlib import Path
++
++
++def read(mode):
++    return json.loads(Path(mode + ".json").read_text())
++
++
++control = read("python")
++local = read("local")
++cpu = read("cpu")
++rounded = read("rounded")
++codes = read("codes")
++fusion = read("cpu_fc")
++accumulation = read("cpu_sum")
++
++assert control["native.drafts"]["neq"] == 15
++assert control["fusion"]["rel"] > 1e-3
++assert local["fusion"]["rel"] < 1e-6
++checks = {key: row for key, row in local.items() if not key.endswith((".unrounded", ".half"))}
++assert max(row["rel"] for row in checks.values()) < 1e-6
++assert all(
++    row["neq"] == 0
++    for key, row in cpu.items()
++    if not key.startswith("python.") and key not in ("native.ids", "native.lattice")
++)
++assert control["0.gate_codes"]["neq"] > rounded["0.gate_codes"]["neq"] > 0
++assert codes["hidden"]["rel"] < 0.01
++assert codes["native.drafts"]["neq"] == 1
++assert fusion["fusion"] == control["fusion"]
++assert accumulation["fusion"] == rounded["fusion"]
++assert fusion["native.drafts"]["neq"] == 15
++assert accumulation["native.drafts"]["neq"] == 14
++assert cpu["native.aligned"]["neq"] == 0
++for i in range(5):
++    for side in ("gate", "down"):
++        key = f"{i}.{side}_codes"
++        assert local[key]["neq"] == local[key + ".direct"]["neq"] == 0
++        assert local[key + ".step"]["neq"] == 0
++    print(
++        i,
++        control[f"{i}.gate_codes"]["neq"],
++        control[f"{i}.down_codes"]["neq"],
++        control[f"{i}.out"]["rel"],
++    )
++print("A4 trace verified")
+diff --git a/artifacts/recovery/parity-trace/env.sh b/artifacts/recovery/parity-trace/env.sh
+new file mode 100644
+index 0000000..f379c2c
+--- /dev/null
++++ b/artifacts/recovery/parity-trace/env.sh
+@@ -0,0 +1,23 @@
++export CUDA_VISIBLE_DEVICES="" MALLOC_ARENA_MAX=2 PYTHONDONTWRITEBYTECODE=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=5
++base=$(realpath "$(dirname "${BASH_SOURCE[0]}")")
++unset PYTHONOPTIMIZE
++export PYTHONPATH=$(realpath "$base/../../..")
++py=$PYTHONPATH/.venv/bin/python
++function memory_ready {
++    awk '/MemAvailable:/ {exit ($2 < 16*1024*1024)}' /proc/meminfo || return
++    ps -eo rss=,comm= | awk '$1 > 4*1024*1024 || $2 == "test_dflash2_na" || $2 == "bench" {busy=1} END {exit busy}'
++}
++function readiness {
++    local deadline=$((SECONDS + 120))
++    until memory_ready; do
++        if (( SECONDS >= deadline )); then
++            echo "Another large job is running or available RAM is below 16 GiB" >&2
++            return 1
++        fi
++        sleep 3
++    done
++    python3 "$base/../astra_remaining.py" | python3 -c 'import ast,sys; info=ast.literal_eval(input());print(info);sys.exit(10 if info["primary"]<10 else 0)' || return
++    free -h
++    grep pswp /proc/vmstat
++    ps -eo pid,rss,comm --sort=-rss | head -6
++}
+diff --git a/artifacts/recovery/parity-trace/check.sh b/artifacts/recovery/parity-trace/check.sh
+new file mode 100755
+index 0000000..f28525a
+--- /dev/null
++++ b/artifacts/recovery/parity-trace/check.sh
+@@ -0,0 +1,44 @@
++#!/usr/bin/env bash
++set -euo pipefail
++cd "$(dirname "$0")"
++source env.sh
++case ${1:-} in ""|--trace|--reuse) ;; *) echo "Use check.sh [--trace|--reuse]" >&2; exit 2 ;; esac
++ulimit -c 0
++bash build.sh
++run=$(mktemp -d "$base/check.XXXXXXXX")
++echo "$run"
++function run_step {
++    local label=$1
++    shift
++    readiness
++    /usr/bin/time -f 'peak_kib=%M elapsed=%e' -o "$label.time" "$py" "$@" > "$label.log" 2>&1 || {
++        tail -30 "$label.log"
++        return 1
++    }
++    cat "$label.time"
++    awk -F '[= ]' '$1 == "peak_kib" && $2 > 12*1024*1024 {exit 1}' "$label.time"
++    grep pswp /proc/vmstat
++}
++for width in 4 8; do
++    tag=w1a$width
++    mkdir "$run/$tag"
++    cd "$run/$tag"
++    for method in python cpu; do
++        run_step "$method" "$base/replay.py" "$tag" "$method" --blind
++        grep 'drafts' "$method.log"
++    done
++done
++if [[ ${1:-} == --trace || ${1:-} == --reuse ]]; then
++    mkdir "$run/trace"
++    cd "$run/trace"
++    if [[ $1 == --reuse ]]; then
++        ln -s "$base"/a4/{nodes.tsv,*.bin} .
++    else
++        run_step capture "$base/run-native.py" w1a4
++    fi
++    cmp out.bin "$base/../compression/w1a4-output.bin"
++    for method in python local rounded codes cpu_fc cpu_sum cpu; do
++        run_step "$method" "$base/replay.py" w1a4 "$method"
++    done
++    "$py" "$base/verify.py"
++fi
+diff --git a/artifacts/recovery/parity-trace/README.md b/artifacts/recovery/parity-trace/README.md
+new file mode 100644
+index 0000000..5f5742b
+--- /dev/null
++++ b/artifacts/recovery/parity-trace/README.md
+@@ -0,0 +1,57 @@
++# Glimmer CPU draft parity, 2026-12-31
++
++The original 0/15 on both widths is reproducible. The first divergence is node 0, the 8 × 33280 synthetic feature matrix multiplied by `fc.weight`. Python uses FP32 activations and FP32 matmul on widened BF16 weights. The recovered x86 GGML build rounds those activations to BF16 and uses AVX512 BF16 pairwise products with a different reduction order. The first noise embedding matches exactly. Its first RMS normalization already has a separate 1.16e-7 relative error.
++
++A Python reference matching the CPU arithmetic reproduces **15/15 A4 and 15/15 A8**. In each blind run, all 106,496 hidden values, 3,232,768 logits, 240 drafted-position candidate IDs after alignment, and 3,840 transition scores after alignment match exactly. The ordinary Python mode also reproduces each saved single-anchor Python control exactly for hidden states, logits and drafts. All reference outputs are opened after the blind predictions are complete.
++
++The evidence supports numerical amplification. No incorrect weight, mask, convolution, FFN sign, quantizer, or selector rule was identified on this fixture. The additive patch corrects the arithmetic used for CPU parity testing and the comparison of unordered candidate sets. It leaves production, trainer, GGUFs, previous reports and saved outputs unchanged. The original Python model continues to have 0/15 agreement with the native CPU on each width.
++
++## Controlled A4 replay
++
++Each row uses the same full real-weight GGUF, shared BF16 tables, anchor 8, 16 slots and synthetic feature seed 20261231. The script regenerates the fixture and checks every byte against `compression/native-input.bin`. Errors below are L2 differences divided by the native tensor norm. Draft counts exclude the anchor.
++
++| Arithmetic | Fusion error | Layer 0 gate code differences | Layer 0 down code differences | Final hidden error | Draft matches |
++| --- | ---: | ---: | ---: | ---: | ---: |
++| Recovered Python | 1.636e-3 | 175 | 27,900 | 0.97059 | 0/15 |
++| Python with BF16 input rounding for body matmuls | 4.387e-7 | 31 | 11,064 | 0.91714 | 0/15 |
++| CPU except Python FP32 fusion | 1.636e-3 | 204 | 30,183 | 0.96174 | 0/15 |
++| CPU except FP32 fusion reduction on identical BF16 operands | 4.387e-7 | 28 | 9,922 | 0.93955 | 1/15 |
++| CPU arithmetic throughout | 0 | 0 | 0 | 0 | 15/15 |
++
++Changing only the first reduction is sufficient to lose 14 drafts. This is a sensitive numerical fixture. Rounding inputs alone cannot guarantee parity. As a diagnostic intervention only, replacing Python's ten activation packs with captured native codes and steps reduces hidden error to 0.00625 and recovers 14/15. That intervention is excluded from blind checks.
++
++| Layer | Gate/up mismatches of 106,496 | Down mismatches of 319,488 | Residual stream error after FFN |
++| --- | ---: | ---: | ---: |
++| 0 | 175 | 27,900 | 0.05511 |
++| 1 | 19,600 | 138,387 | 0.48132 |
++| 2 | 62,118 | 267,319 | 0.49876 |
++| 3 | 74,749 | 281,741 | 0.65880 |
++| 4 | 65,228 | 246,412 | 1.12459 |
++
++With the same native operands supplied at each operation, all 2,129,920 quantized codes and ten steps agree with the recovered Python quantizer. All 15 binary projections are within 2.38e-8 relative error. All checked body operations with matching input precision are below 1e-6 relative error. The CPU-matched free forward has zero error throughout the checked trace. The native callback captured 679 graph nodes and reproduced the previous A4 binary output byte for byte with GPU layers zero and flash attention off.
++
++## Reproduction
++
++From the BitDraft root on the recovered Ryzen 9850X3D host, use the existing numerical environment, native libraries and compression files.
++
++```sh
++bash artifacts/recovery/parity-trace/check.sh
++bash artifacts/recovery/parity-trace/check.sh --reuse
++bash artifacts/recovery/parity-trace/check.sh --trace
++```
++
++The default runs four blind forwards. Use `--reuse` to add the A4 layer checks from the local `a4` capture. Use `--trace` instead for a fresh capture after applying the patch in a recovery tree without the trace. Each invocation creates a new results directory. The fresh capture needs about 8 GiB scratch disk. It streams the same model and both complete tables into an anonymous standalone GGUF, then replaces the writer process with the CPU harness. Only the capture needs this temporary file. The CPU reference maps BF16 weights read-only, expands 512 binary rows at a time and streams the output head in 2,048-row chunks.
++
++The patch adds this directory's sources. Apply with `git apply /path/to/parity-trace.patch` from a copy of the BitDraft root with the recovery dependencies and no existing parity-trace sources. The result directories and original assets are excluded from the patch.
++
++## How to read the checks
++
++- `replay.py` implements the single-anchor forward. The ordinary path uses the recovered quantizer and convolution, an exact integer-valued FP32 dot over unpacked signs, and the recovered greedy walk. The CPU path uses the serialized clip directly and a fused midpoint multiply-add. No captured output is used in either blind forward.
++- `arithmetic.cpp` implements the host's BF16 reduction, mixed FP16-cache and FP32 attention reductions, double summation of FP32 squares for RMSNorm, recurrent RoPE angles, and FP32 head output through scaling and softcap. The normal Python head rounds the matmul result to BF16 as well. The CPU reference links the recovered GGML vector exponential and SiLU routines. Its graph, weight handling, quantization, binary projection and selector are separate from the native graph. The local Torch comparison checks the nonlinearities independently.
++- GGML CPU top-k intentionally exchanges positions 0 and 1 after sorting. That accounts for 30 raw candidate-order differences per 15-position draft. The check verifies independent greedy walks before aligning IDs. It permutes both the successor dimension and the predecessor dimension from the previous position. Position 1 uses the anchor. The aligned lattice must match exactly.
++- `python` and `cpu` are free forwards. `local` resets each operator's inputs to the native trace. `rounded` changes only body matmul input precision in Python. `codes` substitutes the ten packs. `cpu_fc` and `cpu_sum` change only fusion on the CPU-matched path. Body BF16 matrix multiplication counts are 0, 40 or 41 depending on the control.
++- The fixture, pinned node ordering, CPU instruction set, GGML build and Torch environment matter. A4 was traced live. A8 was checked against the existing saved native output. No CUDA, target feature capture, live table borrowing, training, acceptance, latency, other shapes or model-quality conclusion is covered.
++
++## Receipts
++
++Use `final-validation.log` and the directory on its first line for the complete regression. The original capture is in `a4/trace.log`, `a4/nodes.tsv` and numbered binary files. The captured native process peaked at 7,341,308 KiB RSS. The replay processes stayed below 1.8 GiB. Each step checks available memory, other large processes and the recovery budget. Host-wide swap-out counters advanced during the investigation, including native capture. Concurrent host activity prevents attribution to a single process. Already-swapped memory was present at the outset. No host settings or other jobs were changed.

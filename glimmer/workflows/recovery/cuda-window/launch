@@ -1,0 +1,13 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+umask 077
+[[ $1 =~ ^cudawindow[0-9]+$ && ! -e $1.log && ($2 == w1 || $2 == q4) ]]
+test "$(find . -maxdepth 1 -name 'cudawindow*.log' | wc -l)" -lt 6
+test "$(date +%s)" -lt "$(date -d '2026-12-31 05:44:00 PST' +%s)"
+timeout 8 python3 ../astra_remaining.py |tee "$1.remaining" | python3 -c 'import ast,sys; assert ast.literal_eval(sys.stdin.read())["primary"]>=10'
+pueue status --json | python3 -c 'import json,sys; j=json.load(sys.stdin); assert not [(k,t["label"]) for k,t in j["tasks"].items() if t["group"]=="gpu" and "Done" not in t["status"]]'
+./idle
+JW=$HOME/.codex/skills/jobwatch/jobwatch.py
+python3 "$JW" start --job "$1" --project bitdraft --thread "$CODEX_THREAD_ID" --group gpu --memory 10G --cmd "timeout -k 3s 50s taskset -c 12-14 ./run $1 $2" --cwd "$PWD" --log "$PWD/$1.log" --metric 'step=step=([0-9]+)' --milestone 'loaded@25s:step>=1' --milestone 'prefill@45s:step>=2060' --done CUDA_WINDOW_PASS --fail 'Traceback|out of memory|CUDA error|Assertion .* failed' --deadline 55s --stall 25s --poll 3s --inbox-only
+python3 "$JW" wait --job "bitdraft:$1"

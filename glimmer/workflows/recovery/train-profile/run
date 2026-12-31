@@ -1,0 +1,12 @@
+#!/bin/bash
+set -euo pipefail
+export PATH="$HOME/.local/bin:$PATH"
+D=artifacts/recovery/train-profile
+export PYTHONPATH="$PWD:$PWD/artifacts/recovery" PYTHONDONTWRITEBYTECODE=1
+export OMP_NUM_THREADS=4 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=4 PYTORCH_ALLOC_CONF=expandable_segments:True
+python3 artifacts/recovery/astra_remaining.py | python3 -c 'import ast,sys; v=ast.literal_eval(sys.stdin.read()); print(v); sys.exit(0 if v["primary"] >= 10 else 10)'
+if [[ "$1" == check ]]; then exit 0; fi
+[[ "$1" == wide || "$1" == narrow || "$1" == activation ]] && [[ "$2" =~ ^[a-z0-9-]+$ ]] || exit 2
+nvidia-smi --query-gpu=name,memory.total,memory.free,driver_version --format=csv
+if [[ "$1" == activation ]]; then exec .venv/bin/python -Bu "$D/activation.py" "$D/$2.json"; fi
+exec .venv/bin/python -Bu "$D/probe.py" "$1" "$D/$2.json"

@@ -1,0 +1,53 @@
+--- a/src/models/dflash.cpp
++++ b/src/models/dflash.cpp
+@@ -207,6 +207,7 @@
+     uint32_t w1ax_version = 0;
+     const bool binary = ml->get_key("dflash.w1ax.version", w1ax_version, false);
+     std::set<std::string> declared;
++    bool q4_last = false;
+ 
+     if (binary) {
+         uint32_t bits = 0;
+@@ -231,8 +232,10 @@
+         }
+         declared.insert(names.begin(), names.end());
+ 
++        q4_last = variant == VARIANT_DFLASH2 && n_layer == 5 && w1ax_version == 2 &&
++            profile == "dflash2_ffn12_q4k_last";
+         std::set<std::string> expected;
+-        for (int i = 0; i < n_layer; ++i) {
++        for (int i = 0; i < n_layer - (q4_last ? 1 : 0); ++i) {
+             for (const char * p : { "gate", "up", "down" }) {
+                 expected.insert("blk." + std::to_string(i) + ".ffn_" + p + ".weight");
+             }
+@@ -241,7 +244,7 @@
+         const std::string ffn_profile     = "ffn" + std::to_string(n_layer * 3);
+         const std::string dflash2_profile = "dflash2_" + ffn_profile;
+         const bool profile_ok =
+-            profile == ffn_profile ||
++            q4_last || profile == ffn_profile ||
+             (variant == VARIANT_DFLASH2 && profile == dflash2_profile);
+ 
+         bool ok = (w1ax_version == 1 || w1ax_version == 2) &&
+@@ -289,8 +292,11 @@
+     };
+ 
+     auto load_binary = [&](llm_tensor tensor, int bid, int64_t k, int64_t rows, ggml_tensor *& dense, llama_w1a8_linear & packed) {
+-        if (!binary) {
++        if (!binary || (q4_last && bid == 4)) {
+             dense = create_tensor(tn(tensor, "weight", bid), { k, rows }, 0);
++            if (q4_last && dense->type != GGML_TYPE_Q4_K) {
++                throw std::runtime_error("DFlash mixed profile requires Q4_K at layer 4");
++            }
+             return;
+         }
+         const std::string name = tn(tensor, "weight", bid).str();
+@@ -382,7 +388,7 @@
+         load_binary(LLM_TENSOR_FFN_GATE, i, n_embd, n_ff_i, layer.ffn_gate, layer.ffn_gate_w1a8);
+         load_binary(LLM_TENSOR_FFN_DOWN, i, n_ff_i, n_embd, layer.ffn_down, layer.ffn_down_w1a8);
+         load_binary(LLM_TENSOR_FFN_UP,   i, n_embd, n_ff_i, layer.ffn_up,   layer.ffn_up_w1a8);
+-        if (binary && w1ax_version == 2) {
++        if (binary && w1ax_version == 2 && layer.ffn_up_w1a8.packed) {
+             if (layer.ffn_gate_w1a8.bits != layer.ffn_up_w1a8.bits ||
+                     layer.ffn_gate_w1a8.mode != layer.ffn_up_w1a8.mode ||
+                     std::memcmp(&layer.ffn_gate_w1a8.clip, &layer.ffn_up_w1a8.clip, sizeof(float)) != 0) {

@@ -1,0 +1,145 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BitDraft · Whiteboard</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#111518;color:#e6ecef;font:13px system-ui;display:flex;flex-direction:column;height:100dvh;overflow:hidden;color-scheme:dark}
+header,nav,footer{display:flex;align-items:center;gap:4px;padding:7px 10px;flex-wrap:wrap}header{padding-top:12px}strong{letter-spacing:-.4px;font-size:15px}strong b{color:#76dfc2}small{margin-left:auto;color:#9cafb6}button,select,textarea{font:inherit;background:#20272d;border:0;border-radius:7px;color:inherit;padding:7px 9px;cursor:pointer}button:hover,select:hover{background:#35434a}button.active{background:#82e2c6;color:#102824}button:disabled{opacity:.35}select{flex:1;min-width:80px}nav{padding-top:2px}nav button{background:none}#paper{flex:1;min-height:0;width:100%;background:radial-gradient(#30383f 1px,transparent 1px) 0 0/20px 20px,#151a1e;touch-action:none;user-select:none}footer{border-top:1px solid #30373c}#colors{display:flex;gap:8px;margin-right:auto;padding:0 5px}#colors button{border-radius:50%;padding:0;width:17px;height:17px}#colors .chosen{outline:1px solid white;outline-offset:3px}#hint{color:#a5b4bd;font-size:12px;padding:2px 12px 10px}dialog{width:min(320px,94%);background:#181f24;border:1px solid #45525d;border-radius:13px}textarea{width:100%;resize:vertical;margin:12px 0;cursor:text}dialog::backdrop{background:#0008}svg text{pointer-events:none}#save{cursor:pointer}
+</style>
+<header><strong><b>◩</b> BitDraft</strong><small id="save">Opening…</small></header>
+<nav><select id="pages" aria-label="Board"></select><button id="add">＋ Page</button><button id="rename" title="Rename page">✎</button></nav>
+<nav id="tools"><button>Move</button><button>Pen</button><button>Note</button><button>Arrow</button><button>Erase</button></nav>
+<svg id="paper" xmlns="http://www.w3.org/2000/svg"></svg>
+<footer><div id="colors"></div><button id="undo" title="Undo">↶</button><button id="redo" title="Redo">↷</button><button id="minus">−</button><button id="fit">Fit</button><button id="plus">+</button><button id="export" title="Download SVG">↓ SVG</button></footer>
+<div id="hint"></div>
+<dialog><form><strong></strong><textarea rows="4" required></textarea><button type="button">Cancel</button> <button class="active">Save</button></form></dialog>
+<script>
+const $=s=>document.querySelector(s), paper=$('#paper'), pages=$('#pages'), statusEl=$('#save'), dialog=$('dialog'), field=$('textarea')
+const palette=['#7fe2c5','#96bbff','#ffbe79','#d2aeff','#f2f4f6']
+let data=[],page=0,mode='Move',color=0,z=1,x=0,y=0,drag,version,dirty=false,busy=false,undo=[],redo=[],selected
+const items=()=>data[page]?.items||[],copy=structuredClone.bind(window),id=()=>crypto.randomUUID()
+function tool(name){
+ mode=name
+ for(let b of $('#tools').children)b.classList.toggle('active',b.textContent===name)
+ paper.style.cursor=name==='Move'?'grab':'crosshair'
+ $('#hint').textContent=({Move:'Drag to move or pan · Double-click to edit',Pen:'Draw anywhere · Space + drag to pan',Note:'Tap to add a note or edit an existing one',Arrow:'Drag between notes to connect them',Erase:'Tap a stroke, arrow or note to remove it'})[name]
+}
+for(let b of $('#tools').children)b.onclick=()=>tool(b.textContent)
+palette.forEach((c,i)=>{let b=document.createElement('button');b.style.background=c;b.title=['Mint','Blue','Gold','Lilac','White'][i];b.onclick=()=>{color=i;for(let n of $('#colors').children)n.classList.toggle('chosen',n===b)};$('#colors').append(b);if(!i)b.click()})
+function menu(){pages.replaceChildren(...data.map((p,i)=>new Option(p.name,i)));pages.value=page}
+function lines(o){if(o.w)return o.text.split('\n');return o.text.split('\n').flatMap(s=>s.match(/.{1,32}(?:\s|$)|.{1,32}/gu)||[''])}
+const width=o=>o.w||276
+const height=o=>o.w?20+24*lines(o).length:32+21*lines(o).length
+function ends(o){
+ let a=items().find(n=>n.id&&n.id===o.a),b=items().find(n=>n.id&&n.id===o.b)
+ function edge(n,p,q){
+ if(!n)return p
+ let dx=q[0]-n.x,dy=q[1]-n.y,k=1/Math.max(Math.abs(dx)*2/width(n),Math.abs(dy)*2/height(n),.001)
+ return [n.x+dx*k,n.y+dy*k]}
+ if(o.route)return [edge(a,o.points[0],o.route[0]),...o.route,edge(b,o.points[1],o.route.at(-1))]
+ return [edge(a,o.points[0],b?[b.x,b.y]:o.points[1]),edge(b,o.points[1],a?[a.x,a.y]:o.points[0])]
+}
+function draw(){
+ paper.replaceChildren()
+ function el(tag,attrs,parent=paper){let n=document.createElementNS(paper.namespaceURI,tag);for(let k in attrs)n.setAttribute(k,attrs[k]);parent.append(n);return n}
+ let root=el('g',{transform:'translate('+x+' '+y+') scale('+z+')'})
+ for(let kind of ['arrow','note','pen'])items().forEach((o,i)=>{
+ if(o.kind!==kind)return
+ let c=palette[o.color],g=el('g',{'data-i':i},root)
+ if(kind==='note'){
+ let h=height(o),l=o.x-width(o)/2,t=o.y-h/2
+ el('rect',{x:l,y:t,width:width(o),height:h,rx:12,fill:o.w?['#16352f','#1c3049','#3a2b1f','#302743','#262e34'][o.color]:'#20282e',stroke:c,'stroke-opacity':.65},g)
+ lines(o).forEach((s,j)=>el('text',{'text-anchor':o.w?'middle':'start',x:o.w?o.x:l+15,y:o.w?t+28+j*24:t+25+j*21,fill:j?'#e3eaed':c,'font-size':o.w?(j?17:19):j?14:15,'font-family':'system-ui','font-weight':j?400:650},g).textContent=s)
+ }else{
+ let pts=kind==='arrow'?ends(o):o.points
+ let d='M'+pts.join(' L')
+ if(kind==='arrow'){let [[u,v],[a,b]]=pts.slice(-2),r=Math.atan2(b-v,a-u);for(let f of [-.5,.5])d+=' M'+a+','+b+' l'+(-11*Math.cos(r+f))+','+(-11*Math.sin(r+f))}
+ for(let w of [12,3])el('path',{d,stroke:w===12?'transparent':c,'stroke-width':w,'stroke-linecap':'round','stroke-linejoin':'round',fill:'none'},g)
+ }
+ })
+ $('#undo').disabled=!undo.length;$('#redo').disabled=!redo.length
+}
+function fit(full=false){
+ if(mode==='Move')$('#hint').textContent=data[page]?.flow?'Scroll to follow flow · Ctrl + wheel to zoom · Fit for overview':'Drag to move or pan · Double-click to edit'
+
+ let pts=items().flatMap(o=>o.kind==='note'?[[o.x-width(o)/2,o.y-height(o)/2],[o.x+width(o)/2,o.y+height(o)/2]]:o.kind==='arrow'?ends(o):o.points)
+ let bounds=[0,1].map(i=>pts.reduce(([a,b],p)=>[Math.min(a,p[i]),Math.max(b,p[i])],[Infinity,-Infinity]))
+ let [[l,r],[t,b]]=bounds,w=paper.clientWidth,h=paper.clientHeight
+ z=pts.length?Math.min(1.25,(w-40)/(r-l||1),(h-48)/(b-t||1)):1
+ let flow=data[page]?.flow&&!full
+ if(flow)z=Math.min(1.3,(w-24)/(r-l||1))
+ x=w/2-(pts.length?(l+r)*z/2:0);y=flow?18-t*z:h/2-(pts.length?(t+b)*z/2:0);draw()
+}
+function zoom(f,a=paper.clientWidth/2,b=paper.clientHeight/2){let k=Math.min(5,Math.max(.04,z*f))/z;x=a+(x-a)*k;y=b+(y-b)*k;z*=k;draw()}
+$('#fit').onclick=()=>fit(true);$('#minus').onclick=()=>zoom(.8);$('#plus').onclick=()=>zoom(1.25)
+paper.onwheel=e=>{e.preventDefault();if(data[page]?.flow&&!e.ctrlKey&&!e.metaKey&&!drag){y-=e.deltaY;x-=e.deltaX;draw();return}if(!drag)zoom(Math.exp(-e.deltaY*.0015),e.clientX,e.clientY-paper.getBoundingClientRect().top)}
+function snapshot(){return {data:copy(data),page}}
+function commit(before){undo.push(before);if(undo.length>60)undo.shift();redo=[];changed()}
+function changed(){menu();draw();dirty=true;statusEl.textContent='Saving…';sync()}
+function historyStep(a,b){if(!a.length||drag)return;b.push(snapshot());let s=a.pop(),switching=page!==s.page;data=s.data;page=s.page;changed();if(switching)fit()}
+$('#undo').onclick=()=>historyStep(undo,redo);$('#redo').onclick=()=>historyStep(redo,undo)
+function edit(title,value,apply){
+ $('dialog strong').textContent=title;field.value=value;dialog.showModal();field.focus();field.select()
+ $('form').onsubmit=e=>{e.preventDefault();if(!field.value.trim())return;let before=snapshot();apply(field.value.trim());dialog.close();commit(before)}
+}
+$('dialog button').onclick=()=>dialog.close()
+field.onkeydown=e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey))$('form').requestSubmit()}
+pages.onchange=()=>{page=+pages.value;fit()}
+$('#add').onclick=()=>edit('New page','',name=>{page=data.length;data.push({name,items:[]});fit()})
+$('#rename').onclick=()=>edit('Rename page',data[page].name,name=>data[page].name=name)
+const point=e=>[(e.clientX-x)/z,(e.clientY-paper.getBoundingClientRect().top-y)/z]
+const noteAt=([u,v])=>items().findLast(n=>n.kind==='note'&&Math.abs(n.x-u)<=width(n)/2&&Math.abs(n.y-v)<=height(n)/2)
+let space=false
+onkeydown=e=>{if(dialog.open)return;if(e.code==='Space'){space=true;e.preventDefault()}if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='z'){e.preventDefault();$(e.shiftKey?'#redo':'#undo').click()}if(e.key==='Escape')tool('Move')}
+onkeyup=e=>{if(e.code==='Space')space=false};onblur=()=>space=false
+paper.ondblclick=e=>{let o=noteAt(point(e));if(mode==='Move'&&o)edit('Edit note',o.text,s=>o.text=s)}
+paper.onpointerdown=e=>{
+ if(drag||!data.length)return
+ let p=point(e),o=items()[e.target.closest('[data-i]')?.dataset.i],n=noteAt(p),before=snapshot(),action=space||e.button===1?'Pan':mode
+ if(action==='Note')return edit(n?'Edit note':'New note',n?.text||'',text=>{if(n)n.text=text;else items().push({kind:'note',text,color,id:id(),x:p[0],y:p[1]});tool('Move')})
+ if(action==='Erase'){if(o){data[page].items=items().filter(t=>t!==o&&!(o.id&&(t.a===o.id||t.b===o.id)));commit(before)}return}
+ if(action==='Move'&&!o)action='Pan'
+ if(action==='Pen'||action==='Arrow'){o={kind:action.toLowerCase(),color,points:[p,p]};if(action==='Arrow')o.a=n?.id;items().push(o)}
+ drag={action,p,o,before,last:[e.clientX,e.clientY],pid:e.pointerId};paper.setPointerCapture(e.pointerId)
+}
+paper.onpointermove=e=>{
+ if(!drag||drag.pid!==e.pointerId)return
+ let {action,o,last}=drag,p=point(e),dx=e.clientX-last[0],dy=e.clientY-last[1]
+ if(!dx&&!dy)return
+ drag.moved=true;drag.last=[e.clientX,e.clientY]
+ if(action==='Pan'){x+=dx;y+=dy}
+ else if(action==='Pen')o.points.push(p)
+ else if(action==='Arrow')o.points[1]=p
+ else if(o.kind==='note'){o.x+=dx/z;o.y+=dy/z}
+ else {let pts=o.kind==='arrow'?ends(o):o.points;if(o.route){o.route=o.route.map(([a,b])=>[a+dx/z,b+dy/z]);draw();return}delete o.a;delete o.b;o.points=pts.map(([a,b])=>[a+dx/z,b+dy/z])}
+ draw()
+}
+paper.onpointerup=e=>{
+ if(!drag||drag.pid!==e.pointerId)return
+ let {action,o,before,moved}=drag;drag=null
+ if(action==='Pan'||action==='Move'&&!moved)return
+ if(action==='Arrow'){o.b=noteAt(point(e))?.id;if(!moved||o.a&&o.a===o.b){items().pop();draw();return}}
+ commit(before)
+}
+paper.onpointercancel=()=>{if(drag){data=drag.before.data;drag=null;draw()}}
+$('#export').onclick=()=>{let svg=paper.cloneNode(true);let box=paper.firstChild.getBBox();svg.firstChild.removeAttribute('transform');svg.setAttribute('viewBox',[box.x-20,box.y-20,box.width+40,box.height+40].join(' '));svg.setAttribute('width',box.width+40);svg.setAttribute('height',box.height+40);svg.style.background='#151a1e';let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(svg)],{type:'image/svg+xml'}));a.download=data[page].name.replaceAll('/','-')+'.svg';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
+async function sync(){
+ if(busy||drag||dialog.open)return
+ busy=true
+ let sending=dirty,body=JSON.stringify(data)
+ try{
+ let r=await fetch('/board',sending?{method:'POST',headers:{'Content-Type':'application/json','If-Match':version},body}:{headers:version?{'If-None-Match':version}:{}})
+ if(r.status!==304){
+ if(!r.ok&&r.status!==409)throw Error()
+ let incoming=await r.json()
+ if(!sending&&(dirty||drag||dialog.open))return
+ if(r.status===409){
+ if(drag||dialog.open)return
+ let local=data[page];data=incoming;page=data.length;data.push({...local,name:local.name+' (local copy)'});undo=[];redo=[];menu();draw();dirty=true
+ }else if(sending){dirty=body!==JSON.stringify(data)||!!drag}
+ else{let initial=!version;data=incoming;page=initial?Math.max(0,data.findIndex(p=>p.flow)):Math.min(page,data.length-1);undo=[];redo=[];menu();if(initial)fit();else draw()}
+ version=r.headers.get('ETag')
+ }
+ statusEl.textContent=dirty?'Saving…':'● Saved locally'
+ }catch{statusEl.textContent='Offline · retrying…'}finally{busy=false}
+}
+onbeforeunload=e=>{if(dirty){e.preventDefault();e.returnValue=true}}
+tool('Move');new ResizeObserver(()=>fit()).observe(paper);sync();setInterval(sync,1300)
+</script>

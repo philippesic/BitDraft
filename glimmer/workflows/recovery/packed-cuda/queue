@@ -1,0 +1,16 @@
+#!/bin/bash
+source "$(dirname "$0")/env"
+[[ $1 =~ ^[a-z0-9-]+$ && ! -e "$D/$1" ]]
+seconds=${2:-370}
+[[ $seconds =~ ^[0-9]+$ ]] && (( seconds >= 60 && seconds <= 450 )) || exit 1
+JW=$HOME/.codex/skills/jobwatch/jobwatch.py
+name=packed-cuda-$1
+(cd "$D" && sha256sum --quiet -c inputs.sha256)
+quota
+mkdir "$D/$1"
+python3 "$JW" start --job "$name" --project bitdraft --thread "$T3CODE_THREAD_ID" --group gpu --memory 14G --cwd "$PWD" \
+  --cmd "timeout -k 5s ${seconds}s artifacts/recovery/packed-cuda/run $1" --log "$D/$1/job.log" \
+  --poll 3s --stall 150s --deadline 8m --done '^packed cuda complete$' --fail 'out of memory|Traceback' --inbox-only
+python3 "$JW" wait --job "bitdraft:$name"
+grep -q '^packed cuda complete$' "$D/$1/job.log"
+.venv/bin/python -B "$D/report" "$1" | tee "$D/$1/summary.json"

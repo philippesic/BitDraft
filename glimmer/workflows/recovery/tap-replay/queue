@@ -1,0 +1,16 @@
+#!/bin/bash
+source "$(dirname "$0")/env"
+job=${1:?supply an unused tap-NN name}
+[[ $# == 1 && $job =~ ^tap-[0-9]+$ && ! -e $job && ! -e $job.log ]]
+sha256sum --quiet -c command.sha256
+(cd ../candidate-replay && sha256sum --quiet -c command.sha256)
+../candidate-replay/quota
+mkdir "$job"
+cp command.sha256 "$job/"
+JW=$HOME/.codex/skills/jobwatch/jobwatch.py
+python3 "$JW" start --job "$job" --project bitdraft --thread "${CODEX_THREAD_ID:?}" --group gpu --memory 13G \
+ --cmd "timeout -k 3s 140s taskset -c 4-6 ./run $job" --cwd "$PWD" --log "$PWD/$job.log" \
+ --done "TAP_OK $job" --fail 'Traceback|out of memory|CUDA error|Assertion .* failed' --deadline 155s --stall 85s --poll 3s --inbox-only
+python3 "$JW" wait --job "bitdraft:$job"
+grep -Fx "TAP_OK $job" "$job.log"
+cat "$job/summary.txt"

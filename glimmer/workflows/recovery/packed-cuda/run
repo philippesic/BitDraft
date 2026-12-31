@@ -1,0 +1,29 @@
+#!/bin/bash
+source "$(dirname "$0")/env"
+[[ $1 =~ ^[a-z0-9-]+$ ]]
+OUT="$D/$1"
+[[ -d "$OUT" && ! -e "$OUT/packed.trace" ]]
+(cd "$D" && sha256sum --quiet -c inputs.sha256)
+cg=/sys/fs/cgroup/$(cut -d: -f3- /proc/self/cgroup)
+[[ $(cat "$cg/memory.max") == 15032385536 && $(cat "$cg/memory.swap.max") == 0 ]]
+pueue status --json | python3 -c 'import json,sys; assert json.load(sys.stdin)["groups"]["gpu"]["parallel_tasks"] == 1'
+work=$(mktemp -d "$D"/work.XXXXXXXX)
+trap 'echo "scope peak bytes $(cat "$cg/memory.peak")"; cat "$cg/memory.events"; rm -rf -- "$work"' EXIT
+export TMPDIR="$work" CUDA_CACHE_PATH="$work/cuda" XDG_CACHE_HOME="$work/cache"
+for arm in packed resume control; do
+    quota
+    nvidia-smi --query-gpu=name,memory.free,memory.total,driver_version --format=csv
+    apps=$(nvidia-smi --query-compute-apps=pid --format=csv,noheader)
+    [[ -z "$apps" ]] || { echo "busy $apps"; exit 2; }
+    /usr/bin/time -f 'wall=%e cpu=%P peak_rss_kib=%M' strace --seccomp-bpf -f -s 500 \
+       -e trace=open,openat,openat2,creat,rename,renameat,renameat2 -o "$OUT/$arm.trace" \
+       .venv/bin/python -Bu "$D/measure.py" "$arm" "$OUT/$arm.json"
+    if [[ $arm == control ]]; then
+        grep -q 'capture\.safetensors' "$OUT/$arm.trace"
+        if grep -Eq 'packed-mixed/mixed01|taps5\.i8g128|/archives/|/packed-writer/banks/' "$OUT/$arm.trace"; then exit 1; fi
+    else
+        grep -q 'packed-mixed/mixed01/rows/.*taps5\.i8g128' "$OUT/$arm.trace"
+        if grep -Eq 'capture\.safetensors|/synthetic/|/archives/|/packed-writer/banks/|/fast-writer/runs/|\.bf16"' "$OUT/$arm.trace"; then exit 1; fi
+    fi
+done
+echo 'packed cuda complete'

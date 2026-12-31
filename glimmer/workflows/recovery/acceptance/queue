@@ -1,0 +1,15 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/../../.."
+A=$PWD/artifacts/recovery/acceptance
+JW=$HOME/.codex/skills/jobwatch/jobwatch.py
+name=accept-$1
+shift
+[[ "$name" =~ ^accept-[a-zA-Z0-9_-]+$ && ! -e "$A/$name.log" && ! -e "$A/$name.json" ]]
+printf -v cmd '%q ' "$A/run" --out "$name" "$@"
+python3 "$JW" start --job "$name" --project bitdraft --thread glimmer-acceptance --group gpu \
+    --cwd "$PWD" --cmd "timeout -k 5 235 $cmd" --log "$A/$name.log" \
+    --stall 2m --deadline 5m --fail 'out of memory|Traceback' --done 's saved accept-' --inbox-only
+python3 "$JW" wait --job "bitdraft:$name"
+grep -q "s saved $name.json " "$A/$name.log"

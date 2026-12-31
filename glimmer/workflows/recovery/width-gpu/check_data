@@ -1,0 +1,4 @@
+#!/bin/bash
+source "$(dirname "$0")/env"
+export CUDA_VISIBLE_DEVICES=""
+exec systemd-run --quiet --user --scope -p MemoryMax=5G -p MemorySwapMax=0 -p CPUQuota=250% timeout 170 .venv/bin/python -Bu "$D/check_data.py"

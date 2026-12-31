@@ -1,0 +1,27 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+if [[ $# -lt 2 || $# -gt 4 ]]; then
+  echo "Usage: $0 CANDIDATE.gguf replay-NN [EXPECTED_SHA256] [proof]" >&2
+  exit 2
+fi
+candidate=$(realpath -e -- "$1")
+job=$2
+mode=${4:-normal}
+cd "$(dirname "$0")"
+[[ $job =~ ^replay-[0-9]+$ && ! -e $job && ! -e $job.log && $mode =~ ^(normal|proof)$ ]] || { echo "Use an unused replay-NN job name and normal or proof mode" >&2; exit 2; }
+sha256sum --quiet -c command.sha256
+pin=$(./admit "$candidate" "${3-}")
+echo "candidate $pin"
+./quota
+mkdir "$job"
+printf %s "$candidate" > "$job/path"
+echo "$pin" > "$job/pin"
+cp command.sha256 "$job/"
+JW=$HOME/.codex/skills/jobwatch/jobwatch.py
+python3 "$JW" start --job "$job" --project bitdraft --thread "${CODEX_THREAD_ID:?}" --group gpu --memory 13G \
+  --cmd "timeout -k 3s 95s taskset -c 4-6 ./run $job $mode" --cwd "$PWD" --log "$PWD/$job.log" \
+  --done "REPLAY_OK $job" --fail 'Traceback|out of memory|CUDA error|Assertion .* failed' --deadline 110s --stall 75s --poll 3s --inbox-only
+python3 "$JW" wait --job "bitdraft:$job"
+grep -Fx "REPLAY_OK $job" "$job.log"
+cat "$job/summary.txt"

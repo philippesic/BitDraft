@@ -1,0 +1,12 @@
+32b75fbb4e67f38fa30a0c0dc088fea51097a968b13370b28134cae3043980e3  lib/libllama.so.1
+a2b3eb2bd902ea408a1b77d4f1f8b0103a60bec31d31dfa6be293f2149a75f6d  probe/libllama.so.1
+33a06a9a877b377b826dbbd59c88e229d58fb410343cb9a4c7e415c0f6c6b74b  ../layer-rescue/witness.so
+cd24d18e24fb54dc6e24d7a6fdffe6f1319a87ea150c0eabc0da3cc572b84282  ../compact-hybrid/w1a8-last-Q4_K.gguf
+29bae7edd6fec78d427db3e9160404ab2268c74ae56add2c66980e8cef1e3d26  w1a8-down-Q4_K.gguf
+e2c917f9135effba08d5105f1c438a8b55b2f28ebd6016915a51b3fad2f579d8  w1a8-up_down-Q4_K.gguf
+99c00120a8f98959dc3013d39d2e6be618bcd58c57a7a68223a667c1cf7430cb  panel.py
+c7664e9f126f579705011cdb7d88f9c56716d4eac09dda2992466e8303c50c04  ../integrated/models.sha256
+6bde139bb1da101e6acbbd9bc8c25f470032ed097c456783e387a4da2a36c952  ../integrated/runtime.sha256
+b17dfd56f4fc3f954ce984557ade43e744bd36f99054e5c357513e0fc82d4cea  ../final-projections/receipts.sha256
+2bf602d96cec32212f3c0bda76a0e22798eb5c740674ccfd24365336b1047244  ../compact-hybrid/receipts.sha256
+1286e30f4495a185f8266b99582f8405749546271567df0af43be9439a4640fc  ../raw-head-live/receipts.sha256

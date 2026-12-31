@@ -1,0 +1,15 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/../../.."
+W=$PWD/artifacts/recovery/official-writer
+JW=$HOME/.codex/skills/jobwatch/jobwatch.py
+name=ow-$1
+shift
+[[ "$name" =~ ^ow-[a-zA-Z0-9_-]+$ && "$1" =~ ^(generate|replay|smoke)$ && ! -e "$W/$name.log" ]]
+printf -v cmd '%q ' "$W/run" "$@"
+python3 "$JW" start --job "$name" --project bitdraft --thread glimmer-official-writer --group gpu \
+    --cwd "$PWD" --cmd "timeout -k 5 540 $cmd" --log "$W/$name.log" \
+    --stall 3m --deadline 10m --fail 'out of memory|Traceback' --done 'writer complete' --inbox-only
+python3 "$JW" wait --job "bitdraft:$name"
+grep -q '^writer complete$' "$W/$name.log"

@@ -1,0 +1,9 @@
+efa2c7919b4ca3fdd30635646b8279dd7befe667a2cc879cc4f1a6ca6bd0d453  ../width-training/inputs.sha256
+783cbbfc807e8a4508564837f4fdffa8dfbdc6e62e5f66bf7595bdde604ec926  ../width-training/verification.sha256
+201813b042d86457fb19e50508088b2314a5c45c3690859e1692becda4d691a8  ../width-training/witness.py
+7d5adb10af5c84b288dec1440a0fe57ed3e5ce1e10c8f49e947cffe976e6cfaa  ../width-training/checks.log
+9076e2e6c6835e829cbe1acb424808908066d184034f7b4e7f00fcc7c7803b74  ../trainer/dflash2_calibration.py
+4d522e3e9807468641536ca6f94263bbe48685477753b02f09cdd8cd393406cf  ../trainer/dflash2_gguf.py
+d10b3de91285034232dec4efa1be7383b85dbe590e891beeea489a8d91e30514  ../../../bitdraft/io.py
+1631069d3bdb2b7ebb900efd23b5f6c5d9a8436314140be863bbd7d4db0c35cc  ../../../bitdraft/clock.py
+0dbb346517f9bffcf8ad99b803a1648dae264e359bbdcdd80f5ba273bef0b9a0  ../../../bitdraft/model/weights.py

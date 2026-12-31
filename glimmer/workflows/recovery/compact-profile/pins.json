@@ -1,0 +1,162 @@
+{
+  "/home/philip/BitDraft/artifacts/recovery/compact/matched-Q4_K.gguf": [
+    [
+      794131,
+      1883987296,
+      1798711438933532773
+    ],
+    "6cba597f004e80a093780cfbddce3f9a9e928410793ccf41b1230eb62ca9bbfa"
+  ],
+  "/home/philip/BitDraft/artifacts/recovery/compact/w1a8-Q4_K.gguf": [
+    [
+      787211,
+      1014186752,
+      1798711293699161585
+    ],
+    "5f6cae81ef23e5de3b08ca03c2b7c8cbeac4f9bf3c94cbeda3951638a80599d7"
+  ],
+  "/home/philip/BitDraft/artifacts/recovery/compression/native-input.bin": [
+    [
+      57570263,
+      1065140,
+      1798711014368378891
+    ],
+    "105aa9085ff9b56c0ae35bd39dd306c0ce3a24a8a8c8778e227fd509c165b092"
+  ],
+  "/home/philip/BitDraft/artifacts/recovery/native/build/bin/llama-server": [
+    [
+      58459451,
+      30752,
+      1798705455072555291
+    ],
+    "df167edc306db9a1afeb6048417f30f2470e7ecc2fe00149e8fd3f3da55fe1ec"
+  ],
+  "/home/philip/BitDraft/artifacts/recovery/native/build/bin/libggml-base.so.1.3.0": [
+    [
+      58459028,
+      1034936,
+      1798705024309768550
+    ],
+    "1c11fa3760fe3148364467a688bd19ace0b3818f349c06005e4fa1df67b5ed5b"
+  ],
+  "/home/philip/BitDraft/artifacts/recovery/native/build/bin/libllama-server-impl.so": [
+    [
+      58459416,
+      8675712,
+      1798705455029967265
+    ],
+    "8c71ec0299dde869d79996fbac98f3dc936d42c0ea9116edb61dd658604b52b9"
+  ],
+  "/home/philip/BitDraft/artifacts/recovery/native/build/bin/libllama-bench-impl.so": [
+    [
+      58459422,
+      485584,
+      1798705425158547324
+    ],
+    "ddbd480abb3a1929684efb44f860c388692d300933960ffb68b2c4c32af04c1f"
+  ],
+  "/home/philip/BitDraft/artifacts/recovery/native/build/bin/libllama-quantize-impl.so": [
+    [
+      58459428,
+      118432,
+      1798705425298863447
+    ],
+    "65d992ec21c0bd63afd4157fed0f9df1ad8612b0f186741e855b6267e9f71f5b"
+  ],
+  "/home/philip/BitDraft/artifacts/recovery/native/build/bin/libllama-batched-bench-impl.so": [
+    [
+      58459418,
+      44192,
+      1798705424883893513
+    ],
+    "5f9fac2b872d72655f742aa4ea8a29759a6cdd597d068d5ab5dab2694b5abb1f"
+  ],
+  "/home/philip/BitDraft/artifacts/recovery/native/build/bin/libllama-completion-impl.so": [
+    [
+      58459424,
+      143360,
+      1798705425209373931
+    ],
+    "590b9a3b880484733ee4c3d3bd72f08a1e8123ce0fe5aa09ed81112eb04aa9fe"
+  ],
+  "/home/philip/BitDraft/artifacts/recovery/native/build/bin/libmtmd.so.1.2.0": [
+    [
+      58459381,
+      3789808,
+      1798705454909965435
+    ],
+    "3677297d4216f96e2e3371358132362bd25f5fb327efe640b762917a80bff08a"
+  ],
+  "/home/philip/BitDraft/artifacts/recovery/native/build/bin/libggml-cpu.so.1.3.0": [
+    [
+      58459047,
+      1766632,
+      1798705339530444728
+    ],
+    "06bb10b9508828efc92d5619fd8425f25e7e15571d062fbf20b0c107d619339b"
+  ],
+  "/home/philip/BitDraft/artifacts/recovery/native/build/bin/libggml-cuda.so.1.3.0": [
+    [
+      58459042,
+      89372952,
+      1798705345094291190
+    ],
+    "9c965068dfffd5d5b5af0cf7fe3c887b6cf7827643d14d7e9e264ad1d3b66922"
+  ],
+  "/home/philip/BitDraft/artifacts/recovery/native/build/bin/libllama-perplexity-impl.so": [
+    [
+      58459426,
+      167992,
+      1798705425256917474
+    ],
+    "8299613de9266c9b5ed7f3a1134d7893b4765ee55cdbefe2d258cfb7d331e919"
+  ],
+  "/home/philip/BitDraft/artifacts/recovery/native/build/bin/libllama-fit-params-impl.so": [
+    [
+      58459444,
+      43672,
+      1798705427515683248
+    ],
+    "3c2ddff7941440c976571186bc85fd07003d9caca368f5496cf21971175ea09b"
+  ],
+  "/home/philip/BitDraft/artifacts/recovery/native/build/bin/libllama.so.1.2.0": [
+    [
+      58459292,
+      6734776,
+      1798705454848964505
+    ],
+    "e6f0d92fcb9e4678c231d9bf7b7f28bb17592e11a0a82624d8a7b653b32a3816"
+  ],
+  "/home/philip/BitDraft/artifacts/recovery/native/build/bin/libllama-common.so.1.2.0": [
+    [
+      58459374,
+      7648072,
+      1798705454946965999
+    ],
+    "949b8579523c13f00018e88847a14ad776d0d9cf7633289f1a5d13bab07d1eed"
+  ],
+  "/home/philip/BitDraft/artifacts/recovery/native/build/bin/libllama-cli-impl.so": [
+    [
+      58459441,
+      266848,
+      1798705426455671529
+    ],
+    "4f84a5c5f758b1d6c50d9ebfce14a6e1245a428c018a72089ef886f9a5c73e06"
+  ],
+  "/home/philip/BitDraft/artifacts/recovery/native/build/bin/libggml.so.1.3.0": [
+    [
+      58459052,
+      59552,
+      1798705345128936727
+    ],
+    "4fafedf2df14c785dda7bf0f362fbc28bb7b8c285cfbb46b98fe4a5fb8fafdeb"
+  ],
+  "/home/philip/BitDraft/artifacts/glimmer-pilot/Muse-Glimmer-1.5-30B-GSQ-RCO-IQ3_XXS.gguf": [
+    [
+      57161314,
+      12627774976,
+      1798705839586830203
+    ],
+    "744d7b43e7b256047920671588dc3e6ad6fb23b99f5cc68e512cfc856c620762"
+  ]
+}

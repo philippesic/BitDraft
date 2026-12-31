@@ -1,0 +1,3 @@
+#!/bin/bash
+set -euo pipefail
+timeout 8 python3 ../astra_remaining.py | python3 -c 'import ast,sys; d=ast.literal_eval(sys.stdin.read()); print(d); sys.exit(0 if d["primary"]>=10 else 10)'

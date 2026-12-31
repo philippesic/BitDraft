@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Glimmer · selector contribution</title>
+<style>
+:root{color-scheme:light dark}
+body{margin:0;font:14px/1.45 var(--font-sans,system-ui);color:var(--foreground,CanvasText)}
+header{font-weight:650;font-size:16px}
+p,footer{font-size:13px;margin:6px 0;color:var(--muted-foreground,inherit)}
+nav{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0}
+select{font:inherit;font-size:13px;background:var(--secondary,Field);color:inherit;border:1px solid var(--border,#8886);padding:5px;border-radius:5px}
+section{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:10px 12px;font-size:13px;margin:12px 0}
+i{height:13px;display:block;background:var(--chart-2,#169481);border-radius:2px}
+b{font-variant-numeric:tabular-nums;text-align:right}
+section div{background:var(--secondary,#8882);border-radius:2px}
+footer{border-top:1px solid var(--border,#8886);margin-top:12px;padding-top:10px}
+@media(max-width:420px){section{gap:9px 6px;font-size:12px}select{padding:4px;font-size:12px}nav{gap:4px}}
+</style>
+<header>How many correct draft tokens does the selector add?</header>
+<nav><select aria-label="Checkpoint" id="model"><option>Raw</option><option>Step 1</option><option>Step 2</option></select>
+<select aria-label="Draft depth" id="depth"><option value="5">Depth 5</option><option value="3">Depth 3</option></select>
+<select aria-label="Synthetic prompt" id="stream"><option value="all">All prompts</option><option value="leaves">Short</option><option value="padded">Padded</option><option value="long">Long thinking</option></select></nav>
+<main aria-live="polite">
+<p id="count"></p>
+<section>
+<span>Highest logit per slot</span><div><i style="background:var(--chart-1,#5482c7)"></i></div><b></b>
+<span>Learned selector</span><div><i></i></div><b></b>
+<span>Perfect top-16 picks</span><div><i style="background:var(--chart-3,#b4813c)"></i></div><b></b>
+</section>
+<div id="effect"></div><p id="miss"></p>
+</main>
+<footer>RTX 5080 · Synthetic NVFP4 captures with overlapping starts. Each prefix stops at its first error. Perfect picks use the answer to show the limit of the same candidate lists. This measures offline agreement only.</footer>
+<script>
+const data=DATA_HERE;
+const el=id=>document.getElementById(id);
+function update(){
+const d=Number(el('depth').value), [n,u,s,b,h,inList,out]=data[el('model').value][d][el('stream').value];
+el('count').textContent=n+' starts × '+d+' slots · '+n*d+' possible prefix tokens';
+document.querySelectorAll('i').forEach((bar,i)=>{const v=[u,s,b][i];bar.style.width=(100*v/(n*d))+'%';document.querySelectorAll('b')[i].textContent=v});
+el('effect').textContent='Selector gain '+(s>u?'+':'')+(s-u)+' tokens. Perfect selection could add '+(b-s)+' more.';
+el('miss').textContent='Full matches '+h+' of '+n+'. At the first miss, the answer was in the top 16 for '+inList+' starts and absent for '+out+'.';
+}
+document.querySelectorAll('select').forEach(x=>x.onchange=update);update();
+</script></html>

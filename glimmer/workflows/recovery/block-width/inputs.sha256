@@ -1,0 +1,7 @@
+d09b223cc82a56ed251a1e6e6b97da872330fede048d12eefe5de21270b04a94  ../reviewed-projection/source_rows.py
+7c1cdd003d6b8af35a49e6d942130db70a876e766aa02e41845a5e1e07c25b6d  ../reviewed-projection/witness.py
+7be4ffa57e57b4c42b52686c7cdd948aaecb0b7415b5cebbdbb89e878a21f482  ../reviewed-projection/geometry.py
+837e1c971775f672ffa850da85d2f75f61a80d9f80f38c36c0edda3fe20e009b  ../reviewed-projection/plan.json
+a66dcaa13f375ee6020c66bc1021f49ace86f1817a661abae5f6e09c5496b852  ../reviewed-projection/synth01.json
+7649ad96f205c9c68a91a68dd6b156a3aeb753a3e3467b6a206353d5abe73ffc  ../reviewed-projection/dependencies.sha256
+612693ccd40cdd64807b72fdd27c4d7ce5374f2c6436ba7f8ffa6d46cbaed782  ../official-run/env

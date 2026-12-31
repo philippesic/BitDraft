@@ -1,0 +1,11 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/../../.."
+R=$PWD/artifacts/recovery
+D=$R/packed-writer
+export CUDA_VISIBLE_DEVICES="" HF_HUB_OFFLINE=1 PYTHONDONTWRITEBYTECODE=1
+export OMP_WAIT_POLICY=PASSIVE OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1 RAYON_NUM_THREADS=1
+export TMPDIR="$D" TORCHINDUCTOR_CACHE_DIR="$D/inductor"
+export PYTHONPATH="$D:$R/int8-store:$R/train-input:$R/official-run/deps:$R/writer:$R:$PWD"
+exec taskset -c 0,1 .venv/bin/python -B -u "$@"

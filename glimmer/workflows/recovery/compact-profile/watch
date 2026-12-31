@@ -1,0 +1,7 @@
+set -euo pipefail
+jw=$HOME/.codex/skills/jobwatch/jobwatch.py
+job=$1
+limit=$2
+shift 2
+python3 "$jw" start --job "$job" --project compact --group gpu --thread "$CODEX_THREAD_ID" --memory 18G --cmd "ulimit -c 0 && timeout -k 5 $limit ../../../.venv/bin/python -Bu profile_run.py $job $*" --cwd "$PWD" --log "$PWD/$job.log" --metric 'step=step=([0-9]+)' --stall 90s --deadline "$((limit+10))s" --done PROFILE_DONE --fail 'Traceback|out of memory' --inbox-only
+python3 "$jw" wait --job compact:"$job"

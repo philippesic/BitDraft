@@ -1,0 +1,8 @@
+d370e7e1a1d43d85b85d66d80403ac2fcfe2e8a79fe7d4bdf09713817aa14dd4  /home/philip/BitDraft/artifacts/recovery/hunts/batch/nonunified.so
+b23939970af155c2d807b791fca9f27daccffe3cef6456202b6f1c0833322d05  /home/philip/BitDraft/artifacts/recovery/hunts/batch/fattn.cu.o
+14531aa35572ca661d2296bcef5c4855527dab47d3ebf73dbd031b442aff4393  /home/philip/BitDraft/artifacts/recovery/hunts/batch/fattn-vec-instance-f16-f16.cu.o
+d8e25e069f33bfbff516b63bae7d3e87a382a58149813cd538fbd129ec63166e  /home/philip/BitDraft/artifacts/recovery/hunts/verify/stock/ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/mm.cu.o
+ffb320b88b629443c04f9e7aa2837f688c0a9f02b5a592dffd6509566af23802  /home/philip/BitDraft/artifacts/recovery/hunts/batch-tiled/libggml-cuda.so.1
+d370e7e1a1d43d85b85d66d80403ac2fcfe2e8a79fe7d4bdf09713817aa14dd4  /home/philip/BitDraft/artifacts/recovery/hunts/batch-tiled/nonunified.so
+66a3e7d32ce90643b1ace8d6ec22282952ec9e5fe52ca27ec318ecd538e7186b  /home/philip/BitDraft/artifacts/recovery/hunts/batch-tiled/batch-tiled.patch
+ef7c5fd9dcc672a9ed98862009618fae2024cccee064fab8f9a17daef6ad58f0  /home/philip/BitDraft/artifacts/qwen4/runtime-dc/build/bin/llama-server

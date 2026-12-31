@@ -1,0 +1,11 @@
+#!/bin/bash
+set -euo pipefail
+D=artifacts/recovery/train-profile
+JW="$HOME/.codex/skills/jobwatch/jobwatch.py"
+[[ "$1" == wide || "$1" == narrow || "$1" == activation ]] && [[ "$2" =~ ^[a-z0-9-]+$ ]] || exit 2
+[[ ! -e "$D/$2.json" && ! -e "$D/$2.log" ]] || exit 3
+dependency=()
+if [[ -n "${3:-}" ]]; then dependency=(--after "glimmer-prof-$3"); fi
+"$D/run" check
+python3 "$JW" start "${dependency[@]}" --project bitdraft --job "glimmer-prof-$2" --thread "$T3CODE_THREAD_ID" --cwd "$PWD" --cmd "timeout -k 5s 110s $D/run $1 $2" --log "$D/$2.log" --memory 18G --poll 3s --stall 90s --deadline 2m --done 'profile complete' --fail 'Traceback|out of memory' --inbox-only
+python3 "$JW" wait --job "bitdraft:glimmer-prof-$2"

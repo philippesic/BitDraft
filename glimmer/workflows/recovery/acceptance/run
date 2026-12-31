@@ -1,0 +1,9 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+here=$(cd "$(dirname "$0")" && pwd)
+cd "$here/../../.."
+export PYTORCH_ALLOC_CONF=expandable_segments:True HF_HUB_OFFLINE=1 HF_HOME="$here/hf" PYTHONDONTWRITEBYTECODE=1
+export PYTHONPATH="$here/../official-run/deps:$here/../writer:$PWD" PYTHONHASHSEED=0
+export OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=2
+exec ionice -c 3 timeout -k 5s 225s nice -n 15 .venv/bin/python -B -u "$here/diagnose.py" "$@"

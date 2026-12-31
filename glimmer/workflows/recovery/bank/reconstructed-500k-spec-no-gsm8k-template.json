@@ -1,0 +1,1497 @@
+{
+  "_gsm8k_included": false,
+  "_recovery_status": "TEMPLATE_BLOCKED_ON_MISSING_TARGET_TOKENIZER_AND_EXCLUSIONS",
+  "conventions": [
+    "native",
+    "native",
+    "native",
+    "json",
+    "markdown"
+  ],
+  "dev_permille": 0,
+  "dev_quotas": {},
+  "exclusions": [
+    {
+      "MISSING": "split-audit-1227/train-exclusions.json",
+      "required_13_sha256": "dc75941ff84b1ec5974e19e5d6d8e6c8a5461a2e5f1af1d47591162e6e7d51bd"
+    },
+    {
+      "MISSING": "suite13/exclusions.json",
+      "required_13_sha256": "ec9eeedb2bdd246f850d409b50c480db85cb9c425c3d73c1c8f65a0c5bfac646"
+    },
+    {
+      "MISSING": "suite13-428-v2-ready/exclusions.json"
+    },
+    {
+      "MISSING": "heldout24 legacy digests (retained-he4broad-original/teacher-mount/exclusions.json)",
+      "required_historical_sha256": "987919b0..."
+    }
+  ],
+  "gate": [
+    {
+      "bytes": 10997874,
+      "path": "recovery/eval/reconstructed/update-gate-frozen/gate-texts.jsonl",
+      "sha256": "41452242dc15f4bd007206da910fa620945e4b74c1e87c4f4904a0675f5b7083"
+    },
+    {
+      "MISSING": "overnight-1226/protection/text.jsonl",
+      "required_13_sha256": "1bbd79fb1562e8c24040356b523bd55f78e1688b59fed8b18503be22dd0d8de3"
+    },
+    {
+      "bytes": 156659,
+      "path": "recovery/eval/reconstructed/frozen-original/text.jsonl",
+      "sha256": "b866c21588c61efe87ad7c83d4a7e500863b5a7b55e9fca4a8374135969566b2"
+    },
+    {
+      "MISSING": "overnight-1226/bank1/extra.jsonl",
+      "required_13_sha256": "5801db2c2ea1ba9cff21b7e1c18310dfbc106476ddd4b724218f07f0e852a305"
+    },
+    {
+      "MISSING": "suite13/texts.jsonl (public subset reconstructed at artifacts/suite13-public/public-texts.jsonl; private DEV/authored subset missing)",
+      "required_13_sha256": "22702b8a967bff26605239e9e5df4ad74c2a777154b647294438f7b9250b3cd2"
+    },
+    {
+      "MISSING": "suite13-428-v2-ready/texts.jsonl"
+    }
+  ],
+  "maximum_input_tokens": 16384,
+  "output_caps": {
+    "agentic": 768,
+    "code": 768,
+    "conversation": 512,
+    "default": 512,
+    "documents": 512,
+    "multilingual": 512,
+    "reasoning": 512,
+    "structured": 512,
+    "tools": 512,
+    "writing": 768
+  },
+  "production": {
+    "calibration_quotas": {
+      "agentic/*": 8,
+      "code/*": 12,
+      "conversation/*": 10,
+      "documents/*": 6,
+      "multilingual/*": 6,
+      "reasoning/*": 10,
+      "structured/*": 4,
+      "tools/*": 4,
+      "writing/*": 4
+    },
+    "max_total_tokens": 18432,
+    "reserve_per_quota": 0,
+    "stage_size": 1000,
+    "stages": 500,
+    "thinking_output_cap": 2048,
+    "thinking_per_stage": 200
+  },
+  "quotas": {
+    "agentic/*": 120,
+    "code/*": 200,
+    "conversation/*": 150,
+    "documents/*": 100,
+    "multilingual/*": 80,
+    "reasoning/*": 150,
+    "structured/*": 40,
+    "tools/*": 80,
+    "writing/*": 80
+  },
+  "sampled": {
+    "share": 0.25,
+    "temperature": 0.7,
+    "top_p": 0.9
+  },
+  "schema": "retrain-bank-v2",
+  "seed": 13001,
+  "sources": [
+    {
+      "artifact": {
+        "bytes": 221813371,
+        "path": "sources/nemotron-v2/data/code-00001-of-00002.parquet",
+        "sha256": "13f27d0c2e84e60c22641ad7ffbeb6117ea1e7be24de12546e768db9e82fae3f"
+      },
+      "kind": "nemotron",
+      "license": "cc-by-4.0/odc-by rows",
+      "limit": 90000,
+      "repository": "nvidia/Nemotron-Post-Training-Dataset-v2",
+      "revision": "5c89e01dd720ae0f4058445ed49c5fb68a03c76e"
+    },
+    {
+      "artifact": {
+        "bytes": 222127279,
+        "path": "sources/nemotron-v2/data/code-00000-of-00002.parquet",
+        "sha256": "939438295743dcf850ded2ca61b9996c1f66ac2793f92227b7f052c874066c35"
+      },
+      "kind": "nemotron",
+      "license": "cc-by-4.0/odc-by rows",
+      "limit": 90000,
+      "repository": "nvidia/Nemotron-Post-Training-Dataset-v2",
+      "revision": "5c89e01dd720ae0f4058445ed49c5fb68a03c76e"
+    },
+    {
+      "artifact": {
+        "bytes": 90128158,
+        "path": "sources/oss-instruct/train-00000-of-00001.parquet",
+        "sha256": "7bd6092e9940aedebe31f7049c460ba1549a920de5cb4b9bb36b0093cd51fc93"
+      },
+      "kind": "oss-instruct",
+      "license": "odc-by",
+      "limit": 55000,
+      "repository": "bigcode/self-oss-instruct-sc2-exec-filter-50k",
+      "revision": "356bb069eee815daa6e23e9a282eeefe1490ad44"
+    },
+    {
+      "artifact": {
+        "bytes": 133476478,
+        "path": "sources/opencodeinstruct/data/train-00000-of-00050.parquet",
+        "sha256": "342757e0c6b706c8f68cf0a867ead5c417d0273726453dbcfc934f5c3c6ca891"
+      },
+      "kind": "opencodeinstruct",
+      "license": "cc-by-4.0",
+      "limit": 50000,
+      "repository": "nvidia/OpenCodeInstruct",
+      "revision": "8f3ba5bafe4d6e8db46082cf7ae6741bc370604d"
+    },
+    {
+      "artifact": {
+        "bytes": 39516251,
+        "path": "sources/oasst1/train-00000-of-00001-b42a775f407cee45.parquet",
+        "sha256": "bbfadf5ed1278ba2208c837fdcad865adf65f5df55d80abadab2745db13fcb5e"
+      },
+      "kind": "oasst1",
+      "license": "apache-2.0",
+      "limit": 10000,
+      "repository": "OpenAssistant/oasst1",
+      "revision": "fdf72ae0827c1cda404aff25b6603abec9e3399b"
+    },
+    {
+      "artifact": {
+        "bytes": 54370156,
+        "path": "sources/oasst2-trees/2023-11-05_oasst2_ready.trees.jsonl.gz",
+        "sha256": "7a886a16ccfc1173c4f00a6897523e3c95b2785a86ee44a18a98f4f2807ee29b"
+      },
+      "kind": "oasst2-trees",
+      "license": "apache-2.0",
+      "limit": 20000,
+      "repository": "OpenAssistant/oasst2",
+      "revision": "179dd21fc55192153d94adb0e0ce8f69e222bf75"
+    },
+    {
+      "artifact": {
+        "bytes": 258213393,
+        "path": "sources/nemotron-v2/data/chat-00009-of-00012.parquet",
+        "sha256": "07ea5d70a45c298c38fd518ecb8f4d8834b83ca58cff93f0f10a91874302b6f4"
+      },
+      "kind": "nemotron",
+      "license": "cc-by-4.0/odc-by rows",
+      "limit": 55000,
+      "repository": "nvidia/Nemotron-Post-Training-Dataset-v2",
+      "revision": "5c89e01dd720ae0f4058445ed49c5fb68a03c76e"
+    },
+    {
+      "artifact": {
+        "bytes": 141322814,
+        "path": "sources/nemotron-v2/data/chat-00000-of-00012.parquet",
+        "sha256": "fdab6d8a28756ccbd5a41158191271f70e6a78699e2ae00e4de6c0b680f56192"
+      },
+      "kind": "nemotron",
+      "license": "cc-by-4.0/odc-by rows",
+      "limit": 55000,
+      "repository": "nvidia/Nemotron-Post-Training-Dataset-v2",
+      "revision": "5c89e01dd720ae0f4058445ed49c5fb68a03c76e"
+    },
+    {
+      "artifact": {
+        "bytes": 200351874,
+        "path": "sources/nemotron-v2/data/chat-00001-of-00012.parquet",
+        "sha256": "fd4a524e745c5c6da029efae323e864d11388bad2da01453a03bb033c970cdba"
+      },
+      "kind": "nemotron",
+      "license": "cc-by-4.0/odc-by rows",
+      "limit": 55000,
+      "repository": "nvidia/Nemotron-Post-Training-Dataset-v2",
+      "revision": "5c89e01dd720ae0f4058445ed49c5fb68a03c76e"
+    },
+    {
+      "artifact": {
+        "bytes": 258973528,
+        "path": "sources/nemotron-v2/data/chat-00002-of-00012.parquet",
+        "sha256": "efeca0dac8ef8cde4ec4c11be169d56c4b6d6edf0dc62fe513cff73251783382"
+      },
+      "kind": "nemotron",
+      "license": "cc-by-4.0/odc-by rows",
+      "limit": 55000,
+      "repository": "nvidia/Nemotron-Post-Training-Dataset-v2",
+      "revision": "5c89e01dd720ae0f4058445ed49c5fb68a03c76e"
+    },
+    {
+      "artifact": {
+        "bytes": 252647149,
+        "path": "sources/nemotron-v2/data/chat-00003-of-00012.parquet",
+        "sha256": "676cc86bb9e557974ea45328504f3554411128cc397f69d7a3e0399d61b5d16e"
+      },
+      "kind": "nemotron",
+      "license": "cc-by-4.0/odc-by rows",
+      "limit": 55000,
+      "repository": "nvidia/Nemotron-Post-Training-Dataset-v2",
+      "revision": "5c89e01dd720ae0f4058445ed49c5fb68a03c76e"
+    },
+    {
+      "artifact": {
+        "bytes": 231499612,
+        "path": "sources/nemotron-v2/data/chat-00004-of-00012.parquet",
+        "sha256": "2280cb63adc406ba25e8b50d21855ecf1e5c5f28c89125376cc77162b0eea832"
+      },
+      "kind": "nemotron",
+      "license": "cc-by-4.0/odc-by rows",
+      "limit": 55000,
+      "repository": "nvidia/Nemotron-Post-Training-Dataset-v2",
+      "revision": "5c89e01dd720ae0f4058445ed49c5fb68a03c76e"
+    },
+    {
+      "artifact": {
+        "bytes": 7000317929,
+        "path": "sources/nemotron-if-chat/data/chat_if.jsonl",
+        "sha256": "37f9ecc3c41dc5e97cfd6fca962a94afbc8713349900ea6f413c040df549ddb8"
+      },
+      "kind": "nemotron-if-chat",
+      "license": "cc-by-4.0/odc-by-1.0 rows",
+      "limit": 340000,
+      "repository": "nvidia/Nemotron-Instruction-Following-Chat-v1",
+      "revision": "83dcd3aded0d289b0bbc018d3f9af4c5dd4005df"
+    },
+    {
+      "artifact": {
+        "bytes": 94752457,
+        "path": "sources/nemotron-if-chat/data/structured_outputs.jsonl",
+        "sha256": "03e4cc9a657f9f193860d82fe49764acc6b298f6ce6811497412aa5a0181ec77"
+      },
+      "kind": "nemotron-if-chat",
+      "license": "cc-by-4.0/odc-by-1.0 rows",
+      "limit": 10000,
+      "repository": "nvidia/Nemotron-Instruction-Following-Chat-v1",
+      "revision": "83dcd3aded0d289b0bbc018d3f9af4c5dd4005df"
+    },
+    {
+      "artifact": {
+        "bytes": 84248748,
+        "path": "sources/orca-math/train-00000-of-00001.parquet",
+        "sha256": "38513af71b04e2f710c6cd98f750bf72a87b7a4da1804caaa76f898585c1cfaf"
+      },
+      "kind": "orca-math",
+      "license": "mit",
+      "limit": 65000,
+      "repository": "microsoft/orca-math-word-problems-200k",
+      "revision": "29255d1770cc4eac66e5e7fa378cba542c026350"
+    },
+    {
+      "artifact": {
+        "bytes": 169800930,
+        "path": "sources/nemotron-v2/data/stem-00001-of-00002.parquet",
+        "sha256": "04a8f69fec8989ebf95a598902b242412f43acc140b2333e8b570e4c0605a959"
+      },
+      "kind": "nemotron",
+      "license": "cc-by-4.0/odc-by rows",
+      "limit": 65000,
+      "repository": "nvidia/Nemotron-Post-Training-Dataset-v2",
+      "revision": "5c89e01dd720ae0f4058445ed49c5fb68a03c76e"
+    },
+    {
+      "artifact": {
+        "bytes": 2079503354,
+        "path": "sources/swe-rebench/trajectories.parquet",
+        "sha256": "14048dd1fcd22ce094b6e85f8a38f223a9ef1327031aaaad052804870212efa1"
+      },
+      "kind": "swe-rebench",
+      "license": "cc-by-4.0",
+      "limit": 15000,
+      "repository": "nebius/SWE-rebench-openhands-trajectories",
+      "revision": "35455389ab51bf5e2306bfd436ef72d0f98bf882"
+    },
+    {
+      "artifact": {
+        "bytes": 151791408,
+        "path": "sources/swe-hero/train-00000-of-00014.parquet",
+        "sha256": "5149ba06dc7bcfe2fc01a20036e35cd535fde91840253c15bc070d95cf217be6"
+      },
+      "kind": "swe-hero",
+      "license": "cc-by-4.0",
+      "limit": 3000,
+      "repository": "nvidia/SWE-Hero-openhands-trajectories",
+      "revision": "150bc119e52c647216fce285fd801f16b6fd745b"
+    },
+    {
+      "artifact": {
+        "bytes": 151548338,
+        "path": "sources/swe-hero/train-00001-of-00014.parquet",
+        "sha256": "93eea922fc3b77176541ff51e4a7774a910332008c99a885ec9dfe6c3a501803"
+      },
+      "kind": "swe-hero",
+      "license": "cc-by-4.0",
+      "limit": 3000,
+      "repository": "nvidia/SWE-Hero-openhands-trajectories",
+      "revision": "150bc119e52c647216fce285fd801f16b6fd745b"
+    },
+    {
+      "artifact": {
+        "bytes": 151438507,
+        "path": "sources/swe-hero/train-00002-of-00014.parquet",
+        "sha256": "82fa1c11dcb959bf7442a013202a0e2d0e13b010fa8f43a8374961734759fc59"
+      },
+      "kind": "swe-hero",
+      "license": "cc-by-4.0",
+      "limit": 3000,
+      "repository": "nvidia/SWE-Hero-openhands-trajectories",
+      "revision": "150bc119e52c647216fce285fd801f16b6fd745b"
+    },
+    {
+      "artifact": {
+        "bytes": 157662607,
+        "path": "sources/swe-hero/train-00003-of-00014.parquet",
+        "sha256": "8951f4d4d2e3fc4c3355fbce296a774320be92d9a1a06fc4fe40ed5c9efca58a"
+      },
+      "kind": "swe-hero",
+      "license": "cc-by-4.0",
+      "limit": 3000,
+      "repository": "nvidia/SWE-Hero-openhands-trajectories",
+      "revision": "150bc119e52c647216fce285fd801f16b6fd745b"
+    },
+    {
+      "artifact": {
+        "bytes": 157992475,
+        "path": "sources/swe-hero/train-00004-of-00014.parquet",
+        "sha256": "a086aea4c6e1336612cbe33ed381913aa2b3af8833b8f6880fc6b10f3f8c7f3f"
+      },
+      "kind": "swe-hero",
+      "license": "cc-by-4.0",
+      "limit": 3000,
+      "repository": "nvidia/SWE-Hero-openhands-trajectories",
+      "revision": "150bc119e52c647216fce285fd801f16b6fd745b"
+    },
+    {
+      "artifact": {
+        "bytes": 157021081,
+        "path": "sources/swe-hero/train-00005-of-00014.parquet",
+        "sha256": "368086731fbc2be0325504dea98b2da246748a741bf7407c14a469334365519b"
+      },
+      "kind": "swe-hero",
+      "license": "cc-by-4.0",
+      "limit": 3000,
+      "repository": "nvidia/SWE-Hero-openhands-trajectories",
+      "revision": "150bc119e52c647216fce285fd801f16b6fd745b"
+    },
+    {
+      "artifact": {
+        "bytes": 175925246,
+        "path": "sources/swe-hero/train-00006-of-00014.parquet",
+        "sha256": "a74b60b8eacdf5fe57b77dc90bcaf7498fc936d762c73e741d681e4c5089eaff"
+      },
+      "kind": "swe-hero",
+      "license": "cc-by-4.0",
+      "limit": 3000,
+      "repository": "nvidia/SWE-Hero-openhands-trajectories",
+      "revision": "150bc119e52c647216fce285fd801f16b6fd745b"
+    },
+    {
+      "artifact": {
+        "bytes": 168067123,
+        "path": "sources/swe-hero/train-00007-of-00014.parquet",
+        "sha256": "c4cbe1709237ba81499de533b90d0007578797bebf61be571eba42f7bd88d123"
+      },
+      "kind": "swe-hero",
+      "license": "cc-by-4.0",
+      "limit": 3000,
+      "repository": "nvidia/SWE-Hero-openhands-trajectories",
+      "revision": "150bc119e52c647216fce285fd801f16b6fd745b"
+    },
+    {
+      "artifact": {
+        "bytes": 171348241,
+        "path": "sources/swe-hero/train-00008-of-00014.parquet",
+        "sha256": "b523c6f9db86fc289d872558210db619b2ab3736f0592fdb4c56449efb4adc26"
+      },
+      "kind": "swe-hero",
+      "license": "cc-by-4.0",
+      "limit": 3000,
+      "repository": "nvidia/SWE-Hero-openhands-trajectories",
+      "revision": "150bc119e52c647216fce285fd801f16b6fd745b"
+    },
+    {
+      "artifact": {
+        "bytes": 208247441,
+        "path": "sources/swe-hero/train-00009-of-00014.parquet",
+        "sha256": "e608a33f616ce1c5322c6e72981fc78cf9eb4e56ac3ccf8950099e2bfac299d3"
+      },
+      "kind": "swe-hero",
+      "license": "cc-by-4.0",
+      "limit": 3000,
+      "repository": "nvidia/SWE-Hero-openhands-trajectories",
+      "revision": "150bc119e52c647216fce285fd801f16b6fd745b"
+    },
+    {
+      "artifact": {
+        "bytes": 245825405,
+        "path": "sources/swe-hero/train-00010-of-00014.parquet",
+        "sha256": "bf5e920077bf721832ab9fc34d1ea9275ed4cb8b5a2355bff2b6b2f598c199de"
+      },
+      "kind": "swe-hero",
+      "license": "cc-by-4.0",
+      "limit": 3000,
+      "repository": "nvidia/SWE-Hero-openhands-trajectories",
+      "revision": "150bc119e52c647216fce285fd801f16b6fd745b"
+    },
+    {
+      "artifact": {
+        "bytes": 163740812,
+        "path": "sources/swe-hero/train-00011-of-00014.parquet",
+        "sha256": "2f80d4bdba8ca57af6f8740ebc6185c1d691afd39c92430a2cc18cadb58f0f8e"
+      },
+      "kind": "swe-hero",
+      "license": "cc-by-4.0",
+      "limit": 3000,
+      "repository": "nvidia/SWE-Hero-openhands-trajectories",
+      "revision": "150bc119e52c647216fce285fd801f16b6fd745b"
+    },
+    {
+      "artifact": {
+        "bytes": 200489804,
+        "path": "sources/swe-hero/train-00012-of-00014.parquet",
+        "sha256": "529244ce0c3465c022565e8c6eeb3ef3d6b2981cabfb76dbed4f02c4f782722d"
+      },
+      "kind": "swe-hero",
+      "license": "cc-by-4.0",
+      "limit": 3000,
+      "repository": "nvidia/SWE-Hero-openhands-trajectories",
+      "revision": "150bc119e52c647216fce285fd801f16b6fd745b"
+    },
+    {
+      "artifact": {
+        "bytes": 140913929,
+        "path": "sources/swe-hero/train-00013-of-00014.parquet",
+        "sha256": "936b195ed11b2b9be2e60cf9cb274dfc2f31d07745cbd6144658da988ce295a9"
+      },
+      "kind": "swe-hero",
+      "license": "cc-by-4.0",
+      "limit": 3000,
+      "repository": "nvidia/SWE-Hero-openhands-trajectories",
+      "revision": "150bc119e52c647216fce285fd801f16b6fd745b"
+    },
+    {
+      "artifact": {
+        "bytes": 191425809,
+        "path": "sources/open-swe-traces/data/claudecode/qwen38_27b/scale-swe/train-00000-of-00007.parquet",
+        "sha256": "0ac6011072f14d7bb1eb30e8a216b390590fc7ca8d559b5d85039b47b30768a3"
+      },
+      "kind": "open-swe-traces",
+      "license": "cc-by-4.0",
+      "limit": 3000,
+      "repository": "nvidia/Open-SWE-Traces",
+      "revision": "ff9795fd83e47a856aacbbe8c3775ba5ec3100c8"
+    },
+    {
+      "artifact": {
+        "bytes": 176264963,
+        "path": "sources/open-swe-traces/data/claudecode/qwen38_27b/scale-swe/train-00001-of-00007.parquet",
+        "sha256": "45093be3784d1237308c7f34fd2439c1c38d878a1b2accf5312377f3dc2336cf"
+      },
+      "kind": "open-swe-traces",
+      "license": "cc-by-4.0",
+      "limit": 3000,
+      "repository": "nvidia/Open-SWE-Traces",
+      "revision": "ff9795fd83e47a856aacbbe8c3775ba5ec3100c8"
+    },
+    {
+      "artifact": {
+        "bytes": 187383428,
+        "path": "sources/open-swe-traces/data/claudecode/qwen38_27b/scale-swe/train-00002-of-00007.parquet",
+        "sha256": "3cdc1adda0929817729abb67b04b0d43cb6405c9606f78cd48ba716434253866"
+      },
+      "kind": "open-swe-traces",
+      "license": "cc-by-4.0",
+      "limit": 3000,
+      "repository": "nvidia/Open-SWE-Traces",
+      "revision": "ff9795fd83e47a856aacbbe8c3775ba5ec3100c8"
+    },
+    {
+      "artifact": {
+        "bytes": 196165246,
+        "path": "sources/open-swe-traces/data/claudecode/qwen38_27b/scale-swe/train-00003-of-00007.parquet",
+        "sha256": "eb8dee461596011f0d428c38d4c4fc7f11f7e465aed99141d64cf3f1eb2dd759"
+      },
+      "kind": "open-swe-traces",
+      "license": "cc-by-4.0",
+      "limit": 3000,
+      "repository": "nvidia/Open-SWE-Traces",
+      "revision": "ff9795fd83e47a856aacbbe8c3775ba5ec3100c8"
+    },
+    {
+      "artifact": {
+        "bytes": 183331499,
+        "path": "sources/open-swe-traces/data/claudecode/qwen38_27b/scale-swe/train-00004-of-00007.parquet",
+        "sha256": "f17fa83dc623110ca629d96ed7ca7ec344334e28a0fb73dc87a23463a95d355b"
+      },
+      "kind": "open-swe-traces",
+      "license": "cc-by-4.0",
+      "limit": 3000,
+      "repository": "nvidia/Open-SWE-Traces",
+      "revision": "ff9795fd83e47a856aacbbe8c3775ba5ec3100c8"
+    },
+    {
+      "artifact": {
+        "bytes": 182326678,
+        "path": "sources/open-swe-traces/data/claudecode/qwen38_27b/scale-swe/train-00005-of-00007.parquet",
+        "sha256": "bd1c5aaf907f74a4c0be18424cf70c5bcd455bc6f4e2b95970ed06102631ee7d"
+      },
+      "kind": "open-swe-traces",
+      "license": "cc-by-4.0",
+      "limit": 3000,
+      "repository": "nvidia/Open-SWE-Traces",
+      "revision": "ff9795fd83e47a856aacbbe8c3775ba5ec3100c8"
+    },
+    {
+      "artifact": {
+        "bytes": 8503470,
+        "path": "sources/open-swe-traces/data/claudecode/qwen38_27b/scale-swe/train-00006-of-00007.parquet",
+        "sha256": "6c60e4340385ec843f3388f2eed17f24666c593bea9412eb29704f52eea8c106"
+      },
+      "kind": "open-swe-traces",
+      "license": "cc-by-4.0",
+      "limit": 3000,
+      "repository": "nvidia/Open-SWE-Traces",
+      "revision": "ff9795fd83e47a856aacbbe8c3775ba5ec3100c8"
+    },
+    {
+      "artifact": {
+        "bytes": 171033386,
+        "path": "sources/open-swe-traces/data/opencode/qwen38_27b/scale-swe/train-00000-of-00007.parquet",
+        "sha256": "8ef67578b029c5ebaf32ef1f0552fded075a436131a8557071a296d199df3ab8"
+      },
+      "kind": "open-swe-traces",
+      "license": "cc-by-4.0",
+      "limit": 3000,
+      "repository": "nvidia/Open-SWE-Traces",
+      "revision": "ff9795fd83e47a856aacbbe8c3775ba5ec3100c8"
+    },
+    {
+      "artifact": {
+        "bytes": 181188713,
+        "path": "sources/open-swe-traces/data/opencode/qwen38_27b/scale-swe/train-00001-of-00007.parquet",
+        "sha256": "84e175372804cec38591c8512d01f9ab5f087a4bb6affb24d8e3f2060b679e33"
+      },
+      "kind": "open-swe-traces",
+      "license": "cc-by-4.0",
+      "limit": 3000,
+      "repository": "nvidia/Open-SWE-Traces",
+      "revision": "ff9795fd83e47a856aacbbe8c3775ba5ec3100c8"
+    },
+    {
+      "artifact": {
+        "bytes": 167304524,
+        "path": "sources/open-swe-traces/data/opencode/qwen38_27b/scale-swe/train-00002-of-00007.parquet",
+        "sha256": "d341d986079c51fee5aa7a3050fc1a8f4dfc31157fb4021ef607d266c0ce9b86"
+      },
+      "kind": "open-swe-traces",
+      "license": "cc-by-4.0",
+      "limit": 3000,
+      "repository": "nvidia/Open-SWE-Traces",
+      "revision": "ff9795fd83e47a856aacbbe8c3775ba5ec3100c8"
+    },
+    {
+      "artifact": {
+        "bytes": 185285689,
+        "path": "sources/open-swe-traces/data/opencode/qwen38_27b/scale-swe/train-00003-of-00007.parquet",
+        "sha256": "d0f72c5b6ed32c8d1f70fd4f788e62f555fc53444b9a60b3c9c376a3aec0bb13"
+      },
+      "kind": "open-swe-traces",
+      "license": "cc-by-4.0",
+      "limit": 3000,
+      "repository": "nvidia/Open-SWE-Traces",
+      "revision": "ff9795fd83e47a856aacbbe8c3775ba5ec3100c8"
+    },
+    {
+      "artifact": {
+        "bytes": 160822922,
+        "path": "sources/open-swe-traces/data/opencode/qwen38_27b/scale-swe/train-00004-of-00007.parquet",
+        "sha256": "fd223e67cec6794d1ebc068a2cc01d8cebef68e9cf072c1e96726f7af43aa5c9"
+      },
+      "kind": "open-swe-traces",
+      "license": "cc-by-4.0",
+      "limit": 3000,
+      "repository": "nvidia/Open-SWE-Traces",
+      "revision": "ff9795fd83e47a856aacbbe8c3775ba5ec3100c8"
+    },
+    {
+      "artifact": {
+        "bytes": 167500020,
+        "path": "sources/open-swe-traces/data/opencode/qwen38_27b/scale-swe/train-00005-of-00007.parquet",
+        "sha256": "8e44fc5b7f0181a1fdc126896efeb1e4480da41399089c068f9b9557b1198997"
+      },
+      "kind": "open-swe-traces",
+      "license": "cc-by-4.0",
+      "limit": 3000,
+      "repository": "nvidia/Open-SWE-Traces",
+      "revision": "ff9795fd83e47a856aacbbe8c3775ba5ec3100c8"
+    },
+    {
+      "artifact": {
+        "bytes": 34163612,
+        "path": "sources/open-swe-traces/data/opencode/qwen38_27b/scale-swe/train-00006-of-00007.parquet",
+        "sha256": "a0e8288f2a7f0b2eeea996ca2897c398f81b9b2a261e460cb51db6473c177b33"
+      },
+      "kind": "open-swe-traces",
+      "license": "cc-by-4.0",
+      "limit": 3000,
+      "repository": "nvidia/Open-SWE-Traces",
+      "revision": "ff9795fd83e47a856aacbbe8c3775ba5ec3100c8"
+    },
+    {
+      "artifact": {
+        "bytes": 202388618,
+        "path": "sources/open-swe-traces/data/openhands/qwen38_27b/scale-swe/train-00000-of-00006.parquet",
+        "sha256": "46a87ead9bfba64420ed0fd50aab2232e338425bce9a77eb27284b75c2d9f6a9"
+      },
+      "kind": "open-swe-traces",
+      "license": "cc-by-4.0",
+      "limit": 3000,
+      "repository": "nvidia/Open-SWE-Traces",
+      "revision": "ff9795fd83e47a856aacbbe8c3775ba5ec3100c8"
+    },
+    {
+      "artifact": {
+        "bytes": 198712710,
+        "path": "sources/open-swe-traces/data/openhands/qwen38_27b/scale-swe/train-00001-of-00006.parquet",
+        "sha256": "8755a630ea95c55c3d80b2e93d06cbbc4734b0246fadbc53d35bb30573eb5f1b"
+      },
+      "kind": "open-swe-traces",
+      "license": "cc-by-4.0",
+      "limit": 3000,
+      "repository": "nvidia/Open-SWE-Traces",
+      "revision": "ff9795fd83e47a856aacbbe8c3775ba5ec3100c8"
+    },
+    {
+      "artifact": {
+        "bytes": 206484391,
+        "path": "sources/open-swe-traces/data/openhands/qwen38_27b/scale-swe/train-00002-of-00006.parquet",
+        "sha256": "b5cdf332e2a72f40c373db86c96d8d6566469ad57181e6dbcb23f81cd223ef1b"
+      },
+      "kind": "open-swe-traces",
+      "license": "cc-by-4.0",
+      "limit": 3000,
+      "repository": "nvidia/Open-SWE-Traces",
+      "revision": "ff9795fd83e47a856aacbbe8c3775ba5ec3100c8"
+    },
+    {
+      "artifact": {
+        "bytes": 189145886,
+        "path": "sources/open-swe-traces/data/openhands/qwen38_27b/scale-swe/train-00003-of-00006.parquet",
+        "sha256": "b2e2ebf54eeaf0b3305815b174a2bfdc881afa7531ecf2d16654fb37d16ec052"
+      },
+      "kind": "open-swe-traces",
+      "license": "cc-by-4.0",
+      "limit": 3000,
+      "repository": "nvidia/Open-SWE-Traces",
+      "revision": "ff9795fd83e47a856aacbbe8c3775ba5ec3100c8"
+    },
+    {
+      "artifact": {
+        "bytes": 187226337,
+        "path": "sources/open-swe-traces/data/openhands/qwen38_27b/scale-swe/train-00004-of-00006.parquet",
+        "sha256": "2144173fdce204746185e097f994ea0fa8901039bc8c20243d89d437d08290cc"
+      },
+      "kind": "open-swe-traces",
+      "license": "cc-by-4.0",
+      "limit": 3000,
+      "repository": "nvidia/Open-SWE-Traces",
+      "revision": "ff9795fd83e47a856aacbbe8c3775ba5ec3100c8"
+    },
+    {
+      "artifact": {
+        "bytes": 5331866,
+        "path": "sources/open-swe-traces/data/openhands/qwen38_27b/scale-swe/train-00005-of-00006.parquet",
+        "sha256": "856523b426318512ca87a490a2142a73f4862b37694bf0360a2f7d62bb9d3789"
+      },
+      "kind": "open-swe-traces",
+      "license": "cc-by-4.0",
+      "limit": 3000,
+      "repository": "nvidia/Open-SWE-Traces",
+      "revision": "ff9795fd83e47a856aacbbe8c3775ba5ec3100c8"
+    },
+    {
+      "artifact": {
+        "bytes": 248283195,
+        "path": "sources/open-swe-traces/data/openhands/qwen38_27b/swe-rebench-v2/train-00000-of-00006.parquet",
+        "sha256": "2548e5d07c503475ac2f19bcd464b1dc3720a192eee5d5ea438871539f7048e0"
+      },
+      "kind": "open-swe-traces",
+      "license": "cc-by-4.0",
+      "limit": 3000,
+      "repository": "nvidia/Open-SWE-Traces",
+      "revision": "ff9795fd83e47a856aacbbe8c3775ba5ec3100c8"
+    },
+    {
+      "artifact": {
+        "bytes": 250115002,
+        "path": "sources/open-swe-traces/data/openhands/qwen38_27b/swe-rebench-v2/train-00001-of-00006.parquet",
+        "sha256": "00ca1b1b8c252a9e5f2f9ca3a16661f2b9e1601107de8c7fa5d7cccf2c73fa5b"
+      },
+      "kind": "open-swe-traces",
+      "license": "cc-by-4.0",
+      "limit": 3000,
+      "repository": "nvidia/Open-SWE-Traces",
+      "revision": "ff9795fd83e47a856aacbbe8c3775ba5ec3100c8"
+    },
+    {
+      "artifact": {
+        "bytes": 247498434,
+        "path": "sources/open-swe-traces/data/openhands/qwen38_27b/swe-rebench-v2/train-00002-of-00006.parquet",
+        "sha256": "22930d94142720ff5956801922cc38df5d60c44d3b875f68a8cb64ed652ec2b4"
+      },
+      "kind": "open-swe-traces",
+      "license": "cc-by-4.0",
+      "limit": 3000,
+      "repository": "nvidia/Open-SWE-Traces",
+      "revision": "ff9795fd83e47a856aacbbe8c3775ba5ec3100c8"
+    },
+    {
+      "artifact": {
+        "bytes": 250385580,
+        "path": "sources/open-swe-traces/data/openhands/qwen38_27b/swe-rebench-v2/train-00003-of-00006.parquet",
+        "sha256": "62f872793f813a270f0d90a173a46fa92a84d3aa46506bcd4abb075afee82fe3"
+      },
+      "kind": "open-swe-traces",
+      "license": "cc-by-4.0",
+      "limit": 3000,
+      "repository": "nvidia/Open-SWE-Traces",
+      "revision": "ff9795fd83e47a856aacbbe8c3775ba5ec3100c8"
+    },
+    {
+      "artifact": {
+        "bytes": 249940537,
+        "path": "sources/open-swe-traces/data/openhands/qwen38_27b/swe-rebench-v2/train-00004-of-00006.parquet",
+        "sha256": "4a3c6f9f437a95ecc4b7ce4535b77f12217c90d7ca0dfe37e67a44d79689dcf2"
+      },
+      "kind": "open-swe-traces",
+      "license": "cc-by-4.0",
+      "limit": 3000,
+      "repository": "nvidia/Open-SWE-Traces",
+      "revision": "ff9795fd83e47a856aacbbe8c3775ba5ec3100c8"
+    },
+    {
+      "artifact": {
+        "bytes": 56234939,
+        "path": "sources/open-swe-traces/data/openhands/qwen38_27b/swe-rebench-v2/train-00005-of-00006.parquet",
+        "sha256": "1710d09ff725428d48685c12c76c67d52fc4b7ea5bf4732f3ac66ce4f8743c0c"
+      },
+      "kind": "open-swe-traces",
+      "license": "cc-by-4.0",
+      "limit": 3000,
+      "repository": "nvidia/Open-SWE-Traces",
+      "revision": "ff9795fd83e47a856aacbbe8c3775ba5ec3100c8"
+    },
+    {
+      "artifact": {
+        "bytes": 184477181,
+        "path": "sources/open-swe-traces/data/sweagent/qwen38_27b/scale-swe/train-00000-of-00007.parquet",
+        "sha256": "3d56fcc432532ebf9956e9a085a47086830e335163378460c0cf56f69422b614"
+      },
+      "kind": "open-swe-traces",
+      "license": "cc-by-4.0",
+      "limit": 3000,
+      "repository": "nvidia/Open-SWE-Traces",
+      "revision": "ff9795fd83e47a856aacbbe8c3775ba5ec3100c8"
+    },
+    {
+      "artifact": {
+        "bytes": 185627726,
+        "path": "sources/open-swe-traces/data/sweagent/qwen38_27b/scale-swe/train-00001-of-00007.parquet",
+        "sha256": "e91bbcd92d5cb3691c36116ecda3f01959bb2b65d56cdef150abfee9cca6fedf"
+      },
+      "kind": "open-swe-traces",
+      "license": "cc-by-4.0",
+      "limit": 3000,
+      "repository": "nvidia/Open-SWE-Traces",
+      "revision": "ff9795fd83e47a856aacbbe8c3775ba5ec3100c8"
+    },
+    {
+      "artifact": {
+        "bytes": 183104367,
+        "path": "sources/open-swe-traces/data/sweagent/qwen38_27b/scale-swe/train-00002-of-00007.parquet",
+        "sha256": "4ba7871874767e6449c3c37acce30d1082ec6244afa04043ac02706afe67f28e"
+      },
+      "kind": "open-swe-traces",
+      "license": "cc-by-4.0",
+      "limit": 3000,
+      "repository": "nvidia/Open-SWE-Traces",
+      "revision": "ff9795fd83e47a856aacbbe8c3775ba5ec3100c8"
+    },
+    {
+      "artifact": {
+        "bytes": 185250837,
+        "path": "sources/open-swe-traces/data/sweagent/qwen38_27b/scale-swe/train-00003-of-00007.parquet",
+        "sha256": "d0b1af93a07a25a980c71caadfa3964aba4cfedc03abe533194990047c624984"
+      },
+      "kind": "open-swe-traces",
+      "license": "cc-by-4.0",
+      "limit": 3000,
+      "repository": "nvidia/Open-SWE-Traces",
+      "revision": "ff9795fd83e47a856aacbbe8c3775ba5ec3100c8"
+    },
+    {
+      "artifact": {
+        "bytes": 184672442,
+        "path": "sources/open-swe-traces/data/sweagent/qwen38_27b/scale-swe/train-00004-of-00007.parquet",
+        "sha256": "a5aad410878fc85e6f77a683d7123756c18b9b0e8a24c8eccb1276966a356508"
+      },
+      "kind": "open-swe-traces",
+      "license": "cc-by-4.0",
+      "limit": 3000,
+      "repository": "nvidia/Open-SWE-Traces",
+      "revision": "ff9795fd83e47a856aacbbe8c3775ba5ec3100c8"
+    },
+    {
+      "artifact": {
+        "bytes": 181978696,
+        "path": "sources/open-swe-traces/data/sweagent/qwen38_27b/scale-swe/train-00005-of-00007.parquet",
+        "sha256": "89347c057a56c1945c7335004ce405d3d5219787914c877b6e9ce3edfe936cae"
+      },
+      "kind": "open-swe-traces",
+      "license": "cc-by-4.0",
+      "limit": 3000,
+      "repository": "nvidia/Open-SWE-Traces",
+      "revision": "ff9795fd83e47a856aacbbe8c3775ba5ec3100c8"
+    },
+    {
+      "artifact": {
+        "bytes": 52392605,
+        "path": "sources/open-swe-traces/data/sweagent/qwen38_27b/scale-swe/train-00006-of-00007.parquet",
+        "sha256": "c03fd2b6118a2f51b2db13c99ae3547d56491580202255d0b318b37479754760"
+      },
+      "kind": "open-swe-traces",
+      "license": "cc-by-4.0",
+      "limit": 3000,
+      "repository": "nvidia/Open-SWE-Traces",
+      "revision": "ff9795fd83e47a856aacbbe8c3775ba5ec3100c8"
+    },
+    {
+      "artifact": {
+        "bytes": 854736749,
+        "path": "sources/nemotron-terminal/dataset_adapters/code.parquet",
+        "sha256": "739d3e13f14d10001832d0c49718a99f51ba1b5848df3e14b68189861bd99874"
+      },
+      "kind": "nemotron-terminal",
+      "license": "cc-by-4.0",
+      "limit": 20000,
+      "repository": "nvidia/Nemotron-Terminal-Corpus",
+      "revision": "67a3e039a1b07079c04dcf9d0d03fc5798e24fd9"
+    },
+    {
+      "artifact": {
+        "bytes": 1162984943,
+        "path": "sources/nemotron-terminal/dataset_adapters/swe.parquet",
+        "sha256": "90cd061d73ac56a4f83fa4b9e9eca3c6df9c655a3e3c5de7888cd4be319a4033"
+      },
+      "kind": "nemotron-terminal",
+      "license": "cc-by-4.0",
+      "limit": 20000,
+      "repository": "nvidia/Nemotron-Terminal-Corpus",
+      "revision": "67a3e039a1b07079c04dcf9d0d03fc5798e24fd9"
+    },
+    {
+      "artifact": {
+        "bytes": 76808989,
+        "path": "sources/nemotron-terminal/synthetic_tasks/skill_based/easy/data_processing/data_filtered.parquet",
+        "sha256": "ef34d9a0ba58dbcf6a598cf028ed6de2cd63670c5941e8c4f3c81b944c31e1b1"
+      },
+      "kind": "nemotron-terminal",
+      "license": "cc-by-4.0",
+      "limit": 4000,
+      "repository": "nvidia/Nemotron-Terminal-Corpus",
+      "revision": "67a3e039a1b07079c04dcf9d0d03fc5798e24fd9"
+    },
+    {
+      "artifact": {
+        "bytes": 82052503,
+        "path": "sources/nemotron-terminal/synthetic_tasks/skill_based/easy/data_querying/data_filtered.parquet",
+        "sha256": "b3beff8c8c877351cf7c97c5d2947bdf7c2c00a18be7240e315201fafe45d146"
+      },
+      "kind": "nemotron-terminal",
+      "license": "cc-by-4.0",
+      "limit": 4000,
+      "repository": "nvidia/Nemotron-Terminal-Corpus",
+      "revision": "67a3e039a1b07079c04dcf9d0d03fc5798e24fd9"
+    },
+    {
+      "artifact": {
+        "bytes": 83741178,
+        "path": "sources/nemotron-terminal/synthetic_tasks/skill_based/easy/data_science/data_filtered.parquet",
+        "sha256": "b8a1de95d97d20fb853e10e381b894710f5efc3b02ef92b8756b1af48fd562b4"
+      },
+      "kind": "nemotron-terminal",
+      "license": "cc-by-4.0",
+      "limit": 4000,
+      "repository": "nvidia/Nemotron-Terminal-Corpus",
+      "revision": "67a3e039a1b07079c04dcf9d0d03fc5798e24fd9"
+    },
+    {
+      "artifact": {
+        "bytes": 86704551,
+        "path": "sources/nemotron-terminal/synthetic_tasks/skill_based/easy/debugging/data_filtered.parquet",
+        "sha256": "c6b667d077d84c9d09bd5dd0cbbd3ba3402f56a231e223d65015ab2bc0ce09ff"
+      },
+      "kind": "nemotron-terminal",
+      "license": "cc-by-4.0",
+      "limit": 4000,
+      "repository": "nvidia/Nemotron-Terminal-Corpus",
+      "revision": "67a3e039a1b07079c04dcf9d0d03fc5798e24fd9"
+    },
+    {
+      "artifact": {
+        "bytes": 95057310,
+        "path": "sources/nemotron-terminal/synthetic_tasks/skill_based/easy/dependency_management/data_filtered.parquet",
+        "sha256": "819bd3e42d462a8c3da703886a4dbacb7c79c1642a48e05c31cf7fce452800cf"
+      },
+      "kind": "nemotron-terminal",
+      "license": "cc-by-4.0",
+      "limit": 4000,
+      "repository": "nvidia/Nemotron-Terminal-Corpus",
+      "revision": "67a3e039a1b07079c04dcf9d0d03fc5798e24fd9"
+    },
+    {
+      "artifact": {
+        "bytes": 75797216,
+        "path": "sources/nemotron-terminal/synthetic_tasks/skill_based/easy/file_operations/data_filtered.parquet",
+        "sha256": "50cb715afdd824d33d141ccbfbe8f0cec4f2069827f4fa5eafa98e1f858b7af2"
+      },
+      "kind": "nemotron-terminal",
+      "license": "cc-by-4.0",
+      "limit": 4000,
+      "repository": "nvidia/Nemotron-Terminal-Corpus",
+      "revision": "67a3e039a1b07079c04dcf9d0d03fc5798e24fd9"
+    },
+    {
+      "artifact": {
+        "bytes": 80224866,
+        "path": "sources/nemotron-terminal/synthetic_tasks/skill_based/easy/scientific_computing/data_filtered.parquet",
+        "sha256": "4d2a63f3cba5050fac4b69897270dfd641111c71cc7847c02559f83f9e25a78f"
+      },
+      "kind": "nemotron-terminal",
+      "license": "cc-by-4.0",
+      "limit": 4000,
+      "repository": "nvidia/Nemotron-Terminal-Corpus",
+      "revision": "67a3e039a1b07079c04dcf9d0d03fc5798e24fd9"
+    },
+    {
+      "artifact": {
+        "bytes": 102981255,
+        "path": "sources/nemotron-terminal/synthetic_tasks/skill_based/easy/security/data_filtered.parquet",
+        "sha256": "e9b634cb2fde53f8c5a28159b6e2c15813ab0cd7e0c8eba0358832d25829992b"
+      },
+      "kind": "nemotron-terminal",
+      "license": "cc-by-4.0",
+      "limit": 4000,
+      "repository": "nvidia/Nemotron-Terminal-Corpus",
+      "revision": "67a3e039a1b07079c04dcf9d0d03fc5798e24fd9"
+    },
+    {
+      "artifact": {
+        "bytes": 103224442,
+        "path": "sources/nemotron-terminal/synthetic_tasks/skill_based/easy/software_engineering/data_filtered.parquet",
+        "sha256": "50aec76f12926d36b6e4e39966bd430b776e600e936c7f05d7a6c9b378541104"
+      },
+      "kind": "nemotron-terminal",
+      "license": "cc-by-4.0",
+      "limit": 4000,
+      "repository": "nvidia/Nemotron-Terminal-Corpus",
+      "revision": "67a3e039a1b07079c04dcf9d0d03fc5798e24fd9"
+    },
+    {
+      "artifact": {
+        "bytes": 78571816,
+        "path": "sources/nemotron-terminal/synthetic_tasks/skill_based/medium/data_processing/data_filtered.parquet",
+        "sha256": "4f857d77ef92b5481981549704be50931bfaf9d6f62daa05a6ff5a47e9fa9f7a"
+      },
+      "kind": "nemotron-terminal",
+      "license": "cc-by-4.0",
+      "limit": 4000,
+      "repository": "nvidia/Nemotron-Terminal-Corpus",
+      "revision": "67a3e039a1b07079c04dcf9d0d03fc5798e24fd9"
+    },
+    {
+      "artifact": {
+        "bytes": 112108040,
+        "path": "sources/nemotron-terminal/synthetic_tasks/skill_based/medium/data_querying/data_filtered.parquet",
+        "sha256": "a62bf9ae89e75d743b512bacf964f4c12e93e706d5d77f398b3e1d122830a6ad"
+      },
+      "kind": "nemotron-terminal",
+      "license": "cc-by-4.0",
+      "limit": 4000,
+      "repository": "nvidia/Nemotron-Terminal-Corpus",
+      "revision": "67a3e039a1b07079c04dcf9d0d03fc5798e24fd9"
+    },
+    {
+      "artifact": {
+        "bytes": 294377145,
+        "path": "sources/nemotron-terminal/synthetic_tasks/skill_based/medium/data_science/data_filtered.parquet",
+        "sha256": "509b99e3126fe8ff2f28f51414c2425e727a7e5af7b68f58aa5bbfc9ea8f2530"
+      },
+      "kind": "nemotron-terminal",
+      "license": "cc-by-4.0",
+      "limit": 4000,
+      "repository": "nvidia/Nemotron-Terminal-Corpus",
+      "revision": "67a3e039a1b07079c04dcf9d0d03fc5798e24fd9"
+    },
+    {
+      "artifact": {
+        "bytes": 344176526,
+        "path": "sources/nemotron-terminal/synthetic_tasks/skill_based/medium/debugging/data_filtered.parquet",
+        "sha256": "8fe4845fcd3a6ee62f30e9b45372f09da6b515e4e7643985f0e22a39a23c52fd"
+      },
+      "kind": "nemotron-terminal",
+      "license": "cc-by-4.0",
+      "limit": 4000,
+      "repository": "nvidia/Nemotron-Terminal-Corpus",
+      "revision": "67a3e039a1b07079c04dcf9d0d03fc5798e24fd9"
+    },
+    {
+      "artifact": {
+        "bytes": 96048188,
+        "path": "sources/nemotron-terminal/synthetic_tasks/skill_based/medium/dependency_management/data_filtered.parquet",
+        "sha256": "7b5048dd3162eb97f5b78d24241ac1ff6e5e4562fc14054c13ad13e96081ecc0"
+      },
+      "kind": "nemotron-terminal",
+      "license": "cc-by-4.0",
+      "limit": 4000,
+      "repository": "nvidia/Nemotron-Terminal-Corpus",
+      "revision": "67a3e039a1b07079c04dcf9d0d03fc5798e24fd9"
+    },
+    {
+      "artifact": {
+        "bytes": 266802814,
+        "path": "sources/nemotron-terminal/synthetic_tasks/skill_based/medium/file_operations/data_filtered.parquet",
+        "sha256": "a6aadf87360d625c05dd76419926862a74a0c1f18cb50c8e713680b7a7421980"
+      },
+      "kind": "nemotron-terminal",
+      "license": "cc-by-4.0",
+      "limit": 4000,
+      "repository": "nvidia/Nemotron-Terminal-Corpus",
+      "revision": "67a3e039a1b07079c04dcf9d0d03fc5798e24fd9"
+    },
+    {
+      "artifact": {
+        "bytes": 8870482,
+        "path": "sources/nemotron-terminal/synthetic_tasks/skill_based/medium/model_training/data_filtered.parquet",
+        "sha256": "d5a9e987672bc7f885c0aa780326ad63c2c92d6fb64cc6b1d7ed0443c42abb6c"
+      },
+      "kind": "nemotron-terminal",
+      "license": "cc-by-4.0",
+      "limit": 4000,
+      "repository": "nvidia/Nemotron-Terminal-Corpus",
+      "revision": "67a3e039a1b07079c04dcf9d0d03fc5798e24fd9"
+    },
+    {
+      "artifact": {
+        "bytes": 301815242,
+        "path": "sources/nemotron-terminal/synthetic_tasks/skill_based/medium/scientific_computing/data_filtered.parquet",
+        "sha256": "17bd72cb319ea1211693bfb51551e46b20599962754ff9b6c2a60cfa1e247caa"
+      },
+      "kind": "nemotron-terminal",
+      "license": "cc-by-4.0",
+      "limit": 4000,
+      "repository": "nvidia/Nemotron-Terminal-Corpus",
+      "revision": "67a3e039a1b07079c04dcf9d0d03fc5798e24fd9"
+    },
+    {
+      "artifact": {
+        "bytes": 296302609,
+        "path": "sources/nemotron-terminal/synthetic_tasks/skill_based/medium/security/data_filtered.parquet",
+        "sha256": "4d31db3ccfcd82285f400e2790753205bd320ea00b2b0cb4940003e77df8c2cf"
+      },
+      "kind": "nemotron-terminal",
+      "license": "cc-by-4.0",
+      "limit": 4000,
+      "repository": "nvidia/Nemotron-Terminal-Corpus",
+      "revision": "67a3e039a1b07079c04dcf9d0d03fc5798e24fd9"
+    },
+    {
+      "artifact": {
+        "bytes": 266228153,
+        "path": "sources/nemotron-terminal/synthetic_tasks/skill_based/medium/software_engineering/data_filtered.parquet",
+        "sha256": "ddbcc08aecd1f7cbde438372e07e92400f2e42f294d829ca5e24524aee26da85"
+      },
+      "kind": "nemotron-terminal",
+      "license": "cc-by-4.0",
+      "limit": 4000,
+      "repository": "nvidia/Nemotron-Terminal-Corpus",
+      "revision": "67a3e039a1b07079c04dcf9d0d03fc5798e24fd9"
+    },
+    {
+      "artifact": {
+        "bytes": 185003211,
+        "path": "sources/nemotron-terminal/synthetic_tasks/skill_based/medium/system_administration/data_filtered.parquet",
+        "sha256": "3acd303dea316194d88f14e1960cdd28ba63f8678af5174b44443914b626e394"
+      },
+      "kind": "nemotron-terminal",
+      "license": "cc-by-4.0",
+      "limit": 4000,
+      "repository": "nvidia/Nemotron-Terminal-Corpus",
+      "revision": "67a3e039a1b07079c04dcf9d0d03fc5798e24fd9"
+    },
+    {
+      "artifact": {
+        "bytes": 17900136,
+        "path": "sources/nemotron-terminal/synthetic_tasks/skill_based/mixed/data_processing/data_filtered.parquet",
+        "sha256": "640d10c02d4f8bc50e6d98ae0824fba90e36d0709998c19ed0ffbca43e6644aa"
+      },
+      "kind": "nemotron-terminal",
+      "license": "cc-by-4.0",
+      "limit": 4000,
+      "repository": "nvidia/Nemotron-Terminal-Corpus",
+      "revision": "67a3e039a1b07079c04dcf9d0d03fc5798e24fd9"
+    },
+    {
+      "artifact": {
+        "bytes": 18366114,
+        "path": "sources/nemotron-terminal/synthetic_tasks/skill_based/mixed/data_science/data_filtered.parquet",
+        "sha256": "c74e8ca09440d181939f641003fcdc0600f3d5db72233db3892152fe79530b00"
+      },
+      "kind": "nemotron-terminal",
+      "license": "cc-by-4.0",
+      "limit": 4000,
+      "repository": "nvidia/Nemotron-Terminal-Corpus",
+      "revision": "67a3e039a1b07079c04dcf9d0d03fc5798e24fd9"
+    },
+    {
+      "artifact": {
+        "bytes": 18601952,
+        "path": "sources/nemotron-terminal/synthetic_tasks/skill_based/mixed/debugging/data_filtered.parquet",
+        "sha256": "75d3e2338f16541021d8e437009bfb424f76e4e6f29eca3b1455e970f52017e4"
+      },
+      "kind": "nemotron-terminal",
+      "license": "cc-by-4.0",
+      "limit": 4000,
+      "repository": "nvidia/Nemotron-Terminal-Corpus",
+      "revision": "67a3e039a1b07079c04dcf9d0d03fc5798e24fd9"
+    },
+    {
+      "artifact": {
+        "bytes": 16284573,
+        "path": "sources/nemotron-terminal/synthetic_tasks/skill_based/mixed/file_operations/data_filtered.parquet",
+        "sha256": "ed802858a9321086a30a530c66d2e4bd4da86640ab15c9bd6dfca1205f50b1fc"
+      },
+      "kind": "nemotron-terminal",
+      "license": "cc-by-4.0",
+      "limit": 4000,
+      "repository": "nvidia/Nemotron-Terminal-Corpus",
+      "revision": "67a3e039a1b07079c04dcf9d0d03fc5798e24fd9"
+    },
+    {
+      "artifact": {
+        "bytes": 15098212,
+        "path": "sources/nemotron-terminal/synthetic_tasks/skill_based/mixed/scientific_computing/data_filtered.parquet",
+        "sha256": "1b36cc95f187127db6f72fbe11d90cb2277348067dd55a2d916bce5dde66ae27"
+      },
+      "kind": "nemotron-terminal",
+      "license": "cc-by-4.0",
+      "limit": 4000,
+      "repository": "nvidia/Nemotron-Terminal-Corpus",
+      "revision": "67a3e039a1b07079c04dcf9d0d03fc5798e24fd9"
+    },
+    {
+      "artifact": {
+        "bytes": 16224296,
+        "path": "sources/nemotron-terminal/synthetic_tasks/skill_based/mixed/security/data_filtered.parquet",
+        "sha256": "62c5bf5c65b5884fef82412056513d2e6d62837d5184a8704e0a04866074e077"
+      },
+      "kind": "nemotron-terminal",
+      "license": "cc-by-4.0",
+      "limit": 4000,
+      "repository": "nvidia/Nemotron-Terminal-Corpus",
+      "revision": "67a3e039a1b07079c04dcf9d0d03fc5798e24fd9"
+    },
+    {
+      "artifact": {
+        "bytes": 98092770,
+        "path": "sources/common-pile-news/news-dolma-0000.json.gz",
+        "sha256": "ade98699a88ef29390fad9dbbdf5d310fc3f3ccb2d9210f9d8fcc1de3ca09755"
+      },
+      "kind": "common-pile-news",
+      "license": "per-row permissive (cc-by/cc0/pd)",
+      "limit": 32000,
+      "repository": "common-pile/news_filtered",
+      "revision": "59aaa8f104e189e6fb8033f0ed319c5c343a03b1"
+    },
+    {
+      "artifact": {
+        "bytes": 807211839,
+        "path": "sources/common-pile-arxiv/arxiv-papers-0000.json.gz",
+        "sha256": "8fcc333282a73f08e870b91d685957e43dae49746621d4183ca1ecc56595cc7f"
+      },
+      "kind": "common-pile-arxiv",
+      "license": "per-row permissive (cc-by/cc0/pd)",
+      "limit": 18000,
+      "repository": "common-pile/arxiv_papers_filtered",
+      "revision": "033cf7f53f9b348deec868c1a5a48484f3ee9e52"
+    },
+    {
+      "artifact": {
+        "bytes": 825104906,
+        "path": "sources/common-pile-arxiv/arxiv-papers-0001.json.gz",
+        "sha256": "adc639bd7fec51e92b9a00d6047fd0ef370375860a1d517eff5482d0d17b0be3"
+      },
+      "kind": "common-pile-arxiv",
+      "license": "per-row permissive (cc-by/cc0/pd)",
+      "limit": 18000,
+      "repository": "common-pile/arxiv_papers_filtered",
+      "revision": "033cf7f53f9b348deec868c1a5a48484f3ee9e52"
+    },
+    {
+      "artifact": {
+        "bytes": 652928967,
+        "path": "sources/common-pile-pes2o/peS2o-0000.json.gz",
+        "sha256": "27707c0abf0929a9319841d3e34acd16206ab11349f312e1c224359941ae4fef"
+      },
+      "kind": "common-pile-pes2o",
+      "license": "per-row permissive (cc-by/cc0/pd)",
+      "limit": 18000,
+      "repository": "common-pile/peS2o_filtered",
+      "revision": "297747513bfb0ff1fbf61ddad3b03319d0f04597"
+    },
+    {
+      "artifact": {
+        "bytes": 615005841,
+        "path": "sources/common-pile-pes2o/peS2o-0001.json.gz",
+        "sha256": "b3f3a77f48baa8c98b0c20eaaad0ab91ff6b1603397916d8bf2e291fe041d1ee"
+      },
+      "kind": "common-pile-pes2o",
+      "license": "per-row permissive (cc-by/cc0/pd)",
+      "limit": 18000,
+      "repository": "common-pile/peS2o_filtered",
+      "revision": "297747513bfb0ff1fbf61ddad3b03319d0f04597"
+    },
+    {
+      "artifact": {
+        "bytes": 228706875,
+        "path": "sources/govreport/train-00001-of-00002.parquet",
+        "sha256": "ce7786d8626c94c58163b195b6d4c6ddaa01ff0a9c3574ac21399ae56c3dd3a3"
+      },
+      "kind": "govreport",
+      "license": "US government works",
+      "limit": 9000,
+      "repository": "ccdv/govreport-summarization",
+      "revision": "4e21184e01ae8017e2c036e180fe5e541fef60a0"
+    },
+    {
+      "artifact": {
+        "bytes": 10835856,
+        "path": "sources/qasper/qasper-train-dev-v0.3.tgz",
+        "sha256": "a28fdf966db827bcee3d873107d6b6669864fb7ca8fbf73a192f5e39191bdb5a"
+      },
+      "kind": "qasper",
+      "license": "cc-by-4.0",
+      "limit": 2000,
+      "repository": "allenai/qasper",
+      "revision": "qasper-train-dev-v0.3"
+    },
+    {
+      "artifact": {
+        "bytes": 341858888,
+        "path": "sources/pg19/train-00012-of-00023-78d820574bddc6bb.parquet",
+        "sha256": "646d8e8dbe535cbdbab611463a446c32852ee570731635a7109232d34c702bcf"
+      },
+      "kind": "pg19",
+      "license": "apache-2.0; public-domain texts",
+      "limit": 1500,
+      "repository": "emozilla/pg19",
+      "revision": "d2f3c93e25bc848bd62bec2aa27a6bec14f4faf4"
+    },
+    {
+      "artifact": {
+        "bytes": 137195800,
+        "path": "sources/aya/train-00000-of-00001.parquet",
+        "sha256": "51baa85043b569ba117f41516b32d1b0e4e2647fb203a08933f98a556fb1fb06"
+      },
+      "kind": "aya",
+      "license": "apache-2.0",
+      "limit": 70000,
+      "repository": "CohereLabs/aya_dataset",
+      "revision": "f9ea04583f02a8f86404ff6c58bf75fe637df8a2"
+    },
+    {
+      "artifact": {
+        "bytes": 37154735,
+        "path": "sources/toolace/data.json",
+        "sha256": "ba12c083fca7e8da48c67ad5b895e495447da7c66e39a2e19742c082e6cb537e"
+      },
+      "kind": "toolace-multiturn",
+      "license": "apache-2.0",
+      "limit": 12000,
+      "repository": "Team-ACE/ToolACE",
+      "revision": "6bda777c88d21e5a204703c1ee45597a8fa4f734"
+    },
+    {
+      "artifact": {
+        "bytes": 17793686,
+        "path": "sources/hermes/func-calling-singleturn.json",
+        "sha256": "fb2df9fe3f295dfd65b223c2dbf04d6b90006357d737f8f8927749f0bea09527"
+      },
+      "kind": "hermes",
+      "license": "apache-2.0",
+      "limit": 5000,
+      "repository": "NousResearch/hermes-function-calling-v1",
+      "revision": "dae3e1d28cfbcf4b915c04ea1e072030529b4bda"
+    },
+    {
+      "artifact": {
+        "bytes": 448570455,
+        "path": "sources/nemotron-agentic/data/interactive_agent.jsonl",
+        "sha256": "dcfeda22372fa707c979cab29ddfe896b89a933f15ed4acbb4f16e7e3787d9dd"
+      },
+      "kind": "nemotron-agentic",
+      "license": "cc-by-4.0",
+      "limit": 5000,
+      "repository": "nvidia/Nemotron-Agentic-v1",
+      "revision": "ea36074628ef1a48692015d15980d3b9525d0b46"
+    },
+    {
+      "artifact": {
+        "bytes": 5338348607,
+        "path": "sources/nemotron-agentic/data/tool_calling.jsonl",
+        "sha256": "f537a901d38a999627b8fe59e77a1007af0d79d71a892ad9a4a3d80456e5601b"
+      },
+      "kind": "nemotron-agentic",
+      "license": "cc-by-4.0",
+      "limit": 95000,
+      "repository": "nvidia/Nemotron-Agentic-v1",
+      "revision": "ea36074628ef1a48692015d15980d3b9525d0b46"
+    },
+    {
+      "artifact": {
+        "bytes": 129783116,
+        "path": "sources/toucan-1.5m/Qwen3/train-00000-of-00044.parquet",
+        "sha256": "1a1598c2f0548b25d7048ace5f6e64ad60e080b5a5cbf363eddb861fc263f7d8"
+      },
+      "kind": "toucan",
+      "license": "apache-2.0",
+      "limit": 5000,
+      "repository": "Agent-Ark/Toucan-1.5M",
+      "revision": "0df3cf37f2abefb380370cfb02eabea2a35ae782"
+    },
+    {
+      "artifact": {
+        "bytes": 120043982,
+        "path": "sources/toucan-1.5m/Qwen3/train-00001-of-00044.parquet",
+        "sha256": "f44d027aae8676f8f195805e6954b6e762164f290da7be2147ac25e7325e3b56"
+      },
+      "kind": "toucan",
+      "license": "apache-2.0",
+      "limit": 5000,
+      "repository": "Agent-Ark/Toucan-1.5M",
+      "revision": "0df3cf37f2abefb380370cfb02eabea2a35ae782"
+    },
+    {
+      "artifact": {
+        "bytes": 129597371,
+        "path": "sources/toucan-1.5m/Qwen3/train-00002-of-00044.parquet",
+        "sha256": "314cfd86945f39335327d4836dd224fb015f715e8faad7970823956af5c9a9e0"
+      },
+      "kind": "toucan",
+      "license": "apache-2.0",
+      "limit": 5000,
+      "repository": "Agent-Ark/Toucan-1.5M",
+      "revision": "0df3cf37f2abefb380370cfb02eabea2a35ae782"
+    },
+    {
+      "artifact": {
+        "bytes": 193177183,
+        "path": "sources/toucan-1.5m/Qwen3/train-00003-of-00044.parquet",
+        "sha256": "16d02aeea6896a309cb0dcb25f401514a3929869dab7d323037b2aae3abce4a2"
+      },
+      "kind": "toucan",
+      "license": "apache-2.0",
+      "limit": 5000,
+      "repository": "Agent-Ark/Toucan-1.5M",
+      "revision": "0df3cf37f2abefb380370cfb02eabea2a35ae782"
+    },
+    {
+      "artifact": {
+        "bytes": 182798680,
+        "path": "sources/toucan-1.5m/Qwen3/train-00004-of-00044.parquet",
+        "sha256": "1a6e8996d48ae543646ba7823819baff3b5a7da65a60a74923a76d05b964dcb7"
+      },
+      "kind": "toucan",
+      "license": "apache-2.0",
+      "limit": 5000,
+      "repository": "Agent-Ark/Toucan-1.5M",
+      "revision": "0df3cf37f2abefb380370cfb02eabea2a35ae782"
+    },
+    {
+      "artifact": {
+        "bytes": 187232501,
+        "path": "sources/toucan-1.5m/Qwen3/train-00005-of-00044.parquet",
+        "sha256": "a757246c7e5cbd468cd5405b82353c872fe294b762ecc9723076ca24ea471b80"
+      },
+      "kind": "toucan",
+      "license": "apache-2.0",
+      "limit": 5000,
+      "repository": "Agent-Ark/Toucan-1.5M",
+      "revision": "0df3cf37f2abefb380370cfb02eabea2a35ae782"
+    },
+    {
+      "artifact": {
+        "bytes": 120248296,
+        "path": "sources/toucan-1.5m/SFT/train-00000-of-00003.parquet",
+        "sha256": "5657480020d6a16566363e74782f788ca0412c9c30d8858d33c84c3fee1a8dd4"
+      },
+      "kind": "toucan",
+      "license": "apache-2.0",
+      "limit": 12000,
+      "repository": "Agent-Ark/Toucan-1.5M",
+      "revision": "0df3cf37f2abefb380370cfb02eabea2a35ae782"
+    },
+    {
+      "artifact": {
+        "bytes": 68862387,
+        "path": "sources/toucan-1.5m/SFT/train-00001-of-00003.parquet",
+        "sha256": "78dda82573f96804925ade4bcbcab5374c57c93c04a45bb73da63a63305964e8"
+      },
+      "kind": "toucan",
+      "license": "apache-2.0",
+      "limit": 12000,
+      "repository": "Agent-Ark/Toucan-1.5M",
+      "revision": "0df3cf37f2abefb380370cfb02eabea2a35ae782"
+    },
+    {
+      "artifact": {
+        "bytes": 236386052,
+        "path": "sources/toucan-1.5m/SFT/train-00002-of-00003.parquet",
+        "sha256": "0742c36240fe31cc2d4638ebef7bc163645e5e344f08f62242614fab55aa777d"
+      },
+      "kind": "toucan",
+      "license": "apache-2.0",
+      "limit": 12000,
+      "repository": "Agent-Ark/Toucan-1.5M",
+      "revision": "0df3cf37f2abefb380370cfb02eabea2a35ae782"
+    }
+  ],
+  "target": {
+    "MISSING": "requires pinned non-IQ3 target GGUF (or Glimmer NVFP4 target tokenizer adapter)",
+    "historical_13_path": "models/qwen35-4b-mtp-nvfp4.gguf",
+    "historical_13_sha256": "5447bdb8596601fa20f41e849da0a15fca7da389d3ffdab6d0aeb64634064fa5"
+  },
+  "thinking": {
+    "agentic": 0.2,
+    "code": 0.25,
+    "conversation": 0.1,
+    "documents": 0.1,
+    "multilingual": 0.1,
+    "reasoning": 0.5,
+    "structured": 0.05,
+    "tools": 0.1,
+    "writing": 0.1
+  },
+  "tokenizer": {
+    "MISSING": "requires native binary-tokenize built from pinned llama.cpp (or Glimmer HF tokenizer adapter)",
+    "historical_13_path": "runtime-v15/helpers/bin/binary-tokenize"
+  }
+}

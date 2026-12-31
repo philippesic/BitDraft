@@ -1,0 +1,16 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/../../.."
+R=$PWD/artifacts/recovery
+D=$R/projection-screen
+export PYTHONPATH="$D:$R/acceptance:$R/fusion-binding:$R/train-input:$R/official-run/deps:$R/writer:$R:$PWD"
+export HF_HUB_OFFLINE=1 HF_HOME=$D/hf XDG_CACHE_HOME=$D/cache TRITON_CACHE_DIR=$D/triton CUDA_CACHE_PATH=$D/cuda TMPDIR=$D
+export PYTHONDONTWRITEBYTECODE=1 PYTHONHASHSEED=0 PYTORCH_ALLOC_CONF=expandable_segments:True
+export OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1 TOKENIZERS_PARALLELISM=false
+(cd "$D" && sha256sum --quiet -c references.sha256)
+case "$1" in
+  gpu) shift; exec ionice -c 3 nice -n 15 .venv/bin/python -B -u "$D/screen.py" "$@" ;;
+  test|check) script=$1; shift; export CUDA_VISIBLE_DEVICES=""; exec .venv/bin/python -B -u "$D/$script.py" "$@" ;;
+  *) exit 2 ;;
+esac

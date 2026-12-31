@@ -1,0 +1,16 @@
+86f04f5006a478a66ee16af5c747b83613ab20757514aaaadf5aafde92aaa299  ../acceptance/assets.py
+194d3afb1733d2331adf7d4813459f2006eb1e0e09245e18e4eddd756721eb6a  ../acceptance/alignment.py
+a001a79f20a93bd911d79dacccb747e39971409926986e0372b54b3fab5e5bfd  ../acceptance/upstream.py
+05ca6a25d95149f3b18decd71951fd9eb7d258ebf9b5cf1be9a1083f28b3f6b7  ../acceptance/diagnose.py
+6965ad5caa925a9f3508b99ecddc5aa811b6c8672f8be143e8df3f352daee0f6  ../acceptance/metrics.py
+31e01d7fabbcebfa2f955220c60d9a2c748ae641a464395fee06d129981b0471  ../acceptance/accept-b1.json
+b1013eb156d0c47037d19cad8e0ee0a5dfc813bc10a647bcc4b504bd292d3ce2  ../fusion-binding/provenance.py
+38c1455213b1ff101a798c9e0bd91fd639de8d30db7538f0d7c6eda873eb131e  ../fusion-binding/cpu.py
+a878b63d99532b8e0b59347c787d8d37e0f1ab04f4809993d090d2d1f378c5a1  ../fusion-binding/replay.json
+0f3216806ebeecaaabcc32d6ba894ff692c8a0c13442b64afab201b4da23c9f6  ../train-input/sealed_input.py
+19235794b32f2b122e6b0e9065cfb8a8a97304fef0d035f8c5662ec5f355c9ad  ../writer/glimmer_writer/codec.py
+d9b8b5e288eecf36852ee324730607d5b5bc53692e2bf734d5d5ef0f14dd76a3  ../writer/glimmer_writer/spec.py
+ecc375c94acbbd2424a17e51ccefd739c010b6610a04d94c14f249d42f5be8aa  ../official-run/deps/transformers/generation/candidate_generator.py
+49acd3901cf143ef59bdedecde6dde2389b3b2b36e82edfda7d0bd8e2f2b14d4  ../official-run/deps/transformers/models/qwen3/modeling_qwen3.py
+0dbb346517f9bffcf8ad99b803a1648dae264e359bbdcdd80f5ba273bef0b9a0  ../../../bitdraft/model/weights.py
+3a0048967131e400d7f3d1f698985cff1b6611e14742e6f22408eb7a0431bfa5  ../../../bitdraft/model/gguf_io.py

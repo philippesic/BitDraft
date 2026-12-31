@@ -1,0 +1,8 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")"
+export PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 CUDA_VISIBLE_DEVICES="" HF_HUB_OFFLINE=1
+export TOKENIZERS_PARALLELISM=false OMP_NUM_THREADS=1 HF_HOME="$PWD/.hf" TMPDIR="$PWD"
+export PYTHONPATH="$PWD/../official-run/deps:$PWD/../writer:$PWD/../screen-audit:$PWD/../bank:$PWD/../../.."
+exec ../../../.venv/bin/python -B -u "$@"

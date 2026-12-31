@@ -1,0 +1,28 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glimmer 1.5 · Batch crossover</title>
+<style>
+:root{color-scheme:light dark;--a:var(--chart-1,#3189cf);--b:var(--chart-2,#25a28a);--line:var(--border,#8885)}
+body{margin:0;font:13px var(--font-sans,system-ui);color:var(--foreground,inherit);font-variant-numeric:tabular-nums}
+header,.keys,.key{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header{justify-content:space-between}strong{font-size:15px}
+.keys{margin:12px 0 6px;font-size:12px;gap:16px}.key{gap:6px}
+i{height:9px;width:9px;border-radius:3px;display:inline-block;background:var(--a)}.draft i,.bar.draft{background:var(--b)}
+.row{display:grid;grid-template-columns:25px minmax(0,1fr) 58px;align-items:center;gap:10px;height:56px;border-bottom:1px solid var(--line)}
+.pair{display:grid;gap:4px;margin-right:40px}.bar{height:15px;background:var(--a);border-radius:0 3px 3px 0;position:relative}
+.value{position:absolute;left:calc(100% + 6px);font:12px/15px var(--font-mono,monospace)}
+.delta{text-align:right;font-weight:600}
+footer{line-height:1.5;margin-top:10px;font-size:12px;opacity:.82}
+</style><header><strong>Throughput · tokens/s</strong><select aria-label="Workload" style="font:inherit;color:inherit;background:var(--secondary,Canvas);padding:5px;border-radius:6px;border:1px solid var(--line);max-width:100%"><option value="main">Short prompts · 128-token replies</option><option value="tails">Short prompts · 17–38 tokens</option><option value="long">1,536 tokens in · 128 out</option><option value="waves">Natural stops · 8 in waves</option><option value="fill">Natural stops · refill 8</option><option value="queue">Natural stops · refill 32</option></select></header>
+<div class="keys"><span class="key"><i></i>Target only</span><span class="draft key"><i></i>DFlash 2 · depth 3</span><span style="margin-left:auto">Change</span></div>
+<main aria-live="polite"></main>
+<footer>RTX 5080 · IQ3 target · Q4_K drafter · 8 synthetic prompts. <span id="notes"></span> Rates include prefill and final completion.</footer>
+<script>
+const data={"main": [[1.0, 68.273, 106.156, 55.487], [2.0, 118.944, 114.919, -3.384], [4.0, 177.508, 119.003, -32.959], [8.0, 195.859, 122.398, -37.507]], "tails": [[1.0, 58.154, 92.644, 59.31], [2.0, 78.218, 96.007, 22.743], [4.0, 99.077, 99.433, 0.36], [8.0, 98.503, 99.321, 0.831]], "long": [[1, 51.9920996379847, 74.70526438659974, 43.685800163417746], [2, 76.89881497724576, 78.1867395595124, 1.674830207263578], [4, 97.45048963161051, 80.2652515735595, -17.634840135761152]], "waves": [[1, 66.61696677753565, 111.4201675298932, 67.25493957414155], [2, 87.86415722263543, 116.35283119658119, 32.42354433760681], [4, 104.58477443750046, 118.55253646298422, 13.355444997236043]], "fill": [[2, 96.9806595241408, 117.10644589497383, 20.752371111503145], [4, 115.77399985050704, 120.01618582706993, 3.6641957451937435]], "queue": [[2, 106.48008463409884, 118.86033910155568, 11.626826283994362], [4, 138.9615762270038, 122.25549996272699, -12.022083167066434]]};
+const notes={"main": "160\u2013179 input tokens, 128 out. Two passes.", "tails": "160\u2013179 input tokens, 17\u201338 out. Two passes.", "long": "1,536 input tokens, 128 out. B2 ran twice, B1 and B4 once.", "waves": "166\u2013176 input tokens, 35\u2013195 out. Wait for each wave. B1 ran once, B2 and B4 twice.", "fill": "166\u2013176 input tokens, 35\u2013195 out. Replace each completed request immediately. Two passes. B4 changed sign on repeat.", "queue": "166\u2013176 input tokens, 35\u2013195 out. One pass repeating the same eight prompts four times, refilling each free slot."};
+function display(panel){
+const rows=data[panel];
+document.getElementById('notes').textContent=notes[panel];
+document.querySelector('main').innerHTML=rows.map(([b,a,d,p])=>'<div class="row"><b>B'+b+'</b><div class="pair">'+[a,d].map((x,j)=>'<div class="bar '+(j?'draft':'')+'" style="width:'+x/2+'%"><span class="value">'+x.toFixed(1)+'</span></div>').join('')+'</div><span class="delta">'+(p>0?'+':'−')+Math.abs(p).toFixed(1)+'%</span></div>').join('');
+}
+const selector=document.querySelector('select');selector.onchange=()=>display(selector.value);display(selector.value);
+</script></html>

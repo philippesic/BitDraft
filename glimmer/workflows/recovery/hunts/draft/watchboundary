@@ -1,0 +1,6 @@
+set -eu
+j=$1
+shift
+jw=$HOME/.codex/skills/jobwatch/jobwatch.py
+python3 "$jw" start --job "$j" --project draft --thread "$CODEX_THREAD_ID" --cmd "timeout 540 bash boundaryrun $*" --cwd "$PWD" --log "$PWD/$j.log" --stall 2m --deadline 10m --done finished --fail 'Traceback|FAIL' --inbox-only
+python3 "$jw" wait --job draft:$j

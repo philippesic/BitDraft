@@ -1,0 +1,32 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glimmer feature storage</title>
+<style>
+:root{color-scheme:dark light;--line:var(--border,#8885);--cold:var(--chart-1,#469ed8);--warm:var(--chart-2,#23a38b)}
+body{margin:0;font:13px/1.4 var(--font-sans,system-ui);color:var(--foreground,inherit);font-variant-numeric:tabular-nums}
+header,label{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}strong{font-size:15px}
+select{background:var(--secondary,Canvas);color:inherit;font:inherit;padding:4px;border:1px solid var(--line);border-radius:6px}
+label{margin-top:10px}input{width:100%;margin:3px 0 10px;accent-color:var(--cold)}
+.row{display:grid;grid-template-columns:128px minmax(0,1fr) 77px;align-items:center;gap:6px;height:32px;border-bottom:1px solid var(--line)}
+.bar{display:flex;height:14px}i{display:block;background:var(--cold)}i+i,.row:nth-child(2) i,.row:nth-child(3) i{background:var(--warm)}
+b{text-align:right}footer{margin-top:9px;font-size:12px;opacity:.85}
+</style>
+<header><strong>Glimmer · feature storage</strong><select aria-label="Record count"><option value="100">100 records</option><option value="1000">1K records</option><option value="2000">2K records</option><option value="3000">3K records</option><option value="10000">10K records</option><option value="screen" selected>10K · reviewed caps</option></select></header>
+<label for="positions"><span>Mean prompt + answer length</span> <output id="mean"></output></label>
+<input id="positions" type="range" min="128" max="4096" step="64" value="2048">
+<section aria-live="polite"></section>
+<footer>The reviewed 10K draw has 6,249,158 input tokens and 8,871,936 possible output tokens. Choose a record count to adjust the mean. Feature payload only. INT8 includes scales and headers. Retaining raw taps lets us change the projection. Fused features require the same frozen projection. The last row keeps both raw copies.</footer>
+<script>
+const select=document.querySelector('select'), slider=document.querySelector('input')
+function update(){
+ const review=select.value==='screen'
+ const n=review?10000:Number(select.value), p=review?15121094/n:Number(slider.value)
+ slider.hidden=review
+ document.querySelector('label span').textContent=review?'Mean at full caps':'Mean prompt + answer length' 
+ document.querySelector('output').textContent=p.toLocaleString('en-US')+' tokens'
+ const bytes=w=>n*(32+w*4+p*(w+w/64))/2**30
+ const raw=n*66560*p/2**30,packed=bytes(33280),fused=bytes(6656),peak=raw+packed
+ document.querySelector('section').innerHTML=[['Raw BF16',raw,0],['Raw INT8',packed,0],['Fused INT8',fused,0],['Raw BF16 + INT8',raw,packed]].map(([label,a,b])=>'<div class="row"><span>'+label+'</span><div class="bar"><i style="width:'+100*a/peak+'%"></i><i style="width:'+100*b/peak+'%"></i></div><b>'+(a+b).toLocaleString('en-US',{minimumFractionDigits:1,maximumFractionDigits:1})+' GiB</b></div>').join('')
+}
+slider.oninput=select.onchange=update
+update()
+</script></html>

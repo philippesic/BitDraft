@@ -1,0 +1,36 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glimmer · Checkpoint ranking by draft width</title>
+<style>
+:root{color-scheme:light dark;--line:var(--border,#8886);--p:var(--chart-1,#538bce);--g:var(--chart-2,#209980)}
+body{margin:0;font:13px/1.45 var(--font-sans,system-ui);color:var(--foreground,inherit);font-variant-numeric:tabular-nums}
+header,.key,.key span,label{display:flex;align-items:center;gap:5px;flex-wrap:wrap}header{justify-content:space-between}
+strong{font-size:15px}label{cursor:pointer;padding:4px 0}input{accent-color:var(--g)}
+.key{gap:14px;margin:7px 0}.key span:last-child{margin-left:auto}
+i{display:block;width:10px;height:10px;background:var(--p)}.g{background:var(--g)}
+.row{display:grid;grid-template-columns:98px 1fr 32px;gap:5px;border-top:1px solid var(--line);align-items:center;min-height:51px}
+.bar{position:relative;height:21px;background:linear-gradient(to right,transparent calc(50% - .5px),var(--line) calc(50% - .5px),var(--line) calc(50% + .5px),transparent calc(50% + .5px))}
+.bar i{position:absolute;top:5px;height:11px}
+b{text-align:right;font-weight:550;line-height:21px}footer,small,.key{font-size:12px;opacity:.9}footer{margin-top:6px}
+</style>
+<header><strong>Change in matching prefix tokens after two updates</strong>
+<label><input type="checkbox">Exclude long-thinking start 2,560</label></header>
+<div class="key"><span><i></i>PyTorch CPU</span><span><i class="g"></i>GGML CPU</span><span id="count"></span></div>
+<main aria-live="polite"></main>
+<footer>Positive favors the update. Negative favors the baseline. Three synthetic prompts with overlapping windows. A block with four slots drafts three tokens. The six-slot block is scored at both three and five tokens to separate width from scoring depth.</footer>
+<script>
+const rows=[[3, 16, [110, 114, 3, 3], [114, 115, 3, 3]], [3, 4, [104, 109, 0, 0], [110, 111, 0, 3]], [3, 6, [120, 116, 3, 3], [116, 113, 3, 0]], [5, 16, [143, 149, 5, 5], [149, 150, 5, 5]], [5, 6, [157, 153, 5, 5], [153, 149, 5, 0]]]
+const toggle=document.querySelector('input')
+function draw(){
+ const adjust=Number(toggle.checked)
+ const values=v=>[v[0]-adjust*v[2],v[1]-adjust*v[3]]
+ const diff=v=>v[1]-v[0]
+ const text=v=>(diff(v)>0?'+':'')+diff(v)
+ const bar=(v,c)=>'<div class="bar" title="'+v.join(' → ')+'"><i class="'+c+'" style="left:'+(50+8*Math.min(diff(v),0))+'%;width:'+8*Math.abs(diff(v))+'%"></i></div>'
+ document.querySelector('#count').textContent=(59-adjust)+' starts'
+ document.querySelector('main').innerHTML=rows.map(([d,w,p,g])=>{
+ const a=values(p),b=values(g)
+ return '<div class="row"><span style="font-weight:'+(w==d+1?650:400)+'">'+w+' slots<br><small>First '+d+' tokens</small></span><div>'+bar(a,'')+bar(b,'g')+'</div><b>'+text(a)+'<br>'+text(b)+'</b></div>'
+ }).join('')
+}
+toggle.onchange=draw;draw()
+</script></html>

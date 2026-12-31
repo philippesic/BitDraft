@@ -1,0 +1,6 @@
+#!/bin/bash
+set -euo pipefail
+candidate=$(realpath -e -- "${1:?supply a local GGUF}" )
+source "$(dirname "$0")/env"
+systemd-run --quiet --user --scope -p MemoryMax=4G -p MemorySwapMax=0 \
+  timeout 30 "$B/.venv/bin/python" -B inputs.py "$candidate" "${2-}"

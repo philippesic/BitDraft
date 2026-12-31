@@ -1,0 +1,10 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/../../.."
+R=$PWD/artifacts/recovery
+export PYTHONPATH="$R/official-run/deps:$R/writer:$R:$PWD"
+export CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+export HF_HUB_OFFLINE=1 PYTHONDONTWRITEBYTECODE=1
+export TMPDIR="$R/train-input"
+exec .venv/bin/python -B -u "$R/train-input/test_adapter.py" "$@"

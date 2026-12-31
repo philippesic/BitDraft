@@ -1,0 +1,231 @@
+#!/usr/bin/env python3
+import hashlib
+import json
+import math
+import re
+import sys
+from collections import Counter
+from pathlib import Path
+from statistics import mean
+
+D = Path(__file__).resolve().parent
+assert __debug__ and re.fullmatch("[a-z0-9-]+", sys.argv[1])
+out = D / sys.argv[1]
+MiB = 2**20
+LIVE = "b75eae13fbc06398ff1f353cb1f4a3324341821797e2731eccbb720b8f14159b"
+RAW = "66726708a3b4282ff2cc327f513ce859292a492bb73546dfdb816a0fafb1ef4e"
+FC = "532efa53705f0eb1be01ce519b738b2ece52187e6e6732394c9aa69d2534733a"
+
+
+def digest(path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def read(path):
+    return json.loads(path.read_text())
+
+
+def signature(rows):
+    return [(s["loss"], s["norm"]) for s in rows]
+
+
+def check_trace(mode):
+    log = (out / (mode + ".trace")).read_text()
+    assert not re.search(r'/archives/|/packed-writer/banks/|/fast-writer/runs/|\.bf16"', log)
+    if mode == "control":
+        assert "taps5.i8g128" not in log and "/packed-mixed/mixed01" not in log
+        name = "capture.safetensors"
+    else:
+        assert "capture.safetensors" not in log and "/synthetic/" not in log
+        name = "taps5.i8g128"
+    lines = [l for l in log.splitlines() if name in l]
+    assert all("O_RDONLY" in l and " = -1" not in l for l in lines)
+    assert all(any(f"/rows/{i:05}/" in l for l in lines) for i in range(5))
+    assert not any(
+        "O_CREAT" in l and "/proc/self/" not in l and str(D) + "/" not in l
+        for l in log.splitlines()
+    )
+    if mode != "control":
+        assert len(lines) == (29 if mode == "packed" else 19)
+    return len(lines)
+
+
+def load(mode):
+    r = read(out / (mode + ".json"))
+    assert all(digest(D / name) == pin for name, pin in r["sources"].items())
+    assert r["mode"] == mode and len(r["cases"]) == 2
+    assert r["policy"] == dict(
+        min_labels=15,
+        group_windows=48,
+        piece_limit=None,
+        storage="int8",
+        fixture_width=None,
+        reuse_row=True,
+        pinned=True,
+    )
+    assert r["cap"] == 14080 * MiB and r["rss_kib"] < 14 * 1024**2
+    bank = D.parent / (
+        "fast-writer/synthetic/mixed01" if mode == "control" else "packed-mixed/mixed01"
+    )
+    assert r["root"] == str(bank)
+    assert r["seal"] == digest(bank / "complete.json") == (RAW if mode == "control" else LIVE)
+    return r
+
+
+def check_steps(c, mode):
+    steps = c["steps"]
+    d = c["depth"]
+    resume = mode == "resume"
+    assert len(steps) == (26 if resume else 57)
+    assert c["init_calls"] == ({"control": 5} if mode == "control" else {})
+    calls = Counter(c["init_calls"])
+    if mode == "packed":
+        calls["finite"] += 1
+    last = None
+    for s, (idx, i, lo, n) in zip(steps, plan[31:] if resume else plan, strict=True):
+        assert (s["cursor"], s["row"], s["first"], s["windows"], s["labels"]) == (
+            idx,
+            i,
+            lo,
+            n,
+            n * d,
+        )
+        expected = {}
+        if last != i:
+            blocks = math.ceil(rows[i]["length"] / 64)
+            expected = (
+                dict(live=1, decode=blocks)
+                if mode != "control"
+                else dict(control=1, roundtrip=1, encode=blocks, chunk=blocks, decode=blocks)
+            )
+        if idx == 31:
+            expected["finite"] = 1
+        assert s["calls"] == expected, (s, expected)
+        calls.update(expected)
+        assert (
+            s["wall"] >= s["data"] + s["update"] > 0
+            and math.isfinite(s["loss"])
+            and 0 < s["norm"] < math.inf
+        )
+        last = i
+    for stage, count, labels in [("epoch", len(steps), 2559 * d)] + (
+        [] if resume else [("after_trace", 59, (2559 + 61) * d)]
+    ):
+        a = c[stage]
+        b = a["binary"]
+        assert b["adam"] == b["clamps"] == count
+        assert b["tf32_calls"] == b["packs"] == b["recomputed"] == 15 * count
+        assert a["clocks"]["dataset"] == c["binding"]["dataset"]
+        assert a["clocks"]["observed_labels"] == a["clocks"]["dataset_labels"] == labels
+        assert a["memory"]["peak_reserved"] <= 14080 * MiB and a["state"]["tensors"] == 87
+    if not resume:
+        calls.update(
+            dict(control=2, roundtrip=2, encode=97, chunk=97, decode=97)
+            if mode == "control"
+            else dict(live=2, decode=97)
+        )
+        w = c["witness"]
+        assert w["anchors"] == list(range(3584, 3632)) and w["context"] == [1537, 3631]
+        assert w["targets"] == [ids[a + j] for a in w["anchors"] for j in range(1, d + 1)]
+        assert w["counts"] == dict(
+            pieces=1,
+            embedded=48 * (d + 1),
+            attend=5,
+            conv=20,
+            labels=48 * d,
+            head=2,
+            backward=48 * d,
+            hidden_backward=48 * d,
+        )
+    assert dict(calls) == c["calls"], (calls, c["calls"])
+
+
+def rates(c):
+    steps = c["steps"]
+    warm = [s for s in steps if s["windows"] == 48 and not s["calls"]]
+    total = sum(s["wall"] for s in steps)
+    peak = c["epoch"]["memory"]
+    return dict(
+        wall_s=total,
+        data_s=sum(s["data"] for s in steps),
+        update_s=sum(s["update"] for s in steps),
+        terms_s=2559 * c["depth"] / total,
+        warm_n=len(warm),
+        warm_ms=1000 * mean(s["wall"] for s in warm),
+        warm_terms_s=48 * c["depth"] / mean(s["wall"] for s in warm),
+        missed_row_data_s=sum(s["data"] for s in steps if "decode" in s["calls"]),
+        peak_alloc_mib=peak["peak_allocated"] / MiB,
+        peak_reserved_mib=peak["peak_reserved"] / MiB,
+        retries=c["epoch"]["retries"],
+    )
+
+
+prior = D.parent / "width-gpu/large1.json"
+assert digest(prior) == "ebf38102b82087a09ca210475849ba2e24da82a688a327df1105b48c43505bff"
+old = read(prior)
+packed, resume, control = [load(m) for m in ("packed", "resume", "control")]
+assert packed["geometry"] == resume["geometry"] == control["geometry"] == old["geometry"]
+rows = packed["rows"]
+assert rows == resume["rows"] == [{k: r[k] for k in rows[0]} for r in control["rows"]]
+assert len(rows) == 5
+live_bank, source_bank = Path(packed["root"]), Path(control["root"])
+live_seal, source_seal = [read(bank / "complete.json") for bank in (live_bank, source_bank)]
+for live, source, row in zip(live_seal["rows"], source_seal["rows"], control["rows"], strict=True):
+    assert live["index"] == source["index"] == row["index"]
+    assert live["files"][0] == source["files"][0]
+    assert live["raw_sha256"] == row["raw_sha256"]
+    assert row["record_sha256"] == live["files"][0]["sha256"]
+    assert row["capture_sha256"] == source["files"][1]["sha256"]
+    for f in live["files"]:
+        path = live_bank / "rows" / f"{live['index']:05}" / f["path"]
+        assert path.stat().st_size == f["bytes"] and digest(path) == f["sha256"]
+plan = []
+for i, r in enumerate(rows):
+    assert i == r["index"]
+    for start in range(r["prompt"], r["length"] - 15, 48):
+        plan.append((len(plan), i, start, min(48, r["length"] - 15 - start)))
+assert len(plan) == 57 and sum(s[3] for s in plan) == 2559
+ids = read(Path(packed["root"]) / "rows/00001/record.json")["stream_row"]["stream"]["tokens"]
+summary = dict(opens={m: check_trace(m) for m in ("packed", "resume", "control")}, cases=[])
+for d, p, r, c, o in zip(
+    (3, 5), packed["cases"], resume["cases"], control["cases"], old["cases"][:2], strict=True
+):
+    assert p["depth"] == r["depth"] == c["depth"] == d
+    assert p["width"] == r["width"] == c["width"] == d + 1
+    assert p["recipe"] == r["recipe"] == c["recipe"] == o["recipe"]
+    assert c["binding"] == o["binding"] and p["binding"] == r["binding"]
+    assert p["binding"]["dataset"] != c["binding"]["dataset"]
+    assert p["binding"] == c["binding"] | dict(
+        dataset=p["binding"]["dataset"], live_seal=LIVE, projection=FC
+    )
+    for case, mode in [(p, "packed"), (r, "resume"), (c, "control")]:
+        check_steps(case, mode)
+    assert p["before"] == c["before"] and p["before"]["updates"] == 31
+    assert p["checkpoint"] == r["checkpoint"] and r["restored"]
+    for name, n in [("at32", 32), ("final", 57)]:
+        a = p[name]
+        assert a == c[name] == r[name]
+        assert a["updates"] == a["age"] == a["pieces"] == a["cursor"] == n
+        assert a["labels"] == a["dataset_labels"] == sum(t[3] for t in plan[:n]) * d
+        assert all(len(a[k]) == 64 for k in ("grad", "adam", "params", "rng"))
+    assert signature(p["steps"]) == signature(c["steps"])
+    assert signature(p["steps"])[31:] == signature(r["steps"])
+    assert signature(p["steps"][:6]) == signature(o["warm"] + o["samples"])
+    assert p["witness"] == c["witness"] and signature([p["wrap"], p["traced"]]) == signature(
+        [c["wrap"], c["traced"]]
+    )
+    live, ref = rates(p), rates(c)
+    summary["cases"].append(
+        dict(
+            depth=d,
+            exact=True,
+            packed=live,
+            control=ref,
+            gain_pct=(ref["wall_s"] / live["wall_s"] - 1) * 100,
+            labels=p["final"]["labels"],
+            last_loss=p["final"]["loss"],
+            resume_s=r["restore_s"],
+        )
+    )
+print(json.dumps(summary, indent=2))

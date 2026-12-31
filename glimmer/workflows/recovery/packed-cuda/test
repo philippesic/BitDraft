@@ -1,0 +1,5 @@
+#!/bin/bash
+source "$(dirname "$0")/env"
+(cd "$D" && sha256sum --quiet -c inputs.sha256)
+export CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=2 MKL_NUM_THREADS=2
+exec systemd-run --user --scope --quiet -p MemoryMax=5G -p MemorySwapMax=0 taskset -c 0,1 .venv/bin/python -Bu "$D/test_bridge.py"

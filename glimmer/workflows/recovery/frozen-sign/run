@@ -1,0 +1,19 @@
+#!/bin/bash
+set -euo pipefail
+D=artifacts/recovery/frozen-sign
+export PATH="$HOME/.local/bin:$PATH"
+export PYTHONPATH="$PWD:$PWD/artifacts/recovery:$PWD/artifacts/recovery/train-profile"
+export PYTHONDONTWRITEBYTECODE=1 OMP_NUM_THREADS=4 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=4
+export PYTORCH_ALLOC_CONF=expandable_segments:True
+python3 artifacts/recovery/astra_remaining.py | python3 -c 'import ast,sys; v=ast.literal_eval(sys.stdin.read()); print(v); sys.exit(0 if v["primary"] >= 10 else 10)'
+if [[ "$1" == check ]]; then exit 0; fi
+[[ "$2" =~ ^[a-z0-9-]+$ && ! -e "$D/$2.json" ]] || exit 2
+case "$1" in
+    cpu) export CUDA_VISIBLE_DEVICES="" ;;
+    pilot)
+        (( $(date +%s) + 155 < ${3:?} )) || exit 4
+        nvidia-smi --query-gpu=name,memory.total,memory.free,driver_version --format=csv
+        ;;
+    *) exit 2 ;;
+esac
+exec .venv/bin/python -Bu "$D/pilot.py" "$1" "$D/$2.json"

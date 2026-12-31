@@ -1,0 +1,25 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glimmer · First five proposals</title>
+<style>
+:root{color-scheme:light dark;--line:var(--border,#8886);--p:var(--chart-1,#4183c4);--g:var(--chart-2,#189987)}
+body{margin:0;font:13px/1.45 var(--font-sans,system-ui);color:var(--foreground,inherit);font-variant-numeric:tabular-nums}
+header,.key,.key span{display:flex;align-items:center;gap:6px;flex-wrap:wrap}header{justify-content:space-between}strong{font-size:15px}.key{gap:15px;margin:9px 0}
+i{display:block;width:10px;height:10px;background:var(--p)}.g{background:var(--g)}
+.row{display:grid;grid-template-columns:minmax(100px,29%) 1fr 37px;gap:6px;border-top:1px solid var(--line);align-items:center;min-height:54px}
+.bar{position:relative;height:22px;border-left:0;background:linear-gradient(to right,transparent calc(20% - .5px),var(--line) calc(20% - .5px),var(--line) calc(20% + .5px),transparent calc(20% + .5px))}
+.bar i{position:absolute;top:5px;height:12px}
+b{text-align:right;font-weight:500;line-height:22px}footer,small,.key{font-size:12px;opacity:.88}footer{margin-top:6px}
+</style>
+<header><strong>Change in matching prefix tokens after two updates</strong></header>
+<div class="key"><span><i></i>PyTorch CPU</span><span><i class="g"></i>GGML CPU</span></div>
+<main></main>
+<footer>Three unseen synthetic prompts. Each comparison scores the first five proposals of a 16-slot block. Counts sum over overlapping windows. The second row omits the first start in each prompt.</footer>
+<script>
+const d=DATA_HERE
+const bar=(x,c)=>'<div class="bar" title="'+x[1]+' → '+x[2]+'"><i class="'+c+'" style="left:'+(20+12*Math.min(x[2]-x[1],0))+'%;width:'+12*Math.abs(x[2]-x[1])+'%"></i></div>'
+const diff=x=>(x[2]>x[1]?'+':'')+(x[2]-x[1])
+document.querySelector('main').innerHTML=['All starts','After first start','Thinking','Direct'].map((name,i)=>{
+const a=d.python[i],b=d.native[i]
+return '<div class="row"><span>'+name+'<br><small>'+a[0]+' windows</small></span><div>'+bar(a,'')+bar(b,'g')+'</div><b>'+diff(a)+'<br>'+diff(b)+'</b></div>'
+}).join('')
+</script></html>

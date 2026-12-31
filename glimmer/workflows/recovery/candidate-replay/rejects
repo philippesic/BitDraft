@@ -1,0 +1,17 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+reject() {
+  local expected=$1
+  shift
+  if msg=$(./admit "$@" 2>&1); then echo "Unexpected success $*" >&2; exit 1; fi
+  echo "$msg" | grep -F "$expected"
+}
+reject "SHA-256 mismatch" synthetic-step1.gguf "$(printf '0%.0s' {1..64})"
+reject "raw control" ../raw-head/v1/w1a8-Q4_K.gguf
+reject "wrong tensor" ../raw-head/v1/w1a8-Q6_K.gguf
+reject "Rejected candidate" ../raw-head/v1/matched-Q4_K.gguf
+reject "Rejected candidate" ../compact/w1a8-Q4_K.gguf
+reject "truncated" negative/malformed.gguf
+reject "mismatched control.tables_sha256" negative/tables.gguf
+reject "mismatched control.source_gguf_sha256" negative/source.gguf

@@ -1,0 +1,5 @@
+#!/bin/bash
+source "$(dirname "$0")/env"
+g++ -Wall -Wextra -Werror -O2 -std=c++17 -I"$N/src/src" -I"$N/src/include" -I"$N/src/ggml/include" fast.cpp -L"$N/build/bin" -Wl,-rpath,"$N/build/bin" -lllama -lggml-base -lggml-cuda -o fast.tmp
+mv fast.tmp fast
+ldd fast | grep -E 'llama|ggml'

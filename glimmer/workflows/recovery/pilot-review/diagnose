@@ -1,0 +1,26 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/../../.."
+source artifacts/recovery/official-run/env
+R=$PWD/artifacts/recovery
+D=$R/reviewed-projection
+export PYTHONPATH=$D:$R/reviewed-input:$R/fast-writer:$R/projection-screen:$R/acceptance:$R/fusion-binding:$R/train-input:$O:$PYTHONPATH:$R/screen-tokenize:$R/screen-audit:$R/bank:$R
+export PYTHONHASHSEED=0 TOKENIZERS_PARALLELISM=false OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1 RAYON_NUM_THREADS=1
+export TMPDIR=$D HF_HOME=$D/hf XDG_CACHE_HOME=$D/cache TRITON_CACHE_DIR=$D/triton CUDA_CACHE_PATH=$D/cuda
+export TRANSFORMERS_SDPA_FORCE_GQA=0
+(cd "$D" && sha256sum --quiet -c dependencies.sha256)
+(cd "$R/projection-screen" && sha256sum --quiet -c references.sha256)
+A=$R/pilot-review
+export PYTHONPATH=$PYTHONPATH:$R/block-width
+export TMPDIR=$A HF_HOME=$A/hf XDG_CACHE_HOME=$A/cache TRITON_CACHE_DIR=$A/triton CUDA_CACHE_PATH=$A/cuda
+(cd "$R/block-width" && sha256sum --quiet -c inputs.sha256 verification.sha256)
+(cd "$R/reviewed-input" && sha256sum --quiet -c verification.sha256)
+(cd "$D" && sha256sum --quiet -c verification.sha256 policy.sha256)
+source "$A/args"
+case "$1" in
+    bind|verify|test|confirm) export CUDA_VISIBLE_DEVICES="" ;;
+    score) [[ "${PILOT_GPU-}" = 1 ]] ;;
+    *) exit 2 ;;
+esac
+exec taskset -c 2-3 .venv/bin/python -P -B -u "$A/score_pilot.py" "$1" "$AUDIT_SHA" "$REVIEW_SHA" "$SCREEN_SHA" "${2:-}" "${3:-}"

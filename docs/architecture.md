@@ -4,6 +4,9 @@
 
 | Path | Owns |
 | --- | --- |
+| `bitdraft/glimmer/` | [Glimmer](glimmer.md) DFlash 2 model, calibration, QAT, GGUF, data, hybrid export, replay and CLI |
+| `native/glimmer/` | Pinned runtime builds, CUDA patches and parity probes |
+| `glimmer/workflows/` | Frozen historical scripts with exact source and dependency pins |
 | `bitdraft/model/` | W1_M 1-bit FFN & 4-bit control graph, weights, calibration, GGUF export, shortlists |
 | `bitdraft/wsp/` | Weight-space programming (WSP v1) formats, GPTQ quantization, QAT polish, export |
 | `bitdraft/supervision.py` | Shared capture windows, prompt identities and label boundaries for training and ranking |
@@ -37,6 +40,9 @@ Enforced mechanically by [tools/check.py](../tools/check.py):
 | --- | --- | --- | --- | --- |
 | check | active | tools/check.py | main | `./check`, `./check --full` (`.githooks/pre-commit`), `./check --runtime` |
 | cli | active | bitdraft/cli.py | main | `python -m bitdraft <command>` |
+| glimmer | active | bitdraft/glimmer/cli.py | run | `python -m bitdraft glimmer` |
+| glimmer-fit | active | bitdraft/glimmer/trainer/dflash2_trainer.py | DFlash2Trainer | Width-bound training and restart |
+| glimmer-data | active | bitdraft/glimmer/data/packed.py | PackedCorpus | Sealed grouped INT8 data |
 | model | active | bitdraft/model/w1m.py | W1M | Model graph and forward pass |
 | weights | active | bitdraft/model/weights.py | load_w1m | Weight loading and `load_fc` |
 | calibration | active | bitdraft/model/calibration.py | calibrate | Calibrated binary start |

@@ -1,0 +1,9 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+sha256sum queue quota run env inputs.py replay.py score.py admit \
+  ../selector-fast/{fast,fast.cpp,build} ../short-parity/grid.py ../selector-cuda/index.json \
+  ../integrated/runtime.sha256 ../integrated/src/src/{models/dflash2.cpp,models/dflash.cpp,llama-context.cpp,llama-kv-cache.cpp,llama-batch.cpp,llama-ext.h} \
+  ../integrated/src/ggml/src/ggml.c ../train-input/sealed_input.py ../compact/compact.py \
+  ../writer/glimmer_writer/{__init__,replay,spec,codec}.py \
+  ../../../bitdraft/{io.py,model/gguf_io.py,data/protection.py} ../astra_remaining.py

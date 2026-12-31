@@ -16,6 +16,13 @@ Parallel invocations across linked worktrees queue automatically via a shared lo
 - **`bitdraft/`, `tools/`, `tests/`:** checked by `ruff`, `mypy --strict` (`disallow_untyped_calls = false` for PyTorch stubs), architecture boundaries (layer DAG, cycles, single env/clock owners, seeded RNG, pure `w1m.py`), and `pytest` with zero skips/xfails allowed.
 - **`experiments/`:** checked by `ruff check` and safety guards (`heldout24`, secrets, binaries), exempt from `ruff format`, `mypy` and architecture owner rules so exploration stays inside Git instead of escaping to `artifacts/`.
 
+The [Glimmer workflows](../glimmer/README.md) are byte-pinned historical
+inputs. Hashes, Python compilation, shell parsing, Ruff syntax and control-flow
+rules, and repository safety checks cover those exact scripts. Their standalone
+import roots and receipt hashes preclude combining or reformatting them.
+Changing, deleting or adding a workflow fails the pin check. Maintained
+Glimmer code and tests follow the same strict policy as the rest of BitDraft.
+
 ## Anti-devolution budgets
 
 Enforced mechanically by [tools/check.py](../tools/check.py); every failure prints its exact fix:

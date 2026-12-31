@@ -1,0 +1,20 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>First miss by draft position</title>
+<style>
+:root{color-scheme:dark light;--line:var(--border,#8885);--rank:var(--chart-1,#469ed8);--missing:var(--chart-3,#d98d3a)}
+body{margin:0;font:13px/1.45 var(--font-sans,system-ui);color:var(--foreground,inherit);font-variant-numeric:tabular-nums}
+header{font-size:15px;font-weight:650}
+.key,.key span{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.key{margin:8px 0}.key span{gap:5px}
+i{display:block;height:18px;background:var(--rank)}.key i{width:10px;height:10px;border-radius:2px}
+.miss{background:var(--missing)}
+.row{display:grid;grid-template-columns:52px minmax(0,1fr) 34px;align-items:center;gap:8px;height:34px;border-bottom:1px solid var(--line)}
+.bar{display:flex}b{text-align:right}footer{margin-top:9px;font-size:12px;opacity:.85}
+</style>
+<header>Where W1A8 lost 458 correct prefix tokens</header>
+<div class="key"><span><i></i>Target present, ranked lower · 364</span><span><i class="miss"></i>Outside top 16 · 94</span></div>
+<section></section>
+<footer>Each prefix difference counts at the first miss by the shorter draft. W1A8 wins offset its losses. Matched Q4_K control · IQ3 development · 785 overlapping anchors from five synthetic greedy prompts.</footer>
+<script>
+const data=[['First',240,55],['Second',86,28],['Third',38,11]]
+document.querySelector('section').innerHTML=data.map(([label,a,b])=>'<div class="row"><span>'+label+'</span><div class="bar" role="img" aria-label="'+a+' ranked lower, '+b+' missing" title="'+a+' ranked lower, '+b+' missing"><i style="width:'+100*a/295+'%"></i><i class="miss" style="width:'+100*b/295+'%"></i></div><b>'+(a+b)+'</b></div>').join('')
+</script></html>

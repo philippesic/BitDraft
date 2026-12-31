@@ -1,0 +1,16 @@
+#!/bin/bash
+set -eu
+source artifacts/recovery/official-run/env
+S=$PWD/artifacts/recovery/official-speed
+JW=$HOME/.codex/skills/jobwatch/jobwatch.py
+name=speednv$1
+shift
+script=bench
+if [ "${1:-}" = "recheck" ]; then
+    script=recheck
+    shift
+fi
+test ! -e "$S/$name.log"
+python3 "$S/timing.py"
+python3 "$JW" start --job "$name" --project bitdraft --thread glimmer-official-speed --group gpu --memory 8G --cwd "$PWD" --cmd "source $O/env && export PYTHONPATH=$S:$O:\$PYTHONPATH HF_HOME=$S/hf TRITON_CACHE_DIR=$S/triton CUDA_CACHE_PATH=$S/cuda && timeout -k 5 270 .venv/bin/python -u $S/$script.py $*" --log "$S/$name.log" --stall 3m --deadline 10m --done 'speed complete' --fail 'Traceback' --inbox-only
+python3 "$JW" wait --job "bitdraft:$name"

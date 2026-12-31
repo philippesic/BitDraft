@@ -1,0 +1,22 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/../../.."
+source artifacts/recovery/official-run/env
+R=$PWD/artifacts/recovery
+D=$R/packed-mixed
+export PYTHONPATH=$D:$R/train-input:$R/int8-store:$R:$PYTHONPATH
+export PYTHONHASHSEED=0 TOKENIZERS_PARALLELISM=false TMPDIR=$D/tmp
+export CUDA_CACHE_PATH=$D/cuda TRITON_CACHE_DIR=$D/triton HF_HOME=$D/hf TORCHINDUCTOR_CACHE_DIR=$D/inductor
+export OPENBLAS_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1 RAYON_NUM_THREADS=1
+mkdir -p "$TMPDIR"
+case "$1" in
+    plan|generate|verify) export PYTHONPATH=$R/live-packed:$R/fast-writer:$O:$PYTHONPATH:$R/screen-tokenize:$R/screen-audit:$R/bank
+                         args=("$D/produce.py" "$@") ;;
+    *) args=("$@") ;;
+esac
+if [[ "$1" == generate ]]; then
+    exec .venv/bin/python -Bu "${args[@]}"
+fi
+export CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=2 MKL_NUM_THREADS=2
+exec systemd-run --user --scope --quiet -p MemoryMax=5G -p MemorySwapMax=0 taskset -c 0,1 .venv/bin/python -Bu "${args[@]}"

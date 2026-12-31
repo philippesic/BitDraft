@@ -1,0 +1,21 @@
+--- a/ggml/src/ggml-cuda/mm.cu
++++ b/ggml/src/ggml-cuda/mm.cu
+@@ -663,6 +663,18 @@
+             break;
+         default: GGML_ABORT("unexpected NVFP4 tile");
+     }
++    struct live_dispatch {
++        std::atomic<long> body[33]{}, raw[33]{}, head[33]{};
++        ~live_dispatch() {
++            for (int n=5;n<=32;n++) if (body[n] || raw[n] || head[n])
++                std::fprintf(stderr,"live_exact width=%d body=%ld raw=%ld head=%ld\n", n,
++                    body[n].load(), raw[n].load(), head[n].load());
++        }
++    };
++    static live_dispatch counts;
++    auto & counter = strcmp(x->name,"output.weight") ? counts.body[width] :
++                     !strcmp(dst->name,"result_output") ? counts.raw[width] : counts.head[width];
++    counter.fetch_add(1, std::memory_order_relaxed);
+     auto & dc = bitdraft_dc_get_counters();
+     dc.mmvq_total.fetch_add(1, std::memory_order_relaxed);
+     dc.mmvq_multi.fetch_add(1, std::memory_order_relaxed);

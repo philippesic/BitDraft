@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BitDraft · Glimmer research</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#e6ecef;background:#111518;font:15px/1.5 system-ui;color-scheme:dark;--mint:#82e2c6;--blue:#92c4ff;--gold:#f4c27f}
+main{max-width:1260px;margin:auto;padding:18px 3% 50px}header,nav,.row{display:flex;align-items:center;gap:9px;flex-wrap:wrap}header{border-bottom:1px solid #344047;padding-bottom:15px}header strong{font-size:18px}a,b,output{color:var(--mint)}a{ text-underline-offset:4px}header a,.push{margin-left:auto}small,p{color:#b4c5cb}h1{font-size:clamp(26px,4vw,44px);line-height:1.13;letter-spacing:-.04em;margin:27px 0 9px}h2{font-size:19px;margin:0 0 8px}p{margin:5px 0 16px}button,select{font:inherit;font-size:14px;background:#232d33;border:1px solid #39484e;padding:7px 12px;border-radius:7px;cursor:pointer}button:hover,select:hover{border-color:var(--mint)}button[aria-pressed=true]{background:var(--mint);color:#102824}button:disabled{opacity:.45}nav{margin:18px 0 10px}.grid{display:grid;grid-template-columns:1.65fr 1fr;gap:16px}.paper,aside,article{border:1px solid #344047;border-radius:13px;background:#181f24;min-width:0}.paper{background:radial-gradient(#30383f 1px,transparent 1px) 0 0/20px 20px,#151a1e;align-self:start;overflow:hidden}aside,article{padding:19px}.tools{padding:10px;background:#182025;border-bottom:1px solid #344047}.tools button{padding:5px 9px}svg{width:100%;display:block;user-select:none}svg.pen{touch-action:none;cursor:crosshair}svg text{font:16px system-ui;fill:#c3d2da;text-anchor:middle}svg .title{font-weight:650;font-size:19px;fill:#fff}.line{stroke:#81969d;stroke-width:2;fill:none;marker-end:url(#tip)}.node{fill:#1d2b32;stroke:#51717e;stroke-width:1.6}.hi{stroke:var(--mint);fill:#16312e}.tag{font:600 12px ui-monospace,monospace;letter-spacing:1px;color:var(--gold)}.chart{display:flex;height:16px;overflow:hidden;border-radius:5px;margin:15px 0 8px}.chart i{background:var(--blue)}.chart i+i{background:var(--mint)}.chart i+i+i{background:#84919b;flex:1}label{display:block;margin:15px 0 0}output{float:right;font-variant-numeric:tabular-nums}input{width:100%;accent-color:var(--mint)}.metric{font-size:30px;letter-spacing:-1px}.box{background:#11181b;padding:14px;border-radius:9px;margin:15px 0}.box p{margin:0}article{margin-top:15px}table{border-collapse:collapse;width:100%;font-size:14px;font-variant-numeric:tabular-nums}td,th{text-align:right;padding:8px 4px;border-bottom:1px solid #344047}td:first-child,th:first-child{text-align:left}article p:last-child{margin-bottom:0}#status{padding:0 13px 12px;display:block}#test{color:#dce7ea}summary{cursor:pointer;color:var(--mint)}@media(max-width:880px){.grid{grid-template-columns:1fr}aside{padding:15px}header a{margin-left:0}.tools{gap:5px}table{font-size:12px}} 
+</style>
+<main>
+<header><strong><b>◩</b> BitDraft</strong><small>Glimmer 1.5 / 30B · 31 Dec 2026</small><a href="research.md">Research &amp; sources ↗</a></header>
+<h1>How much prefix can we afford to lose?</h1>
+<p>Match DFlash 2 on complete requests with a smaller file and lower incremental GPU memory. The official NVFP4 comparison remains open.</p>
+<nav aria-label="Architecture" id="paths"><button>01 / DFlash 2</button><button>02 / Direct QAT</button><button>03 / Structure</button><button>04 / Latent loop</button></nav>
+<div class="grid">
+<div>
+<section class="paper">
+<div class="row tools"><button id="pen" aria-pressed="false">✎ Pen</button><select id="color" aria-label="Ink"><option value="#f4c27f">Amber</option><option value="#82e2c6">Mint</option><option value="#92c4ff">Blue</option></select><button id="undo">Undo</button><button id="redo">Redo</button><button class="push" id="save">Save SVG</button></div>
+<svg viewBox="0 0 660 566" id="flow" xmlns="http://www.w3.org/2000/svg" aria-label="Draft and verification flow">
+<defs><marker id="tip" refX="8" refY="4" markerWidth="9" markerHeight="9" orient="auto"><path d="M0 0L8 4L0 8" fill="#81969d"/></marker></defs>
+<g id="diagram"></g><g id="ink"></g>
+</svg>
+<small id="status"></small>
+</section>
+<article aria-live="polite"><div class="tag" id="kind"></div><h2 id="name"></h2><p id="idea"></p><p id="test"></p></article>
+</div>
+<aside>
+<div class="row"><span class="tag">IQ3 PILOT · B1</span><select class="push" id="depth" aria-label="Profile depth"><option value="7">Depth 7</option><option value="15">Depth 15</option></select></div>
+<h2 style="margin-top:14px" id="round"></h2>
+<div class="chart"><i></i><i></i><i></i></div>
+<small id="legend"></small>
+<p style="margin-top:12px">Upstream Q4_K assistant. Greedy parity failed in the upstream rerun. Use these timings for sensitivity only.</p>
+<hr style="border:0;border-top:1px solid #344047;margin:20px 0">
+<div class="row"><span class="tag">WHAT IF · ESTIMATE</span><button class="push" id="reset">Reset</button></div>
+<label>Verification time · both models <output id="vval"></output><input type="range" id="verify" min="25" max="150" value="100"></label>
+<label>Draft time vs baseline <output id="dval"></output><input type="range" id="draft" min="0" max="200" value="50"></label>
+<label>Extra work per round <output id="eval"></output><input type="range" id="extra" min="0" max="4" step=".05" value="0"></label>
+<label>Committed tokens retained <output id="lval"></output><input type="range" id="length" min="70" max="130" step=".1" value="95"></label>
+<label>Fixed share of original request time <output id="fval"></output><input type="range" id="fixed" min="0" max="95" value="15"></label>
+<div class="box" aria-live="polite"><small>Minimum retention for equal speed</small><div class="metric"><b id="need"></b></div><p id="effect"></p><small id="compare"></small></div>
+<small>Sliders are independent assumptions for all paths. A second step counts once, either in draft time or extra work.</small>
+<details style="margin-top:14px"><summary>How the estimate works</summary><p>Apply the same verification time to DFlash 2 and the candidate. Divide candidate round time by adjusted DFlash 2 round time to get required retention. Keep the original fixed cost in milliseconds unchanged for both requests. The chart above always shows measured values. Ignore tail rounds. Count the verifier token in each committed prefix.</p></details>
+</aside>
+</div>
+<article><div class="tag">MEASURED · IQ3 ONLY</div><h2>Four-column verification restored an exact speedup</h2>
+<table><thead><tr><th>HTTP tok/s</th><th>Target</th><th>d3</th><th>d7</th><th>d15</th></tr></thead><tbody>
+<tr><td>Upstream</td><td>67.16</td><td>—</td><td>112.70</td><td>116.79</td></tr>
+<tr><td>DC32 split 8</td><td>64.19</td><td>51.16</td><td>36.75</td><td>23.21</td></tr>
+<tr><td>VH2 scalar</td><td>63.78</td><td>50.83</td><td>36.69</td><td>—</td></tr>
+<tr><td>VH2 tile 4</td><td>64.35</td><td>102.21</td><td>80.05</td><td>—</td></tr>
+</tbody></table>
+<p><a href="../../recovery/hunts/verify/RESULT.md">VH2 paired rerun</a> · Depth 3 reached 1.59× tiled target-only over two passes on five prompts. All 72 responses across settings matched the exact target, including warm-ups. No official NVFP4 result yet.</p>
+<p style="margin-top:12px">Five measured requests per pass. Including warm-up, upstream matched 2/6 at d7 and 1/6 at d15. DC32 matched 6/6 at each depth. Resident d7 deltas were +1,926 and +1,932 MiB respectively. The calculator uses a separate four-request profile.</p></article>
+<article>
+<div class="row"><span class="tag">LOCAL NVFP4 GGUF · Q8 EMBEDDINGS · B1</span>
+<select class="push" id="prefix" aria-label="Prefix length"><option value="512" selected>512 tokens</option><option value="2045">2,045 tokens</option><option value="2571">2,571 tokens</option></select></div>
+<h2>How many tokens must each round commit?</h2>
+<p>Exact verifier · RTX 5080. Each width includes one anchor. Adjust draft and scheduling time to estimate the average tokens needed to match single-token decoding.</p>
+<label>Added cost per speculative round <output id="overheadVal"></output><input id="overhead" type="range" min="0" max="10" step="0.1" value="3"></label>
+<p id="threshold" aria-live="polite"></p><table><thead><tr><th>Width</th><th>Verify ms</th><th>vs one</th><th>Tokens needed</th></tr></thead><tbody id="widths"></tbody></table>
+<p>The 3 ms starting value is hypothetical and held constant across widths. Estimates exclude prefill and tail effects. The guarded kernel matched every tested serial logit across seven prefixes. These timings use a local Q8 embedding. <a href="../../recovery/hunts/nvfp4-exact/RESULT.md">Exactness and timing</a> · <a href="batch-crossover.html">IQ3 batch results</a></p>
+<p><a href="../../recovery/hunts/nvfp4-live/RESULT.md">Live W1A8 check</a> · Four short synthetic prompts, context 512, 64-token prefill chunks. Depth 3 reached 87.42 HTTP tok/s, depth 5 reached 84.36 and target-only reached 51.22. Both matched all 640 target IDs at these settings. Changing prefill changed the target itself. Keep the prefill policy fixed.</p>
+</article>
+<article><div class="tag">OFFICIAL NVFP4 · FILE ONLY</div><h2>1,870.2 MB on disk</h2>
+<div class="chart"><i style="width:59.96%"></i><i style="width:11.25%"></i><i></i></div>
+<p><span style="color:var(--blue)">FFN 1,121.4 MB</span> · <b>Selector 210.3 MB</b> · Remaining 538.5 MB</p>
+<h2>1,014.2 MB with W1A8 and Q4_K</h2>
+<div class="chart" style="width:54.23%"><i style="width:24.81%"></i><i style="width:20.74%"></i><i></i></div>
+<p><span style="color:var(--blue)">FFN 251.6 MB</span> · <b>Selector 210.3 MB</b> · Remaining 552.3 MB</p>
+<p>45.77% smaller than Meta NVFP4 on disk. Against matched Q4_K, corrected W1A8 saved 830 MiB of server memory but trailed by 17.3% on complete requests. Five synthetic greedy prompts at depth 3, IQ3 development target only. <a href="compact.html">Compare speed, acceptance, VRAM and file size</a> · <a href="../../recovery/raw-head-live/RESULT.md">Paired audit</a></p>
+<p><a href="first-miss.html">First miss by position</a> · The target was available but ranked lower for 79.5% of the net prefix gap. A single multiplier on the learned correction could recover at most two of 126 first-token hits on the saved scores. <a href="../../recovery/first-rank/README.md">Scalar check</a> · <a href="../../recovery/first-miss/RESULT.md">Score exchanges</a></p>
+<p><a href="layers.html">Restore one FFN block at a time</a> · Restoring the last block recovered 211 of 458 missing prefix tokens at a cost of 165.9 MiB. It also lost 68 tokens on other anchors. <a href="../../recovery/layer-rescue/RESULT.md">Precision test</a></p>
+<p><a href="width.html">Why draft width matters</a> · The short block sees fewer masked positions, changing early predictions. Run four slots at depth 3 and six at depth 5. <a href="../../recovery/block-width/README.md">Width controls</a></p>
+<p><a href="hybrid.html">Compact mixed precision</a> · At 1,022.53 MiB, restoring only the final down projection delivered 92.34 HTTP tok/s and saved 774 MiB of server memory versus matched Q4_K at 101.89. It recovered 91% of the full block’s gain over W1A8 in this run. <a href="../../recovery/compact-down/RESULT.md">Paired benchmark</a> · <a href="../../recovery/final-projections/RESULT.md">Individual projections</a></p>
+<p><a href="../../recovery/nvfp4-down/RESULT.md">Local NVFP4 GGUF with Q8 embeddings</a> · Down-only reached 87.97 HTTP tok/s against W1A8 at 83.68 on four synthetic prompts. The lowest free memory sample was 157 MiB. Changing prefill can change the target outputs.</p>
+<p>Our first W1A4 and W1A8 GGUFs each occupy 1,822.5 MB. BF16 attention and context projection alone take 1,124.6 MB. Both controls failed native versus Python draft parity on synthetic input. <a href="../../recovery/compression/README.md">Conversion evidence</a></p><p>Require greedy parity, matched HTTP throughput and lower file bytes plus lower target-subtracted GPU memory. Check target-only separately at every batch size. <a href="research.md">Read the test plan</a></p></article>
+<article><div class="tag">NVFP4 · TRAINING INPUTS</div><h2>Which features should we retain?</h2>
+<p><a href="taps.html">Which target layers matter?</a> · Layers 26, 38 and 50 were the strongest three-input combination tested. <a href="../../recovery/tap-replay/README.md">Single masks</a> · <a href="../../recovery/tap-joint/README.md">Joint masks</a>.</p>
+<p><a href="selector.html">What does the learned selector add?</a> · Switch checkpoint, depth and prompt. The raw model gained 24 correct prefix tokens at depth 5. <a href="../../recovery/candidate-replay/README.md">Run a new export</a>.</p>
+<p><a href="replay-time.html">How quickly can we check CUDA proposals?</a> · Two checkpoints, 236 calls, 16.57 seconds including setup.</p>
+<p><a href="ranking-cuda.html">Do the CPU rankings hold on the 5080?</a> · With Flash Attention, the update tied at depth 3 and gained one at depth 5. Omit long-thinking start 4,032 to see the reversal. <a href="../../recovery/selector-cuda/README.md">CUDA replay</a> · <a href="../../recovery/development/README.md">Development checks</a></p>
+<p><a href="ranking-width.html">Checkpoint ranking by draft width</a> · Running six slots reversed the five-token result. Toggle the long-thinking start at 2,560 to see how one window changes the outcome. <a href="../../recovery/short-parity/README.md">Matched CPU traces</a></p>
+<p><a href="prefix-rank.html">Do training gains transfer?</a> · Across three unseen synthetic prompts, the small update gained six matching tokens in PyTorch and one in GGML. Both ran 16 slots and scored the first five proposals. <a href="../../recovery/context-parity/README.md">CPU replay</a></p>
+<p><a href="../../recovery/packed-cuda/README.md">Packed CUDA training</a> · Direct INT8 raised training throughput by 8–9% on five synthetic rows. Both short widths matched the on-demand INT8 controls and resumed exactly.</p>
+<p><a href="real-pilot.html">First real NVFP4 pilot</a> · Compare the opening with the reply at three draft depths. Keep the sampled answer separate. <a href="../../recovery/pilot-review/README.md">Replay checks</a></p>
+<p>The provisional 10K draw needs up to 477.23 GiB of raw INT8 features. Allow 498.97 GiB with overhead. <a href="../../recovery/packed-writer/README.md">Storage assumptions</a> · <a href="../../recovery/width-gpu/README.md">Short-width training measurements</a></p>
+<p>Keep raw taps for projection changes. A fixed projection can use a smaller fused cache. <a href="storage.html">Estimate the storage budget</a> · <a href="../../recovery/int8-store/README.md">Synthetic INT8 checks</a></p></article>
+</main>
+<script>
+const el=id=>document.getElementById(id), paths=[
+['REFERENCE','Five parallel draft layers','5 × attention + grouped conv + gated FFN','6,656 residual · 19,968 FFN · window 2,048','Qualify the reference','The shared head scores each slot. The selector uses the preceding choice to resolve a single path.','Check every greedy token against the same target. Record dispatches, proposals, rollback and device memory before comparing students.'],
+['HYPOTHESIS A','Compress the FFN matrices','5 × same blocks · W1 or W2 FFN','Keep attention, selector and head fixed','Can precision alone buy enough?','With Q4_K attention and projection, W1A8 measured 1,014.2 MB versus 1,884.0 MB for the matched dense control. Convolution and selector now account for 42.7% of file bytes.','Compare packed reloads to a fitted four-bit control. Separate early top-16 misses from selector mistakes. Reject if saved milliseconds cannot cover shorter prefixes.'],
+['HYPOTHESIS B','Remove work from the block','3 layers OR half channels OR half width','Bridge narrow states back to 6,656','Which dimension is expendable?','Half FFN channels projects to 1,310 MB. A folded half-width head could add 378 MB. Price the shared-head bridge first.','Change one dimension at a time. Compare at equal file bytes and again at equal latency. Reject a bridge that consumes the savings.'],
+['HYPOTHESIS C','Refine a smaller latent state','Shared update × 1 or 2 · read out once','Reset after verification · no draft tree','Does the second pass repair prefixes?','Reuse weights across steps. A smaller file can still cost more time. Compare one step, two tied steps and two untied steps.','Count repaired and broken prefixes. Keep step two only if its proportional token gain covers its proportional time cost.']
+]
+let page=0,active=null,enabled=false,strokes=[],future=[],persist=true
+const key='bitdraft.glimmer.research.v1.',flow=el('flow')
+function node(x,y,w,t,s,hi=false){return '<rect class="node '+(hi?'hi':'')+'" x="'+x+'" y="'+y+'" width="'+w+'" height="72" rx="12"/><text class="title" x="'+(x+w/2)+'" y="'+(y+29)+'">'+t+'</text><text x="'+(x+w/2)+'" y="'+(y+54)+'">'+s+'</text>'}
+function select(i){
+ page=i
+ const [kind,title,core,sub,name,idea,test]=paths[i]
+ Object.entries({kind,name,idea,test}).forEach(([id,v])=>el(id).textContent=v)
+ Array.from(el('paths').children).forEach((b,j)=>b.setAttribute('aria-pressed',j===i))
+ el('diagram').innerHTML='<path class="line" d="M170 94V112H330V129 M490 94V112H330 M330 201V234 M330 306V339 M330 411V444 M92 480H20V58H36"/>'+
+ node(36,22,268,'Verified prefix','Five target layer outputs')+node(356,22,268,'Parallel block','Anchor + up to 15 masks')+
+ node(92,129,476,'Context projection + slot embeddings','33,280 → 6,656 context · shared lookup')+
+ node(92,234,476,core,sub,true)+node(92,339,476,'Shared head → top 16 → selector','Rank 256 · one candidate path')+
+ node(92,444,476,'Target verifies the proposed path','Commit prefix + target token · discard suffix')+
+ (i===3?'<path class="line" d="M568 287H626V251H568"/><text x="599" y="232">repeat</text>':'')+
+ '<text x="330" y="550">'+title+'</text>'
+ paint()
+}
+function paint(){
+ el('ink').innerHTML=''
+ for(const s of [...strokes[page],...(active?[active]:[])]){
+ const p=document.createElementNS(flow.namespaceURI,'polyline')
+ for(const [k,v] of Object.entries({points:s.points.join(' '),fill:'none',stroke:s.color,'stroke-width':3,'stroke-linecap':'round','stroke-linejoin':'round'}))p.setAttribute(k,v)
+ el('ink').append(p)}
+ el('undo').disabled=!strokes[page].length;el('redo').disabled=!future[page].length
+ el('status').textContent=persist?'Ink saves in this browser per path · original board untouched':'Session-only ink · save SVG before leaving'
+}
+function commit(){try{localStorage.setItem(key+page,JSON.stringify(strokes[page]))}catch{persist=false}paint()}
+Array.from(el('paths').children).forEach((b,i)=>{b.onclick=()=>select(i);future[i]=[];try{strokes[i]=JSON.parse(localStorage.getItem(key+i))||[]}catch{persist=false;strokes[i]=[]}})
+el('pen').onclick=()=>{enabled=!enabled;flow.classList.toggle('pen',enabled);el('pen').setAttribute('aria-pressed',enabled)}
+function point(e){let p=new DOMPoint(e.clientX,e.clientY).matrixTransform(flow.getScreenCTM().inverse());return [Math.round(p.x),Math.round(p.y)]}
+flow.onpointerdown=e=>{if(!enabled||active)return;flow.setPointerCapture(e.pointerId);active={color:el('color').value,points:[point(e),point(e)]};paint()}
+flow.onpointermove=e=>{if(active&&flow.hasPointerCapture(e.pointerId)){active.points.push(point(e));paint()}}
+flow.onlostpointercapture=()=>{if(active){strokes[page].push(active);active=null;future[page]=[];commit()}}
+el('undo').onclick=()=>{future[page].push(strokes[page].pop());commit()}
+el('redo').onclick=()=>{strokes[page].push(future[page].pop());commit()}
+el('save').onclick=()=>{
+ const copy=flow.cloneNode(true),style=document.createElementNS(flow.namespaceURI,'style')
+ style.textContent=Array.from(document.styleSheets[0].cssRules).filter(r=>/^(svg|\.node|\.hi|\.line)/.test(r.cssText)).map(r=>r.cssText).join('\n')
+ copy.prepend(style);copy.style.background='#151a1e'
+ const a=document.createElement('a');a.download='glimmer-'+page+'.svg';a.href=URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(copy)],{type:'image/svg+xml'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)
+}
+function calc(){
+ const [r,d,v,o]=el('depth').value==='7'?[28.2092,3.2286,24.2624,.7182]:[30.7092,3.5028,26.4545,.7518]
+ const [m,x,l,f]=['draft','extra','length','fixed'].map(id=>Number(el(id).value))
+ const verifyPercent=Number(el('verify').value)
+ const baseline=r+v*(verifyPercent/100-1),candidate=baseline+d*(m/100-1)+x
+ const fixed=r*f/(100-f),ratio=candidate/baseline,speed=(fixed+baseline)/(fixed+candidate*100/l)
+ el('vval').textContent=verifyPercent+'%'
+ el('compare').textContent='Estimated round time · DFlash 2 '+baseline.toFixed(2)+' ms · candidate '+candidate.toFixed(2)+' ms' 
+ el('round').textContent=r.toFixed(2)+' ms per round'
+ document.querySelectorAll('aside i').forEach((t,i)=>t.style.width=100*[v,d,o][i]/r+'%')
+ el('legend').innerHTML='<span style="color:var(--blue)">Verify '+v.toFixed(2)+'</span> · <b>Draft '+d.toFixed(2)+'</b> · Other '+o.toFixed(2)+' ms'
+ for(const [id,value] of Object.entries({dval:m+'%',eval:x.toFixed(2)+' ms',lval:l+'%',fval:f+'%',need:(ratio*100).toFixed(2)+'%',effect:speed.toFixed(3)+'× estimated HTTP throughput'}))el(id).textContent=value
+}
+const verificationTimes={"2045": {"1": 20.373, "12": 43.646, "16": 56.535, "24": 82.424, "32": 107.868, "4": 22.736, "5": 24.691, "6": 25.648, "7": 29.012, "8": 32.345, "9": 40.82}, "2571": {"1": 20.551, "12": 44.626, "16": 57.957, "24": 84.273, "32": 110.463, "4": 23.265, "5": 25.275, "6": 26.271, "7": 29.74, "8": 33.173, "9": 41.796}, "512": {"1": 20.0, "12": 40.163, "16": 52.17, "24": 76.167, "32": 99.535, "4": 21.47, "5": 23.327, "6": 23.88, "7": 26.963, "8": 29.884, "9": 38.033}}
+function priceWidths(){
+ const cost=Number(el('overhead').value),ms=verificationTimes[el('prefix').value]
+ el('overheadVal').textContent=cost.toFixed(1)+' ms'
+ const gains=w=>((ms[w]-ms[4])/(ms[4]+cost)*100).toFixed(1)+'%'
+ el('threshold').textContent='To tie width 4, width 6 needs '+gains(6)+' more committed tokens per round. Width 8 needs '+gains(8)+' more.'
+ el('widths').innerHTML=Object.entries(ms).map(([w,t])=>'<tr'+(w==4||w==6?' style="color:var(--mint)"':'')+'><td>'+w+'</td><td style="background:linear-gradient(to right,#92c4ff24 '+(t/ms[32]*100)+'%,transparent 0)">'+t.toFixed(3)+'</td><td>'+(w==1?'base':'+'+((t/ms[1]-1)*100).toFixed(1)+'%')+'</td><td>'+((t+(w==1?0:cost))/ms[1]).toFixed(3)+'</td></tr>').join('')
+}
+el('prefix').oninput=el('overhead').oninput=priceWidths
+priceWidths()
+document.querySelectorAll('aside input,#depth').forEach(e=>e.oninput=calc)
+el('reset').onclick=()=>{document.querySelectorAll('aside input').forEach(e=>e.value=e.defaultValue);calc()}
+select(0);calc()
+</script></html>

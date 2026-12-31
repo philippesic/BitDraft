@@ -1,0 +1,11 @@
+set -eu
+export BITDRAFT_TRACE_TOPK=1
+export BITDRAFT_PACK_TRACE=1
+for config in "$@"; do
+  dir=${config%:*}
+  export BITDRAFT_PACK_W1WIDE=${config#*:}
+  echo "case $config"
+  LD_LIBRARY_PATH=$PWD/$dir ldd ./boundary | grep libggml-cuda
+  LD_LIBRARY_PATH=$PWD/$dir ./boundary
+done
+echo finished

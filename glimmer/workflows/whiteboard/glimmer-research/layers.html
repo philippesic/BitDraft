@@ -1,0 +1,26 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glimmer 1.5 · FFN precision</title>
+<style>
+:root{color-scheme:dark light;--line:var(--border,#8885);--pos:var(--chart-2,#219a87);--neg:var(--chart-3,#e69b47)}
+body{margin:0;font:13px/1.4 var(--font-sans,system-ui);color:var(--foreground,inherit);font-variant-numeric:tabular-nums}
+header,.legend,.legend span{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:center}
+strong{font-size:15px}select{background:var(--secondary,Canvas);color:inherit;font:inherit;padding:4px;border:1px solid var(--line);border-radius:6px}
+.row{display:grid;grid-template-columns:51px minmax(0,1fr) 42px;align-items:center;gap:6px;height:31px;border-bottom:1px solid var(--line)}
+.track{display:grid;grid-template-columns:25% 75%}.loss{display:flex;justify-content:flex-end;border-right:1px solid var(--foreground,currentColor)}
+i{display:block;height:16px;background:var(--pos)}.loss i,.negative{background:var(--neg)}
+.legend{margin-top:10px;font-size:12px;justify-content:flex-start;gap:15px}.legend span{gap:5px}.legend i{width:9px;height:9px;border-radius:2px}
+b{text-align:right}footer{margin-top:8px;font-size:12px;opacity:.85}
+</style>
+<header><strong>Correct prefix tokens vs W1A8</strong><select aria-label="Prompt"><option>All prompts</option><option>Code</option><option>Prose</option><option>Math</option><option>Code 2</option><option>Long</option></select></header>
+<div class="legend"><span><i class="negative"></i>Lost</span><span><i></i>Gained</span><span style="margin-left:auto">Net</span></div>
+<section aria-live="polite"></section>
+<footer>One FFN block restored to Q4_K at a time · +165.9 MiB each in weight payload. Five synthetic IQ3 prompts · 157 overlapping anchors each · depth 3. Hover for counts.</footer>
+<script>
+const rows=[[[144, 38], [31, 12], [40, 16], [11, 4], [18, 4], [44, 2]], [[130, 44], [25, 7], [41, 16], [6, 6], [18, 7], [40, 8]], [[194, 35], [44, 3], [52, 13], [24, 5], [30, 5], [44, 9]], [[202, 49], [47, 12], [44, 15], [29, 6], [32, 5], [50, 11]], [[279, 68], [77, 16], [65, 18], [37, 14], [50, 8], [50, 12]]], menu=document.querySelector('select')
+function render(){
+ const values=rows.map(r=>r[menu.selectedIndex]),max=Math.max(...values.map(([a,b])=>Math.max(a,3*b)))
+ document.querySelector('section').innerHTML=values.map(([a,b],j)=>'<div class="row"><span>Block '+j+'</span><div class="track" role="img" title="'+a+' gained, '+b+' lost" aria-label="'+a+' gained, '+b+' lost"><div class="loss"><i style="width:'+300*b/max+'%"></i></div><div><i style="width:'+100*a/max+'%"></i></div></div><b>'+(a>b?'+':'')+(a-b)+'</b></div>').join('')
+}
+menu.onchange=render
+render()
+</script></html>

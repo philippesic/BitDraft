@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/../../.."
+D=artifacts/recovery/frozen-roundtrip
+bash -n "$D/run"
+.venv/bin/ruff check --no-cache "$D"/*.py
+.venv/bin/ruff format --no-cache --check "$D"/*.py
+python3 artifacts/recovery/astra_remaining.py | python3 -c 'import ast,sys; v=ast.literal_eval(sys.stdin.read()); print(v); sys.exit(0 if v["primary"] >= 10 else 10)'
+sha256sum --quiet -c "$D/SHA256SUMS"
+echo "Verified frozen-sign round trip and dependencies"

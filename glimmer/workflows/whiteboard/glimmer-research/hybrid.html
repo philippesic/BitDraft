@@ -1,0 +1,30 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glimmer · Compact hybrid comparison</title>
+<style>
+:root{color-scheme:dark light;--line:var(--border,#8885)}
+body{margin:0;font:13px/1.45 var(--font-sans,system-ui);color:var(--foreground,inherit);font-variant-numeric:tabular-nums}
+header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:7px}
+strong{font-size:15px}
+select{background:var(--secondary,Canvas);color:inherit;font:inherit;padding:5px;border:1px solid var(--line);border-radius:6px}
+.row{display:grid;grid-template-columns:116px minmax(0,1fr) 52px;align-items:center;gap:8px;height:32px;border-bottom:1px solid var(--line)}
+i{display:block;height:14px;background:var(--chart-1,#499bd4);border-radius:0 3px 3px 0}
+.row:first-child i{background:var(--muted-foreground,#969696)}
+.row:nth-child(3) i{background:var(--chart-2,#23aa87)}
+b{text-align:right}footer{margin-top:9px;font-size:12px;opacity:.82}
+</style>
+<header><strong>Final FFN precision · IQ3 pilot</strong><select aria-label="Metric"><option>HTTP tokens/s</option><option>Proposals accepted</option><option>Extra GPU memory · MiB</option><option>Drafter file · MiB</option><option>Decode tokens/s</option></select></header>
+<section aria-live="polite"></section>
+<footer>Batch 1 · depth 3 · five synthetic greedy prompts in both orders. GPU memory is the last server sample minus target-only. Each hybrid restores the indicated projections to Q4_K in the last FFN. Both timing orders ran without tracing. All 108 replies matched, including dispatch probes and warmups.</footer>
+<script>
+const data=[["Target only", 63.7202, null, 0, 0, 70.4], ["W1A8", 83.5203, 39.011, 1212, 967.2, 96.06], ["Down only", 92.3376, 46.8623, 1268, 1022.53, 107.79], ["Up + down", 92.2976, 48.0453, 1322, 1077.83, 108.13], ["Final FFN", 93.1918, 49.9474, 1378, 1133.11, 109.9], ["Matched Q4_K", 101.8873, 61.1442, 2042, 1796.71, 121.21]]
+const menu=document.querySelector('select')
+function render(){
+ const m=menu.selectedIndex+1,max=Math.max(...data.map(row=>row[m]))
+ document.querySelector('section').innerHTML=data.map(row=>{
+ const x=row[m],v=x===null?'—':x.toFixed([0,2,2,0,2,2][m])+(m===2?'%':'')
+ return '<div class="row"><span>'+row[0]+'</span><i style="width:'+100*x/max+'%"></i><b>'+v+'</b></div>'
+ }).join('')
+}
+menu.onchange=render
+render()
+</script></html>

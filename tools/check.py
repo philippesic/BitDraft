@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ast
 import fcntl
+import hashlib
 import os
 import re
 import subprocess
@@ -345,6 +346,20 @@ def check_architecture(py_files: dict[str, str]) -> list[Issue]:
     return sorted(issues)
 
 
+def pinned_workflows(tree: dict[str, bytes]) -> set[str]:
+    from bitdraft.glimmer.workspace import PIN
+
+    manifest = tree.get("glimmer/workflows.sha256", b"")
+    if hashlib.sha256(manifest).hexdigest() != PIN:
+        return set()
+    return {
+        "glimmer/workflows/" + name
+        for line in manifest.decode().splitlines()
+        for digest, _, name in [line.split(" ", 2)]
+        if hashlib.sha256(tree.get("glimmer/workflows/" + name, b"")).hexdigest() == digest
+    }
+
+
 def check_invariants(
     tree: dict[str, bytes],
     *,
@@ -354,6 +369,19 @@ def check_invariants(
     text_files: dict[str, str] = {}
     py_files: dict[str, str] = {}
 
+    workflows = {p for p in tree if p.startswith("glimmer/workflows/")}
+    if workflows or "glimmer/workflows.sha256" in tree:
+        valid = pinned_workflows(tree)
+        if valid != workflows or len(valid) != len(
+            tree.get("glimmer/workflows.sha256", b"").splitlines()
+        ):
+            issues.add(
+                Issue(
+                    "GLIMMER_SOURCE",
+                    "glimmer/workflows.sha256",
+                    "Restore the pinned replay inputs. Put new development in bitdraft/glimmer or native/glimmer.",
+                )
+            )
     for path, raw in sorted(tree.items()):
         if path.endswith(BINARY_SUFFIXES) or b"\x00" in raw:
             issues.add(
@@ -647,7 +675,9 @@ def main(argv: list[str] | None = None) -> int:
             return 1
 
         tree = inventory(root)
-        py_all = sorted(p for p in tree if p.endswith((".py", ".pyi")))
+        pinned = pinned_workflows(tree)
+        py_all = sorted(p for p in tree if p.endswith((".py", ".pyi")) and p not in pinned)
+        replay_scripts = sorted(p for p in pinned if p.endswith(".py"))
         py_typed = [p for p in py_all if not p.startswith("experiments/")]
 
         failed = False
@@ -655,6 +685,13 @@ def main(argv: list[str] | None = None) -> int:
         t0 = time.perf_counter()
         rc_fmt, out_fmt = _run_tool([ruff_bin, "format", "--check", *py_typed], root)
         rc_lint, out_lint = _run_tool([ruff_bin, "check", *py_all], root)
+        if replay_scripts:
+            rc_replay, out_replay = _run_tool(
+                [ruff_bin, "check", "--select", "E9,F63,F7", *replay_scripts], root
+            )
+            if rc_replay:
+                rc_lint = rc_replay
+                out_lint += out_replay
         dt = time.perf_counter() - t0
         if rc_fmt or rc_lint:
             failed = True

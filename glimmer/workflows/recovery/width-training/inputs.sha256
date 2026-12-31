@@ -1,0 +1,16 @@
+0f3216806ebeecaaabcc32d6ba894ff692c8a0c13442b64afab201b4da23c9f6  ../train-input/sealed_input.py
+b7cf4eba89ce10fbace572b1a229fdfafb55c5e4e7f5ec86ff1c69697f4352f0  ../train-input/train_input.py
+a45aedcfb837bc39a9ba2f26b9fec58393b001c82c6947c10e9c569257efdbc4  ../train-input/test_adapter.py
+a1824026ee95717de6c783424a6f78c3657e61f1c9bcee1ab37baabd634335e8  ../trainer/dflash2_model.py
+611ace49794406a0731918a16315bc746a984ae8cbe796f6d2e7aa1b99ebf2b1  ../trainer/dflash2_trainer.py
+12198eb52849f290418584bf831852f8ebc6cd4b9927d69b8fad657b9510a44e  ../writer/glimmer_writer/replay.py
+d9b8b5e288eecf36852ee324730607d5b5bc53692e2bf734d5d5ef0f14dd76a3  ../writer/glimmer_writer/spec.py
+90db491c1c0e4d8eca0ba4cda7675c58c2fde0366775f4c1e77edc3596a65c4e  ../../../bitdraft/train/trainer.py
+52efa38043f75a2542a1d36f6a20663b32cc4f44a2266be80641380da67bd44c  ../../../bitdraft/train/dataset.py
+1fe5e18723abb1ae751f72b5da5d0e3aefe4aeac568d5d59dc0a91be74241dc0  ../../../bitdraft/train/diagnostics.py
+3be1af94683bc2b7e45a00b76d5b288f3ce355a2fba9eeae39da9d6868b797b7  ../../../bitdraft/model/w1m.py
+d49eec1986dd06cb54b5b8a3c80daba4275ebf6b513d3f8022f8d393ffe6f2ab  ../../../bitdraft/model/binary_update.py
+6090cb738c5ccfdead52ba2f46e2483074f9bf7f8ba0e07585be34d0f73236cb  ../../../bitdraft/config.py
+94eab6f2800f957835d8dce127676880dba566af1214a0ef4074aebb97e6adcf  ../../../bitdraft/supervision.py
+e25b5020b666dd359f21c4d8c1802df941407de8c5c0788db8ec49c0474e2103  ../../../bitdraft/data/protection.py
+d968b065135531099af80cf950ca50d9abd83b3ac0071785bf444f0db2f8b730  ../../../uv.lock

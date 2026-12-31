@@ -1,0 +1,16 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/../../.."
+D=$PWD/artifacts/recovery/reviewed-projection
+JW=$HOME/.codex/skills/jobwatch/jobwatch.py
+[[ $# -eq 1 && $1 =~ ^[a-zA-Z0-9_-]+$ && ! -e "$D/$1.json" && ! -e "$D/$1.log" ]]
+timeout 8 python3 artifacts/recovery/astra_remaining.py | python3 -c 'import ast,sys; r=ast.literal_eval(sys.stdin.read()); print(r); sys.exit(r["primary"] < 10)'
+name=reviewed-projection-$1
+printf -v cmd '%q ' "$D/pilot" replay "$1"
+python3 "$JW" start --job "$name" --project bitdraft --thread glimmer-reviewed-projection --group gpu --memory 10G \
+    --cwd "$PWD" --cmd "REVIEWED_PROJECTION_JOB=gpu timeout -k 5 120 $cmd" --log "$D/$1.log" \
+    --metric 'rows=pilot_rows=([0-9]+)' --milestone 'pilot@75s:rows>=1' \
+    --stall 65s --deadline 3m --fail 'out of memory|Traceback' --done 'matched two-row pilot' --inbox-only
+python3 "$JW" wait --job "bitdraft:$name"
+grep -q 'matched two-row pilot' "$D/$1.log"

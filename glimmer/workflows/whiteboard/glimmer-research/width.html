@@ -1,0 +1,41 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glimmer · How draft width changes the prefix</title>
+<style>
+:root{color-scheme:light dark;--line:var(--border,#8885);--better:var(--chart-2,#239b8a);--worse:var(--chart-3,#d78727)}
+body{margin:0;font:13px/1.45 var(--font-sans,system-ui);color:var(--foreground,inherit);font-variant-numeric:tabular-nums}
+header,.key,.key span{display:flex;align-items:center;gap:6px;flex-wrap:wrap}header{justify-content:space-between}strong{font-size:15px}
+select{background:var(--secondary,Canvas);color:inherit;font:inherit;padding:4px;border:1px solid var(--line);border-radius:6px}
+.key{margin:10px 0;gap:14px;font-size:12px}
+i{height:11px;width:11px;display:block;background:var(--line);border-radius:2px}.gain{background:var(--better)}.loss{background:var(--worse)}
+.row{height:30px;display:grid;align-items:center;grid-template-columns:59px 1fr 32px;gap:5px}
+.tiles{display:grid;gap:1px;grid-template-columns:repeat(32,minmax(0,1fr))}.tiles i{height:19px;width:auto;cursor:crosshair}
+b{text-align:right}footer{font-size:12px;margin-top:5px;opacity:.85}output{display:block;min-height:22px;margin-top:6px}
+</style>
+<header><strong>Actual draft vs truncated 16-slot draft</strong><select aria-label="Draft depth"><option value="5">Depth 5 · 6 slots</option><option value="3">Depth 3 · 4 slots</option></select></header>
+<div class="key"><span><i class="gain"></i>Longer prefix</span><span><i class="loss"></i>Shorter</span><span><i></i>Same</span><span style="margin-left:auto">Net</span></div>
+<section></section><output aria-live="polite"></output>
+<footer>Each square represents one starting token. Hover or tap for prefix lengths. Four synthetic greedy responses, 90 overlapping anchors, official NVFP4 assistant expanded to BF16. These counts measure agreement with stored answers.</footer>
+<script>
+const rows={"3": [["Short A", 148, [[3, 3], [3, 3], [2, 2], [3, 3], [3, 3], [3, 3], [3, 3], [3, 3], [3, 3], [3, 2], [3, 3], [2, 2], [1, 1], [0, 0], [2, 2], [1, 3], [0, 3], [3, 3], [3, 3], [3, 3], [3, 3], [2, 2], [1, 1]]], ["Short B", 147, [[3, 3], [3, 3], [3, 3], [3, 3], [3, 3], [3, 3], [2, 2], [1, 1]]], ["Long A", 2049, [[3, 3], [3, 3], [3, 3], [3, 3], [3, 3], [3, 3], [3, 3], [3, 3], [3, 3], [3, 3], [3, 3], [3, 3], [3, 3], [3, 3], [2, 2], [1, 1], [2, 0], [1, 1], [0, 0], [1, 1], [0, 0], [3, 3], [3, 2], [3, 3], [3, 3], [2, 2], [1, 1]]], ["Long B", 2048, [[3, 3], [3, 3], [3, 3], [3, 3], [3, 3], [3, 3], [3, 3], [3, 3], [3, 3], [3, 3], [3, 3], [2, 2], [3, 2], [0, 0], [3, 3], [3, 3], [3, 3], [3, 3], [3, 3], [3, 3], [3, 3], [3, 3], [3, 3], [3, 3], [3, 3], [3, 3], [3, 3], [3, 3], [3, 3], [3, 3], [3, 3], [3, 3]]]], "5": [["Short A", 148, [[4, 4], [3, 3], [2, 2], [5, 5], [5, 5], [5, 5], [5, 5], [5, 5], [5, 5], [4, 4], [3, 3], [2, 2], [1, 1], [0, 0], [2, 5], [1, 5], [0, 5], [5, 5], [5, 5], [4, 4], [3, 3], [2, 2], [1, 1]]], ["Short B", 147, [[5, 5], [5, 5], [5, 5], [5, 5], [4, 4], [3, 3], [2, 2], [1, 1]]], ["Long A", 2049, [[5, 5], [5, 5], [5, 5], [5, 5], [5, 5], [5, 5], [5, 5], [5, 5], [5, 5], [5, 5], [5, 5], [5, 5], [4, 5], [3, 5], [2, 5], [1, 1], [2, 5], [1, 3], [0, 0], [1, 1], [0, 0], [5, 5], [5, 5], [4, 4], [3, 3], [2, 2], [1, 1]]], ["Long B", 2048, [[5, 5], [5, 5], [5, 5], [5, 5], [5, 5], [5, 5], [5, 5], [5, 5], [5, 5], [4, 2], [3, 3], [2, 2], [5, 5], [0, 0], [5, 5], [5, 5], [5, 5], [5, 5], [5, 5], [5, 5], [5, 5], [5, 5], [5, 5], [5, 5], [5, 5], [5, 5], [5, 5], [5, 5], [5, 5], [5, 5], [5, 5], [5, 5]]]]}, menu=document.querySelector('select'),panel=document.querySelector('section'),note=document.querySelector('output')
+function draw(){
+ const depth=menu.value, totals=[0,0]
+ panel.replaceChildren()
+ for (const [name,start,pairs] of rows[depth]){
+ const el=document.createElement('div');el.className='row'
+ el.innerHTML='<span>'+name+'</span><div class="tiles"></div><b></b>'
+ let delta=0
+ pairs.forEach(([a,b],j)=>{
+ const t=document.createElement('i')
+ delta+=b-a;totals[0]+=a;totals[1]+=b
+ t.className=b>a?'gain':b<a?'loss':''
+ t.onpointerenter=t.onclick=()=>note.textContent=name+' · anchor '+(start+j)+' · truncated '+a+' → actual '+b
+ el.children[1].append(t)
+ })
+ el.lastChild.textContent=(delta>0?'+':'')+delta
+ panel.append(el)
+ }
+ panel.onpointerleave=()=>note.textContent='Correct prefix tokens · truncated '+totals[0]+' → actual '+totals[1]
+ panel.onpointerleave()
+}
+menu.onchange=draw;draw()
+</script></html>

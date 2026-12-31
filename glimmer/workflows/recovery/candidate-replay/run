@@ -1,0 +1,20 @@
+#!/bin/bash
+source "$(dirname "$0")/env"
+job=$1
+mode=$2
+sha256sum --quiet -c "$job/command.sha256"
+(cd "$N" && sha256sum --quiet -c runtime.sha256)
+./quota
+nvidia-smi --query-gpu=name,driver_version,memory.free,memory.used,utilization.gpu --format=csv
+test -z "$(nvidia-smi --query-compute-apps=pid --format=csv,noheader)"
+test "$(nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits)" -ge 14000
+trace=()
+if [[ $mode == proof ]]; then
+  trace=(strace -f -qq -y -s 512 -e trace=open,openat,openat2 -o "$job/opens.log")
+fi
+"${trace[@]}" "$B/.venv/bin/python" -Bu replay.py "$job" "$mode"
+python3 -B score.py "$job" > "$job/summary.txt"
+cat "$job/summary.txt"
+sha256sum --quiet -c "$job/command.sha256"
+(cd "$job" && sha256sum path pin command.sha256 *.log *.jsonl *.json summary.txt > evidence.sha256)
+echo "REPLAY_OK $job"

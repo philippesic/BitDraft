@@ -1,0 +1,8 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+sha256sum --quiet -c SHA256SUMS command.sha256
+head -n1 inputs.sha256 | sha256sum --quiet -c -
+(cd ../selector-cuda && sha256sum --quiet -c SHA256SUMS)
+python3 -B audit.py | cmp - audit.log
+echo AUDIT_OK

@@ -1,0 +1,256 @@
+diff --git a/ggml/src/ggml-cuda/decode-consistent.cuh b/ggml/src/ggml-cuda/decode-consistent.cuh
+new file mode 100644
+index 0000000..d52e180
+--- /dev/null
++++ b/ggml/src/ggml-cuda/decode-consistent.cuh
+@@ -0,0 +1,54 @@
++#pragma once
++
++#include <atomic>
++#include <cstdio>
++#include <cstdlib>
++
++static inline int ggml_cuda_decode_consistent_limit() {
++    static const int limit = [] {
++        const char * v = std::getenv("GGML_CUDA_DECODE_CONSISTENT");
++        const int n = v ? std::atoi(v) : 0;
++        return n > 0 ? n : 0;
++    }();
++    return limit;
++}
++
++static inline int ggml_cuda_dc_split_kv() {
++    static const int split = [] {
++        const char * v = std::getenv("GGML_CUDA_DECODE_CONSISTENT_SPLIT_KV");
++        const int n = v ? std::atoi(v) : 8;
++        return n > 0 && n <= 32 ? n : 1;
++    }();
++    return split;
++}
++
++static inline bool ggml_cuda_dc_moe() {
++    static const bool enabled = [] {
++        const char * v = std::getenv("GGML_CUDA_DECODE_CONSISTENT_MOE");
++        return v && std::atoi(v) == 1;
++    }();
++    return enabled;
++}
++
++struct bitdraft_dc_counters {
++    std::atomic<uint64_t> mmvq_total{0};
++    std::atomic<uint64_t> mmvq_multi{0};
++    std::atomic<uint64_t> mmvf_total{0};
++    std::atomic<uint64_t> mmvf_multi{0};
++    std::atomic<uint64_t> fattn_vec_total{0};
++    std::atomic<uint64_t> fattn_vec_multi{0};
++    std::atomic<uint64_t> fattn_split_total{0};
++    std::atomic<uint64_t> fattn_split_multi{0};
++    std::atomic<uint64_t> fusion_disabled{0};
++};
++
++bitdraft_dc_counters & bitdraft_dc_get_counters();
++
++#define BITDRAFT_DC_ONCE(op, n) do { \
++    static const bool seen = [](int width) { \
++        std::fprintf(stderr, "bitdraft_dc dispatch=%s width=%d limit=%d\n", op, width, ggml_cuda_decode_consistent_limit()); \
++        std::fflush(stderr); \
++        return true; \
++    }(int(n)); \
++    (void) seen; \
++} while (0)
+diff --git a/ggml/src/ggml-cuda/fattn-common.cuh b/ggml/src/ggml-cuda/fattn-common.cuh
+index 4054d32..cefbeb5 100644
+--- a/ggml/src/ggml-cuda/fattn-common.cuh
++++ b/ggml/src/ggml-cuda/fattn-common.cuh
+@@ -1,6 +1,7 @@
+ #pragma once
+ 
+ #include "common-arch.cuh"
++#include "decode-consistent.cuh"
+ #include "common-context.cuh"
+ #include "common-launch.cuh"
+ #include "common-fastdiv.cuh"
+@@ -1029,6 +1030,18 @@ void launch_fattn(
+             }
+         }
+ 
++        if (Q->ne[1] <= ggml_cuda_decode_consistent_limit() && (Q->ne[0] == 128 || Q->ne[0] == 256) &&
++                Q->ne[3] == 1 && !bias_indexed && !kv_rows && !use_sparse &&
++                K->type == GGML_TYPE_F16 && V->type == GGML_TYPE_F16) {
++            parallel_blocks = std::min(ggml_cuda_dc_split_kv(), ntiles_KV);
++            auto & dc = bitdraft_dc_get_counters();
++            dc.fattn_split_total.fetch_add(1, std::memory_order_relaxed);
++            if (Q->ne[1] > 1) {
++                dc.fattn_split_multi.fetch_add(1, std::memory_order_relaxed);
++                BITDRAFT_DC_ONCE("fa-split", Q->ne[1]);
++            }
++        }
++
+         blocks_num.x = ntiles_x;
+         blocks_num.y = parallel_blocks;
+         blocks_num.z = ntiles_z_gqa*K->ne[2]*Q->ne[3];
+diff --git a/ggml/src/ggml-cuda/fattn-vec.cuh b/ggml/src/ggml-cuda/fattn-vec.cuh
+index 3a24b02..3e833cf 100644
+--- a/ggml/src/ggml-cuda/fattn-vec.cuh
++++ b/ggml/src/ggml-cuda/fattn-vec.cuh
+@@ -608,7 +608,7 @@ void ggml_cuda_flash_attn_ext_vec_case(ggml_backend_cuda_context & ctx, ggml_ten
+     // the kv_rows variant exists for one query per sequence without softcap
+     GGML_ASSERT(!dst->src[5] || (Q->ne[1] == 1 && logit_softcap == 0.0f));
+ 
+-    if (Q->ne[1] == 1) {
++    if (Q->ne[1] == 1 || (ggml_cuda_decode_consistent_limit() > 0 && Q->ne[1] <= ggml_cuda_decode_consistent_limit())) {
+         constexpr int cols_per_block = 1;
+         if (logit_softcap == 0.0f) {
+             constexpr bool use_logit_softcap = false;
+diff --git a/ggml/src/ggml-cuda/fattn.cu b/ggml/src/ggml-cuda/fattn.cu
+index 0ab0843..187adc1 100644
+--- a/ggml/src/ggml-cuda/fattn.cu
++++ b/ggml/src/ggml-cuda/fattn.cu
+@@ -1,4 +1,5 @@
+ #include "common-arch.cuh"
++#include "decode-consistent.cuh"
+ #include "common-context.cuh"
+ #include "common-launch.cuh"
+ #include "common-reduce.cuh"
+@@ -1096,6 +1097,19 @@ static best_fattn_kernel ggml_cuda_get_best_fattn_kernel(const int device, const
+     // the vec kernel cases with an indexed bias are selected above
+     const bool can_use_vector_kernel = !bias_indexed && Q->ne[0] <= 256 && Q->ne[0] % 64 == 0 && Q->ne[0] != 192 && K->ne[1] % FATTN_KQ_STRIDE == 0;
+ 
++    if (can_use_vector_kernel && (Q->ne[0] == 128 || Q->ne[0] == 256) && Q->ne[3] == 1 &&
++            Q->ne[1] <= ggml_cuda_decode_consistent_limit() &&
++            K->type == GGML_TYPE_F16 && V->type == GGML_TYPE_F16 &&
++            ggml_cuda_get_fattn_vec_case(Q->ne[0], K->type, V->type)) {
++        auto & dc = bitdraft_dc_get_counters();
++        dc.fattn_vec_total.fetch_add(1, std::memory_order_relaxed);
++        if (Q->ne[1] > 1) {
++            dc.fattn_vec_multi.fetch_add(1, std::memory_order_relaxed);
++            BITDRAFT_DC_ONCE("fa-vec", Q->ne[1]);
++        }
++        return BEST_FATTN_KERNEL_VEC;
++    }
++
+     // If Turing tensor cores are available, use them:
+     if (turing_mma_available(cc)) {
+         if (can_use_vector_kernel) {
+diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
+index 99b5f61..3987936 100644
+--- a/ggml/src/ggml-cuda/fusion.cu
++++ b/ggml/src/ggml-cuda/fusion.cu
+@@ -1,4 +1,5 @@
+ #include "common-arch.cuh"
++#include "decode-consistent.cuh"
+ #include "common-context.cuh"
+ #include "fusion.cuh"
+ #include "graph.cuh"
+@@ -91,6 +92,10 @@ void ggml_cuda_fusion_info_set_enabled(struct ggml_cuda_fusion_info * finfo, boo
+ }
+ 
+ bool ggml_cuda_fusion_disabled(int device) {
++    if (ggml_cuda_decode_consistent_limit() > 0) {
++        bitdraft_dc_get_counters().fusion_disabled.fetch_add(1, std::memory_order_relaxed);
++        return true;
++    }
+     if (ggml_cuda_fusion_env_disabled()) {
+         return true;
+     }
+diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
+index f215507..e1b84aa 100644
+--- a/ggml/src/ggml-cuda/ggml-cuda.cu
++++ b/ggml/src/ggml-cuda/ggml-cuda.cu
+@@ -4,6 +4,7 @@
+ 
+ #include "ggml-cuda/allreduce.cuh"
+ #include "ggml-cuda/common-arch.cuh"
++#include "ggml-cuda/decode-consistent.cuh"
+ #include "ggml-cuda/common-context.cuh"
+ #include "ggml-cuda/common-launch.cuh"
+ #include "ggml-cuda/graph.cuh"
+@@ -276,7 +277,39 @@ static int ggml_cuda_parse_id(const char * devName) {
+ }
+ #endif // defined(GGML_USE_HIP)
+ 
++static void bitdraft_dc_print_summary() {
++    if (ggml_cuda_decode_consistent_limit() <= 0) {
++        return;
++    }
++    const auto & c = bitdraft_dc_get_counters();
++    std::fprintf(stderr,
++        "bitdraft_dc_summary limit=%d split_kv_cap=%d mmvq=%llu(w>1:%llu) mmvf=%llu(w>1:%llu) fattn_vec=%llu(w>1:%llu) fattn_split=%llu(w>1:%llu) fusion_off=%llu\n",
++        ggml_cuda_decode_consistent_limit(),
++        ggml_cuda_dc_split_kv(),
++        (unsigned long long) c.mmvq_total.load(std::memory_order_relaxed),
++        (unsigned long long) c.mmvq_multi.load(std::memory_order_relaxed),
++        (unsigned long long) c.mmvf_total.load(std::memory_order_relaxed),
++        (unsigned long long) c.mmvf_multi.load(std::memory_order_relaxed),
++        (unsigned long long) c.fattn_vec_total.load(std::memory_order_relaxed),
++        (unsigned long long) c.fattn_vec_multi.load(std::memory_order_relaxed),
++        (unsigned long long) c.fattn_split_total.load(std::memory_order_relaxed),
++        (unsigned long long) c.fattn_split_multi.load(std::memory_order_relaxed),
++        (unsigned long long) c.fusion_disabled.load(std::memory_order_relaxed));
++    std::fflush(stderr);
++}
++
++bitdraft_dc_counters & bitdraft_dc_get_counters() {
++    static bitdraft_dc_counters counters;
++    return counters;
++}
++
+ static ggml_cuda_device_info ggml_cuda_init() {
++    if (ggml_cuda_decode_consistent_limit() > 0) {
++        std::atexit(bitdraft_dc_print_summary);
++        std::fprintf(stderr, "bitdraft_dc limit=%d split_kv_cap=%d moe=%d fusion=off\n",
++                ggml_cuda_decode_consistent_limit(), ggml_cuda_dc_split_kv(), int(ggml_cuda_dc_moe()));
++        std::fflush(stderr);
++    }
+     ggml_cuda_device_info info = {};
+ 
+     cudaError_t err = cudaGetDeviceCount(&info.physical_device_count);
+diff --git a/ggml/src/ggml-cuda/mm.cu b/ggml/src/ggml-cuda/mm.cu
+index 7c807c3..b279137 100644
+--- a/ggml/src/ggml-cuda/mm.cu
++++ b/ggml/src/ggml-cuda/mm.cu
+@@ -1,4 +1,5 @@
+ #include "common-arch.cuh"
++#include "decode-consistent.cuh"
+ #include "common-context.cuh"
+ #include "mm.cuh"
+ #include "convert.cuh"
+@@ -531,6 +532,38 @@ static bool ggml_cuda_mul_mat(ggml_backend_cuda_context & ctx, const ggml_tensor
+     const int cc        = ggml_cuda_info().devices[ctx.device].cc;
+     const int warp_size = ggml_cuda_info().devices[ctx.device].warp_size;
+ 
++    if (ne11 <= ggml_cuda_decode_consistent_limit() && !scale_fold &&
++            ggml_is_matrix(src0) && ggml_is_matrix(src1) && ggml_is_matrix(dst) &&
++            ggml_is_contiguous(src1) && ggml_is_contiguous(dst)) {
++        const bool use_q = ggml_cuda_should_use_mmvq(src0->type, cc, 1);
++        const bool use_f = !use_q && ggml_cuda_should_use_mmvf(src0, src1, dst->type, cc, warp_size, 1, false);
++        if (use_q || use_f) {
++            ggml_tensor columns = *src1;
++            ggml_tensor outputs = *dst;
++            columns.ne[2] = outputs.ne[2] = ne11;
++            columns.ne[1] = outputs.ne[1] = 1;
++            columns.nb[2] = columns.nb[1];
++            outputs.nb[2] = outputs.nb[1];
++            auto & dc = bitdraft_dc_get_counters();
++            if (use_q) {
++                ggml_cuda_mul_mat_vec_q(ctx, src0, &columns, nullptr, &outputs);
++                dc.mmvq_total.fetch_add(1, std::memory_order_relaxed);
++                if (ne11 > 1) {
++                    dc.mmvq_multi.fetch_add(1, std::memory_order_relaxed);
++                    BITDRAFT_DC_ONCE("mmvq", ne11);
++                }
++            } else {
++                ggml_cuda_mul_mat_vec_f(ctx, src0, &columns, nullptr, &outputs);
++                dc.mmvf_total.fetch_add(1, std::memory_order_relaxed);
++                if (ne11 > 1) {
++                    dc.mmvf_multi.fetch_add(1, std::memory_order_relaxed);
++                    BITDRAFT_DC_ONCE("mmvf", ne11);
++                }
++            }
++            return false;
++        }
++    }
++
+     // few src1 columns and skinny weights: the kernels assume 32-lane warps
+     if (GGML_CUDA_CC_IS_NVIDIA(cc)) {
+         if (ggml_cuda_should_use_gemv16(src0, src1, dst)) {

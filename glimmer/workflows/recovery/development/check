@@ -1,0 +1,27 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/../../.."
+export PYTHONDONTWRITEBYTECODE=1 HF_HUB_OFFLINE=1 CUDA_VISIBLE_DEVICES=""
+export OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 OMP_NUM_THREADS=2 PYTHONHASHSEED=0
+unset PYTHONOPTIMIZE
+R=artifacts/recovery
+D=$R/development
+sha256sum --quiet -c "$D/inputs.sha256"
+echo '1/5  Direct grouped INT8 input and two deterministic CPU updates'
+(cd "$R/packed-mixed" && sha256sum --quiet -c verification.sha256)
+"$R/packed-mixed/run" "$PWD/$R/packed-mixed/test_live.py" standalone | grep '^LiveCorpus ' | cmp - "$D/expected-step"
+echo '2/5  Actual-width CUDA training receipts and resume'
+"$R/packed-cuda/check"
+echo '3/5  Frozen-sign checkpoints, GGUFs and CPU runtime hashes'
+sha256sum --quiet -c "$R/frozen-roundtrip/SHA256SUMS"
+echo '4/5  CUDA selector walks, CPU controls and omission tests'
+(cd "$R/integrated" && sha256sum --quiet -c runtime.sha256)
+(cd "$R/selector-cuda" && sha256sum --quiet -c inputs.sha256)
+"$R/selector-cuda/verify" | grep -E '^w |^w16|^RECOUNT_OK' |cmp - "$R/selector-cuda/recount.log"
+(cd "$R/selector-fast" && sha256sum --quiet -c inputs.sha256 && ./verify >/dev/null)
+(cd "$R/candidate-replay" && sha256sum --quiet -c SHA256SUMS && ./verify |cmp - offline.log)
+python3 -B "$D/selector.py" |cmp - artifacts/whiteboard/glimmer-research/selector.html
+echo '5/5  Saved HTTP target parity and export reload'
+(cd "$R/resumed-live" && sha256sum --quiet -c receipts.sha256 && ../../../.venv/bin/python -B verify.py resumedlive01 |cmp - audit.log)
+echo 'PASS  Local development controls only'

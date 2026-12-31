@@ -1,0 +1,14 @@
+set -eu
+N=../../native
+W=$N/tests/work
+export BITDRAFT_PACK_TRACE=1 GGML_CUDA_DISABLE_FUSION=1
+for SAVE in off on replaced;do
+ export SAVE
+ mkdir -p "$SAVE"
+ mode=on
+ if [ "$SAVE" = off ];then mode=off;fi
+ if [ "$SAVE" = replaced ];then export REPLACE=1;fi
+ ./trace --run-parity $W/dflash2_5l_a8_w1ax.gguf $W/dflash2_5l_a8_target.gguf $W/fix_5l_in.bin $SAVE.bin --ngl 99 --fa $mode > "$SAVE/log" 2>&1
+ tail -3 "$SAVE/log"
+done
+echo finished

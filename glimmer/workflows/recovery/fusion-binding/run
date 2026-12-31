@@ -1,0 +1,16 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/../../.."
+R=$PWD/artifacts/recovery
+D=$R/fusion-binding
+export PYTHONPATH="$D:$R/train-input:$R/official-run/deps:$R/writer:$R:$PWD:$R/official-run"
+export PYTHONDONTWRITEBYTECODE=1 PYTHONHASHSEED=0 HF_HUB_OFFLINE=1 TOKENIZERS_PARALLELISM=false
+export TMPDIR=$D HF_HOME=$D/hf TRITON_CACHE_DIR=$D/triton CUDA_CACHE_PATH=$D/cuda XDG_CACHE_HOME=$D/cache
+export OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 OPENBLAS_NUM_THREADS=1 PYTORCH_ALLOC_CONF=expandable_segments:True
+if [[ "${1-}" != gpu ]]; then export CUDA_VISIBLE_DEVICES=""; fi
+case "${1-}" in
+cpu|gpu|test) exec .venv/bin/python -B -u "$D/$1.py" ;;
+-) exec .venv/bin/python -B -u - ;;
+*) exit 2 ;;
+esac

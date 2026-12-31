@@ -1,0 +1,6 @@
+#!/bin/bash
+source "$(dirname "$0")/env"
+(cd "$D" && sha256sum -c --quiet verification.sha256)
+export CUDA_VISIBLE_DEVICES=""
+.venv/bin/python -B "$D/report" main2 large1 input1 resume1 | cmp - "$D/summary.json"
+echo 'checksums and offline recount passed'

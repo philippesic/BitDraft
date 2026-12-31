@@ -1,0 +1,39 @@
+{
+  "mixed01": {
+    "origin": {
+      "complete.json": "66726708a3b4282ff2cc327f513ce859292a492bb73546dfdb816a0fafb1ef4e",
+      "official-nvfp4.json": "c89f471349b198c07e0f36ea39ec126a2cd3b3a19fb59cdb9ad1d9e45229269d",
+      "protection.json": "fb182c1216ca3b676b129afb8d2caa68ee6e502671ffd60e5a064525ba17b71e",
+      "shards/streams-00000.json": "878e038674b8554233035ae051f05b796f6773e9dfcdff90ea5afc872d61d7ef",
+      "shards/streams-00000.receipt": "1071e7b688fa7faded7dd3e9d16466743637379f1517e0c7d4a5bb31d1bbaa63",
+      "specification.json": "4021a854ad1c6643d4831ba089f0868452f7da3345067f33f6d5b75e3af84e5f"
+    },
+    "rows": {
+      "00000": "2bb929a8aa7db8320c1941191bed5a10a78184e824b8ff183f261a30ed068f77",
+      "00001": "8e73e3b4ee108176b340807e4e9553d9dd368931b06983465dc68e2edaa6ca8e",
+      "00002": "08f1f62c72cf9793af2e38a2706cecf641cc8860954caf3451d177b1bae7a154",
+      "00003": "bc161346afe58f67dca53b30902cd330906bddd97e3f76b75c704bd8b8c0a719",
+      "00004": "acfc637ebcb05a68dbdbfca42563c0d11981c18b78861c5743729cebe36bb6ed"
+    },
+    "seal": "a9ea76ae24df7828309b06abedc5f43046615ee8a249b695e95ec7c0322855f6",
+    "spec": "12ad2f65ed560e028d1f20650f50113f8ae7aa2b68d1807d989ca9f3394759ae"
+  },
+  "short02": {
+    "origin": {
+      "complete.json": "0431d4739b501647fea3cba6602aaa0ca7bb52ca66ff3006ea20802179e8fb84",
+      "official-nvfp4.json": "c89f471349b198c07e0f36ea39ec126a2cd3b3a19fb59cdb9ad1d9e45229269d",
+      "protection.json": "fb182c1216ca3b676b129afb8d2caa68ee6e502671ffd60e5a064525ba17b71e",
+      "shards/streams-00000.json": "24bd2fa2e9dfc36909117d9afa8219943bf43f3644a0e2b3413eb5f8570d1e98",
+      "shards/streams-00000.receipt": "aca584b0e6e035dc747c750689847faeb5456c151520a4b3efb2cedf0879f9c8",
+      "specification.json": "9285c5a6afca1b2f5d11c3b4a68177ae3d964c6988ad7c64adecdefacd48b362"
+    },
+    "rows": {
+      "00000": "b643366a510e23ca521eac25fdc82e4beaaa3f11276f08414c0026703efff357",
+      "00001": "7b3f8192baa293774db2338641f155ebaa0532c7563e58a068b72e9ba6d2d609",
+      "00002": "6e953eb9134383c2454f94bb4550858f1c42b3edf7c1327b6bdbfe52f791e025",
+      "00003": "2b18da358fe2ef527c596146647c3acd489ac3fe3e2188892f71ec3ee9390f16"
+    },
+    "seal": "de9d79070ac20198f28edcc7e16cacf2575ae1cf8c110ada74d98ac45a260d62",
+    "spec": "e8a317b0ec9c88b3338b0622438c88ea8d4d5036f384d51fcb853d26b51e0a5e"
+  }
+}

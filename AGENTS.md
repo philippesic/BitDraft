@@ -1,6 +1,8 @@
 # BitDraft
 
-Trains, compresses (WSP v1), exports and benchmarks W1_M speculative drafters (W1A4/A8 FFN, Q4K head) for Qwen3.5-4B on `llama.cpp`.
+Glimmer 1.5 30B is the active development target. Read [Glimmer](docs/glimmer.md).
+Keep all new source, patches and tests in Git. The pinned files in glimmer/workflows are for historical replay.
+The Qwen3.5-4B fallback trains, compresses (WSP v1), exports and benchmarks W1_M speculative drafters (W1A4/A8 FFN, Q4K head) for Qwen3.5-4B on `llama.cpp`.
 `heldout24` and its aliases never enter training, calibration, shortlist ranking, or selection.
 
 Checkout: `~/BitDraft` on the RTX 5080 host (`git@github.com:philippesic/BitDraft.git`, Apache-2.0).

@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+ulimit -c 0
+cd "$(dirname "$0")/../../.."
+R=$PWD/artifacts/recovery
+D=$R/frozen-roundtrip
+export PYTHONPATH="$R/frozen-sign:$R/train-profile:$R/train-input:$R/official-run/deps:$R/writer:$R:$PWD:$R/compact:$PWD/bitdraft/model:$R/parity-trace"
+export CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 OPENBLAS_NUM_THREADS=1
+export PYTHONDONTWRITEBYTECODE=1 HF_HUB_OFFLINE=1
+[[ $1 =~ ^[a-z0-9-]+$ ]]
+out=$D/$1
+shift
+if [[ $# == 0 ]]; then set -- reference resume export reload native parity audit; fi
+if [[ $1 == reference ]]; then mkdir "$out"; fi
+[[ -d $out && ! -L $out ]]
+export TMPDIR=$out TORCHINDUCTOR_CACHE_DIR=$out/cache
+for phase; do
+    python3 "$R/astra_remaining.py" | python3 -c 'import ast,sys; v=ast.literal_eval(sys.stdin.read()); print(v); sys.exit(0 if v["primary"] >= 10 else 10)'
+    [[ $phase =~ ^[a-z]+$ && ! -e $out/$phase.json ]]
+    case $phase in
+        reference|resume|reload) script=roundtrip.py; high=14G; maximum=16G; free=18 ;;
+        export) script=export.py; high=4G; maximum=6G; free=7 ;;
+        native) script=native_cpu.py; high=3G; maximum=4G; free=5 ;;
+        audit) script=audit.py; high=2G; maximum=4G; free=5 ;;
+        parity) script=parity.py; high=4G; maximum=6G; free=7
+            n=$R/native
+            g++ -std=c++17 -O2 -Wall -Wextra -fPIC -shared -I"$n/src/ggml/include" "$D/q4.cpp" -L"$n/build/bin" -Wl,-rpath,"$n/build/bin" -lggml-cpu -lggml-base -o "$out/q4.so" ;;
+        *) exit 2 ;;
+    esac
+    (( $(awk '/^MemAvailable:/ {print $2}' /proc/meminfo) > free * 1024 * 1024 ))
+    (( $(df --output=avail -k "$out" | tail -1) > 9 * 1024 * 1024 ))
+    systemd-run --user --scope --quiet -p MemoryHigh="$high" -p MemoryMax="$maximum" -p MemorySwapMax=0 \
+        timeout -k 5 155 .venv/bin/python -Bu "$D/$script" "$out" "$phase" 2>&1 | tee -a "$out/$phase.log"
+done

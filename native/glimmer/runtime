@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+here=$(cd -- "$(dirname -- "$0")" && pwd -P)
+base=43f93ee8f1614e5d9b8af3ffa3be8af5c21d8100
+upstream=https://github.com/ggml-org/llama.cpp.git
+profiles=(integrated down nvfp4 exact batch)
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+
+usage() {
+    cat <<'USAGE'
+native/glimmer/runtime verify [LOCAL_LLAMA_CPP]
+native/glimmer/runtime prepare|build PROFILE NEW_OUTPUT [LOCAL_LLAMA_CPP]
+native/glimmer/runtime helpers PROFILE SOURCE BUILD_DIR NEW_OUTPUT
+
+Profiles: integrated down nvfp4 exact batch
+Without LOCAL_LLAMA_CPP, fetch the pinned upstream commit from GitHub.
+USAGE
+}
+
+profile_settings() {
+    case "$1" in
+        integrated) patches=(integrated); tree=c47c373182a4a0954e92785e7c02c3282581d0a2 ;;
+        down) patches=(integrated down); tree=a7658971edf3b9af632f9536e8c7043aece2f7f8 ;;
+        nvfp4) patches=(integrated down after-dc-tile live-counters); tree=e7200b1d6cbb64bb3c85d925fd2c44f7e9499a70 ;;
+        exact) patches=(dc nvfp4-exact); tree=9b20afaae6d7b7925ad1f6ce0f310cbe5794560b ;;
+        batch) patches=(dc batch-tiled); tree=0ca9d26e9a06c5e677ff147046f786d2816e07ff ;;
+        *) usage >&2; exit 2 ;;
+    esac
+}
+
+fetch_base() {
+    local src=$1 remote=$upstream
+    if [[ -n "$2" ]]; then
+        remote=$(realpath -e -- "$2")
+        git -C "$remote" cat-file -e "$base^{commit}"
+    fi
+    git init -q "$src"
+    git -C "$src" fetch -q --depth 1 --no-tags "$remote" "$base"
+    test "$(git -C "$src" rev-parse FETCH_HEAD)" = "$base"
+    git -C "$src" update-ref --no-deref HEAD "$base"
+}
+
+apply_profile() {
+    local src=$1 profile=$2 name actual
+    profile_settings "$profile"
+    git -C "$src" read-tree "$base"
+    for name in "${patches[@]}"; do
+        git -C "$src" apply --cached --whitespace=error "$here/patches/$name.patch"
+    done
+    actual=$(git -C "$src" write-tree)
+    if [[ "$actual" != "$tree" ]]; then
+        echo "Unexpected $profile tree $actual, expected $tree" >&2
+        exit 1
+    fi
+    echo "$profile $tree"
+}
+
+build_helpers() {
+    local profile=$1 src=$2 lib=$3 dest=$4 name
+    local probes=(bench exact glimmer_capture)
+    if [[ "$profile" != batch && "$profile" != exact ]]; then
+        probes+=(test_w1ax_ops test_dflash2_native resident replay fast)
+    fi
+    for name in "${probes[@]}"; do
+        "${CXX:-c++}" -std=c++17 -O2 -DGGML_USE_CUDA \
+            -I"$src/include" -I"$src/src" -I"$src/ggml/include" -I"$src/ggml/src" -I"$src/vendor" \
+            "$here/probes/$name.cpp" -L"$lib" -Wl,-rpath,"$lib" -Wl,-rpath-link,"$lib" \
+            -lllama -lggml -lggml-cpu -lggml-cuda -lggml-base -ldl -o "$dest/$name"
+    done
+}
+
+case "${1:-}" in
+    verify)
+        [[ $# -le 2 ]] || { usage >&2; exit 2; }
+        scratch=$(mktemp -d)
+        trap 'rm -rf -- "$scratch"' EXIT
+        fetch_base "$scratch/src" "${2:-}"
+        for profile in "${profiles[@]}"; do
+            apply_profile "$scratch/src" "$profile"
+        done
+        ;;
+    prepare|build)
+        [[ $# -eq 3 || $# -eq 4 ]] || { usage >&2; exit 2; }
+        profile_settings "$2"
+        mkdir -- "$3"
+        out=$(realpath -e -- "$3")
+        fetch_base "$out/src" "${4:-}"
+        apply_profile "$out/src" "$2"
+        git -C "$out/src" checkout-index --all
+        git -C "$out/src" diff --exit-code --quiet
+        if [[ "$1" == build ]]; then
+            cmake -S "$out/src" -B "$out/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+                -DCMAKE_CUDA_ARCHITECTURES="${CUDA_ARCHITECTURES:-120}" -DGGML_CUDA=ON \
+                -DBUILD_SHARED_LIBS=ON -DGGML_CCACHE=OFF -DLLAMA_BUILD_TESTS=OFF \
+                -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_UI=OFF -DLLAMA_USE_PREBUILT_UI=OFF \
+                -DLLAMA_BUILD_MTMD=OFF -DLLAMA_BUILD_SERVER=ON
+            cmake --build "$out/build" --target llama-server --parallel "${JOBS:-4}"
+            mkdir "$out/helpers"
+            build_helpers "$2" "$out/src" "$out/build/bin" "$out/helpers"
+        fi
+        ;;
+    helpers)
+        [[ $# -eq 5 ]] || { usage >&2; exit 2; }
+        profile_settings "$2"
+        src=$(realpath -e -- "$3")
+        lib=$(realpath -e -- "$4/bin")
+        test "$(git -C "$src" rev-parse HEAD)" = "$base"
+        git -C "$src" diff --quiet "$tree" -- || { echo "Source does not match $2" >&2; exit 1; }
+        test -f "$lib/libllama.so"
+        mkdir -- "$5"
+        build_helpers "$2" "$src" "$lib" "$(realpath -e -- "$5")"
+        ;;
+    -h|--help) usage ;;
+    *) usage >&2; exit 2 ;;
+esac

@@ -1,0 +1,11 @@
+#!/bin/bash
+source "$(dirname "$0")/env"
+JW=$HOME/.codex/skills/jobwatch/jobwatch.py
+[[ $1 =~ ^(main|input|large|resume)$ && $2 =~ ^[a-z0-9-]+$ && ! -e "$D/$2.log" ]]
+name=width-gpu-$2
+"$D/run" check
+python3 "$JW" start --job "$name" --project bitdraft --thread "$T3CODE_THREAD_ID" --group gpu --memory 14G --cwd "$PWD" \
+  --cmd "timeout -k 5s 175s artifacts/recovery/width-gpu/run $1 $2" --log "$D/$2.log" \
+  --poll 3s --stall 150s --deadline 4m --done '^qualification complete$' --fail 'out of memory|Traceback' --inbox-only
+python3 "$JW" wait --job "bitdraft:$name"
+grep -q '^qualification complete$' "$D/$2.log"

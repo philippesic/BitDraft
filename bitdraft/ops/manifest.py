@@ -436,7 +436,7 @@ def code_fingerprint(repo_root: Path | None = None) -> Record:
     entries: list[str] = []
     targets: list[Path] = []
     for folder, suffixes in (
-        ("bitdraft", (".py", ".json")),
+        ("bitdraft", (".py", ".json", ".jinja")),
         ("native", (".cpp", ".h", ".hpp", ".c", ".txt")),
     ):
         base = root / folder
@@ -450,7 +450,13 @@ def code_fingerprint(repo_root: Path | None = None) -> Record:
                 ):
                     continue
                 targets.append(path)
-    for top in ("pyproject.toml", "uv.lock"):
+    for folder in ("native/glimmer", "glimmer/workflows"):
+        targets.extend(
+            path
+            for path in (root / folder).rglob("*")
+            if path.is_file() and not path.is_symlink() and "__pycache__" not in path.parts
+        )
+    for top in ("pyproject.toml", "uv.lock", "glimmer/workflows.sha256"):
         candidate = root / top
         if candidate.is_file() and not candidate.is_symlink():
             targets.append(candidate)

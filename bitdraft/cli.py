@@ -116,6 +116,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="bitdraft")
     sub = parser.add_subparsers(dest="command", required=True)
 
+    from bitdraft.glimmer.cli import configure
+
+    configure(sub.add_parser("glimmer", help="Glimmer development, data, training and replay"))
     train_p = sub.add_parser("train")
     train_p.add_argument("config", type=Path)
     train_p.add_argument("output", type=Path, nargs="?")
@@ -322,9 +325,18 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    ns = build_parser().parse_args(list(sys.argv[1:] if argv is None else argv))
+    tokens = list(sys.argv[1:] if argv is None else argv)
+    if tokens[:2] == ["glimmer", "data"]:
+        from bitdraft.glimmer.data.cli import main as data_main
+
+        return data_main(tokens[2:])
+    ns = build_parser().parse_args(tokens)
     args = cast(dict[str, object], vars(ns))
     cmd = _str(args, "command")
+    if cmd == "glimmer":
+        from bitdraft.glimmer.cli import run as glimmer_run
+
+        return glimmer_run(ns)
     if cmd == "freeze-isolation":
         return _emit(snapshot(_path(args, "artifacts"), _path(args, "output")))
     if cmd == "audit-isolation":

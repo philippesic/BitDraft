@@ -1,0 +1,16 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/../../.."
+source artifacts/recovery/official-run/env
+W=$PWD/artifacts/recovery/official-writer
+export CUDA_CACHE_PATH=$W/cuda HF_HOME=$W/hf TRITON_CACHE_DIR=$W/triton PYTHONHASHSEED=0 TOKENIZERS_PARALLELISM=false
+export PYTHONPATH=$O:$PYTHONPATH:$W/../screen-tokenize:$W/../screen-audit:$W/../bank
+case "${1-}" in
+    screen-test) shift; export CUDA_VISIBLE_DEVICES=""; exec .venv/bin/python -B -u "$W/test_screen.py" "$@" ;;
+    tests) shift; export CUDA_VISIBLE_DEVICES=""; exec .venv/bin/python -B -u "$W/test_writer.py" "$@" ;;
+    smoke) shift; exec .venv/bin/python -B -u "$W/smoke.py" "$@" ;;
+    generate|replay) ;;
+    *) export CUDA_VISIBLE_DEVICES="" ;;
+esac
+exec .venv/bin/python -B -u "$W/main.py" "$@"

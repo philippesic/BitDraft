@@ -1,0 +1,13 @@
+#!/bin/bash
+source "$(dirname "$0")/env"
+[[ $1 =~ ^[a-z0-9-]+$ ]]
+pueue status --json | python3 -c '
+import datetime, json, sys
+name="jw:bitdraft:packed-cuda-"+sys.argv[1]
+jobs=[(k,t) for k,t in json.load(sys.stdin)["tasks"].items() if t["label"]==name]
+(key,task),=jobs
+done=task["status"]["Done"]
+a,b=(datetime.datetime.fromisoformat(done[s]) for s in ["start","end"])
+seconds=(b-a).total_seconds()
+assert done["result"]=="Success" and task["group"]=="gpu" and seconds<480
+print(json.dumps(dict(task=key,group="gpu",label=name,seconds=seconds,start=str(a),end=str(b),result=done["result"]),indent=2))' "$1"

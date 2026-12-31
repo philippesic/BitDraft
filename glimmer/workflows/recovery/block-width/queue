@@ -1,0 +1,17 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/../../.."
+D=$PWD/artifacts/recovery/block-width
+JW=$HOME/.codex/skills/jobwatch/jobwatch.py
+[[ $# -eq 1 && $1 =~ ^[a-z0-9_-]+$ && ! -e "$D/$1.json" && ! -e "$D/$1.log" ]]
+timeout 8 python3 artifacts/recovery/astra_remaining.py | python3 -c 'import ast,sys; r=ast.literal_eval(sys.stdin.read()); print(r); sys.exit(r["primary"] < 10)'
+[[ $(date +%F%H%M) -lt 202612310516 ]]
+name=block-width-$1
+printf -v cmd '%q ' "$D/run" measure "$1"
+python3 "$JW" start --job "$name" --project bitdraft --thread "${CODEX_THREAD_ID:-glimmer-block-width}" --group gpu --memory 10G \
+    --cwd "$PWD" --cmd "BLOCK_JOB=gpu timeout -k 5 205 $cmd" --log "$D/$1.log" \
+    --metric 'rows=verified_rows=([0-9]+)' --milestone 'short@75s:rows>=2' --poll 5s \
+    --stall 70s --deadline 215s --fail 'out of memory|Traceback|CUDA error' --done 'completed width comparison' --inbox-only
+python3 "$JW" wait --job "bitdraft:$name"
+grep -q 'completed width comparison' "$D/$1.log"

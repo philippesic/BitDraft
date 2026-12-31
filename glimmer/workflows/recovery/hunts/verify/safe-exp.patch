@@ -1,0 +1,40 @@
+--- a/ggml/src/ggml-cuda/fusion.cu
++++ b/ggml/src/ggml-cuda/fusion.cu
+@@ -2297,6 +2297,22 @@
+ 
+ // try and fuse nodes and return the number of nodes to skip
+ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph, int i) {
++    if (ggml_cuda_decode_consistent_limit() > 0) {
++        auto * op = cgraph->nodes[i];
++        if (ggml_cuda_fusion_env_disabled()) return 0;
++        if (op->op == GGML_OP_RMS_NORM && ggml_cuda_can_fuse(cgraph, i, { GGML_OP_RMS_NORM, GGML_OP_MUL }, {})) {
++            ggml_cuda_op_rms_norm_fused(*cuda_ctx, op, cgraph->nodes[i+1]);
++            BITDRAFT_DC_ONCE("safe_norm", op->ne[1]);
++            return 1;
++        }
++        if (op->op == GGML_OP_ROPE && ggml_cuda_can_fuse(cgraph, i, { GGML_OP_ROPE, GGML_OP_VIEW, GGML_OP_SET_ROWS }, {})) {
++            ggml_cuda_op_rope_fused(*cuda_ctx, op, cgraph->nodes[i+2]);
++            BITDRAFT_DC_ONCE("safe_rope", op->ne[2]);
++            return 2;
++        }
++        return 0;
++    }
++
+     if (int n = ggml_cuda_try_fuse_inkling2(cuda_ctx, cgraph, i)) {
+         return n;
+     }
+--- a/ggml/src/ggml-cuda/ggml-cuda.cu
++++ b/ggml/src/ggml-cuda/ggml-cuda.cu
+@@ -2885,7 +2885,11 @@
+ 
+                 ggml_cuda_internal_async_join(*cuda_ctx, node);
+ 
+-                int nodes_to_skip = ggml_cuda_fusion_disabled(cuda_ctx->device) ? 0 : ggml_cuda_try_fuse(cuda_ctx, cgraph, i);
++                static const bool dc_safe = [] {
++                    const char * v = std::getenv("GGML_CUDA_DC_SAFE");
++                    return v && std::atoi(v) == 1 && ggml_cuda_decode_consistent_limit() > 0;
++                }();
++                int nodes_to_skip = (!ggml_cuda_fusion_disabled(cuda_ctx->device) || dc_safe) ? ggml_cuda_try_fuse(cuda_ctx, cgraph, i) : 0;
+ 
+                 // only the first node of a fused group can join
+                 for (int j = i + 1; j <= i + nodes_to_skip; ++j) {

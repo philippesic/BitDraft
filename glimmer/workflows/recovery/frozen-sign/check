@@ -1,0 +1,11 @@
+#!/bin/bash
+set -euo pipefail
+D=artifacts/recovery/frozen-sign
+export PYTHONPATH="$PWD:$PWD/artifacts/recovery:$PWD/artifacts/recovery/train-profile"
+export PYTHONDONTWRITEBYTECODE=1 CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=4 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=4
+bash -n "$D/queue"
+bash -n "$D/run"
+.venv/bin/ruff check --no-cache "$D"/*.py
+.venv/bin/ruff format --no-cache --check "$D"/*.py
+(cd "$D" && sha256sum -c SHA256SUMS)
+.venv/bin/python -B "$D/report.py" "$D/cpu1.json" "$D/full1.json" | cmp "$D/summary.json" -

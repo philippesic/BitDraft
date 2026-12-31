@@ -1,0 +1,5 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/../../.."
+export PYTHONPATH="$PWD/artifacts/recovery/official-run/deps:$PWD" CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+exec timeout 30 nice -n 15 .venv/bin/python -B artifacts/recovery/acceptance/test_acceptance.py -v

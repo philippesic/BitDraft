@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Glimmer · target feature sensitivity</title>
+<style>
+:root{color-scheme:light dark}
+body{margin:0;font:14px/1.45 var(--font-sans,system-ui);color:var(--foreground,CanvasText)}
+header{font-size:16px;font-weight:650}
+nav{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+select{font:inherit;font-size:13px;padding:4px;border-radius:5px;border:1px solid var(--border,#8887);color:inherit;background:var(--secondary,Field)}
+section{display:grid;grid-template-columns:auto 1fr auto auto;align-items:center;gap:10px 12px;margin:12px 0;font-size:13px;font-variant-numeric:tabular-nums}
+section div{background:var(--secondary,#8882);height:13px;border-radius:2px}
+b,em{text-align:right;font-style:normal}
+i{display:block;height:13px;background:var(--chart-1,#4686c3);border-radius:2px}
+section div:nth-of-type(n+7) i{background:var(--chart-3,#b4813c)}
+section div:first-of-type i{background:var(--chart-2,#169481)}
+em,p,footer{color:var(--muted-foreground,inherit)}
+p,footer{font-size:13px;margin:6px 0}
+footer{border-top:1px solid var(--border,#8886);padding-top:10px}
+@media(max-width:420px){section{gap:9px 7px;font-size:12px}select{font-size:12px}nav{gap:4px}}
+</style>
+<header>Which target layers does the frozen drafter rely on?</header>
+<nav><select aria-label="Depth" id="depth"><option value="6">Depth 5</option><option value="4">Depth 3</option></select>
+<select aria-label="Prompt" id="prompt"><option value="all">All prompts</option><option value="leaves">Short</option><option value="padded">Padded</option><option value="long">Long thinking</option></select>
+<select aria-label="Metric" id="metric"><option value="1">Correct prefix tokens</option><option value="2">First token misses</option><option value="3">Full matches</option></select></nav>
+<main aria-live="polite"><p id="info"></p><section></section></main>
+<footer>Each test zeros the listed inputs to the same projection. Layer numbers use GGUF indexing. Starts overlap within three synthetic NVFP4 streams. The test keeps the model size and weights fixed.</footer>
+<script>
+const data={"4":{"all":{"All five":[59,110,11,25],"Without 2":[59,111,9,25],"Without 14":[59,108,10,24],"Without 26":[59,112,9,25],"Without 38":[59,91,19,19],"Without 50":[59,63,26,10],"Without 2, 14":[59,108,11,24],"Without 2, 26":[59,102,14,23],"Without 14, 26":[59,107,12,25],"Without 2, 14, 26":[59,94,16,20]},"leaves":{"All five":[4,6,2,2],"Without 2":[4,6,2,2],"Without 14":[4,6,2,2],"Without 26":[4,6,2,2],"Without 38":[4,3,3,1],"Without 50":[4,5,2,1],"Without 2, 14":[4,6,2,2],"Without 2, 26":[4,6,2,2],"Without 14, 26":[4,6,2,2],"Without 2, 14, 26":[4,6,2,2]},"padded":{"All five":[23,42,5,11],"Without 2":[23,40,5,10],"Without 14":[23,42,5,11],"Without 26":[23,40,5,10],"Without 38":[23,38,7,10],"Without 50":[23,29,9,5],"Without 2, 14":[23,41,6,11],"Without 2, 26":[23,38,6,9],"Without 14, 26":[23,42,5,11],"Without 2, 14, 26":[23,37,7,9]},"long":{"All five":[32,62,4,12],"Without 2":[32,65,2,13],"Without 14":[32,60,3,11],"Without 26":[32,66,2,13],"Without 38":[32,50,9,8],"Without 50":[32,29,15,4],"Without 2, 14":[32,61,3,11],"Without 2, 26":[32,58,6,12],"Without 14, 26":[32,59,5,12],"Without 2, 14, 26":[32,51,7,9]}},"6":{"all":{"All five":[59,152,10,15],"Without 2":[59,143,10,13],"Without 14":[59,152,9,14],"Without 26":[59,149,9,12],"Without 38":[59,105,20,5],"Without 50":[59,73,26,2],"Without 2, 14":[59,140,10,10],"Without 2, 26":[59,137,11,9],"Without 14, 26":[59,131,12,7],"Without 2, 14, 26":[59,117,13,4]},"leaves":{"All five":[4,10,2,2],"Without 2":[4,9,2,1],"Without 14":[4,10,2,2],"Without 26":[4,9,2,1],"Without 38":[4,4,3,0],"Without 50":[4,6,2,0],"Without 2, 14":[4,9,2,1],"Without 2, 26":[4,9,2,1],"Without 14, 26":[4,8,2,1],"Without 2, 14, 26":[4,5,2,0]},"padded":{"All five":[23,64,5,8],"Without 2":[23,62,5,8],"Without 14":[23,62,5,8],"Without 26":[23,62,5,8],"Without 38":[23,46,8,3],"Without 50":[23,39,9,2],"Without 2, 14":[23,62,5,7],"Without 2, 26":[23,53,6,6],"Without 14, 26":[23,53,5,5],"Without 2, 14, 26":[23,52,5,4]},"long":{"All five":[32,78,3,5],"Without 2":[32,72,3,4],"Without 14":[32,80,2,4],"Without 26":[32,78,2,3],"Without 38":[32,55,9,2],"Without 50":[32,28,15,0],"Without 2, 14":[32,69,3,2],"Without 2, 26":[32,75,3,2],"Without 14, 26":[32,70,5,1],"Without 2, 14, 26":[32,60,6,0]}}};
+const get=id=>document.getElementById(id);
+function update(){
+const w=Number(get('depth').value), k=Number(get('metric').value), rows=Object.entries(data[w][get('prompt').value]);
+const n=rows[0][1][0], base=rows[0][1][k], max=n*(k===1?w-1:1);
+get('info').textContent=n+' starts · '+(k===2?'Lower':'Higher')+' is better · Change relative to all five inputs';
+document.querySelector('section').innerHTML=rows.map(([name,a],idx)=>{
+const value=a[k], diff=value-base, delta=idx===0?'Base':diff>0?'+'+diff:String(diff);
+return '<span>'+name+'</span><div><i style="width:'+value*100/max+'%"></i></div><b>'+value+'</b><em>'+delta+'</em>'
+}).join('')
+}
+document.querySelectorAll('select').forEach(node=>node.onchange=update);update()
+</script></html>

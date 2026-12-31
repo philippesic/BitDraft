@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Glimmer · offline CUDA replay</title>
+<style>
+:root{color-scheme:light dark}
+body{margin:0;font:14px/1.4 var(--font-sans,system-ui);color:var(--foreground,CanvasText)}
+p{font-size:13px;color:var(--muted-foreground,GrayText);margin:4px 0 12px}
+section{display:grid;grid-template-columns:auto 1fr auto;gap:9px 12px;align-items:center;font-size:13px}
+i{height:12px;display:block;background:var(--chart-2,#159685);border-radius:2px}
+b{font-variant-numeric:tabular-nums;text-align:right}
+section div{background:var(--secondary,#8882);border-radius:2px}
+footer{border-top:1px solid var(--border,#8886);margin-top:14px;padding-top:12px}
+@media(max-width:420px){section{gap:9px 6px;font-size:12px}}
+</style>
+<strong>Offline replay ran 7.83× faster on the RTX 5080</strong>
+<p>One loaded drafter, 10 starts, two widths. All 20 calls matched after aligning tokens.</p>
+<section>
+<span>Fresh contexts</span><div><i style="width:100%;background:var(--chart-1,#5482c7)"></i></div><b>9.511 s</b>
+<span>Shared prefix</span><div><i style="width:12.78%"></i></div><b>1.215 s</b>
+<span>Repeat with checks</span><div><i style="width:12.95%"></i></div><b>1.232 s</b>
+</section>
+<footer><strong>Full regression check · 236 calls</strong>
+<p>Both checkpoints over 59 starts at two widths took 8.67 s loaded and 16.57 s including setup and teardown. This measures evaluation time only.</p></footer>
+</html>

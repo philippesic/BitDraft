@@ -1,0 +1,7 @@
+#!/bin/bash
+set -eu
+source artifacts/recovery/official-run/env
+JW=$HOME/.codex/skills/jobwatch/jobwatch.py
+name=official$1
+python3 "$JW" start --job "$name" --project bitdraft --thread glimmer-official-run --cwd "$PWD" --cmd "source $O/env && timeout -k 5 540 .venv/bin/python -u $O/${2:-pilot}.py $name" --log "$O/$name.log" --stall 3m --deadline 10m --done 'pilot complete' --fail 'out of memory|Traceback' --inbox-only
+python3 "$JW" wait --job "bitdraft:$name"
