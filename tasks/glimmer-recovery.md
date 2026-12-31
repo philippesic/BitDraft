@@ -15,6 +15,11 @@ No bulk generation, production training, publication or cleanup authorized.
 Use NVFP4 for supervision. IQ3 is development only.
 2026-12-31. Philip authorized a short local serving screen with an optional
 Colab G4 comparison and a one-hour soft budget.
+2026-12-31. Philip authorized enabling the Colab API in the bitdraft
+project and one hosted MCP G4 allocation followed by release.
+2026-12-31. Philip requested removal of the Colab CLI. Use Google's
+hosted MCP endpoint at `https://colaboratory.googleapis.com/mcp` for
+Colab. Keep the pinned historical CLI scripts for replay only.
 
 ## Done when
 
@@ -23,6 +28,28 @@ Git. A fresh checkout runs CPU data and QAT smoke tests. Separately, a full
 screen needs approved data, model equivalence and matched live benchmarks.
 
 ## State
+
+2026-12-31. [Hosted Colab MCP](https://developers.google.com/colab/api/reference/mcp)
+worked with Application Default Credentials and quota project `bitdraft`.
+The Colab API remains enabled. The server listed G4 standard as eligible.
+One create_runtime took 33.3 s. execute_code confirmed an RTX PRO 6000
+Blackwell Server Edition, 97,887 MiB VRAM, SM 12.0, driver 580.82.07.
+delete_runtime succeeded and list_runtimes returned zero. No model
+uploaded or benchmarked. A successful allocation does not explain the
+earlier CLI 503s. Removed the uv tool `google-colab-cli` and verified
+G4 eligibility and zero runtimes again via hosted MCP in an isolated
+Python environment with `google-auth[requests]`.
+
+2026-12-31. Compared the pinned Unsloth NVFP4 GGUF (3fd47b68) with
+Meta's official NVFP4 safetensors locally on CPU. All 416 transformer
+projection matrices and the output head matched in packed FP4 codes,
+block scales and tensor scales after repacking and undoing Q/K RoPE
+permutation. All 156 MLP input scales matched. The official input table
+is W4A16 NVFP4. Across all 202,048 rows, the Q8_0 table's relative L2
+error after dequantization was 0.379% median, 0.555% p99, 0.933% max
+and 0.338% for mask ID 201818. Keep official supervision. The local
+serving proxy still needs paired acceptance and throughput checks on
+the intended runtime, especially across activation and KV formats.
 
 2026-12-31. [Filled-context screen](../results/local-qualification/glimmer-1231.md#filled-contexts-on-the-rtx-5080)
 finished locally. Start B1 at depth three with Q4_0 KV on GPU. Target
@@ -49,7 +76,7 @@ The 500K candidate pool was rebuilt from 118 files. Historical isolation is
 uncertified. Keep 64 calibration rows reserved, 60K agentic rows quarantined,
 the 1,200 replacements provisional and heldout24 and aliases protected.
 Two official pilot captures are diagnostics only. No full training bank was
-created. Colab G4 returned 503 with 2,615.49 CU last observed. GCP had one
+created. Before the MCP probe Colab showed 2,615.49 CU. GCP had one
 unused Spot G4 quota slot. Credits and persistent training storage unverified.
 
 ## Next

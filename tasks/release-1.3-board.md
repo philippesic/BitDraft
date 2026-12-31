@@ -15,7 +15,7 @@ estimates, and live status. Rewrite in place as items land or get rejected.
   sources only; `commitpackft` and `WildChat-4.8M` excluded).
 - Keep `heldout24` strictly out of training, calibration, and selection.
 - Local 5080 GPU jobs serialize via `jobwatch`; Colab uses 1 active GPU at a
-  time (`colab --auth=adc`). Explicit go required before costly compute
+  time via [hosted Colab MCP](glimmer-recovery.md#state). Explicit go required before costly compute
   (>1 GPU-hour) or production training.
 
 ## Done when
