@@ -37,7 +37,7 @@ Run `./check --full` for the full portable suite.
 | QAT | [Trainer](../bitdraft/glimmer/trainer/dflash2_trainer.py) | Pass a model, corpus and width-bound config to `DFlash2Trainer`. See [examples](../tests/numerical/test_glimmer_trainer.py). |
 | Data | [Data CLI](../bitdraft/glimmer/data/cli.py) | `python -m bitdraft glimmer data --help` for screen planning, write, replay, corpus verification and parity |
 | Training input | [Packed reader](../bitdraft/glimmer/data/packed.py) | `PackedCorpus.open` takes a sealed synthetic training archive, its expected digest and a sampling policy. Verify masks, identities, source and codec before sampling. |
-| Runtime | [Native build](../native/glimmer/README.md) | `python -m bitdraft glimmer runtime verify` checks five source trees. Append a local llama.cpp repository for offline verification. |
+| Runtime | [Native build](../native/glimmer/README.md) | `python -m bitdraft glimmer runtime verify` checks six source trees. Append a local llama.cpp repository for offline verification. |
 | Mixed precision | [Hybrid exporter](../bitdraft/glimmer/hybrid.py) | `glimmer hybrid BINARY MATCHED OUTPUT`, optionally `--part up_down` or `--part last` |
 | Evaluation | [Prefix metrics](../bitdraft/glimmer/evaluation.py) | `glimmer score JOB_DIR` verifies the saved raw fingerprint, fixture identities, evidence digests and top-16 choices at both depths. |
 | Historical workflows | [Catalog](../glimmer/README.md) | `glimmer stage` installs missing files without overwriting existing assets or executing experiments. |

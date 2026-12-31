@@ -4,7 +4,7 @@ set -euo pipefail
 here=$(cd -- "$(dirname -- "$0")" && pwd -P)
 base=43f93ee8f1614e5d9b8af3ffa3be8af5c21d8100
 upstream=https://github.com/ggml-org/llama.cpp.git
-profiles=(integrated down nvfp4 exact batch)
+profiles=(integrated down nvfp4 nvfp4-kv exact batch)
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
 
 usage() {
@@ -13,7 +13,7 @@ native/glimmer/runtime verify [LOCAL_LLAMA_CPP]
 native/glimmer/runtime prepare|build PROFILE NEW_OUTPUT [LOCAL_LLAMA_CPP]
 native/glimmer/runtime helpers PROFILE SOURCE BUILD_DIR NEW_OUTPUT
 
-Profiles: integrated down nvfp4 exact batch
+Profiles: integrated down nvfp4 nvfp4-kv exact batch
 Without LOCAL_LLAMA_CPP, fetch the pinned upstream commit from GitHub.
 USAGE
 }
@@ -23,6 +23,7 @@ profile_settings() {
         integrated) patches=(integrated); tree=c47c373182a4a0954e92785e7c02c3282581d0a2 ;;
         down) patches=(integrated down); tree=a7658971edf3b9af632f9536e8c7043aece2f7f8 ;;
         nvfp4) patches=(integrated down after-dc-tile live-counters); tree=e7200b1d6cbb64bb3c85d925fd2c44f7e9499a70 ;;
+        nvfp4-kv) patches=(integrated down after-dc-tile live-counters quant-kv-dc); tree=37201389dfacf84d110d3f72040ebf62fd9eb4ab ;;
         exact) patches=(dc nvfp4-exact); tree=9b20afaae6d7b7925ad1f6ce0f310cbe5794560b ;;
         batch) patches=(dc batch-tiled); tree=0ca9d26e9a06c5e677ff147046f786d2816e07ff ;;
         *) usage >&2; exit 2 ;;

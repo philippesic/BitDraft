@@ -11,7 +11,7 @@ is read, and its worktree is left untouched.
 ## Source check and build
 
 Run from the BitDraft root. Git and Bash on Linux are enough to verify
-all five source trees. Without the optional final source argument the
+all six source trees. Without the optional final source argument the
 driver fetches the commit from GitHub. For an offline build set
 `LLAMA_REPO` to an existing llama.cpp repository containing the commit,
 such as `$PWD/artifacts/qwen4/runtime/src` on the development host.
@@ -36,6 +36,7 @@ The compiler and build path can change the binary hashes.
 | `integrated` | integrated | W1A4/A8, DFlash 2, consistent decoding, four-column tiling and optional W1Ax fusion. Original selector replay control. |
 | `down` | integrated, down | Also accepts the five-layer Q4_K final down, up/down and whole final FFN variants. Keeps the dense and W1 paths. |
 | `nvfp4` | integrated, down, after-dc-tile, live-counters | Adds guarded exact scaled NVFP4 verification and live dispatch counters. Use for the local Q8-embedding NVFP4 target. |
+| `nvfp4-kv` | nvfp4 profile plus quant-kv-dc | Applies the single-sequence vector attention and fixed split rules to 128-wide heads with equal Q4_0 or Q8_0 K and V. |
 | `exact` | dc, nvfp4-exact | Standalone scaled NVFP4 control, without tiling or W1Ax. |
 | `batch` | dc, batch-tiled | Standalone Q4_K drafter and IQ3 batch control. For the measured isolated-prompt and multi-sequence vector attention path set both `GLIMMER_ISOLATE=1` and `GLIMMER_MULTI=1`. Unset them to disable. |
 
@@ -61,7 +62,7 @@ CUDA_VISIBLE_DEVICES='' "$out/helpers/test_dflash2_native" --check-load "$DRAFT_
 
 All profiles build `bench` (verification width benchmark), `exact`
 (rollback and logit checks) and `glimmer_capture` (GGUF capture helper).
-The three W1Ax profiles also build the operator and model tests above,
+The four W1Ax profiles also build the operator and model tests above,
 `resident` for CPU parity and `replay` and `fast` for CUDA selector
 comparisons. Those replay helpers take binary inputs from their matching
 drivers. The fast selector instrumentation expects the original all-W1A8
@@ -122,3 +123,38 @@ responses. The target-only control omits all assistant flags as above.
 The [local measurements](../../results/local-qualification/glimmer-1231.md)
 used the retained NVFP4 live server with the compact-down loader. Recheck
 after a rebuild. Timing the two placements measures fit on this device.
+
+## Filled contexts on the RTX 5080
+
+Build the `nvfp4-kv` profile as above. Run these commands from the repo
+root in a watched GPU job with the local target, both assistant exports
+and pilot prompt IDs available. The serving probe reuses the pinned
+request and monitoring helpers. It starts one server per case, guards
+128 MiB of free VRAM and writes raw evidence to a new run directory in
+`artifacts/glimmer/serving`. Put each matching target before the drafts.
+
+```sh
+out=artifacts/glimmer/nvfp4-kv
+.venv/bin/python -Bu native/glimmer/probes/serving.py --bin "$out/build/bin" \
+    screen32 target-32-q4_0-gpu down-32-q4_0-gpu matched-32-q4_0-gpu
+.venv/bin/python -B native/glimmer/probes/serving.py --audit \
+    screen32 down-32-q4_0-gpu matched-32-q4_0-gpu
+
+GGML_CUDA_DECODE_CONSISTENT=32 GGML_CUDA_DECODE_CONSISTENT_SPLIT_KV=8 \
+GGML_CUDA_DC_TILE=4 GGML_CUDA_NVFP4_EXACT=1 OMP_NUM_THREADS=1 \
+"$out/helpers/bench" "$TARGET_GGUF" --ctx 32768 --batch 64 \
+    --prefills 512,7936,32512 --widths 1,2,4,6,8 --repeats 8 --warmup 2 \
+    --threads 8 --fa on --swa-full 0 --kv q4_0 --check-serial
+```
+
+Case names encode placement recipe, context in Ki tokens (8, 16, 32),
+target K and V type (`q4_0`, `q8_0`, `f16`) and GPU or CPU attention
+(`gpu` or `cpu`). Use `--answer 512` for the longer code request. The
+audit compares prompt, tokens, text and stops against the matching target.
+Inspect retrieval and dispatch counters separately. The bench compares
+each verifier row with its serial logits outside the timed region.
+
+The December screen used the retained live server, an incremental rebuild
+of CUDA attention and `--loader artifacts/recovery/compact-down/lib`.
+Omit that override for a fresh build. The new profile's source tree
+was verified. Repeat the checks when using a freshly linked server.

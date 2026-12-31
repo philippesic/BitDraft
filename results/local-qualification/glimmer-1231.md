@@ -77,7 +77,102 @@ reached 26.70 target, 36.55 hybrid and 44.58 matched tok/s. Both matched
 that target, which differed from the GPU target on one of four responses
 at output index 82. Keep placement fixed during comparisons.
 
+## Filled contexts on the RTX 5080
+
+2026-12-31 B1 sanity screen, local Q8-embedding NVFP4 GGUF, 53/53
+target layers offloaded, 14,225.73 MiB CUDA model buffer and 1,362.69 MiB
+mapped on host. Same draft placements as at 2K. Each cell has one
+synthetic retrieval and code request after warmup and a short code prompt.
+No prompt cache hits or truncation. All three receipts were returned in
+order. This checks gross failures only. Outputs may differ across KV types.
+
+The original NVFP4 runtime missed the Q4 speculative control at generated
+indices 29 (code) and 17 (retrieval) at 8K. Its target-only vector
+consistency counter was zero. Exclude those speculative timings. The
+[optional profile](../../native/glimmer/README.md#filled-contexts-on-the-rtx-5080)
+extends the vector and split rules to equal Q4_0 or Q8_0 K and V for
+128-wide heads. Both counters fired. All 27 corrected speculative responses
+across nine placements matched their own target IDs, text and stops.
+Server draft and acceptance counters agreed with per-request counts.
+
+### Complete requests
+
+Each entry is output tok/s over HTTP wall time including prompt processing,
+followed by decode tok/s in parentheses. The 128-token cases filled all
+but 256 input slots. The 512-token variant used 32,128 input tokens and
+asked for a CLI and more tests. Compare within a row.
+
+| Context, KV, output | Target | W1A8 hybrid | Matched Q4_K DFlash 2 |
+| --- | ---: | ---: | ---: |
+| 8K Q4, 128 | 19.38 (48.35) | 18.92 (65.62) | 19.78 (56.60) |
+| 16K Q4, 128 | 11.73 (47.02) | 11.16 (82.35) | – |
+| 16K Q8, 128 | 11.64 (47.02) | 11.02 (79.04) | – |
+| 32K Q4, 128 | 6.41 (44.55) | 5.64 (61.06) | 6.19 (49.52) |
+| 32K Q8, 128 | 6.39 (44.70) | – | 6.15 (50.30) |
+| 32K Q4, 512 | 18.04 (44.55) | 18.04 (63.97) | 18.73 (54.23) |
+
+With the same 32K Q4 window but only 178 input tokens, the 128-token
+code request took 2.606, 1.809 and 2.153 s respectively in serve04.
+That is 49.1, 70.8 and 59.5 output tok/s including prompt processing.
+
+At 32K Q4 the 128-token requests took 19.95, 22.69 and 20.69 s.
+For 512 tokens, prompt processing took 16.90, 20.39 and 17.90 s and
+total time was 28.38, 28.38 and 27.33 s. The hybrid spent its decode
+savings on prefill. Prioritize low prompt processing cost and measure
+prefix reuse separately. These single requests do not establish a
+general crossover or rank fully GPU-resident assistants.
+
+### Memory and placement
+
+At 32K, target Q4 KV used 117.01 MiB global plus 24.70 MiB sliding
+window. Q8 used 221.01 plus 46.65 MiB. Q4 left 849 MiB free target-only,
+185 MiB with the hybrid (512.92 MiB CUDA weights and 45 MiB draft KV)
+and 353 MiB with matched (415.09 MiB CUDA weights, four blocks in RAM).
+At 16K the hybrid left 243 MiB with Q4 and 169 MiB with Q8. At 32K
+Q8 matched left 227 MiB. The hybrid Q8 estimate fell below the 128 MiB
+stop guard at 32K so it was omitted. Holding hybrid overhead fixed,
+400 MiB of GPU weights projects to 298 MiB free with Q4 and 172 MiB
+with Q8. A different assistant needs fresh allocation measurements.
+
+Original target-only controls with Q4 and 128 output tokens, using
+`--no-kv-offload` for CPU attention, compared on the same build.
+
+| Input | GPU wall / decode tok/s | CPU wall / decode tok/s | VRAM saved |
+| ---: | ---: | ---: | ---: |
+| 16,128 | 10.85 s / 47.61 | 13.36 s / 36.67 | 44 MiB |
+| 32,512 | 19.90 s / 45.45 | 25.23 s / 32.05 | 96 MiB |
+
+Keep active KV on GPU. CPU attention raised wall time by 23% and 27%.
+No custom tiered cache was tested. At 32K target-only FP16 took 18.70 s
+and left 521 MiB free, too tight for the existing hybrid.
+
+### Verification budget
+
+Median synchronized milliseconds, eight repetitions per cell, all rows
+checked byte-for-byte against serial logits. Guarded exact NVFP4 dispatch
+was observed at widths six and eight. The HTTP runs used depth three.
+
+| Prefix and KV | 1 | 2 | 4 | 6 | 8 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 512 Q4 | 20.15 | 21.36 | 22.19 | 24.42 | 30.33 |
+| 7,936 Q4 | 21.30 | 23.13 | 25.23 | 28.54 | 35.89 |
+| 32,512 Q4 | 22.92 | 26.00 | 30.45 | 36.19 | 45.82 |
+| 512 Q8 | 20.13 | 21.37 | 22.15 | 24.42 | 30.34 |
+| 7,936 Q8 | 21.25 | 23.08 | 25.11 | 28.46 | 35.78 |
+| 32,512 Q8 | 22.75 | 25.88 | 30.24 | 36.00 | 45.48 |
+
+At two committed tokens per round including the bonus, a width-four
+verifier leaves 2 × 22.923 / 1.25 − 30.453 = 6.22 ms for all remaining
+work to reach 1.25× decode at 32K Q4. That is a design budget conditional
+on acceptance. Prefill is extra. Begin with depth three.
+
 ## Artifact disposition
+
+Retain local evidence under `artifacts/glimmer/serving`. Use serve01,
+serve02 and servecpu for original target controls, serve04–06 for the
+corrected comparisons and widths02–03 for the verifier. Exclude the
+partial relink in serve03 and widths01. G4 allocation failed, so there
+is no cloud comparison.
 
 Keep local command lines, logs, metrics, memory samples and replies in
 `artifacts/glimmer/nvfit01` through `nvfit04`. The 2,048-context comparison

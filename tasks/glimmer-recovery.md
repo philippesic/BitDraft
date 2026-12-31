@@ -13,6 +13,8 @@ preparation stopped at 06:03 Pacific. Philip subsequently directed integration
 of the entire development stack into main. Reserve GCP for production.
 No bulk generation, production training, publication or cleanup authorized.
 Use NVFP4 for supervision. IQ3 is development only.
+2026-12-31. Philip authorized a short local serving screen with an optional
+Colab G4 comparison and a one-hour soft budget.
 
 ## Done when
 
@@ -21,6 +23,14 @@ Git. A fresh checkout runs CPU data and QAT smoke tests. Separately, a full
 screen needs approved data, model equivalence and matched live benchmarks.
 
 ## State
+
+2026-12-31. [Filled-context screen](../results/local-qualification/glimmer-1231.md#filled-contexts-on-the-rtx-5080)
+finished locally. Start B1 at depth three with Q4_0 KV on GPU. Target
+roughly 400 MiB of GPU assistant weights and prioritize lower prefill
+cost. Use the nvfp4-kv profile for speculative tests with quantized KV.
+The existing hybrid fit 32K with 185 MiB spare and tied target-only on
+one uncached 512-token reply. Both standard G4 requests returned 503.
+The high-RAM variant was rejected. No active sessions or CU spent.
 
 2026-12-31. Philip requested a local NVFP4 feasibility check. The 5080
 ran both drafters with the same GPU target at B1, 2,048 context and depth 3.

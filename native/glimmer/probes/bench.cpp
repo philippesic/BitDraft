@@ -30,6 +30,8 @@ struct Config {
     int32_t n_threads = 4;
     int32_t n_gpu_layers = -1;
     bool swa_full = true;
+    ggml_type kv_type = GGML_TYPE_F16;
+    bool check_serial = false;
     llama_flash_attn_type flash_attn = LLAMA_FLASH_ATTN_TYPE_AUTO;
 };
 
@@ -74,6 +76,8 @@ void print_usage(const char * prog) {
         "  --threads N         CPU thread count (default: 4)\n"
         "  --fa MODE           Flash attention: auto|on|off (default: auto)\n"
         "  --swa-full 0|1      Full-size SWA KV cache for lossless rollback (default: 1)\n"
+        "  --kv TYPE           K and V cache format: f16, q8_0, q4_0 (default: f16)\n"
+        "  --check-serial      Check all logits against one-token passes outside timing\n"
         "  -h, --help          Show this help and exit\n",
         prog);
 }
@@ -307,7 +311,9 @@ bool run_verify_step(
         int32_t prefill_len,
         int32_t width,
         int32_t n_vocab,
-        double & out_elapsed_ms) {
+        double & out_elapsed_ms,
+        std::vector<float> * record = nullptr,
+        const std::vector<float> * reference = nullptr) {
     llama_memory_t mem = llama_get_memory(ctx);
     if (!mem) {
         fprintf(stderr, "error: context has no llama_memory\n");
@@ -357,12 +363,18 @@ bool run_verify_step(
                     prefill_len, width, i);
             return false;
         }
-        static bool seen[33] = {};
-        if (!seen[width]) {
-            std::string name = std::string(getenv("LOGIT_DIR")) + "/" + std::to_string(width);
+        static std::vector<int32_t> seen;
+        const char * dir = getenv("LOGIT_DIR");
+        if (!record && dir && *dir && std::find(seen.begin(), seen.end(), width) == seen.end()) {
+            std::string name = std::string(dir) + "/" + std::to_string(width);
             FILE * f = fopen(name.c_str(), i == 0 ? "wb" : "ab");
             if (!f || fwrite(logits, sizeof(float), n_vocab, f) != size_t(n_vocab) || fclose(f)) return false;
-            seen[width] = i == width-1;
+            if (i == width-1) seen.push_back(width);
+        }
+        if (record) record->insert(record->end(), logits, logits + n_vocab);
+        if (reference && std::memcmp(reference->data() + size_t(i)*n_vocab, logits, sizeof(float)*n_vocab)) {
+            fprintf(stderr, "serial mismatch at prefill=%d width=%d row=%d\n", prefill_len, width, i);
+            return false;
         }
         for (int32_t v = 0; v < n_vocab; ++v) {
             if (!std::isfinite(logits[v])) {
@@ -373,6 +385,7 @@ bool run_verify_step(
         }
     }
 
+    if (record) return true;
     if (!llama_memory_seq_rm(mem, 0, prefill_len, -1)) {
         fprintf(stderr, "error: llama_memory_seq_rm(seq=0, p0=%d, p1=-1) failed (model memory does not support partial rollback)\n",
                 prefill_len);
@@ -480,6 +493,17 @@ bool parse_args(int argc, char ** argv, Config & cfg, bool & help_only) {
                 cfg.flash_attn = LLAMA_FLASH_ATTN_TYPE_DISABLED;
             } else {
                 fprintf(stderr, "error: invalid --fa value: %s (expected auto|on|off)\n", mode);
+                return false;
+            }
+        } else if (std::strcmp(arg, "--check-serial") == 0) {
+            cfg.check_serial = true;
+        } else if (std::strcmp(arg, "--kv") == 0) {
+            const std::string value = i+1 < argc ? argv[++i] : "";
+            if (value == "f16") cfg.kv_type = GGML_TYPE_F16;
+            else if (value == "q8_0") cfg.kv_type = GGML_TYPE_Q8_0;
+            else if (value == "q4_0") cfg.kv_type = GGML_TYPE_Q4_0;
+            else {
+                fprintf(stderr, "error: --kv requires f16, q8_0 or q4_0\n");
                 return false;
             }
         } else if (std::strcmp(arg, "--swa-full") == 0) {
@@ -644,6 +668,7 @@ int main(int argc, char ** argv) {
     cparams.offload_kqv = true;
     cparams.op_offload = true;
     cparams.swa_full = cfg.swa_full;
+    cparams.type_k = cparams.type_v = cfg.kv_type;
     cparams.flash_attn_type = cfg.flash_attn;
     cparams.no_perf = true;
     if (llama_model_is_hybrid(model) || llama_model_is_recurrent(model)) {
@@ -745,6 +770,7 @@ int main(int argc, char ** argv) {
     printf("n_outputs_max=%u\n", cparams.n_outputs_max);
     printf("n_rs_seq_actual=%u\n", llama_n_rs_seq(ctx));
     printf("swa_full=%d\n", cfg.swa_full ? 1 : 0);
+    printf("kv_type=%s\n", ggml_type_name(cfg.kv_type));
     printf("flash_attn=%s\n", llama_flash_attn_type_name(cfg.flash_attn));
     printf("threads=%d\n", cfg.n_threads);
     printf("warmup=%d\n", cfg.warmup);
@@ -788,6 +814,18 @@ int main(int argc, char ** argv) {
         fprintf(stderr, "[bench] prefill=%d done in %.3f ms (%.2f tok/s)\n", prefill_len, prefill_ms, prefill_tps);
         fflush(stderr);
 
+        std::vector<float> serial;
+        if (cfg.check_serial) {
+            double unused_ms;
+            for (int32_t j = 0; j < max_width && ok; ++j) {
+                ok = run_verify_step(ctx, batch, tokens, prefill_len+j, 1, n_vocab, unused_ms, &serial);
+            }
+            if (!ok || !llama_memory_seq_rm(llama_get_memory(ctx), 0, prefill_len, -1)) {
+                ok = false;
+                break;
+            }
+        }
+
         for (int32_t w_round = 0; w_round < cfg.warmup; ++w_round) {
             const bool rev = (w_round % 2) == 1;
             std::vector<int32_t> order = cfg.widths;
@@ -796,7 +834,8 @@ int main(int argc, char ** argv) {
             }
             for (int32_t width : order) {
                 double dummy_ms = 0.0;
-                if (!run_verify_step(ctx, batch, tokens, prefill_len, width, n_vocab, dummy_ms)) {
+                if (!run_verify_step(ctx, batch, tokens, prefill_len, width, n_vocab, dummy_ms,
+                                     nullptr, cfg.check_serial ? &serial : nullptr)) {
                     ok = false;
                     break;
                 }
@@ -817,7 +856,8 @@ int main(int argc, char ** argv) {
             }
             for (int32_t width : order) {
                 double elapsed_ms = 0.0;
-                if (!run_verify_step(ctx, batch, tokens, prefill_len, width, n_vocab, elapsed_ms)) {
+                if (!run_verify_step(ctx, batch, tokens, prefill_len, width, n_vocab, elapsed_ms,
+                                     nullptr, cfg.check_serial ? &serial : nullptr)) {
                     ok = false;
                     break;
                 }

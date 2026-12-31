@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,24 @@ from bitdraft.glimmer.evaluation import prefix_metrics
 from bitdraft.glimmer.workspace import CATALOG, sources
 from bitdraft.io import Record
 from tools.check import check_invariants, pinned_workflows
+
+
+def test_serving_audit_rejects_greedy_drift(tmp_path: Path) -> None:
+    root = tmp_path / "artifacts/glimmer/serving/test"
+    probe = Path(__file__).resolve().parents[1] / "native/glimmer/probes/serving.py"
+    arm = "down-8-q4_0-gpu"
+    cmd = [sys.executable, "-B", str(probe), "--audit", "test", arm]
+    response = dict(tokens=[7], content="ok", stop=True, stop_type="limit", stopping_word="")
+    for case in ("target-8-q4_0-gpu", arm):
+        (root / case).mkdir(parents=True)
+        for key in ("warm", "code", "lookup"):
+            (root / case / f"{key}.json").write_text(json.dumps(dict(ids=[1], response=response)))
+    subprocess.run(cmd, cwd=tmp_path, check=True)
+    for field, value in (("tokens", [8]), ("stop_type", "eos")):
+        row = dict(ids=[1], response={**response, field: value})
+        (root / arm / "lookup.json").write_text(json.dumps(row))
+        result = subprocess.run(cmd, cwd=tmp_path, capture_output=True, text=True)
+        assert result.returncode and f"lookup {field} differ" in result.stderr
 
 
 def test_stage_preserves_existing_assets_and_refuses_drift(

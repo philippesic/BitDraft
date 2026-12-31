@@ -1,0 +1,20 @@
+--- a/ggml/src/ggml-cuda/fattn.cu
++++ b/ggml/src/ggml-cuda/fattn.cu
+@@ -1100,5 +1100,6 @@
+     if (can_use_vector_kernel && (Q->ne[0] == 128 || Q->ne[0] == 256) && Q->ne[3] == 1 &&
+             Q->ne[1] <= ggml_cuda_decode_consistent_limit() &&
+-            K->type == GGML_TYPE_F16 && V->type == GGML_TYPE_F16 &&
++            K->type == V->type && (K->type == GGML_TYPE_F16 ||
++                    (Q->ne[0] == 128 && (K->type == GGML_TYPE_Q4_0 || K->type == GGML_TYPE_Q8_0))) &&
+             ggml_cuda_get_fattn_vec_case(Q->ne[0], K->type, V->type)) {
+         auto & dc = bitdraft_dc_get_counters();
+--- a/ggml/src/ggml-cuda/fattn-common.cuh
++++ b/ggml/src/ggml-cuda/fattn-common.cuh
+@@ -1033,5 +1033,6 @@
+         if (Q->ne[1] <= ggml_cuda_decode_consistent_limit() && (Q->ne[0] == 128 || Q->ne[0] == 256) &&
+                 Q->ne[3] == 1 && !bias_indexed && !kv_rows && !use_sparse &&
+-                K->type == GGML_TYPE_F16 && V->type == GGML_TYPE_F16) {
++                K->type == V->type && (K->type == GGML_TYPE_F16 ||
++                        (Q->ne[0] == 128 && (K->type == GGML_TYPE_Q4_0 || K->type == GGML_TYPE_Q8_0)))) {
+             parallel_blocks = std::min(ggml_cuda_dc_split_kv(), ntiles_KV);
+             auto & dc = bitdraft_dc_get_counters();
