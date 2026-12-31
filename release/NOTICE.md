@@ -51,6 +51,8 @@ response.
 - Agent-Ark/Toucan-1.5M, Apache-2.0
   https://huggingface.co/datasets/Agent-Ark/Toucan-1.5M
   Tool-calling and abstention histories (SFT and Qwen3 splits) used as context only.
+- nvidia/OpenCodeInstruct, CC BY 4.0
+  https://huggingface.co/datasets/nvidia/OpenCodeInstruct
 - common-pile/news_filtered, common-pile/arxiv_papers_filtered, common-pile/peS2o_filtered
   https://huggingface.co/common-pile
   Only rows tagged with non-share-alike permissive licenses (CC BY 3.0, CC BY 4.0, CC0 1.0,

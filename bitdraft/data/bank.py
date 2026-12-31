@@ -8,6 +8,7 @@ from typing import BinaryIO
 
 import bitdraft.data.isolation as isolation
 from bitdraft.data.conventions import CONVENTIONS, apply
+from bitdraft.data.overlap import aliases
 from bitdraft.data.protection import (
     ProtectedCode,
     bind_bank_role,
@@ -216,6 +217,7 @@ def finalize(
     force_thinking: bool | None = None,
     thinking_cap_default: int | None = None,
     max_total_tokens: int | None = None,
+    protected_keys: set[str] | None = None,
 ) -> Record | None:
     category = string(row["category"])
     thinking_share = number(record(raw["thinking"]).get(category, 0))
@@ -265,6 +267,16 @@ def finalize(
             pass
     if tools:
         messages, tools = apply(convention, messages, tools)
+        if sensitive_text(
+            {
+                "source": row.get("source"),
+                "messages": messages,
+                "tools": tools,
+                "source_tools": original_tools,
+            }
+        ):
+            rejected["contact_or_secret"] += 1
+            return None
     try:
         rendered = tokenizer.render(messages, tools, thinking=thinking)
         tokens = tokenizer.tokenize(rendered)
@@ -310,6 +322,10 @@ def finalize(
     }
     if original_tools and not tools:
         result["source_tools"] = original_tools
+    if protected_keys is not None and (isolation.identity_keys(result) & protected_keys):
+        seen.discard(digest)
+        rejected["protected"] += 1
+        return None
     if sampling is not None:
         result["sampling"] = sampling
     return result
@@ -535,6 +551,7 @@ def select_production_bank(specification: Path, output: Path) -> Record:
     for value in sequence(raw["exclusions"]):
         path = resolve_ref(value, root, verify=True)
         protected.update(string(v).strip() for v in sequence(read_json(path)["identities"]))
+    protected_keys = {key for name in protected for key in aliases(name)}
     gate_paths = [resolve_ref(value, root, verify=True) for value in sequence(raw["gate"])]
     teacher = sha256_file(target)
     _check_13_sources(raw)
@@ -715,6 +732,7 @@ def select_production_bank(specification: Path, output: Path) -> Record:
                         force_thinking=force_thinking,
                         thinking_cap_default=thinking_output_cap,
                         max_total_tokens=max_total_tokens,
+                        protected_keys=protected_keys,
                     )
                     if final is None:
                         continue
@@ -1080,6 +1098,7 @@ def select_retrain(specification: Path, output: Path) -> Record:
     for value in sequence(raw["exclusions"]):
         path = resolve_ref(value, root, verify=True)
         protected.update(string(v).strip() for v in sequence(read_json(path)["identities"]))
+    protected_keys = {key for name in protected for key in aliases(name)}
     gate_paths = [resolve_ref(value, root, verify=True) for value in sequence(raw["gate"])]
     teacher = sha256_file(target)
     if teacher == isolation.TARGET:
@@ -1184,7 +1203,17 @@ def select_retrain(specification: Path, output: Path) -> Record:
                     if any(withheld.matches(t) for t in comparisons):
                         rejected["dev_overlap"] += 1
                         continue
-                    final = finalize(row, raw, seed, tokenizer, maximum, protected, seen, rejected)
+                    final = finalize(
+                        row,
+                        raw,
+                        seed,
+                        tokenizer,
+                        maximum,
+                        protected,
+                        seen,
+                        rejected,
+                        protected_keys=protected_keys,
+                    )
                     if final is None:
                         continue
                     final["order"] = taken

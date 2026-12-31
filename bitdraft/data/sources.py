@@ -141,6 +141,9 @@ TRAINING_FILES: dict[str, dict[str, str]] = {
         "89347c057a56c1945c7335004ce405d3d5219787914c877b6e9ce3edfe936cae": "data/sweagent/qwen38_27b/scale-swe/train-00005-of-00007.parquet",
         "c03fd2b6118a2f51b2db13c99ae3547d56491580202255d0b318b37479754760": "data/sweagent/qwen38_27b/scale-swe/train-00006-of-00007.parquet",
     },
+    "opencodeinstruct": {
+        "342757e0c6b706c8f68cf0a867ead5c417d0273726453dbcfc934f5c3c6ca891": "data/train-00000-of-00050.parquet",
+    },
     "orca-math": {
         "38513af71b04e2f710c6cd98f750bf72a87b7a4da1804caaa76f898585c1cfaf": "data/train-00000-of-00001.parquet"
     },
@@ -2705,6 +2708,34 @@ def common_pile_pes2o(path: Path) -> Iterator[Record]:
     yield from _common_pile_docs(path, "common-pile-pes2o", COMMON_PILE_PAPER_TASKS)
 
 
+def opencodeinstruct(path: Path) -> Iterator[Record]:
+    for row in parquet_rows(path):
+        prompt = text_field(row.get("input")).strip()
+        if not prompt or len(prompt) > 60000:
+            continue
+        raw_score = row.get("average_test_score")
+        if raw_score is not None:
+            try:
+                if float(str(raw_score)) < 0.8:
+                    continue
+            except ValueError:
+                pass
+        messages: list[Record] = [{"role": "user", "content": prompt}]
+        if has_control_tokens(messages):
+            continue
+        key = text_field(row.get("id")).strip() or canonical_identity({"opencodeinstruct": prompt})
+        domain = text_field(row.get("domain")).strip().lower() or "generation"
+        yield candidate(
+            "opencodeinstruct",
+            key,
+            key,
+            "code",
+            domain,
+            messages,
+            source_license="cc-by-4.0",
+        )
+
+
 ADAPTERS: dict[str, tuple[str, str, str, Callable[[Path], Iterator[Record]]]] = {
     "common-pile-arxiv": (
         "common-pile/arxiv_papers_filtered",
@@ -2796,6 +2827,12 @@ ADAPTERS: dict[str, tuple[str, str, str, Callable[[Path], Iterator[Record]]]] = 
         "cc-by-4.0",
         "ff9795fd83e47a856aacbbe8c3775ba5ec3100c8",
         open_swe_traces,
+    ),
+    "opencodeinstruct": (
+        "nvidia/OpenCodeInstruct",
+        "cc-by-4.0",
+        "8f3ba5bafe4d6e8db46082cf7ae6741bc370604d",
+        opencodeinstruct,
     ),
     "orca-math": (
         "microsoft/orca-math-word-problems-200k",

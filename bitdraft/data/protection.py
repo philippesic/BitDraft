@@ -256,9 +256,23 @@ def bind_bank_role(row: Record, roles: dict[str, str]) -> None:
         raise ValueError("bank identity crosses TRAIN and DEV")
 
 
+def _is_escaped_decorator(text: str, start: int, matched: str) -> bool:
+    if not matched.startswith(("n@", "r@", "t@")):
+        return False
+    backslashes = 0
+    index = start - 1
+    while index >= 0 and text[index] == "\\":
+        backslashes += 1
+        index -= 1
+    return backslashes % 2 == 1
+
+
 def _sensitive_string(text: str, *, allow_openhands: bool = False) -> bool:
     for match in CONTACT.finditer(text):
-        if allow_openhands and match.group() == "openhands@all-hands.dev":
+        matched = match.group()
+        if allow_openhands and matched == "openhands@all-hands.dev":
+            continue
+        if _is_escaped_decorator(text, match.start(), matched):
             continue
         return True
     return False

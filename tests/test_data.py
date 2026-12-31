@@ -2903,6 +2903,90 @@ def test_wave4_microfixes_provenance_measurement_pin_supervision_audit(
             "tools": [],
         }
     )
+    # JSON-escaped whitespace before a Python decorator (e.g. \n@server.tool()) is not an email,
+    # while real emails after escaped newlines or double backslashes are still caught.
+    assert not sensitive_text(
+        {
+            "source": "toucan",
+            "messages": [
+                {
+                    "role": "system",
+                    "content": r"```python\n@server.tool()\ndef my_tool():\r@app.route\t@pytest.mark",
+                }
+            ],
+            "tools": [],
+        }
+    )
+    for must_flag in (
+        r"line\nuser@example.com",
+        r"line\na@example.com",
+        r"path\\n@example.com",
+        "n@example.com",
+        r"```python\n@server.tool() contact me@example.com",
+    ):
+        assert sensitive_text(
+            {
+                "source": "toucan",
+                "messages": [{"role": "system", "content": must_flag}],
+                "tools": [],
+            }
+        ), must_flag
+
+    from collections import Counter
+
+    from bitdraft.data.bank import finalize
+    from bitdraft.data.protection import canonical_identity
+
+    class _DummyTokenizer:
+        template_sha256 = "0" * 64
+
+        def render(self, messages: object, tools: object, *, thinking: bool = False) -> str:
+            return str(messages)
+
+        def tokenize(self, text: str) -> list[int]:
+            return [1, 2, 3, 4]
+
+    dummy_raw: Record = {
+        "thinking": {"tools": 0.0},
+        "output_caps": {"default": 64},
+        "conventions": ["native"],
+        "sampled": {"share": 0.0, "temperature": 0.7, "top_p": 0.9},
+    }
+    dummy_row: Record = {
+        "id": "toucan-identity-key-guard",
+        "group": "toucan:guard",
+        "source": "toucan",
+        "source_key": "guard-key",
+        "category": "tools",
+        "messages": [
+            {"role": "user", "content": "Pick option A"},
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [{"function": {"name": "choose", "arguments": {"choice": "A"}}}],
+            },
+        ],
+        "tools": [],
+    }
+    rejected_guard: Counter[str] = Counter()
+    seen_guard: set[str] = set()
+    sha_a = "559aead08264d5795d3909718cdd05abd49572e84fe55590eef31a88a08fdffd"
+    assert (
+        finalize(
+            dummy_row,
+            dummy_raw,
+            7,
+            _DummyTokenizer(),  # type: ignore[arg-type]
+            256,
+            {"heldout24"},
+            seen_guard,
+            rejected_guard,
+            protected_keys={sha_a, canonical_identity({"text": "A"})},
+        )
+        is None
+    )
+    assert rejected_guard["protected"] == 1
+    assert not seen_guard
 
     bank_audit_file = tmp_path / "w4-bank.jsonl"
     bank_audit_rows: list[Record] = [
@@ -5494,3 +5578,28 @@ def test_permissive_500k_source_adapters_license_and_schema(tmp_path: Path) -> N
         pc2.add(txt)
     assert any(pc2.matches(txt) for txt in comparison_texts(s_row1))
     assert not any(pc2.matches(txt) for txt in comparison_texts(s_row2))
+
+    # 8. opencodeinstruct: CC-BY-4.0 code instructions filtered by average_test_score >= 0.8
+    oci_path = tmp_path / "oci.parquet"
+    _write_pq(
+        oci_path,
+        [
+            {
+                "id": "c1",
+                "input": "Write a Python binary search.",
+                "domain": "algorithms",
+                "average_test_score": 0.9,
+            },
+            {
+                "id": "c2",
+                "input": "Low test score problem.",
+                "domain": "generic",
+                "average_test_score": 0.4,
+            },
+        ],
+    )
+    oci_rows = list(sources.opencodeinstruct(oci_path))
+    assert len(oci_rows) == 1
+    assert oci_rows[0]["source"] == "opencodeinstruct"
+    assert oci_rows[0]["category"] == "code"
+    assert oci_rows[0]["source_license"] == "cc-by-4.0"
