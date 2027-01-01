@@ -22,7 +22,14 @@ CPU_OVERRIDES = {
     "gpu_down": r"^blk\.4\.ffn_down\.weight=CPU",
     "gpu_attn": r"^blk\.[0-2]\.attn_(q|k|v|output)\.weight=CPU",
 }
-EXPORT_ARMS = ("custom", *CPU_OVERRIDES)
+GPU_GROUPS = {
+    "custom": (),
+    **{name: (name,) for name in CPU_OVERRIDES},
+    "gpu_fc_attn": ("gpu_fc", "gpu_attn"),
+    "gpu_body": tuple(CPU_OVERRIDES),
+}
+EXPORT_ARMS = tuple(GPU_GROUPS)
+MATCHED_LAYERS = {"matched": 2, "matched3": 3}
 
 
 def compare(folder: Path, keys: Iterable[str] = ("warm", "code", "lookup")) -> None:
@@ -76,20 +83,29 @@ def prompts(
 
 
 def command(
-    spec: str, libraries: Path, loader: Path | None, port: int, export: Path | None = None
+    spec: str,
+    libraries: Path,
+    loader: Path | None,
+    port: int,
+    export: Path | None = None,
+    split_kv: int = 8,
 ) -> list[str]:
     arm, length, cache, placement = spec.split("-")
     if (
-        (arm not in ("target", "matched", "down") and not (arm in EXPORT_ARMS and export))
+        (arm not in ("target", "down", *MATCHED_LAYERS) and not (arm in EXPORT_ARMS and export))
         or cache not in ("q4_0", "q8_0", "f16")
         or length not in ("8", "16", "32")
         or placement not in ("cpu", "gpu")
+        or split_kv not in (1, 8)
     ):
         raise ValueError(spec)
     ctx = int(length) * 1024
     draft = arm != "target"
     args = live.command(libraries, port, 3 if draft else 0, False, False)
     args.remove("BITDRAFT_PACK_TRACE=1")
+    args[args.index("GGML_CUDA_DECODE_CONSISTENT_SPLIT_KV=8")] = (
+        f"GGML_CUDA_DECODE_CONSISTENT_SPLIT_KV={split_kv}"
+    )
     args[1:1] = [
         "OMP_NUM_THREADS=1",
         f"LD_LIBRARY_PATH={loader}:{libraries}" if loader else f"LD_LIBRARY_PATH={libraries}",
@@ -102,15 +118,15 @@ def command(
         ("--cache-type-v", cache),
     ]:
         args[args.index(k) + 1] = v
-    if arm == "matched":
+    if arm in MATCHED_LAYERS:
         args[args.index("-md") + 1] = str(R / "raw-head/v1/matched-Q4_K.gguf")
-        args[args.index("-ngld") + 1] = "2"
+        args[args.index("-ngld") + 1] = str(MATCHED_LAYERS[arm])
     if arm == "down" or arm in EXPORT_ARMS:
         args[args.index("-md") + 1] = str(
             R / "compact-down/w1a8-down-Q4_K.gguf" if arm == "down" else export
         )
         for name, override in CPU_OVERRIDES.items():
-            if arm != name:
+            if name not in GPU_GROUPS.get(arm, ()):
                 args[args.index("-otd") + 1] += "," + override
     if placement == "cpu":
         args.append("--no-kv-offload")
@@ -119,11 +135,15 @@ def command(
 
 @contextmanager
 def server(
-    folder: Path, libraries: Path, loader: Path | None, export: Path | None = None
+    folder: Path,
+    libraries: Path,
+    loader: Path | None,
+    export: Path | None = None,
+    split_kv: int = 8,
 ) -> Iterator[tuple[int, Callable[[], float]]]:
     spec = folder.name
     port = live.port_number()
-    args = command(spec, libraries, loader, port, export)
+    args = command(spec, libraries, loader, port, export, split_kv)
     folder.mkdir()
     free = live.memory()
     idle = free()
@@ -151,11 +171,12 @@ def run(
     loader: Path | None,
     answer: int,
     export: Path | None = None,
+    split_kv: int = 8,
 ) -> None:
     folder = out / spec
     draft = not spec.startswith("target-")
     ctx = int(spec.split("-")[1]) * 1024
-    with server(folder, libraries, loader, export) as (port, free):
+    with server(folder, libraries, loader, export, split_kv) as (port, free):
         cases, values = prompts(port, ctx, answer)
         for key, (ids, cap) in cases.items():
             payload = live.completion_payload(ids, cap, 8101)
@@ -183,6 +204,8 @@ def run(
                 found,
                 free(),
             )
+    if f"bitdraft_dc limit=32 split_kv_cap={split_kv} " not in (folder / "server.log").read_text():
+        raise ValueError("unexpected decode consistency settings")
     if draft:
         compare(folder)
     print("min_free", spec, live.headroom(folder))
@@ -196,6 +219,7 @@ if __name__ == "__main__":
     parser.add_argument("--loader", type=Path)
     parser.add_argument("--export", type=Path)
     parser.add_argument("--answer", type=int, choices=(128, 512), default=128)
+    parser.add_argument("--split-kv", type=int, choices=(1, 8), default=8)
     parser.add_argument("run")
     parser.add_argument("cases", nargs="+")
     opts = parser.parse_args()
@@ -206,7 +230,7 @@ if __name__ == "__main__":
         for setting in opts.cases:
             if (
                 Path(setting).name != setting
-                or setting.partition("-")[0] not in ("matched", "down", *EXPORT_ARMS)
+                or setting.partition("-")[0] not in (*MATCHED_LAYERS, "down", *EXPORT_ARMS)
                 or "-" not in setting
             ):
                 parser.error("audit requires draft cases")
@@ -228,6 +252,7 @@ if __name__ == "__main__":
             opts.loader.resolve() if opts.loader else None,
             opts.answer,
             opts.export.resolve(strict=True) if opts.export else None,
+            opts.split_kv,
         )
         print(f"step={step}")
     print("PANEL_DONE")

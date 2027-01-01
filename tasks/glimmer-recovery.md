@@ -102,48 +102,40 @@ Two official pilot captures are diagnostics only. No full training bank was
 created. Before the MCP probe Colab showed 2,615.49 CU. GCP had one
 unused Spot G4 quota slot. Credits and persistent training storage unverified.
 
-## Next
-
-### Overnight architecture screen
+### Overnight screen
 
 2026-12-31 20:10 Pacific. Philip approved local 5080 development, up to
 300 CU on Colab, no GCP spend, preserving existing assets and integrating
-verified work on main. Start with 1K TRAIN, extend toward 3K subject to
-throughput. No production training or release. No architecture selected.
+verified work on main. No production training or release. No architecture
+selected. 2027-01-01 03:28. Philip approved extra architecture screens
+until 11 AM Pacific.
 
-Preflight at e4690b02. Qualify native pinned Unsloth generation with
-five taps, seeded temperature/top-p and greedy controls. Require matching
-prompt hashes, valid token alignment, finite activations, per-tap INT8
-relative error below 3% versus BF16, resume and live control parity before
-ranking. Pilot greedy and sampled rows first. Expect about 50 decode
-tokens/s (5080 bandwidth ceiling about 65 at 14.2 GiB read per token).
-Profile below 22 decode tokens/s, stop on invalid provenance, tap errors,
-<128 MiB GPU margin, <80 GiB free disk or a 10 minute stall. Expect
-1K in roughly 3-6 hours depending on stopping and prefill. Re-evaluate
-after pilot and first 100. Log sealed row and token counts.
+2027-01-01. [Architecture results](../results/local-qualification/glimmer-architecture.md)
+and [placement](../results/local-qualification/glimmer-placement.md).
+Local Unsloth capture, resume, export and greedy controls ran. All 3K
+rows in `artifacts/glimmer/night/dev` passed integrity checks. Use
+`audit-3000.json` to reject 318 quarantined rows. The original flat
+prefill `night/rows` failed and remains diagnostic only. Five overnight
+Colab G4 requests failed precondition. No cloud training or GCP spend.
 
-For attention versus fixed history, use identical TRAIN family partitions,
-same d3 anchors, matched capacity, at least two seeds. Look for >=0.05
-additional correct prefix tokens per start on both seeds before expanding
-a costly architecture run. Check disjointness, causal indexing and actual
-history span. Proxies only prioritize screens. Decisions need complete HTTP
-tokens/s, exact greedy parity, footprint and matched controls.
+Keep original Dev as a control. Also use `night/aux1/Q4_0/dev.gguf`
+with Q8_0 selector tables and Q4_0 convolution projections. Keep Q4_0
+GPU KV. The 32K Q8_0 512-token replay diverged from its target even
+at one KV split. Never credit throughput on mismatched outputs.
+At 8K use `gpu_body` on an idle 5080. At 32K use `gpu_fc_attn` with
+the final down projection and selector tables on CPU, or `gpu_fc`
+for additional headroom. Keep the 128 MiB minimum free VRAM guard.
 
-Flat prefill diverged on all ten prompts. After matching 64/4 boundaries,
-all 1,280 greedy IDs match. Keep night/rows as diagnostics. On night/dev
-fit2 passed resume, export, reload and live parity.
+## Next
 
-2027-01-01 00:42. Generated 586,163 tokens from 1K in 3h33m, 897 retained,
-zero integrity failures. Extending to 3K. Five G4 attempts unavailable.
-The 1K 21,728-start history diagnostic scored 1.572 full, 0.904 past 16,
-1.480 past 512. Simulated selector Q8 1.570 vs Q4 1.407. Probe the real
-Q8 lookup exports with unchanged, Q8 or Q4 conv projections. Require
-parity, smaller footprint and no >2% panel regression to advance. CPU
-Q8 export and reload passed. Verify with frozen windows and 32K fit.
-
-03:28. Philip approved extra architecture screens until 11 AM Pacific.
-Two-seed CPU path checked 5,632 windows including 3,980 with 512 states.
-Shortlist covers just 57%. Compare 16/512 fixed and content-dependent
-retrieval against a previous-token conditioned FFN at matched budgets
-using the full shared vocabulary. Stop nonfinite fits. Require the same
-0.05 gain on both seeds for scaling. Keep 32K as a fit constraint.
+- Compare pretrained Dev with cheaper early layers and longer history
+  in the last two. Keep the 16-way selector. No scratch architecture
+  reached the +0.05 prefix threshold on both seeds. Measure live
+  throughput, memory and parity before choosing a design.
+- Resolve the Q8_0 long request divergence before any Q8 serving claims.
+  Start with the first 158 matching IDs in `serving/q8long` and isolate
+  serial vs multi-token verification at that boundary.
+- Before training, cover the missing structured/greedy/thinking group
+  from eligible TRAIN families, check remaining answer quality and
+  reconcile realized domain and thinking weights. Preserve all protected
+  splits and existing assets. Independent evaluation remains necessary.

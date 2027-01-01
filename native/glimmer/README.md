@@ -154,7 +154,11 @@ audit compares prompt, tokens, text and stops against the matching target.
 With `--export FILE.gguf`, the `custom` case uses the hybrid placement.
 Substitute `gpu_fc`, `gpu_attn` or `gpu_down` for `custom` to move just the
 fusion matrix, first three attention blocks or last down matrix onto the
-GPU. Confirm CUDA model bytes in the log before interpreting any delta.
+GPU. `gpu_fc_attn` moves fusion and attention together. `gpu_body` leaves
+only the two selector tables on CPU. `matched3` loads one more matched
+block on GPU. Confirm CUDA model bytes in the log before interpreting
+any delta. These are explicit placement probes. Check the memory budget
+for each export, context and device before running a case.
 Inspect retrieval and dispatch counters separately. The bench compares
 each verifier row with its serial logits outside the timed region.
 

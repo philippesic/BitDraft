@@ -24,6 +24,17 @@ def test_glimmer_export_placement(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
         expected = control.copy()
         expected[expected.index("-otd") + 1] = ",".join(rules[:i] + rules[i + 1 :])
         assert args == expected
+    for arm, cpu in (("gpu_fc_attn", [rules[0], rules[2]]), ("gpu_body", rules[:1])):
+        args = serving.command(arm + spec, tmp_path, None, 1234, file)
+        assert args[args.index("-otd") + 1].split(",") == cpu
+    matched = serving.command("matched" + spec, tmp_path, None, 1234)
+    matched[matched.index("-ngld") + 1] = "3"
+    assert serving.command("matched3" + spec, tmp_path, None, 1234) == matched
+    for arm in ("target", "custom"):
+        default = serving.command(arm + spec, tmp_path, None, 1234, file)
+        key = "GGML_CUDA_DECODE_CONSISTENT_SPLIT_KV="
+        default[default.index(key + "8")] = key + "1"
+        assert serving.command(arm + spec, tmp_path, None, 1234, file, 1) == default
 
 
 def test_panel_http_and_replay(

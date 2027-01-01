@@ -5,6 +5,11 @@ release and commands remain available. Qwen4 development is paused. The goal is
 a smaller drafter at or above matched DFlash 2 complete-request throughput.
 BitDraft Dev is the existing down-only hybrid. The next architecture is open.
 
+[January architecture screen](../results/local-qualification/glimmer-architecture.md)
+covers the audited 3K captures and diagnostic models. See [placement](../results/local-qualification/glimmer-placement.md)
+before selecting a runtime. Keep Q4_0 KV as the local control. Compact Dev
+failed greedy parity at 32K Q8_0 KV on a 512-token reply.
+
 ## Target and training status
 
 2026-12-31. Use [Unsloth Muse-Glimmer-1.5-30B-NVFP4.gguf](https://huggingface.co/unsloth/Muse-Glimmer-1.5-30B-GGUF/blob/3fd47b689ebdc2e160b537717cae869a85e1811a/Muse-Glimmer-1.5-30B-NVFP4.gguf)
@@ -69,6 +74,10 @@ architecture probe to score precisely its diagnostic anchors instead of
 evenly spaced starts. Use `python -m tools.glimmer_aux DIR` to make three smaller GGUFs.
 Compare one against the frozen control using `--variant DIR/Q4_0` with the
 same windows, or pass `--export DIR/Q4_0/dev.gguf` to the HTTP panel.
+For explicit [GPU placements](../native/glimmer/README.md#filled-contexts-on-the-rtx-5080)
+append `--placements custom gpu_fc gpu_fc_attn gpu_body`. Add
+`--extra-matched` to also run the three-layer offload control at 8K.
+Use `--answer 384` for longer replies. Use `--audit RUN` separately to replay the saved panel including placements.
 Neither offline measurement establishes live throughput or generalization.
 See the [literature review](../results/local-qualification/glimmer-architectures.md)
 and [width measurements](../results/local-qualification/glimmer-width.md).

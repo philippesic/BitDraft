@@ -38,7 +38,9 @@ SETTING = "-8-q4_0-gpu"
 Row = dict[str, Any]
 
 
-def panel() -> list[Row]:
+def panel(answer: int = 128) -> list[Row]:
+    if answer not in (128, 384):
+        raise ValueError("unsupported reply cap")
     data = SCREEN.read_bytes()
     if sha256_bytes(data) != PIN:
         raise ValueError("unexpected TRAIN screen digest")
@@ -56,7 +58,7 @@ def panel() -> list[Row]:
         for index in (WARM, *INDICES):
             row = json.loads(lines[index])
             item = prepare_glimmer_item(row, tokenizer, 8101)
-            cap = 24 if index == WARM else 128
+            cap = 24 if index == WARM else answer
             if (
                 row["order"] != index
                 or item.temperature
@@ -149,9 +151,11 @@ def placement(folder: Path, log: str, export: Path | None) -> Row:
     layers = re.findall(r"offloaded (\d+/\d+) layers to GPU", log)
     buffers = [float(x) for x in re.findall(r"CUDA0 model buffer size = +([\d.]+) MiB", log)]
     cpu = [float(x) for x in re.findall(r"CPU_Mapped model buffer size = +([\d.]+) MiB", log)]
+    expected = ["53/53"]
+    if arm != "target":
+        expected.append(f"{serving.MATCHED_LAYERS.get(arm, 6)}/6")
     if (
-        layers
-        != ["53/53"] + {"target": [], "matched": ["2/6"], "down": ["6/6"], "custom": ["6/6"]}[arm]
+        layers != expected
         or len(buffers) != len(layers)
         or len(cpu) < len(layers)
         or (
@@ -159,7 +163,7 @@ def placement(folder: Path, log: str, export: Path | None) -> Row:
             and ("n_max=3," not in log or "DFlash target features via device buffer" not in log)
         )
         or ("draft-dflash2" in log) != (arm != "target")
-        or (arm == "down" and "profile=dflash2_ffn14_q4k_down" not in log)
+        or (arm in ("down", *serving.EXPORT_ARMS) and "profile=dflash2_ffn14_q4k_down" not in log)
         or "n_slots = 1, n_ctx_slot = 8192" not in log
         or "bitdraft_dc limit=32 split_kv_cap=8" not in log
         or "K (q4_0)" not in log
@@ -256,7 +260,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description="TRAIN-only greedy HTTP panel, 8K Q4_0 KV, depth 3. Use a fresh run name inside jobwatch.",
         epilog="Run .venv/bin/python -Bu native/glimmer/probes/panel.py real01 [--export PATH.gguf] "
-        "from the repo root. The 24-token warmup is excluded. Each measured reply is capped at 128 tokens. "
+        "from the repo root. The 24-token warmup is excluded. Replies default to a 128-token cap. "
         "All draft IDs, text and stops must match target. Teacher prefixes are diagnostic. "
         "Replay with --audit real01 after more teacher rows arrive. Results under artifacts/glimmer/serving/RUN.",
     )
@@ -268,11 +272,21 @@ def main() -> None:
         "--export", type=Path, help="add a compatible five-layer export with Dev placement"
     )
     parser.add_argument("--teacher", type=Path, default=ROOT / "night/dev")
+    parser.add_argument("--placements", nargs="+", choices=serving.EXPORT_ARMS)
+    parser.add_argument("--extra-matched", action="store_true")
+    parser.add_argument("--answer", type=int, choices=(128, 384), default=128)
     parser.add_argument("--reverse", action="store_true")
     opts = parser.parse_args()
+    if opts.placements and (not opts.export or len(opts.placements) != len(set(opts.placements))):
+        parser.error("give distinct placements with --export")
     if not opts.plan and (not opts.run or Path(opts.run).name != opts.run or opts.run == ".."):
         parser.error("choose a run name")
-    cases = panel()
+    out = ROOT / "serving" / (opts.run or "")
+    manifest = out / "panel.json"
+    if opts.audit:
+        saved = live.load(manifest)
+        opts.answer = saved.get("answer", 128)
+    cases = panel(opts.answer)
     for case in cases:
         print(
             "TRAIN",
@@ -285,30 +299,43 @@ def main() -> None:
         )
     if opts.plan:
         return
-    out = ROOT / "serving" / opts.run
-    manifest = out / "panel.json"
     if opts.audit:
-        saved = live.load(manifest)
         if saved["cases"] != cases or saved["screen_sha256"] != PIN:
             raise ValueError("panel differs from pinned TRAIN rows")
         opts.reverse = saved.get("reverse", False)
+        opts.extra_matched = saved.get("extra_matched", False)
         export = Path(saved["export"]) if saved["export"] else None
+        placements = saved.get("placements", ["custom"] if export else [])
+        if (
+            not isinstance(placements, list)
+            or any(name not in serving.EXPORT_ARMS for name in placements)
+            or bool(placements) != bool(export)
+            or len(placements) != len(set(placements))
+        ):
+            raise ValueError("invalid saved placements")
     else:
         export = opts.export.resolve(strict=True) if opts.export else None
+        placements = opts.placements or (["custom"] if export else [])
         out.mkdir(mode=0o700)
         live.save(
             manifest,
             dict(
                 role="train",
                 reverse=opts.reverse,
+                extra_matched=opts.extra_matched,
+                answer=opts.answer,
                 screen_sha256=PIN,
                 cases=cases,
                 export=str(export) if export else None,
+                placements=placements,
             ),
         )
         serving.p.END = time.time() + 1040
     results: dict[str, Row] = {}
-    drafts = ["down", "matched"] + (["custom"] if export else [])
+    drafts = ["down", "matched"]
+    if opts.extra_matched:
+        drafts.append("matched3")
+    drafts.extend(placements)
     if opts.reverse:
         drafts.reverse()
     for step, arm in enumerate(["target", *drafts], 1):

@@ -6,6 +6,14 @@ and the local backup outside this repository.
 
 ## Summary index
 
+2027-01-01. [Glimmer architecture](results/local-qualification/glimmer-architecture.md)
+screened 3K Unsloth TRAIN prompts. Retained 2,682. Late layers lost
+the most from short history. No scratch variant qualified for scaling.
+[Local placement](results/local-qualification/glimmer-placement.md) put
+the 778 MiB compact Dev body on GPU at 8K, reaching 61.44 vs 46.56 HTTP
+tok/s for matched Q4_K with 3/6 offloaded. Keep Q4_0 KV. At 32K leave
+the final down projection on CPU. Q8_0 KV failed long greedy parity.
+
 2026-12-31. [Glimmer width screen](results/local-qualification/glimmer-width.md)
 measured two 49,152-wide W1A8 FFNs at 236 MiB and 0.486 ms for four
 columns on the 5080. Fusion regressed at this width. Accuracy and full
