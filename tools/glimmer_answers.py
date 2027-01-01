@@ -13,7 +13,15 @@ from bitdraft.glimmer.data.spec import (
     GLIMMER_INTERIOR_CONTROL_IDS,
     GLIMMER_VOCAB_SIZE,
 )
-from bitdraft.io import canonical_json, integer, parse_json, record, sequence, sha256_bytes
+from bitdraft.io import (
+    canonical_json,
+    integer,
+    parse_json,
+    record,
+    sequence,
+    sha256_bytes,
+    sha256_file,
+)
 
 from .glimmer_bank import identity_set
 from .glimmer_parity import TARGET_PIN
@@ -354,7 +362,21 @@ def read_row(folder: Path) -> tuple[Row, str]:
     return record(parse_json(raw.decode())), digest
 
 
-def audit(root: Path, rows: list[Row], decode: Decode, exclude: Exclusions) -> Row:
+def audit(
+    root: Path,
+    rows: list[Row],
+    decode: Decode,
+    exclude: Exclusions,
+    *,
+    verify_features: bool = False,
+) -> Row:
+    runtime = ""
+    max_error = 0.0
+    if verify_features:
+        from bitdraft.glimmer.data.codec import encoded_byte_size
+
+        from .glimmer_capture import TAPS, WIDTH
+        from .glimmer_capture import validate as capture_check
     require(root.is_dir() and rows, "expected answer directory and nonempty bank")
     seen: set[str] = set()
     issues: list[Row] = []
@@ -370,6 +392,34 @@ def audit(root: Path, rows: list[Row], decode: Decode, exclude: Exclusions) -> R
             continue
         try:
             row, pins[folder.name] = read_row(folder)
+            if verify_features:
+                capture_check(row, source)
+                key = sha256_bytes(canonical_json(row["provenance"]))
+                check(not runtime or key == runtime, "mixed_runtime")
+                runtime = key
+                n = len(row["input_tokens"])
+                for layer in TAPS:
+                    path = folder / f"{layer}.i8"
+                    meta = row["int8"][str(layer)]
+                    check(
+                        meta["scale_rows"] == row["prompt_tokens"] and 0 <= meta["rel_l2"] < 0.03,
+                        "tap_error",
+                    )
+                    check(
+                        not path.is_symlink()
+                        and path.stat().st_size == encoded_byte_size(n, WIDTH)
+                        and sha256_file(path) == meta["sha256"],
+                        "tap_integrity",
+                    )
+                    max_error = max(max_error, meta["rel_l2"])
+                    if i < 8:
+                        bf = folder / f"{layer}.bf16"
+                        check(
+                            bf.stat().st_size == n * WIDTH * 2 and sha256_file(bf) == meta["bf16"],
+                            "bf16_integrity",
+                        )
+                if i % 100 == 99:
+                    print(f"checked={i + 1}", flush=True)
             ids, diff = validate(row, source, decode)
             bad, flags, counts = inspect_answer(row, source, ids, exclude, seen)
             if len(ids) < 4:
@@ -388,6 +438,9 @@ def audit(root: Path, rows: list[Row], decode: Decode, exclude: Exclusions) -> R
     holes = [i for i in missing if i < last]
     return dict(
         schema="glimmer-train-answers-v1",
+        feature_checks=verify_features,
+        runtime_digest=runtime,
+        max_tap_error=max_error,
         historical_isolation=False,
         semantic_quality_verified=False,
         expected=len(rows),
@@ -433,6 +486,7 @@ def main() -> int:
         rows,
         lambda ids: tokenizer.decode(ids, skip_special_tokens=False),
         exclude,
+        verify_features=True,
     )
     report.update(
         manifest=MANIFEST,

@@ -133,6 +133,7 @@ def validate(row: Row, source: Row) -> None:
             swa_full=False,
             flash_attention="on",
             consistent=32,
+            prefill="server-checkpoints-64-4",
             sampling=source.get("sampling", "raw_argmax_lowest_id_tie"),
         ),
         "schedule",

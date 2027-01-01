@@ -69,6 +69,7 @@ def admitted(root: Path, count: int, audit: Record) -> dict[int, str]:
     if (
         audit["schema"] != "glimmer-train-answers-v1"
         or audit["screen_sha256"] != PIN
+        or audit.get("feature_checks") is not True
         or audit["expected"] != count
         or audit["complete"] is not True
         or sequence(audit["invalid"])
@@ -201,7 +202,11 @@ def prepare(
         raise ValueError("need both TRAIN folds, add captures")
     counts = torch.bincount(data[fit, 4:].flatten(), minlength=GLIMMER_VOCAB_SIZE)
     shortlist = counts.argsort(descending=True, stable=True)[:vocab]
-    shortlist = shortlist[counts[shortlist] > 0]
+    shortlist = (
+        torch.arange(GLIMMER_VOCAB_SIZE)
+        if vocab == GLIMMER_VOCAB_SIZE
+        else shortlist[counts[shortlist] > 0]
+    )
     mapping = torch.full_like(counts, len(shortlist))
     mapping[shortlist] = torch.arange(len(shortlist))
     labels = mapping[data[:, 4:]]

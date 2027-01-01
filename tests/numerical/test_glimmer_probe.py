@@ -17,6 +17,7 @@ def test_greedy_probe_audit_and_family_boundaries(tmp_path: Path) -> None:
     report: Record = {
         "schema": "glimmer-train-answers-v1",
         "screen_sha256": PIN,
+        "feature_checks": True,
         "expected": 2,
         "complete": True,
         "invalid": [],
@@ -132,3 +133,16 @@ def test_sign_and_recurrent_probe_controls() -> None:
         recurrent.transition.weight.zero_()
     after = recurrent(anchored, memory)
     assert torch.equal(before[:, 0], after[:, 0]) and not torch.equal(before[:, 1:], after[:, 1:])
+
+
+def test_frozen_readout() -> None:
+    from tools.glimmer_probe import SharedReadout
+
+    inputs = torch.randn(4, 8)
+    head = torch.randn(10, 12, requires_grad=True)
+    readout = SharedReadout(8, head)
+    out = readout(inputs)
+    assert out.shape == (4, 10)
+    assert torch.allclose(out, readout.norm(readout.project(inputs)) @ head.T)
+    out.square().mean().backward()
+    assert head.grad is None and readout.project.weight.grad is not None

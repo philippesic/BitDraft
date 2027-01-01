@@ -267,7 +267,8 @@ def main() -> None:
     mode.add_argument(
         "--export", type=Path, help="add a compatible five-layer export with Dev placement"
     )
-    parser.add_argument("--teacher", type=Path, default=ROOT / "night/rows")
+    parser.add_argument("--teacher", type=Path, default=ROOT / "night/dev")
+    parser.add_argument("--reverse", action="store_true")
     opts = parser.parse_args()
     if not opts.plan and (not opts.run or Path(opts.run).name != opts.run or opts.run == ".."):
         parser.error("choose a run name")
@@ -290,6 +291,7 @@ def main() -> None:
         saved = live.load(manifest)
         if saved["cases"] != cases or saved["screen_sha256"] != PIN:
             raise ValueError("panel differs from pinned TRAIN rows")
+        opts.reverse = saved.get("reverse", False)
         export = Path(saved["export"]) if saved["export"] else None
     else:
         export = opts.export.resolve(strict=True) if opts.export else None
@@ -297,12 +299,19 @@ def main() -> None:
         live.save(
             manifest,
             dict(
-                role="train", screen_sha256=PIN, cases=cases, export=str(export) if export else None
+                role="train",
+                reverse=opts.reverse,
+                screen_sha256=PIN,
+                cases=cases,
+                export=str(export) if export else None,
             ),
         )
         serving.p.END = time.time() + 1040
     results: dict[str, Row] = {}
-    for step, arm in enumerate(["target", "down", "matched"] + (["custom"] if export else []), 1):
+    drafts = ["down", "matched"] + (["custom"] if export else [])
+    if opts.reverse:
+        drafts.reverse()
+    for step, arm in enumerate(["target", *drafts], 1):
         folder = out / (arm + SETTING)
         if not opts.audit:
             run_arm(folder, cases, export)
@@ -337,6 +346,8 @@ def main() -> None:
         live.save(out / "results.json", summary)
     print("teacher", json.dumps(teacher, sort_keys=True))
     print("vs matched", {name: record(row)["speed_vs_matched"] for name, row in speeds.items()})
+    if any(v["status"] not in ("equal", "prefix") for v in teacher.values()):
+        raise ValueError("missing or divergent teacher prefix")
     print("PANEL_DONE")
 
 

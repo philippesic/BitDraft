@@ -10,7 +10,7 @@ import torch
 from torch import Tensor, nn
 from torch.nn import functional as F
 
-from bitdraft.glimmer.data.spec import GLIMMER_GGUF_TAPS
+from bitdraft.glimmer.data.spec import GLIMMER_GGUF_TAPS, GLIMMER_VOCAB_SIZE
 from bitdraft.io import Record, parse_json, record, sha256_bytes, write_json
 from tools.glimmer_probe_data import DEPTH, PIN, Data, captures, prepare
 
@@ -50,16 +50,38 @@ class SignLinear(nn.Linear):
         return F.linear(x, weight + (approx - weight).detach(), self.bias)
 
 
+class SharedReadout(nn.Module):
+    table: Tensor
+
+    def __init__(self, width: int, head: Tensor):
+        super().__init__()
+        self.register_buffer("table", head.detach())
+        self.project = nn.Linear(width, head.shape[1], bias=False)
+        self.norm = nn.RMSNorm(head.shape[1], eps=1e-6)
+
+    def forward(self, x: Tensor) -> Tensor:
+        hidden = self.norm(self.project(x))
+        return F.linear(hidden.to(self.table.dtype), self.table)
+
+
 class Predictor(nn.Module):
     def __init__(
-        self, arm: Arm, channels: int, width: int, vocab: int, shared: Tensor | None = None
+        self,
+        arm: Arm,
+        channels: int,
+        width: int,
+        vocab: int,
+        shared: Tensor | None = None,
+        head: Tensor | None = None,
     ):
         super().__init__()
         self.arm = arm
-        self.embed = nn.Embedding(vocab + 1, width)
-        if shared is not None:
-            self.embed = nn.Embedding.from_pretrained(shared, freeze=True)
-        self.output = nn.Linear(width, vocab)
+        self.embed = (
+            nn.Embedding(vocab + 1, width)
+            if shared is None
+            else nn.Embedding.from_pretrained(shared, freeze=True)
+        )
+        self.output = nn.Linear(width, vocab) if head is None else SharedReadout(width, head)
         self.slots = nn.Linear(width, DEPTH * width)
         self.fuse = nn.Linear(channels * len(arm.taps), width, bias=False) if arm.taps else None
         self.read = nn.Linear(width, width, bias=False) if arm.history > 1 else None
@@ -111,13 +133,22 @@ def metrics(logits: Tensor, labels: Tensor) -> Tensor:
 
 
 def fit(
-    data: Data, name: str, seed: int, width: int, epochs: int, batch: int, shared: Tensor | None
+    data: Data,
+    name: str,
+    seed: int,
+    width: int,
+    epochs: int,
+    batch: int,
+    shared: Tensor | None,
+    head: Tensor | None = None,
 ) -> tuple[Record, Tensor]:
     arm = ARMS[name]
     device = data.history.device
     torch.manual_seed(seed)
     order = torch.Generator(device=device).manual_seed(seed)
-    model = Predictor(arm, data.history.shape[-1], width, len(data.shortlist), shared).to(device)
+    model = Predictor(arm, data.history.shape[-1], width, len(data.shortlist), shared, head).to(
+        device
+    )
     optimizer = torch.optim.AdamW(model.parameters(), lr=0.003)
     losses: list[float] = []
     for epoch in range(epochs):
@@ -166,6 +197,7 @@ def fit(
         "binary_trunk": arm.binary,
         "recurrent": arm.recurrent,
         "teacher_forcing_train_only": arm.condition,
+        "shared_head": head is not None,
         "train_ce_in_vocab": losses,
         "diagnostic_prefix": means[0].item(),
         "diagnostic_exact": means[1:].tolist(),
@@ -234,6 +266,22 @@ def projected_anchors(shortlist: Tensor, width: int) -> Tensor:
     return torch.cat((projected, torch.zeros(1, width)))
 
 
+def full_tables(width: int, device: torch.device) -> tuple[Tensor, Tensor]:
+    from tools.glimmer_fit import TARGET, shared_tables
+
+    inputs, head = shared_tables(TARGET)
+    projection = torch.randn(
+        inputs.shape[1], width, generator=torch.Generator().manual_seed(124)
+    ).to(device, dtype=inputs.dtype)
+    anchors = torch.cat(
+        [
+            F.layer_norm((chunk.to(device) @ projection).float(), (width,))
+            for chunk in inputs.split(4096)
+        ]
+    )
+    return anchors, head.to(device)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Greedy TRAIN-only d3 architecture proxy")
     parser.add_argument("root", type=Path)
@@ -250,6 +298,7 @@ def main() -> None:
     parser.add_argument("--channels", type=int, default=512)
     parser.add_argument("--vocab", type=int, default=4096)
     parser.add_argument("--shared", action="store_true")
+    parser.add_argument("--full-head", action="store_true")
     args = parser.parse_args()
     if (
         args.output.exists()
@@ -271,16 +320,24 @@ def main() -> None:
         torch.device(args.device),
         args.windows,
         args.channels,
-        args.vocab,
+        GLIMMER_VOCAB_SIZE if args.full_head else args.vocab,
         max(ARMS[name].history for name in args.arms),
     )
     print(json.dumps({k: v for k, v in data.provenance.items() if k != "capture_pins"}), flush=True)
-    shared = projected_anchors(data.shortlist, args.width) if args.shared else None
+    head = None
+    shared: Tensor | None
+    if args.full_head:
+        shared, head = full_tables(args.width, torch.device(args.device))
+        print("shared output", tuple(head.shape), head.dtype, flush=True)
+    else:
+        shared = projected_anchors(data.shortlist, args.width) if args.shared else None
     records: list[Record] = []
     scores: dict[str, list[Tensor]] = {arm: [] for arm in args.arms}
     for seed in args.seeds:
         for name in args.arms:
-            result, values = fit(data, name, seed, args.width, args.epochs, args.batch, shared)
+            result, values = fit(
+                data, name, seed, args.width, args.epochs, args.batch, shared, head
+            )
             records.append(result)
             scores[name].append(values)
     write_json(

@@ -88,13 +88,6 @@ The existing hybrid fit 32K with 185 MiB spare and tied target-only on
 one uncached 512-token reply. Both standard G4 requests returned 503.
 The high-RAM variant was rejected. No active sessions or CU spent.
 
-2026-12-31. Philip requested a local NVFP4 feasibility check. The 5080
-ran both drafters with the same GPU target at B1, 2,048 context and depth 3.
-Use the [placement settings](../native/glimmer/README.md#rtx-5080-at-2048-context)
-for local development. Different amounts of CPU work affect the ranking.
-The Q8-embedding GGUF is the selected teacher. Existing Meta captures
-have a separate identity.
-
 Recovery snapshots at `artifacts/recovery/snapshot-path` share the SSD.
 
 2026-12-31. [Prompt checks](../results/local-qualification/glimmer-bank.md)
@@ -148,3 +141,9 @@ normal visibility versus 107 at 16 and 173 at 512. Recheck on more rows.
 Two-seed 32-row pilot has only 51% first-token shortlist coverage. Keep
 architecture claims open. First 32 rows fit 0.545 ms/input and 20.60 ms
 per generated token, plus 34.5 seconds packing. Overlap packing after 128.
+
+20:47. Flat capture diverged on 10/10 greedy panel prefixes despite
+server parity across drafts. Matching checkpoint splits at 64/4 tokens
+left recovered 1,280/1,280. Quarantine night/rows as diagnostics. Started
+night/dev from zero. One corrected row passed fit, resume and reload.
+G4 unavailable on three attempts. Require feature hashes and schedule.

@@ -15,7 +15,9 @@ The [serving probe](../native/glimmer/README.md#filled-contexts-on-the-rtx-5080)
 has run this target. The [native screen](../native/glimmer/probes/glimmer_capture.cpp) generates
 greedy or seeded temperature/top-p continuations. The TRAIN screen uses
 one sequence, 18,432 context, Q4_0 GPU KV, causal Flash Attention and
-64-token prefill. The legacy Glimmer writer uses Meta safetensors and
+64-token prefill with breaks at 64 and four remaining tokens to match
+server checkpoints. Earlier flat prefill diverged on all ten greedy prompts.
+Use the [parity probe](../native/glimmer/probes/prefill.py) after changes. The legacy Glimmer writer uses Meta safetensors and
 the original packed reader uses synthetic captures. Keep these separate.
 
 ### Running an architecture screen
@@ -30,9 +32,9 @@ and indexes the first 3,000 TRAIN prompts in file order.
 ```sh
 py=.venv/bin/python
 out=artifacts/glimmer/night
-OMP_NUM_THREADS=2 "$py" -m tools.glimmer_capture "$out/rows" "$out/capture" 0 128
+OMP_NUM_THREADS=2 "$py" -m tools.glimmer_capture "$out/dev" "$out/capture" 0 128
 PYTHONPATH=artifacts/recovery/official-run/deps "$py" -m tools.glimmer_answers \
-    "$out/rows" "$out/answers-128.json" --count 128
+    "$out/dev" "$out/answers-128.json" --count 128
 ```
 
 The [audit](../tools/glimmer_answers.py) exits nonzero for quarantine
@@ -45,16 +47,18 @@ Raw FP32 files are temporary until the packed row has passed readback.
 Verify the expected row hash independently before the single-row fit.
 
 ```sh
-"$py" -m tools.glimmer_fit "$out/fit1" "$out/rows/000001/row.json" "$digest"
-"$py" -Bu native/glimmer/probes/panel.py real01 --export "$out/fit1/fit.gguf"
-"$py" -m tools.glimmer_probe "$out/rows" "$out/probe.json" --rows 128 \
+"$py" -m tools.glimmer_fit "$out/fit1" "$out/dev/000001/row.json" "$digest"
+"$py" -Bu native/glimmer/probes/panel.py real02 --export "$out/fit1/fit.gguf"
+"$py" -m tools.glimmer_probe "$out/dev" "$out/probe.json" --rows 128 \
     --audit "$out/answers-128.json" --epochs 6 --seeds 13 37
-"$py" -m tools.glimmer_history "$out/rows" "$out/answers-128.json" 128 "$out/history.json"
+"$py" -m tools.glimmer_history "$out/dev" "$out/answers-128.json" 128 "$out/history.json"
 ```
 
 The two-update frozen-sign fit checks resume, export and reload. The
 HTTP panel checks live greedy IDs, text and stops. The architecture probe
-is a TRAIN-only classifier over a fit-only shortlist. The history diagnostic
+defaults to a TRAIN-only classifier over a fit-only shortlist. Pass
+`--full-head` for the actual 202,048-row output table expanded to BF16
+and a fixed random projection of the input embeddings. The history diagnostic
 masks past state access in frozen BitDraft Dev and keeps slot attention.
 Neither offline measurement establishes live throughput or generalization.
 See the [literature review](../results/local-qualification/glimmer-architectures.md)

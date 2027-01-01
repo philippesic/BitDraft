@@ -54,6 +54,7 @@ def test_native_capture_causality(tmp_path: Path) -> None:
             swa_full=False,
             flash_attention="on",
             consistent=32,
+            prefill="server-checkpoints-64-4",
             sampling=sampling,
         ),
     )

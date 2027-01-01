@@ -347,7 +347,15 @@ int main(int argc, char ** argv) {
                 }
             };
 
-            if (spans.empty()) prefill(0, prompt, true);
+            if (screen && spans.empty()) {
+                const int first = std::max(0, prompt - batch_size);
+                const int last = std::max(0, prompt - 4);
+                prefill(0, first, false);
+                prefill(first, last, false);
+                prefill(last, prompt, true);
+            } else if (spans.empty()) {
+                prefill(0, prompt, true);
+            }
             int position = 0;
             for (auto [first, last] : spans) {
                 prefill(position, first + 1, true);
@@ -403,6 +411,7 @@ int main(int argc, char ** argv) {
                       {"consistent", consistent_val},
                       {"sampling", "raw_argmax_lowest_id_tie"}}}};
             if (screen) {
+                metadata["settings"]["prefill"] = "server-checkpoints-64-4";
                 if (sampler) metadata["settings"]["sampling"] = sampling;
                 metadata["next_id"] = next;
                 std::string text(generated.size() * 32 + 1024, ' ');
