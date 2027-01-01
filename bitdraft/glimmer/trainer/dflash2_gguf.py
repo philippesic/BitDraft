@@ -54,6 +54,7 @@ SUPPORTED_QUANT_TYPES: dict[str, GGMLQuantizationType] = {
     "Q4_0": GGMLQuantizationType.Q4_0,
     "Q4_K": GGMLQuantizationType.Q4_K,
     "Q6_K": GGMLQuantizationType.Q6_K,
+    "Q8_0": GGMLQuantizationType.Q8_0,
 }
 
 

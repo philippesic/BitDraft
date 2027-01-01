@@ -139,3 +139,16 @@ def test_hybrid_frozen_update_checkpoint_export_and_reload(tmp_path: Path) -> No
             assert a.name == b.name
             if a.name.endswith(("w1a1_packed", "ffn_down.weight")):
                 assert np.array_equal(a.data, b.data)
+
+
+def test_selector_export_reconstruction() -> None:
+    from tools.glimmer_aux import convert
+
+    values = np.linspace(-1, 1, 2048, dtype=np.float32).reshape(8, 256)
+    source = gguf.quantize(values, gguf.GGMLQuantizationType.BF16)
+    first, err8 = convert("selector", source, "Q8_0")
+    second, err4 = convert("selector", source, "Q4_0")
+    assert first.data.shape == (8, 272) and second.data.shape == (8, 144)
+    assert 0 < err8 < err4 < 0.15
+    with pytest.raises(ValueError):
+        convert("selector", source[:, :-1], "Q8_0")

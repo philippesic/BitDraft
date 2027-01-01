@@ -129,21 +129,14 @@ a costly architecture run. Check disjointness, causal indexing and actual
 history span. Proxies only prioritize screens. Decisions need complete HTTP
 tokens/s, exact greedy parity, footprint and matched controls.
 
-Pilot passed on three full answers at 47.21–49.91 output tokens/s
-including prefill. Sampled row differed from greedy at 30/704 positions,
-two greedy rows matched every step. Maximum INT8/BF16 tap error 0.685%,
-909 MiB free after each request. Proceed to 128 and review. Hosted G4
-returned a failed precondition, no session assigned.
+Flat prefill diverged on all ten prompts. After matching 64/4 boundaries,
+all 1,280 greedy IDs match. Keep night/rows as diagnostics. On night/dev
+fit2 passed resume, export, reload and live parity.
 
-Frozen-sign pilot resumed and reloaded exactly. CPU diagnostic on five
-greedy TRAIN prompts found 184 correct prefix tokens over 120 starts with
-normal visibility versus 107 at 16 and 173 at 512. Recheck on more rows.
-Two-seed 32-row pilot has only 51% first-token shortlist coverage. Keep
-architecture claims open. First 32 rows fit 0.545 ms/input and 20.60 ms
-per generated token, plus 34.5 seconds packing. Overlap packing after 128.
-
-20:47. Flat capture diverged on 10/10 greedy panel prefixes despite
-server parity across drafts. Matching checkpoint splits at 64/4 tokens
-left recovered 1,280/1,280. Quarantine night/rows as diagnostics. Started
-night/dev from zero. One corrected row passed fit, resume and reload.
-G4 unavailable on three attempts. Require feature hashes and schedule.
+2027-01-01 00:42. Generated 586,163 tokens from 1K in 3h33m, 897 retained,
+zero integrity failures. Extending to 3K. Five G4 attempts unavailable.
+The 1K 21,728-start history diagnostic scored 1.572 full, 0.904 past 16,
+1.480 past 512. Simulated selector Q8 1.570 vs Q4 1.407. Probe the real
+Q8 lookup exports with unchanged, Q8 or Q4 conv projections. Require
+parity, smaller footprint and no >2% panel regression to advance. CPU
+Q8 export and reload passed. Verify with frozen windows and 32K fit.

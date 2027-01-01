@@ -138,11 +138,18 @@ def server(
     assert live.load(folder / "release.json") == dict(reaped=True, returncode=0)
 
 
-def run(out: Path, spec: str, libraries: Path, loader: Path | None, answer: int) -> None:
+def run(
+    out: Path,
+    spec: str,
+    libraries: Path,
+    loader: Path | None,
+    answer: int,
+    export: Path | None = None,
+) -> None:
     folder = out / spec
     draft = not spec.startswith("target-")
     ctx = int(spec.split("-")[1]) * 1024
-    with server(folder, libraries, loader) as (port, free):
+    with server(folder, libraries, loader, export) as (port, free):
         cases, values = prompts(port, ctx, answer)
         for key, (ids, cap) in cases.items():
             payload = live.completion_payload(ids, cap, 8101)
@@ -181,6 +188,7 @@ if __name__ == "__main__":
     mode.add_argument("--bin", type=Path)
     mode.add_argument("--audit", action="store_true")
     parser.add_argument("--loader", type=Path)
+    parser.add_argument("--export", type=Path)
     parser.add_argument("--answer", type=int, choices=(128, 512), default=128)
     parser.add_argument("run")
     parser.add_argument("cases", nargs="+")
@@ -190,7 +198,9 @@ if __name__ == "__main__":
     root = Path("artifacts/glimmer/serving") / opts.run
     if opts.audit:
         for setting in opts.cases:
-            if Path(setting).name != setting or not setting.startswith(("matched-", "down-")):
+            if Path(setting).name != setting or not setting.startswith(
+                ("matched-", "down-", "custom-")
+            ):
                 parser.error("audit requires draft cases")
             compare(root / setting)
         print("Exact draft responses:", len(opts.cases) * 3)
@@ -209,6 +219,7 @@ if __name__ == "__main__":
             opts.bin.resolve(),
             opts.loader.resolve() if opts.loader else None,
             opts.answer,
+            opts.export.resolve(strict=True) if opts.export else None,
         )
         print(f"step={step}")
     print("PANEL_DONE")

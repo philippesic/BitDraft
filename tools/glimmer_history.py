@@ -72,11 +72,27 @@ def bf16(folder: Path, raw: Tensor) -> Tensor:
 
 
 @torch.no_grad()
-def run(root: Path, audit: Path, n: int, windows: int, device: str, output: Path) -> None:
+def run(
+    root: Path,
+    audit: Path,
+    n: int,
+    windows: int,
+    device: str,
+    output: Path,
+    variant: Path | None = None,
+) -> None:
     if output.exists() or not 0 < windows <= 64:
         raise ValueError("fresh output and 1–64 windows required")
     accepted = admitted(root, n, read_json(audit))
-    model = load_hybrid(DEV, DEV_SHA, shared_tables(TARGET), TARGET_SHA).eval().to(device)
+    draft = DEV
+    digest = DEV_SHA
+    if variant is not None:
+        report = read_json(variant / "report.json")
+        if report["source"] != DEV_SHA or not isinstance(report["sha256"], str):
+            raise ValueError("wrong variant provenance")
+        draft = variant / "dev.gguf"
+        digest = report["sha256"]
+    model = load_hybrid(draft, digest, shared_tables(TARGET), TARGET_SHA).eval().to(device)
     print("loaded", flush=True)
     reports = []
     for i, pin in accepted.items():
@@ -115,17 +131,21 @@ def run(root: Path, audit: Path, n: int, windows: int, device: str, output: Path
             hidden = model.group_hidden(
                 encoded, tokens, anchors, 4, fused=True, history=length, sinks=sinks
             )
+            if variant is not None:
+                results.update(selector(model, hidden, ids, truth, False))
+                break
             scores = selector(model, hidden, ids, truth, length is None)
             if length is None:
                 results.update(scores)
             else:
                 results[f"past{length}_sink{sinks}"] = scores["walk"]
-        if i < 8:
+        if i < 8 and variant is None:
             hidden = model.group_hidden(fuse(bf16(folder, raw)), tokens, anchors, 4, fused=True)
             results["bf16"] = selector(model, hidden, ids, truth, False)["walk"]
-        raw[:, : WIDTH * 2] = 0
-        hidden = model.group_hidden(fuse(raw), tokens, anchors, 4, fused=True)
-        results["late"] = selector(model, hidden, ids, truth, False)["walk"]
+        if variant is None:
+            raw[:, : WIDTH * 2] = 0
+            hidden = model.group_hidden(fuse(raw), tokens, anchors, 4, fused=True)
+            results["late"] = selector(model, hidden, ids, truth, False)["walk"]
         reports.append(
             dict(
                 index=i,
@@ -145,7 +165,7 @@ def run(root: Path, audit: Path, n: int, windows: int, device: str, output: Path
         output,
         dict(
             schema="glimmer-dev-history-v1",
-            draft=DEV_SHA,
+            draft=digest,
             target=TARGET_SHA,
             audit=sha256_file(audit),
             reports=reports,
@@ -162,5 +182,6 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("--windows", type=int, default=24)
     parser.add_argument("--device", choices=["cpu", "cuda"], default="cuda")
+    parser.add_argument("--variant", type=Path)
     args = parser.parse_args()
-    run(args.root, args.audit, args.n, args.windows, args.device, args.output)
+    run(args.root, args.audit, args.n, args.windows, args.device, args.output, args.variant)
