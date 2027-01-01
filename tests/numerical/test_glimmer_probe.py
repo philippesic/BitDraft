@@ -1,12 +1,52 @@
 from dataclasses import replace
+from itertools import product
 from pathlib import Path
 
 import pytest
 import torch
 
 from bitdraft.io import Record, canonical_json, integer, number, record, sha256_bytes
+from tools.glimmer_history import lattice_path
 from tools.glimmer_probe import ARMS, Predictor, fit, metrics, summarize
-from tools.glimmer_probe_data import HISTORY, PIN, Example, admitted, families, prepare
+from tools.glimmer_probe_data import (
+    HISTORY,
+    PIN,
+    Example,
+    admitted,
+    anchor_range,
+    diagnostic_family,
+    families,
+    prepare,
+)
+
+
+def test_frozen_diagnostic_matches_training_window() -> None:
+    assert diagnostic_family("abc") and not diagnostic_family("foo")
+    assert anchor_range("abc", 10, 24, 4) == range(17, 21)
+    assert anchor_range("abc", 10, 14, 64) == range(10, 11)
+    with pytest.raises(ValueError, match="no usable"):
+        anchor_range("abc", 10, 13, 64)
+
+
+def test_selector_paths_maximize_expected_prefix() -> None:
+    scores = torch.randn(8, 4, 4, 4, generator=torch.Generator().manual_seed(22))
+    cand = torch.arange(8 * 4 * 4).reshape(8, 4, 4)
+    assert torch.equal(lattice_path(cand, scores, 1), cand[:, 1:, 0])
+    for k in (2, 4):
+        result = lattice_path(cand, scores, k, 1.0)
+        probabilities = scores[:, 1:, :k, :k].softmax(-1)
+        possible = list(product(range(k), repeat=3))
+        values = []
+        for a, b, c in possible:
+            child = probabilities[:, 1, a, b] * (1 + probabilities[:, 2, b, c])
+            values.append(probabilities[:, 0, 0, a] * (1 + child))
+        best = torch.stack(values).argmax(0)
+        indices = torch.tensor(possible)[best]
+        assert torch.equal(result, cand[:, 1:].gather(2, indices[..., None]).squeeze(2))
+    assert not torch.equal(lattice_path(cand, scores, 4), result)
+    for invalid in (0, 5):
+        with pytest.raises(ValueError, match="path settings"):
+            lattice_path(cand, scores, invalid)
 
 
 def test_greedy_probe_audit_and_family_boundaries(tmp_path: Path) -> None:

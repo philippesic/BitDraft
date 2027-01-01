@@ -32,6 +32,19 @@ def _hash(identity: str) -> int:
     return int(hashlib.sha256(identity.encode()).hexdigest(), 16)
 
 
+def diagnostic_family(family: str) -> bool:
+    return _hash("fold:" + family) % 5 == 0
+
+
+def anchor_range(family: str, prompt: int, length: int, windows: int) -> range:
+    count = length - prompt - DEPTH
+    if count <= 0 or windows < 1:
+        raise ValueError("no usable windows")
+    take = min(count, windows)
+    start = prompt + _hash("window:" + family) % (count - take + 1)
+    return range(start, start + take)
+
+
 def families(rows: list[Record]) -> list[str]:
     parent: dict[str, str] = {}
     seen: set[str] = set()
@@ -164,9 +177,8 @@ def prepare(
             continue
         if p < 1 or history < 1 or len(example.features) != len(tokens):
             raise ValueError("invalid history boundary")
-        take = min(n, windows)
-        start = p + _hash("window:" + example.family) % (n - take + 1)
-        stop = start + take
+        span = anchor_range(example.family, p, len(tokens), windows)
+        start, stop = span.start, span.stop
         left = max(0, history - start)
         x = example.features[max(0, start - history) : stop - 1].reshape(
             -1, 5, example.features.shape[-1] // 5
@@ -191,8 +203,8 @@ def prepare(
             groups[example.family] = len(groups)
             categories.append(example.category)
         family = groups[example.family]
-        fold = int(_hash("fold:" + example.family) % 5 == 0)
-        for i in range(start, stop):
+        fold = int(diagnostic_family(example.family))
+        for i in span:
             history_used.append(min(history, i))
             rows.append([family, fold, size + history - 1 + i - start, *tokens[i : i + DEPTH + 1]])
         size += len(x)

@@ -63,7 +63,10 @@ defaults to a TRAIN-only classifier over a fit-only shortlist. Pass
 and a fixed random projection of the input embeddings. The history diagnostic
 masks past state access in frozen BitDraft Dev and keeps slot attention.
 Use `--windows 32 --layer-sweep` to cap history by layer within the native
-window. Use `python -m tools.glimmer_aux DIR` to make three smaller GGUFs.
+window. Use `--selector-sweep` for candidate width and path policies.
+Use `--probe-fold` with the same window count, row count and audit as the
+architecture probe to score precisely its diagnostic anchors instead of
+evenly spaced starts. Use `python -m tools.glimmer_aux DIR` to make three smaller GGUFs.
 Compare one against the frozen control using `--variant DIR/Q4_0` with the
 same windows, or pass `--export DIR/Q4_0/dev.gguf` to the HTTP panel.
 Neither offline measurement establishes live throughput or generalization.
