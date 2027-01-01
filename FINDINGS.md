@@ -6,6 +6,11 @@ and the local backup outside this repository.
 
 ## Summary index
 
+2026-12-31. [Glimmer width screen](results/local-qualification/glimmer-width.md)
+measured two 49,152-wide W1A8 FFNs at 236 MiB and 0.486 ms for four
+columns on the 5080. Fusion regressed at this width. Accuracy and full
+request performance require separate qualification.
+
 2026-12-31. [Glimmer development screens](results/local-qualification/glimmer-1231.md)
 favor four-column verification, raw selector logits and a Q4_K final FFN down
 projection. Preserve all five target taps for training research. Matched Q4_K

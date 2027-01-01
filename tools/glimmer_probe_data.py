@@ -1,0 +1,241 @@
+from __future__ import annotations
+
+import hashlib
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
+from pathlib import Path
+
+import torch
+from torch import Tensor
+from torch.nn import functional as F
+
+from bitdraft.data.protection import admit_same_purpose_identities, canonical_identity
+from bitdraft.glimmer.data.spec import GLIMMER_GGUF_TAPS, GLIMMER_HIDDEN_SIZE, GLIMMER_VOCAB_SIZE
+from bitdraft.io import (
+    Record,
+    canonical_json,
+    integer,
+    parse_json,
+    record,
+    sequence,
+    sha256_bytes,
+    string,
+)
+
+BANK = Path("artifacts/glimmer/bank-v2/qualified/screen-3000.jsonl")
+PIN = "93ce055d835b7b26553afd793a95738a8b7b99d0fb0f529af2a746082d7af4f2"
+HISTORY = 32
+DEPTH = 3
+
+
+def _hash(identity: str) -> int:
+    return int(hashlib.sha256(identity.encode()).hexdigest(), 16)
+
+
+def families(rows: list[Record]) -> list[str]:
+    parent: dict[str, str] = {}
+    seen: set[str] = set()
+    identities: dict[str, tuple[str, bool]] = {}
+
+    def leader(name: str) -> str:
+        while parent.setdefault(name, name) != name:
+            name = parent[name]
+        return name
+
+    for row in rows:
+        if row["role"] != "train" or row["ancestry"] != "verified":
+            raise ValueError("only verified TRAIN prompts")
+        names = admit_same_purpose_identities(
+            row, string(row["token_sha256"]), identities, seen, set(), include_messages=True
+        )
+        roots = {leader(n) for n in names}
+        key = min(roots)
+        for root in roots:
+            parent[root] = key
+    return [leader(string(row["id"])) for row in rows]
+
+
+@dataclass(frozen=True)
+class Example:
+    family: str
+    category: str
+    prompt: int
+    tokens: tuple[int, ...]
+    features: Tensor
+    pin: str
+
+
+def admitted(root: Path, count: int, audit: Record) -> dict[int, str]:
+    if (
+        audit["schema"] != "glimmer-train-answers-v1"
+        or audit["screen_sha256"] != PIN
+        or audit["expected"] != count
+        or audit["complete"] is not True
+        or sequence(audit["invalid"])
+    ):
+        raise ValueError("require complete matching answer audit without invalid captures")
+    seals = {
+        f"{i:06d}": (root / f"{i:06d}" / "row.sha256").read_text().strip() for i in range(count)
+    }
+    quarantine = {integer(i) for i in sequence(audit["quarantine"])}
+    if (
+        sha256_bytes(canonical_json(seals)) != audit["sealed_rows_sha256"]
+        or not quarantine.issubset(range(count))
+        or audit["retained"] != count - len(quarantine)
+    ):
+        raise ValueError("answer inventory changed since audit")
+    return {i: seals[f"{i:06d}"] for i in range(count) if i not in quarantine}
+
+
+def captures(root: Path, count: int, audit: Record) -> Iterator[Example]:
+    from tools.glimmer_capture import read_row
+
+    data = BANK.read_bytes()
+    if sha256_bytes(data) != PIN:
+        raise ValueError("unexpected screen digest")
+    rows = [record(parse_json(line)) for line in data.decode().splitlines()]
+    if not 1 <= count <= len(rows):
+        raise ValueError("invalid capture count")
+    groups = families(rows)
+    accepted = admitted(root, count, audit)
+    for index, row in enumerate(rows[:count]):
+        if index not in accepted or row.get("sampling") is not None:
+            continue
+        path = root / f"{index:06d}" / "row.json"
+        pin = accepted[index]
+        tokens, p, raw, key, _ = read_row(path, pin)
+        if (
+            key != row["id"]
+            or p != row["input_tokens"]
+            or canonical_identity({"tokens": tokens[:p]}) != row["token_sha256"]
+            or raw.shape != (len(tokens), len(GLIMMER_GGUF_TAPS) * GLIMMER_HIDDEN_SIZE)
+        ):
+            raise ValueError(f"unexpected TRAIN capture at {index}")
+        yield Example(groups[index], string(row["category"]), p, tokens, raw, pin)
+
+
+@dataclass(frozen=True)
+class Data:
+    history: Tensor
+    offsets: Tensor
+    anchors: Tensor
+    labels: Tensor
+    fit: Tensor
+    diagnostic: Tensor
+    families: Tensor
+    categories: list[str]
+    shortlist: Tensor
+    provenance: Record
+
+    def batch(self, ids: Tensor, history: int, taps: tuple[int, ...]) -> tuple[Tensor, Tensor]:
+        lag = torch.arange(history - 1, -1, -1, device=ids.device)
+        positions = self.offsets[ids, None] - lag
+        x = self.history[positions]
+        if taps != tuple(range(len(GLIMMER_GGUF_TAPS))):
+            x = x[:, :, taps]
+        return self.anchors[ids], x.flatten(2).float()
+
+
+def prepare(
+    examples: Iterable[Example],
+    device: torch.device,
+    windows: int,
+    channels: int,
+    vocab: int,
+    history: int = HISTORY,
+) -> Data:
+    groups: dict[str, int] = {}
+    categories: list[str] = []
+    pins: list[str] = []
+    rows: list[list[int]] = []
+    parts: list[Tensor] = []
+    projection = None
+    size = 0
+    dtype = torch.bfloat16 if device.type == "cuda" else torch.float32
+    ignored = 0
+    for example in examples:
+        p, tokens = example.prompt, example.tokens
+        n = len(tokens) - p - DEPTH
+        pins.append(example.pin)
+        if n <= 0:
+            ignored += 1
+            continue
+        if p < history or len(example.features) != len(tokens):
+            raise ValueError("invalid history boundary")
+        take = min(n, windows)
+        start = p + _hash("window:" + example.family) % (n - take + 1)
+        stop = start + take
+        x = example.features[start - history : stop - 1].reshape(
+            -1, 5, example.features.shape[-1] // 5
+        )
+        if not torch.isfinite(x).all():
+            raise ValueError("nonfinite input")
+        x = F.normalize(x.to(device).float(), dim=-1)
+        if channels:
+            if projection is None:
+                projection = torch.randn(
+                    x.shape[-1], channels, generator=torch.Generator().manual_seed(910)
+                )
+                projection = projection.to(device=device, dtype=dtype)
+            x = x.to(dtype) @ projection
+        x = F.layer_norm(x.float(), (x.shape[-1],)).to(dtype)
+        if (size + len(x)) * x[0].numel() * x.element_size() > 8 << 30:
+            raise ValueError("use fewer windows or projected channels to stay below 8 GiB")
+        parts.append(x.cpu())
+        if example.family not in groups:
+            groups[example.family] = len(groups)
+            categories.append(example.category)
+        family = groups[example.family]
+        fold = int(_hash("fold:" + example.family) % 5 == 0)
+        for i in range(start, stop):
+            rows.append([family, fold, size + history - 1 + i - start, *tokens[i : i + DEPTH + 1]])
+        size += len(x)
+        if len(parts) % 25 == 0:
+            print(f"loaded={len(parts)} windows={len(rows)}", flush=True)
+    if not rows:
+        raise ValueError("no usable windows")
+    data = torch.tensor(rows, dtype=torch.long)
+    fit = torch.where(data[:, 1] == 0)[0]
+    diagnostic = torch.where(data[:, 1] == 1)[0]
+    if not len(fit) or not len(diagnostic):
+        raise ValueError("need both TRAIN folds, add captures")
+    counts = torch.bincount(data[fit, 4:].flatten(), minlength=GLIMMER_VOCAB_SIZE)
+    shortlist = counts.argsort(descending=True, stable=True)[:vocab]
+    shortlist = shortlist[counts[shortlist] > 0]
+    mapping = torch.full_like(counts, len(shortlist))
+    mapping[shortlist] = torch.arange(len(shortlist))
+    labels = mapping[data[:, 4:]]
+    known = labels[diagnostic] != len(shortlist)
+    facts: Record = {
+        "capture_pins": pins,
+        "skipped_short": ignored,
+        "fit_windows": len(fit),
+        "diagnostic_windows": len(diagnostic),
+        "fit_families": len(data[fit, 0].unique()),
+        "diagnostic_families": len(data[diagnostic, 0].unique()),
+        "shortlist": len(shortlist),
+        "shortlist_digest": canonical_identity(shortlist.tolist()),
+        "diagnostic_coverage": known.float().mean(0).tolist(),
+        "prefix_ceiling": known.cumprod(1).sum().item() / len(diagnostic),
+    }
+    return Data(
+        torch.cat(parts) if device.type == "cpu" else _upload(parts, size, device),
+        data[:, 2].to(device),
+        mapping[data[:, 3]].to(device),
+        labels.to(device),
+        fit.to(device),
+        diagnostic.to(device),
+        data[:, 0].to(device),
+        categories,
+        shortlist,
+        facts,
+    )
+
+
+def _upload(parts: list[Tensor], size: int, device: torch.device) -> Tensor:
+    out = torch.empty((size, *parts[0].shape[1:]), dtype=parts[0].dtype, device=device)
+    offset = 0
+    for part in parts:
+        out[offset : offset + len(part)].copy_(part)
+        offset += len(part)
+    return out

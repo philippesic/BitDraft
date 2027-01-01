@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import cast
 
@@ -351,6 +352,9 @@ def _project(
     return layer.forward(value, update)
 
 
+FeedForwardFactory = Callable[[str], tuple[Projection, Projection, Projection | FeedForwardTable]]
+
+
 class DFlash2Layer(nn.Module):
     attn_conv_base: Tensor | None
     ffn_conv_base: Tensor | None
@@ -362,6 +366,7 @@ class DFlash2Layer(nn.Module):
         geometry: DFlash2Geometry,
         plain: bool = False,
         gate_up_bits: int = 8,
+        ffn_factory: FeedForwardFactory | None = None,
     ) -> None:
         super().__init__()
         self.geometry = geometry
@@ -393,6 +398,11 @@ class DFlash2Layer(nn.Module):
         self.gate: Projection | FeedForwardTable
         self.up: Projection | FeedForwardTable
         self.down: Projection | FeedForwardTable
+        if ffn_factory is not None:
+            if plain:
+                raise ValueError("a binary FFN factory cannot be used with plain weights")
+            self.gate, self.up, self.down = ffn_factory(prefix)
+            return
         if plain:
             self.gate = FeedForwardTable(tensors[prefix + "ffn_gate.weight"])
             self.up = FeedForwardTable(tensors[prefix + "ffn_up.weight"])
@@ -619,6 +629,8 @@ class DFlash2Control(nn.Module):
         features: Features | None = None,
         gate_up_bits: int = 8,
         vocab_dtype: torch.dtype = torch.float32,
+        ffn_factory: FeedForwardFactory | None = None,
+        borrow_tables: bool = False,
     ) -> None:
         super().__init__()
         cfg = DFlash2Geometry.glimmer_official() if geometry is None else geometry
@@ -657,8 +669,9 @@ class DFlash2Control(nn.Module):
         self.native_codes: tuple[tuple[str, tuple[int, ...], str, bytes], ...] = ()
         self.feed_forward_types: tuple[tuple[str, str], ...] = ()
 
-        self.register_buffer("tok_embd", tok_embd.detach().to(vocab_dtype).clone())
-        self.register_buffer("lm_head", lm_head.detach().to(vocab_dtype).clone())
+        for name, source in (("tok_embd", tok_embd), ("lm_head", lm_head)):
+            table = source.detach().to(vocab_dtype)
+            self.register_buffer(name, table if borrow_tables else table.clone())
 
         self.fusion = Table(tensors["fc.weight"])
         self.encoder_norm = nn.Parameter(tensors["enc.output_norm.weight"].float().clone())
@@ -681,7 +694,7 @@ class DFlash2Control(nn.Module):
 
         self.blocks = nn.ModuleList(
             [
-                DFlash2Layer(tensors, f"blk.{i}.", cfg, plain, gate_up_bits)
+                DFlash2Layer(tensors, f"blk.{i}.", cfg, plain, gate_up_bits, ffn_factory)
                 for i in range(cfg.layers)
             ]
         )
@@ -760,6 +773,9 @@ class DFlash2Control(nn.Module):
         slots: int | None = None,
         fused: bool = False,
         update: BinaryUpdate | None = None,
+        *,
+        history: int | None = None,
+        sinks: int = 0,
     ) -> Tensor:
         cfg = self.geometry
         if (
@@ -786,6 +802,14 @@ class DFlash2Control(nn.Module):
             values if fused else self.fusion.forward(values), self.encoder_norm, cfg.epsilon
         )
         visible = context_positions[None, None, :] < starts[:, None, None]
+        if history is not None:
+            if type(history) is not int or history < 0 or type(sinks) is not int or sinks < 0:
+                raise ValueError("invalid diagnostic history")
+            visible = visible & (
+                (context_positions >= starts[:, None, None] - history) | (context_positions < sinks)
+            )
+        elif sinks:
+            raise ValueError("sinks require bounded history")
         local = visible & (
             (positions[:, :, None] - context_positions[None, None, :]).abs() < cfg.window
         )

@@ -124,3 +124,29 @@ def test_glimmer_width_and_label_accounting(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="recipe mismatch"):
         wider.restore(checkpoint)
     assert not wider.optimizer.state
+
+
+@torch.no_grad()
+def test_glimmer_history_visibility(tmp_path: Path) -> None:
+    tiny = make_tiny_dflash2_inputs(tmp_path, geometry=DFlash2Geometry.tiny_synthetic(), seed=214)
+    model = load_dflash2_control(tiny.source, tiny.baseline, tiny.target_tables)
+    cap, _, _ = tiny.corpus.sample(0)
+    anchors = (5, 7)
+
+    def run(data: torch.Tensor, history: int | None, sinks: int = 0) -> torch.Tensor:
+        return model.group_hidden(data, cap.tokens, anchors, slots=4, history=history, sinks=sinks)
+
+    x = cap.features.clone()
+    y = x.clone()
+    y[:3] = 0
+    assert torch.equal(run(x, 64), run(x, None))
+    assert not torch.equal(run(x, None), run(y, None))
+    assert torch.equal(run(x, 2), run(y, 2))
+    assert not torch.equal(run(x, 2, 1), run(y, 2, 1))
+    y = x.clone()
+    y[5:] = 0
+    assert torch.equal(run(x, 2)[0], run(y, 2)[0])
+    assert not torch.equal(run(x, 2)[1], run(y, 2)[1])
+    for n, k in [(-1, 0), (1, -1), (None, 1)]:
+        with pytest.raises(ValueError):
+            run(x, n, k)

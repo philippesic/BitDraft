@@ -4,6 +4,8 @@ import random
 import sys
 import threading
 import time
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 R = Path("artifacts/recovery").resolve()
@@ -17,9 +19,9 @@ live.pilot = R.parent / "glimmer-pilot/dc_b1_sk8/0"
 live.target = R / "local-nvfp4/models/Muse-Glimmer-1.5-30B-NVFP4.gguf"
 
 
-def compare(folder: Path) -> None:
+def compare(folder: Path, keys: Iterable[str] = ("warm", "code", "lookup")) -> None:
     target = folder.with_name("target-" + folder.name.split("-", 1)[1])
-    for key in ("warm", "code", "lookup"):
+    for key in keys:
         ref = live.load(target / (key + ".json"))
         row = live.load(folder / (key + ".json"))
         if row["ids"] != ref["ids"]:
@@ -67,10 +69,12 @@ def prompts(
     return {"warm": (warm, 24), "code": (code, 128), "lookup": (ids, answer)}, values
 
 
-def run(out: Path, spec: str, libraries: Path, loader: Path | None, answer: int) -> None:
+def command(
+    spec: str, libraries: Path, loader: Path | None, port: int, export: Path | None = None
+) -> list[str]:
     arm, length, cache, placement = spec.split("-")
     if (
-        arm not in ("target", "matched", "down")
+        (arm not in ("target", "matched", "down") and not (arm == "custom" and export))
         or cache not in ("q4_0", "q8_0", "f16")
         or length not in ("8", "16", "32")
         or placement not in ("cpu", "gpu")
@@ -78,9 +82,6 @@ def run(out: Path, spec: str, libraries: Path, loader: Path | None, answer: int)
         raise ValueError(spec)
     ctx = int(length) * 1024
     draft = arm != "target"
-    port = live.port_number()
-    folder = out / spec
-    folder.mkdir()
     args = live.command(libraries, port, 3 if draft else 0, False, False)
     args.remove("BITDRAFT_PACK_TRACE=1")
     args[1:1] = [
@@ -98,15 +99,30 @@ def run(out: Path, spec: str, libraries: Path, loader: Path | None, answer: int)
     if arm == "matched":
         args[args.index("-md") + 1] = str(R / "raw-head/v1/matched-Q4_K.gguf")
         args[args.index("-ngld") + 1] = "2"
-    if arm == "down":
-        args[args.index("-md") + 1] = str(R / "compact-down/w1a8-down-Q4_K.gguf")
+    if arm in ("down", "custom"):
+        args[args.index("-md") + 1] = str(
+            export if arm == "custom" else R / "compact-down/w1a8-down-Q4_K.gguf"
+        )
         args[args.index("-otd") + 1] += (
             r",^fc\.weight=CPU,^blk\.4\.ffn_down\.weight=CPU,^blk\.[0-2]\.attn_(q|k|v|output)\.weight=CPU"
         )
     if placement == "cpu":
         args.append("--no-kv-offload")
+    return list(args)
+
+
+@contextmanager
+def server(
+    folder: Path, libraries: Path, loader: Path | None, export: Path | None = None
+) -> Iterator[tuple[int, Callable[[], float]]]:
+    spec = folder.name
+    port = live.port_number()
+    args = command(spec, libraries, loader, port, export)
+    folder.mkdir()
     free = live.memory()
-    print(spec, "idle", free())
+    idle = free()
+    print(spec, "idle", idle)
+    live.save(folder / "idle.json", idle)
     live.save(folder / "argv.json", args)
     stop = threading.Event()
     watch = threading.Thread(target=p.monitor, args=(folder, free, stop))
@@ -115,43 +131,45 @@ def run(out: Path, spec: str, libraries: Path, loader: Path | None, answer: int)
         with live.launch_server(args, libraries, folder / "server.log", port, startup_timeout=45):
             maps = (folder / "library-maps.txt").read_text()
             assert str(libraries / "libggml-cuda.so") in maps
-            cases, values = prompts(port, ctx, answer)
-            for key, (ids, cap) in cases.items():
-                payload = live.completion_payload(ids, cap, 8101)
-                t = time.perf_counter()
-                resp = live.request(port, "completion", payload, timeout=165)
-                row = dict(wall=time.perf_counter() - t, ids=ids, response=resp)
-                live.save(folder / (key + ".json"), row)
-                live.stats(folder, key, port)
-                live.verify_generation(resp, payload, draft)
-                times = resp["timings"]
-                assert (
-                    times["cache_n"] == 0
-                    and not resp["truncated"]
-                    and times["prompt_n"] == len(ids)
-                )
-                assert len(resp["tokens"]) == times["predicted_n"] > 0
-                counts = live.native_counts(resp, draft)
-                assert bool(counts["proposed"]) == draft
-                found = (
-                    resp["content"].strip().splitlines()[:3] == values if key == "lookup" else None
-                )
-                print(
-                    spec,
-                    key,
-                    len(ids),
-                    len(resp["tokens"]),
-                    round(row["wall"], 3),
-                    round(times["prompt_ms"]),
-                    round(times["predicted_per_second"], 2),
-                    counts,
-                    found,
-                    free(),
-                )
+            yield port, free
     finally:
         stop.set()
         watch.join()
     assert live.load(folder / "release.json") == dict(reaped=True, returncode=0)
+
+
+def run(out: Path, spec: str, libraries: Path, loader: Path | None, answer: int) -> None:
+    folder = out / spec
+    draft = not spec.startswith("target-")
+    ctx = int(spec.split("-")[1]) * 1024
+    with server(folder, libraries, loader) as (port, free):
+        cases, values = prompts(port, ctx, answer)
+        for key, (ids, cap) in cases.items():
+            payload = live.completion_payload(ids, cap, 8101)
+            t = time.perf_counter()
+            resp = live.request(port, "completion", payload, timeout=165)
+            row = dict(wall=time.perf_counter() - t, ids=ids, response=resp)
+            live.save(folder / (key + ".json"), row)
+            live.stats(folder, key, port)
+            live.verify_generation(resp, payload, draft)
+            times = resp["timings"]
+            assert times["cache_n"] == 0 and not resp["truncated"] and times["prompt_n"] == len(ids)
+            assert len(resp["tokens"]) == times["predicted_n"] > 0
+            counts = live.native_counts(resp, draft)
+            assert bool(counts["proposed"]) == draft
+            found = resp["content"].strip().splitlines()[:3] == values if key == "lookup" else None
+            print(
+                spec,
+                key,
+                len(ids),
+                len(resp["tokens"]),
+                round(row["wall"], 3),
+                round(times["prompt_ms"]),
+                round(times["predicted_per_second"], 2),
+                counts,
+                found,
+                free(),
+            )
     if draft:
         compare(folder)
     print("min_free", spec, live.headroom(folder))

@@ -146,6 +146,50 @@ def _geometry_from_reader(reader: FastGGUFReader) -> tuple[DFlash2Geometry, int]
     return cfg, mask
 
 
+def decode_glimmer_tables(
+    reader: FastGGUFReader,
+    *,
+    rows: tuple[int, ...] | None = None,
+    dtype: torch.dtype = torch.bfloat16,
+) -> tuple[Tensor, Tensor]:
+    records = _tensor_map(reader, "Glimmer target")
+    emb = records["token_embd.weight"]
+    head = records["output.weight"]
+    scale = records.get("output.scale")
+    if (
+        emb.tensor_type.name != "Q8_0"
+        or head.tensor_type.name != "NVFP4"
+        or scale is None
+        or scale.tensor_type.name != "F32"
+        or scale.data.shape != (1,)
+        or not math.isfinite(float(scale.data[0]))
+        or scale.data[0] <= 0
+        or head.shape.tolist() != emb.shape.tolist()
+        or len(head.shape) != 2
+        or dtype not in (torch.float32, torch.bfloat16)
+    ):
+        raise ValueError("expected a Q8_0 embedding and NVFP4 head with positive output.scale")
+    hidden, vocab = map(int, head.shape)
+    if rows is not None and (
+        not rows or any(type(i) is not int or not 0 <= i < vocab for i in rows)
+    ):
+        raise ValueError("invalid selected vocabulary rows")
+    count = vocab if rows is None else len(rows)
+
+    def decode(table: FastTensor, multiplier: float) -> Tensor:
+        result = torch.empty((count, hidden), dtype=dtype)
+        for start in range(0, count, 512):
+            block = slice(start, start + 512)
+            src = table.data[block] if rows is None else table.data[list(rows[block])]
+            values = np.asarray(gguf_api().dequantize(src, table.tensor_type), dtype=np.float32)
+            result[block].copy_(torch.from_numpy(values) * multiplier)
+            if not bool(result[block].isfinite().all()):
+                raise ValueError("nonfinite target table rows")
+        return result
+
+    return decode(emb, 1.0), decode(head, float(scale.data[0]))
+
+
 def _load_target_tables(
     target_tables: Path,
     cfg: DFlash2Geometry,
@@ -178,6 +222,8 @@ def _load_target_tables(
             or not 0 <= mask < emb_shape[0]
         ):
             raise ValueError("untied target tables geometry mismatch")
+        if out_item.tensor_type.name == "NVFP4":
+            return decode_glimmer_tables(reader, dtype=torch.float32)
         tok_embd = _decode_any_tensor(emb_item, emb_shape)
         lm_head = _decode_any_tensor(out_item, out_shape)
         return tok_embd, lm_head

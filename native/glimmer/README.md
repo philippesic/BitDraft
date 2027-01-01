@@ -68,7 +68,7 @@ comparisons. Those replay helpers take binary inputs from their matching
 drivers. The fast selector instrumentation expects the original all-W1A8
 layout. Keep the matched source, exported GGUF and settings together.
 The IQ3 filename guard in the capture helper is only a first check.
-Use official NVFP4 captures for supervision and keep IQ3 development-only.
+Use pinned Unsloth NVFP4 captures for development supervision. Keep IQ3 development-only.
 
 ## Local server settings
 

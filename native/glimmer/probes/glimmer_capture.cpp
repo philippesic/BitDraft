@@ -95,8 +95,9 @@ static void write_soft(std::ofstream & file, const float * row, int vocabulary, 
 
 int main(int argc, char ** argv) {
     try {
-        const bool short_cli = argc == 3 || (argc == 4 && std::string(argv[3]) == "replay");
-        require(short_cli, "glimmer_capture TARGET CONTEXT [replay]; requests on stdin");
+        const bool screen = argc == 4 && std::string(argv[3]) == "screen";
+        const bool short_cli = argc == 3 || screen || (argc == 4 && std::string(argv[3]) == "replay");
+        require(short_cli, "glimmer_capture TARGET CONTEXT [replay|screen]; requests on stdin");
         const bool replay_mode = argc == 4 && std::string(argv[3]) == "replay";
         const std::string target_path(argv[1]);
         require(!is_forbidden_lowbit_label(fs::path(target_path).filename().string()),
@@ -143,8 +144,9 @@ int main(int argc, char ** argv) {
 
         auto cp = llama_context_default_params();
         cp.n_ctx = context;
-        cp.n_batch = 512;
-        cp.n_ubatch = 512;
+        const int batch_size = screen ? 64 : 512;
+        cp.n_batch = batch_size;
+        cp.n_ubatch = batch_size;
         cp.n_seq_max = 1;
         const int outputs = replay_mode ? 512 : 1;
         cp.n_outputs_max = outputs;
@@ -153,9 +155,9 @@ int main(int argc, char ** argv) {
         cp.n_threads_batch = 4;
         cp.offload_kqv = true;
         cp.op_offload = true;
-        cp.swa_full = true;
-        cp.type_k = GGML_TYPE_F16;
-        cp.type_v = GGML_TYPE_F16;
+        cp.swa_full = !screen;
+        cp.type_k = screen ? GGML_TYPE_Q4_0 : GGML_TYPE_F16;
+        cp.type_v = screen ? GGML_TYPE_Q4_0 : GGML_TYPE_F16;
         cp.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_ENABLED;
         cp.pooling_type = LLAMA_POOLING_TYPE_NONE;
         cp.attention_type = LLAMA_ATTENTION_TYPE_CAUSAL;
@@ -248,6 +250,19 @@ int main(int argc, char ** argv) {
 
             std::vector<int> positions, labels, generated;
             int next = -1;
+            std::unique_ptr<llama_sampler, decltype(&llama_sampler_free)> sampler(nullptr, llama_sampler_free);
+            const auto sampling = request.value("sampling", json(nullptr));
+            if (!sampling.is_null()) {
+                require(screen && spans.empty(), "sampling requires screen generation");
+                const float temp = sampling.at("temperature");
+                const float p = sampling.at("top_p");
+                const int64_t seed = sampling.at("seed");
+                require(temp > 0 && p > 0 && p <= 1 && seed >= 0 && seed < UINT32_MAX, "invalid sampling");
+                sampler.reset(llama_sampler_chain_init(llama_sampler_chain_default_params()));
+                llama_sampler_chain_add(sampler.get(), llama_sampler_init_temp(temp));
+                llama_sampler_chain_add(sampler.get(), llama_sampler_init_top_p(p, 1));
+                llama_sampler_chain_add(sampler.get(), llama_sampler_init_dist(uint32_t(seed)));
+            }
 
             auto decode_batch = [&](int start, int count, bool all_logits, bool last_logit) {
                 llama_batch_ext_clear(batch.get());
@@ -280,6 +295,7 @@ int main(int argc, char ** argv) {
                     positions.push_back(start + count - 1);
                     labels.push_back(next);
                     if (soft > 0) write_soft(soft_file, logits, vocabulary, soft, next);
+                    if (sampler) next = llama_sampler_sample(sampler.get(), ctx.get(), count - 1);
                 }
             };
 
@@ -326,8 +342,8 @@ int main(int argc, char ** argv) {
             };
 
             auto prefill = [&](int from, int to, bool prediction) {
-                for (int start = from; start < to; start += 512) {
-                    consume(start, std::min(512, to - start), prediction && start + 512 >= to);
+                for (int start = from; start < to; start += batch_size) {
+                    consume(start, std::min(batch_size, to - start), prediction && start + batch_size >= to);
                 }
             };
 
@@ -379,13 +395,29 @@ int main(int argc, char ** argv) {
                     {"output_cap", cap},
                     {"settings",
                      {{"context", context},
-                      {"batch", 512},
-                      {"ubatch", 512},
-                      {"kv", "F16"},
-                      {"swa_full", true},
+                      {"batch", batch_size},
+                      {"ubatch", batch_size},
+                      {"kv", screen ? "Q4_0" : "F16"},
+                      {"swa_full", !screen},
                       {"flash_attention", "on"},
                       {"consistent", consistent_val},
                       {"sampling", "raw_argmax_lowest_id_tie"}}}};
+            if (screen) {
+                if (sampler) metadata["settings"]["sampling"] = sampling;
+                metadata["next_id"] = next;
+                std::string text(generated.size() * 32 + 1024, ' ');
+                auto decode = [&] {
+                    return llama_detokenize(vocab, generated.data(), generated.size(), text.data(), text.size(), false, true);
+                };
+                int n = generated.empty() ? 0 : decode();
+                if (n < 0) {
+                    text.resize(-n);
+                    n = decode();
+                }
+                require(n >= 0, "detokenization failed");
+                text.resize(n);
+                metadata["text"] = text;
+            }
             if (!spans.empty()) metadata["supervised_spans"] = spans;
             if (replay) metadata["replay"] = {{"route", "token-replay-v1"}, {"chunk", chunk}, {"outputs", outputs}};
             if (soft > 0) {
@@ -396,7 +428,7 @@ int main(int argc, char ** argv) {
                         {"layout", "per logit position: k int32 token ids, then k float32 log-probabilities, descending"}};
             }
             std::ofstream meta(output / "capture.json");
-            meta << metadata.dump(2) << '\n';
+            meta << metadata.dump(2, ' ', false, json::error_handler_t::replace) << '\n';
             meta.close();
             require(bool(meta), "capture metadata write failed");
             std::cout << json({{"status", "complete"},

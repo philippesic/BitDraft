@@ -11,7 +11,7 @@ throughput. Measure file bytes, incremental GPU memory and HTTP wall time.
 Qwen3.5-4B as fallback. Overnight restoration, optimization and feature
 preparation stopped at 06:03 Pacific. Philip subsequently directed integration
 of the entire development stack into main. Reserve GCP for production.
-No bulk generation, production training, publication or cleanup authorized.
+Only development generation approved below. No production training, publication or cleanup.
 2026-12-31. Philip chose the [pinned Unsloth NVFP4 GGUF](../docs/glimmer.md#target-and-training-status)
 for both development and training supervision. Compare multiple drafters
 on a couple of target variants at benchmark time. The second target is open.
@@ -95,12 +95,7 @@ for local development. Different amounts of CPU work affect the ranking.
 The Q8-embedding GGUF is the selected teacher. Existing Meta captures
 have a separate identity.
 
-2026-12-31. [Development guide](../docs/glimmer.md) and [workflow catalog](../glimmer/README.md)
-cover the maintained package, pinned historical scripts and native profiles.
-[Overnight evidence](../results/local-qualification/glimmer-1231.md) summarizes
-the tested controls. Local recovery snapshots and all artifacts remain in
-place. The snapshots share the SSD. The previous detailed record is preserved
-in the recovery directory in `artifacts/recovery/snapshot-path`.
+Recovery snapshots at `artifacts/recovery/snapshot-path` share the SSD.
 
 2026-12-31. [Prompt checks](../results/local-qualification/glimmer-bank.md)
 passed for 100K TRAIN, 64 fresh calibration rows and nested 1K, 3K and 10K
@@ -116,9 +111,40 @@ unused Spot G4 quota slot. Credits and persistent training storage unverified.
 
 ## Next
 
-Design candidates against the measured latency and memory budgets. No
-architecture is selected. Before ranking trained variants, qualify a small
-Unsloth development sample through the full loop. Keep all five raw taps in
-grouped INT8 with BF16 controls. Audit answers and verify realized token
-weights, masks and sampled training windows before ranking architectures.
-Test batch 1 first, then batch 2 by workload.
+### Overnight architecture screen
+
+2026-12-31 20:10 Pacific. Philip approved local 5080 development, up to
+300 CU on Colab, no GCP spend, preserving existing assets and integrating
+verified work on main. Start with 1K TRAIN, extend toward 3K subject to
+throughput. No production training or release. No architecture selected.
+
+Preflight at e4690b02. Qualify native pinned Unsloth generation with
+five taps, seeded temperature/top-p and greedy controls. Require matching
+prompt hashes, valid token alignment, finite activations, per-tap INT8
+relative error below 3% versus BF16, resume and live control parity before
+ranking. Pilot greedy and sampled rows first. Expect about 50 decode
+tokens/s (5080 bandwidth ceiling about 65 at 14.2 GiB read per token).
+Profile below 22 decode tokens/s, stop on invalid provenance, tap errors,
+<128 MiB GPU margin, <80 GiB free disk or a 10 minute stall. Expect
+1K in roughly 3-6 hours depending on stopping and prefill. Re-evaluate
+after pilot and first 100. Log sealed row and token counts.
+
+For attention versus fixed history, use identical TRAIN family partitions,
+same d3 anchors, matched capacity, at least two seeds. Look for >=0.05
+additional correct prefix tokens per start on both seeds before expanding
+a costly architecture run. Check disjointness, causal indexing and actual
+history span. Proxies only prioritize screens. Decisions need complete HTTP
+tokens/s, exact greedy parity, footprint and matched controls.
+
+Pilot passed on three full answers at 47.21–49.91 output tokens/s
+including prefill. Sampled row differed from greedy at 30/704 positions,
+two greedy rows matched every step. Maximum INT8/BF16 tap error 0.685%,
+909 MiB free after each request. Proceed to 128 and review. Hosted G4
+returned a failed precondition, no session assigned.
+
+Frozen-sign pilot resumed and reloaded exactly. CPU diagnostic on five
+greedy TRAIN prompts found 184 correct prefix tokens over 120 starts with
+normal visibility versus 107 at 16 and 173 at 512. Recheck on more rows.
+Two-seed 32-row pilot has only 51% first-token shortlist coverage. Keep
+architecture claims open. First 32 rows fit 0.545 ms/input and 20.60 ms
+per generated token, plus 34.5 seconds packing. Overlap packing after 128.
