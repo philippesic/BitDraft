@@ -23,6 +23,9 @@ project and one hosted MCP G4 allocation followed by release.
 2026-12-31. Philip requested removal of the Colab CLI. Use Google's
 hosted MCP endpoint at `https://colaboratory.googleapis.com/mcp` for
 Colab. Keep the pinned historical CLI scripts for replay only.
+2026-12-31. Philip authorized a temporary Colab concurrency check up to
+four G4s and a GCP quota increase request from one to two RTX PRO 6000s.
+This does not reserve Compute Engine capacity or start training.
 
 ## Done when
 
@@ -32,6 +35,21 @@ use the same data and report complete-request throughput, file size and
 incremental memory alongside the target-only and DFlash 2 controls.
 
 ## State
+
+2026-12-31. Submitted two increases on project `bitdraft` at 16:19 Pacific
+using its own quota project. Both showed one granted and two requested
+on submission. Check current status with
+`gcloud quotas preferences list --project=bitdraft --billing-project=bitdraft`.
+
+| Quota | Request trace |
+| --- | --- |
+| Spot RTX PRO 6000, us-central1 | `2ef346a7-c025-4471-94be-909139a691b6` |
+| GPUs, all regions | `1e5a2599-1d04-4eb9-9884-485f0ff242e2` |
+
+Plan around one GPU until both quotas are granted. The earlier Colab
+allocation below confirms single-GPU access. Two later MCP attempts
+returned a precondition failure on the first G4 with zero active runtimes.
+Eligibility alone does not establish simultaneous capacity.
 
 2026-12-31. [Hosted Colab MCP](https://developers.google.com/colab/api/reference/mcp)
 worked with Application Default Credentials and quota project `bitdraft`.
