@@ -10,6 +10,7 @@ import torch
 from torch import Tensor, nn
 from torch.nn import functional as F
 
+from bitdraft.clock import now
 from bitdraft.glimmer.data.spec import GLIMMER_GGUF_TAPS, GLIMMER_VOCAB_SIZE
 from bitdraft.io import Record, parse_json, record, sha256_bytes, write_json
 from tools.glimmer_probe_data import DEPTH, PIN, Data, captures, prepare
@@ -34,6 +35,15 @@ ARMS = {
     "attention16": Arm(history=16, attention=True),
     "attention128": Arm(history=128, attention=True),
     "conditioned": Arm(condition=True),
+    "mix16": Arm(history=16, condition=True),
+    "mix512": Arm(history=512, condition=True),
+    "read16": Arm(history=16, attention=True, condition=True),
+    "read512": Arm(history=512, attention=True, condition=True),
+    "sign_latest": Arm(condition=True, binary=True),
+    "sign_mix16": Arm(history=16, condition=True, binary=True),
+    "sign_mix512": Arm(history=512, condition=True, binary=True),
+    "sign_read16": Arm(history=16, condition=True, attention=True, binary=True),
+    "sign_read512": Arm(history=512, condition=True, attention=True, binary=True),
     "recurrent": Arm(condition=True, recurrent=True),
     "binary": Arm(binary=True),
     "binary16": Arm(history=16, binary=True),
@@ -73,6 +83,7 @@ class Predictor(nn.Module):
         vocab: int,
         shared: Tensor | None = None,
         head: Tensor | None = None,
+        expansion: int = 4,
     ):
         super().__init__()
         self.arm = arm
@@ -87,7 +98,9 @@ class Predictor(nn.Module):
         self.read = nn.Linear(width, width, bias=False) if arm.history > 1 else None
         self.query = nn.Linear(width, width, bias=False) if arm.attention else None
         self.bias = nn.Parameter(torch.zeros(arm.history, 8), requires_grad=arm.history > 1)
-        inner = 4 * width - width // 2 * (int(self.read is not None) + int(self.query is not None))
+        inner = expansion * width - width // 2 * (
+            int(self.read is not None) + int(self.query is not None)
+        )
         layer = SignLinear if arm.binary else nn.Linear
         self.trunk = nn.Sequential(layer(width, inner), nn.SiLU(), layer(inner, width))
         self.transition = nn.Linear(width, width, bias=False) if arm.recurrent else None
@@ -106,6 +119,9 @@ class Predictor(nn.Module):
                 if self.query is not None:
                     key = self.query(state).view(-1, 1, 8, width // 8)
                     scores = scores + (values * key).sum(-1) / math.sqrt(width // 8)
+                if self.arm.history > 128:
+                    padding = (history == 0).all(-1, keepdim=True)
+                    scores = scores.masked_fill(padding, -torch.inf)
                 mix = (values * scores.softmax(1).unsqueeze(-1)).sum(1).flatten(1)
                 state = state + self.read(mix)
         state = state + self.trunk(F.layer_norm(state, (width,)))
@@ -141,15 +157,21 @@ def fit(
     batch: int,
     shared: Tensor | None,
     head: Tensor | None = None,
+    expansion: int = 4,
+    lr: float = 0.003,
+    head_gain: float = 1.0,
 ) -> tuple[Record, Tensor]:
+    tick = now()
     arm = ARMS[name]
     device = data.history.device
     torch.manual_seed(seed)
     order = torch.Generator(device=device).manual_seed(seed)
-    model = Predictor(arm, data.history.shape[-1], width, len(data.shortlist), shared, head).to(
-        device
-    )
-    optimizer = torch.optim.AdamW(model.parameters(), lr=0.003)
+    model = Predictor(
+        arm, data.history.shape[-1], width, len(data.shortlist), shared, head, expansion
+    ).to(device)
+    if isinstance(model.output, SharedReadout):
+        nn.init.constant_(model.output.norm.weight, head_gain)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=lr)
     losses: list[float] = []
     for epoch in range(epochs):
         shuffled = data.fit[torch.randperm(len(data.fit), generator=order, device=device)]
@@ -199,6 +221,7 @@ def fit(
         "teacher_forcing_train_only": arm.condition,
         "shared_head": head is not None,
         "train_ce_in_vocab": losses,
+        "seconds": now() - tick,
         "diagnostic_prefix": means[0].item(),
         "diagnostic_exact": means[1:].tolist(),
     }
@@ -245,6 +268,15 @@ def summarize(data: Data, scores: dict[str, list[Tensor]]) -> Record:
             "binary16": "fixed16",
             "binary_attn": "attention16",
             "recurrent": "conditioned",
+            "mix16": "conditioned",
+            "mix512": "conditioned",
+            "read16": "mix16",
+            "read512": "mix512",
+            "sign_latest": "conditioned",
+            "sign_mix16": "mix16",
+            "sign_mix512": "mix512",
+            "sign_read16": "read16",
+            "sign_read512": "read512",
         }.get(name)
         if control and control in scores:
             pair = (
@@ -253,6 +285,13 @@ def summarize(data: Data, scores: dict[str, list[Tensor]]) -> Record:
             )
             stats[f"delta_vs_{control}_by_seed"] = pair.mean(1).tolist()
             stats[f"paired_vs_{control}_ci95"] = interval(pair.mean(0))
+        if "conditioned" in scores:
+            delta_pair = (
+                torch.stack(repeats).double()[:, :, 0]
+                - torch.stack(scores["conditioned"]).double()[:, :, 0]
+            )
+            stats["delta_vs_conditioned_by_seed"] = delta_pair.mean(1).tolist()
+            stats["paired_vs_conditioned_ci95"] = interval(delta_pair.mean(0))
         summary[name] = stats
     return summary
 
@@ -299,14 +338,21 @@ def main() -> None:
     parser.add_argument("--vocab", type=int, default=4096)
     parser.add_argument("--shared", action="store_true")
     parser.add_argument("--full-head", action="store_true")
+    parser.add_argument("--expansion", type=int, default=4)
+    parser.add_argument("--lr", type=float, default=0.003)
+    parser.add_argument("--head-gain", type=float, default=1.0)
     args = parser.parse_args()
     if (
         args.output.exists()
         or args.output.is_symlink()
+        or args.output.with_suffix(".partial.json").exists()
         or "latest" not in args.arms
         or len(set(args.arms)) != len(args.arms)
         or len(set(args.seeds)) != len(args.seeds)
         or args.width % 8
+        or args.expansion < 2
+        or not 0 < args.lr <= 1
+        or not 0 < args.head_gain <= 10
         or args.channels < 0
         or min(args.width, args.epochs, args.batch, args.vocab, args.windows) < 1
     ):
@@ -336,10 +382,31 @@ def main() -> None:
     for seed in args.seeds:
         for name in args.arms:
             result, values = fit(
-                data, name, seed, args.width, args.epochs, args.batch, shared, head
+                data,
+                name,
+                seed,
+                args.width,
+                args.epochs,
+                args.batch,
+                shared,
+                head,
+                args.expansion,
+                args.lr,
+                args.head_gain,
             )
             records.append(result)
             scores[name].append(values)
+            if scores["latest"]:
+                length = len(scores["latest"])
+                write_json(
+                    args.output.with_suffix(".partial.json"),
+                    dict(
+                        runs=records,
+                        summary=summarize(
+                            data, {k: v[:length] for k, v in scores.items() if len(v) >= length}
+                        ),
+                    ),
+                )
     write_json(
         args.output,
         {

@@ -154,6 +154,7 @@ def prepare(
     size = 0
     dtype = torch.bfloat16 if device.type == "cuda" else torch.float32
     ignored = 0
+    history_used: list[int] = []
     for example in examples:
         p, tokens = example.prompt, example.tokens
         n = len(tokens) - p - DEPTH
@@ -161,12 +162,13 @@ def prepare(
         if n <= 0:
             ignored += 1
             continue
-        if p < history or len(example.features) != len(tokens):
+        if p < 1 or history < 1 or len(example.features) != len(tokens):
             raise ValueError("invalid history boundary")
         take = min(n, windows)
         start = p + _hash("window:" + example.family) % (n - take + 1)
         stop = start + take
-        x = example.features[start - history : stop - 1].reshape(
+        left = max(0, history - start)
+        x = example.features[max(0, start - history) : stop - 1].reshape(
             -1, 5, example.features.shape[-1] // 5
         )
         if not torch.isfinite(x).all():
@@ -180,6 +182,8 @@ def prepare(
                 projection = projection.to(device=device, dtype=dtype)
             x = x.to(dtype) @ projection
         x = F.layer_norm(x.float(), (x.shape[-1],)).to(dtype)
+        if left:
+            x = F.pad(x, (0, 0, 0, 0, left, 0))
         if (size + len(x)) * x[0].numel() * x.element_size() > 8 << 30:
             raise ValueError("use fewer windows or projected channels to stay below 8 GiB")
         parts.append(x.cpu())
@@ -189,6 +193,7 @@ def prepare(
         family = groups[example.family]
         fold = int(_hash("fold:" + example.family) % 5 == 0)
         for i in range(start, stop):
+            history_used.append(min(history, i))
             rows.append([family, fold, size + history - 1 + i - start, *tokens[i : i + DEPTH + 1]])
         size += len(x)
         if len(parts) % 25 == 0:
@@ -214,6 +219,9 @@ def prepare(
     facts: Record = {
         "capture_pins": pins,
         "skipped_short": ignored,
+        "history_limit": history,
+        "full_history_windows": history_used.count(history),
+        "min_history": min(history_used),
         "fit_windows": len(fit),
         "diagnostic_windows": len(diagnostic),
         "fit_families": len(data[fit, 0].unique()),

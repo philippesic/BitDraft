@@ -140,3 +140,10 @@ The 1K 21,728-start history diagnostic scored 1.572 full, 0.904 past 16,
 Q8 lookup exports with unchanged, Q8 or Q4 conv projections. Require
 parity, smaller footprint and no >2% panel regression to advance. CPU
 Q8 export and reload passed. Verify with frozen windows and 32K fit.
+
+03:28. Philip approved extra architecture screens until 11 AM Pacific.
+Two-seed CPU path checked 5,632 windows including 3,980 with 512 states.
+Shortlist covers just 57%. Compare 16/512 fixed and content-dependent
+retrieval against a previous-token conditioned FFN at matched budgets
+using the full shared vocabulary. Stop nonfinite fits. Require the same
+0.05 gain on both seeds for scaling. Keep 32K as a fit constraint.

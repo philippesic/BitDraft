@@ -146,3 +146,18 @@ def test_frozen_readout() -> None:
     assert torch.allclose(out, readout.norm(readout.project(inputs)) @ head.T)
     out.square().mean().backward()
     assert head.grad is None and readout.project.weight.grad is not None
+
+
+def test_long_history_masks_before_prompt() -> None:
+    examples = _examples()
+    data = prepare(examples, torch.device("cpu"), 1, 0, 16, history=512)
+    anchors, memory = data.batch(data.diagnostic[:3], 512, ARMS["read512"].taps)
+    assert memory.shape == (3, 512, 40) and not memory[:, : 512 - HISTORY].any()
+    assert torch.equal(memory[:, -4].view(3, 5, 8)[:, 0].argmax(-1), data.diagnostic[:3] % 3)
+    for variant in ["read512", "mix512"]:
+        model = Predictor(ARMS[variant], 8, 16, 3, expansion=8).eval()
+        a = model(anchors, memory)
+        with torch.no_grad():
+            model.bias[: 512 - HISTORY].fill_(100.0)
+        assert torch.equal(a, model(anchors, memory))
+        assert torch.isfinite(a).all()
