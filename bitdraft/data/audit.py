@@ -181,6 +181,7 @@ def audit_bank(
     duplicate_ids = 0
     duplicate_prompts = 0
     duplicate_texts = 0
+    invalid_lengths = 0
     roles: Counter[str] = Counter()
     cells: Counter[str] = Counter()
     categories: Counter[str] = Counter()
@@ -249,6 +250,7 @@ def audit_bank(
 
             in_tok = integer(row["input_tokens"])
             out_cap = integer(row["output_cap"])
+            invalid_lengths += int(in_tok <= 0 or out_cap <= 0)
             input_lengths.append(in_tok)
             output_caps[str(out_cap)] += 1
             total_len = in_tok + out_cap
@@ -320,8 +322,11 @@ def audit_bank(
         "exceeds_32768": exceeds_32768,
     }
     has_issues = bool(
-        duplicate_ids
+        not total
+        or invalid_lengths
+        or duplicate_ids
         or duplicate_prompts
+        or duplicate_texts
         or exceeds_32768
         or missing_license_ids
         or excluded_13_ids
@@ -341,6 +346,7 @@ def audit_bank(
         "duplicate_ids": duplicate_ids,
         "duplicate_prompts": duplicate_prompts,
         "duplicate_texts": duplicate_texts,
+        "invalid_lengths": invalid_lengths,
         "roles": dict(roles),
         "categories": dict(categories),
         "cells": dict(cells),

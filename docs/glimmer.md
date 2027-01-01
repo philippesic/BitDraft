@@ -3,7 +3,7 @@
 Muse-Glimmer-1.5-30B is the active development target. The existing Qwen3.5-4B
 release and commands remain available. Qwen4 development is paused. The goal is
 a smaller drafter at or above matched DFlash 2 complete-request throughput.
-Neither the architecture nor a production training bank has been selected.
+BitDraft Dev is the existing down-only hybrid. The next architecture is open.
 
 ## Target and training status
 
@@ -18,6 +18,63 @@ existing `glimmer writer` uses Meta safetensors and the packed training
 reader expects synthetic reference captures. Preserve their separate
 provenance. Benchmark drafters across targets later, checking each
 against its own target-only output.
+
+## Prompt qualification
+
+Use the [prompt audit record](../results/local-qualification/glimmer-bank.md)
+for the exact manifest, coverage limits and sample sizes. The 500K pool is
+candidate material. Use the nested TRAIN screens to compare fits on the same
+prompts. Independent evaluation needs disjoint families. Never score generalization
+on these screens. Keep the original calibration records excluded. The new reserve
+is TRAIN-only and mutually excluded from fitting.
+
+Run the following CPU checks from the repository root. Use jobwatch for long
+runs. Preserve the private local assets and never overwrite an existing output.
+For a fresh audit directory set `out` to a new path. Read the expected digest
+from the tracked audit record independently of the local manifest.
+
+```sh
+export PYTHONHASHSEED=0 CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=1
+py=.venv/bin/python
+root=artifacts/glimmer/bank-v2
+out="$root/recheck"
+mkdir -m 700 "$out"
+"$py" -m tools.glimmer_parity "$root/qualified" "$digest" "$out/parity" &&
+"$py" -m tools.glimmer_verify "$root/qualified" "$digest" "$out/parity" "$out/verified.json"
+```
+
+Only a successful final verifier exit qualifies the prompt bytes against the
+recovered references. The audit reads the frozen recovery files, source and
+token receipts and compiled tokenizer. Rebuild the CPU vocabulary helper from
+the matching local runtime when needed.
+
+```sh
+S=artifacts/glimmer/serving/pin/src
+B="$PWD/artifacts/glimmer/serving/coherent/build/bin"
+g++ -O2 -std=c++17 native/tokenize.cpp -I"$S/include" -I"$S/common" \
+  -I"$S/ggml/include" -I"$S/vendor" -L"$B" -Wl,-rpath,"$B" \
+  -lllama-common -lllama -lggml -lggml-base -o "$root/tokenize-v2"
+```
+
+For a full reconstruction in a fresh checkout with the private assets restored,
+create `$root` first and use these steps before the parity run. These scripts
+refuse the wrong candidate snapshot. The first pass uses the pinned local
+tokenizers 0.23.3 dependency. The second tokenizer uses the Unsloth model
+vocabulary, the same rendered prompt and no extra BOS. The sole accepted
+template variant drops the final newline from the pinned file.
+
+```sh
+export TOKENIZERS_PARALLELISM=false
+PYTHONPATH=artifacts/recovery/official-run/deps "$py" -m tools.glimmer_tokens "$root/tokenized" &&
+"$py" -m tools.glimmer_sources &&
+"$py" -m tools.glimmer_review "$root/review2" &&
+"$py" -m tools.glimmer_bank "$root/qualified"
+```
+
+The builder reports pending review. It never approves answers, certifies
+historical isolation or launches the teacher. Before comparing trained models,
+measure actual continuation lengths, early stops, valid supervised windows and
+loss weights by domain. Audit generated answers separately.
 
 ## From a fresh checkout
 

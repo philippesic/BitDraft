@@ -37,10 +37,11 @@ int main(int argc, char ** argv) {
                 text = common_chat_templates_apply(templates.get(), inputs).prompt.str();
             } else text = request.at("text").get<std::string>();
             if (text.size() >= size_t(std::numeric_limits<int32_t>::max())) throw std::runtime_error("input overflow");
-            int n = llama_tokenize(vocab, text.data(), text.size(), nullptr, 0, true, true);
+            const bool add_special = request.value("add_special", true);
+            int n = llama_tokenize(vocab, text.data(), text.size(), nullptr, 0, add_special, true);
             if (n == std::numeric_limits<int32_t>::min()) throw std::runtime_error("token overflow");
             std::vector<llama_token> ids(n < 0 ? -n : n);
-            n = llama_tokenize(vocab, text.data(), text.size(), ids.data(), ids.size(), true, true);
+            n = llama_tokenize(vocab, text.data(), text.size(), ids.data(), ids.size(), add_special, true);
             if (n < 0) throw std::runtime_error("token capacity mismatch");
             ids.resize(n);
             std::cout << nlohmann::json({{"prompt",text},{"tokens",ids},{"n_tokens",n}}).dump() << std::endl;

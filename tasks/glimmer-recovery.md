@@ -22,6 +22,7 @@ It uses W1A8 for 14 FFN matrices and Q4_K for the final down projection.
 the main training bank. A development subset of up to 10K prompts should
 match its domains, input and output lengths, turn structure, thinking and
 sampling mix, and effective training weights after masking and sampling.
+2026-12-31. Philip authorized prompt bank repair, reconstruction and verification.
 2026-12-31. Philip authorized a short local serving screen with an optional
 Colab G4 comparison and a one-hour soft budget.
 2026-12-31. Philip authorized enabling the Colab API in the bitdraft
@@ -101,14 +102,14 @@ the tested controls. Local recovery snapshots and all artifacts remain in
 place. The snapshots share the SSD. The previous detailed record is preserved
 in the recovery directory in `artifacts/recovery/snapshot-path`.
 
-2026-12-31. The original build reported rejected audits at 100K and 500K
-despite exiting successfully. The repair stopped on a missing source shard.
-The 118-file rebuild passed provisional checks. The independent screen
-flagged 143,003 of 500K candidates including all 60K agentic rows. Historical
-isolation remains uncertified. Keep all 64 calibration rows reserved and
-heldout24 and aliases protected. The provisional 10K draw replaced 1,200
-agentic slots with other domains and then replaced 468 prompts to fit 4K.
-Use it for diagnostics only. No representative training subset is frozen.
+2026-12-31. [Prompt checks](../results/local-qualification/glimmer-bank.md)
+passed for 100K TRAIN, 64 fresh calibration rows and nested 1K, 3K and 10K
+screens in `artifacts/glimmer/bank-v2/qualified/`. Use 3K by default. All
+100,064 rows matched Unsloth GGUF tokenization and replayed against source
+and token ledgers. Keep the 500K candidate pool, old calibration and earlier
+draws out of fitting. All 12K agentic rows are synthetic terminal histories.
+Historical isolation remains uncertified. Keep heldout24 and aliases,
+GSM8K, MBPP, Dolly and existing excluded sources out.
 Two official pilot captures are diagnostics only. No full training bank was
 created. Before the MCP probe Colab showed 2,615.49 CU. GCP had one
 unused Spot G4 quota slot. Credits and persistent training storage unverified.
@@ -118,6 +119,6 @@ unused Spot G4 quota slot. Credits and persistent training storage unverified.
 Design candidates against the measured latency and memory budgets. No
 architecture is selected. Before ranking trained variants, qualify a small
 Unsloth development sample through the full loop. Keep all five raw taps in
-grouped INT8 with BF16 controls. Resolve exclusions and agentic coverage,
-freeze the main training mix and verify the subset against it before
-ranking architectures. Test batch 1 first, then batch 2 by workload.
+grouped INT8 with BF16 controls. Audit answers and verify realized token
+weights, masks and sampled training windows before ranking architectures.
+Test batch 1 first, then batch 2 by workload.

@@ -245,6 +245,12 @@ class GlimmerTokenizerProtocol(Protocol):
     def tokenize(self, rendered: str) -> tuple[int, ...]: ...
 
 
+def _check_bos(tokens: tuple[int, ...]) -> None:
+    bos = GLIMMER_SPECIAL_TOKENS["<|begin_of_text|>"]
+    if not tokens or tokens[0] != bos or tokens.count(bos) != 1:
+        raise ValueError("Glimmer prompts require exactly one leading BOS")
+
+
 class ServerGlimmerTokenizer:
     """Uses llama-server /apply-template and /tokenize (matching archived glimmer-pilot/generation.py)."""
 
@@ -303,10 +309,7 @@ class ServerGlimmerTokenizer:
             timeout=60.0,
         )
         tokens = tuple(integer(v) for v in sequence(reply["tokens"]))
-        if not tokens or tokens[0] != GLIMMER_SPECIAL_TOKENS["<|begin_of_text|>"]:
-            raise ValueError(
-                "tokenized Glimmer prompt must begin with <|begin_of_text|> (200000) without double-BOS"
-            )
+        _check_bos(tokens)
         return tokens
 
 
@@ -345,7 +348,10 @@ class NativeGlimmerTokenizer:
                 raise ValueError("native tokenizer did not become ready")
             native_tmpl = string(ready["template"])
             native_sha = sha256_bytes(native_tmpl.encode("utf-8"))
-            if native_sha != self.template_sha256:
+            if native_sha != self.template_sha256 and not (
+                self.template_sha256 == GLIMMER_TEMPLATE_SHA256
+                and native_tmpl + "\n" == renderer.template_source
+            ):
                 raise ValueError(
                     f"target GGUF chat_template sha256 {native_sha} differs from pinned Glimmer template {self.template_sha256}"
                 )
@@ -373,7 +379,7 @@ class NativeGlimmerTokenizer:
     def tokenize(self, rendered: str) -> tuple[int, ...]:
         if self.process is None or self.process.stdin is None or self.process.stdout is None:
             raise ValueError("native tokenizer closed")
-        encoded = canonical_json({"text": rendered})
+        encoded = canonical_json({"text": rendered, "add_special": False})
         self.process.stdin.write(encoded.decode("utf-8"))
         self.process.stdin.flush()
         line = self.process.stdout.readline()
@@ -385,6 +391,7 @@ class NativeGlimmerTokenizer:
         tokens = tuple(integer(v) for v in sequence(reply["tokens"]))
         if len(tokens) != integer(reply["n_tokens"]):
             raise ValueError("native tokenizer count disagreement")
+        _check_bos(tokens)
         return tokens
 
     def close(self) -> None:
