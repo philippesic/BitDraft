@@ -9,13 +9,13 @@ import torch
 from torch import Tensor
 
 from bitdraft.glimmer.trainer.dflash2_model import DFlash2Control, greedy_walk_lattice
-from bitdraft.io import read_json, sha256_bytes, sha256_file, write_json
+from bitdraft.io import read_json, sha256_file, write_json
 
 from .glimmer_capture import TAPS, WIDTH, read_row
 from .glimmer_fit import DEV, DEV_SHA, load_hybrid, shared_tables
 from .glimmer_parity import TARGET
 from .glimmer_parity import TARGET_PIN as TARGET_SHA
-from .glimmer_probe_data import BANK, PIN, admitted, anchor_range, diagnostic_family, families
+from .glimmer_probe_data import admitted, anchor_range, diagnostic_family, screen_rows
 
 
 def prefix(pred: Tensor, labels: Tensor) -> list[int]:
@@ -139,13 +139,11 @@ def run(
     if layer_sweep and (variant is not None or selector_sweep):
         raise ValueError("layer sweep requires the pinned Dev control")
     standard = variant is None and not layer_sweep and not selector_sweep
-    accepted = admitted(root, n, read_json(audit))
-    groups = []
+    report_data = read_json(audit)
+    accepted = admitted(root, n, report_data)
+    groups: dict[int, str] = {}
     if probe_fold:
-        data = BANK.read_bytes()
-        if sha256_bytes(data) != PIN:
-            raise ValueError("unexpected screen digest")
-        groups = families([json.loads(line) for line in data.splitlines()])
+        _, groups = screen_rows(n, report_data)
         accepted = {i: pin for i, pin in accepted.items() if diagnostic_family(groups[i])}
     draft = DEV
     digest = DEV_SHA

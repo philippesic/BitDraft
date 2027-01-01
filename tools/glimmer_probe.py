@@ -361,8 +361,9 @@ def main() -> None:
         )
     torch.set_num_threads(2)
     audit = args.audit.read_bytes()
+    report = record(parse_json(audit.decode()))
     data = prepare(
-        captures(args.root, args.rows, record(parse_json(audit.decode()))),
+        captures(args.root, args.rows, report),
         torch.device(args.device),
         args.windows,
         args.channels,
@@ -411,7 +412,7 @@ def main() -> None:
         args.output,
         {
             "schema": "glimmer-train-d3-proxy-v1",
-            "bank": PIN,
+            "bank": report.get("train_sha256", PIN),
             "audit_sha256": sha256_bytes(audit),
             "scope": "greedy TRAIN internal folds only, OOV counts as miss, no live acceptance claim",
             "config": {k: v for k, v in vars(args).items() if not isinstance(v, Path)},

@@ -7,6 +7,7 @@ import pytest
 from bitdraft.data.protection import canonical_identity
 from bitdraft.io import canonical_json, sha256_bytes
 from tools.glimmer_answers import Exclusions, audit
+from tools.glimmer_refill import cell, checkable, choose, rank
 from tools.glimmer_review import Row
 
 PIECES = {
@@ -216,3 +217,73 @@ def test_json_tools_and_duplicate_final(tmp_path: Path) -> None:
     assert report["quarantine"] == [0, 2, 5]
     assert report["issue_counts"] == dict(invalid_json=1, unknown_tool=1, duplicate_final=1)
     assert report["usable"]["tools"]["tool_segments"] == 1
+
+
+def test_refill_matches_verified_formats_and_modes() -> None:
+    row: Row = dict(
+        category="structured",
+        messages=[dict(role="user", content="Output JSON")],
+        subtype="structured_output",
+        thinking=True,
+        output_cap=2048,
+        input_tokens=430,
+        source="chat",
+        convention="direct",
+    )
+    assert checkable(row)
+    for fmt in ("XML", "YAML", "YAML or JSON"):
+        assert not checkable(dict(row, messages=[dict(content=fmt)]))
+    assert not checkable(dict(category="tools", tools=[]))
+    assert checkable(dict(category="tools", tools=[dict(name="look_up")]))
+    assert cell(row) != cell(dict(row, sampling={}))
+    assert cell(row) != cell(dict(row, thinking=False))
+    options = {4000: rank(dict(row, input_tokens=453)), 4001: rank(dict(row, source="news"))}
+    assert choose(row, options) == 4000
+    assert choose(row, options, retries=2) == 4001
+    extraction = dict(row, subtype="extraction")
+    mixed = {4000: rank(extraction), 4001: rank(dict(row, input_tokens=500))}
+    assert choose(extraction, mixed, retries=4) == 4000
+    assert choose(extraction, mixed, retries=5) == 4001
+    with pytest.raises(ValueError, match="exhausted"):
+        choose(row, {})
+
+
+def test_capped_reasoning_is_draft_only(tmp_path: Path) -> None:
+    valid = [2, 200023, 7, 6, 7, 6]
+    blocked = [2, 200023, 11, 6]
+    examples = [
+        valid,
+        valid,
+        valid,
+        [2, 200023, 7],
+        [2, 200023] + [7] * 48,
+        blocked,
+        [2, 200023, 99, 99],
+        THINK + [2, 200023, 7, 7],
+        valid,
+        valid,
+    ]
+    rows = []
+    indices = [5, 3001, 1, 7, 3, 12, 4, 88, 21, 1111]
+    for j, (i, ids) in enumerate(zip(indices, examples, strict=True)):
+        source, row = example(i, ids, cap=len(ids), thinking=j == 0, sampled=j in (1, 8))
+        if j != 2:
+            row.update(stop_type="limit", greedy_ids=ids + [42])
+        if j == 1:
+            row["next_id"] = 41
+        if j == 9:
+            row["next_id"] = 200008
+        seal(tmp_path, i, row)
+        rows.append(source)
+    report = audit(tmp_path, rows, decode, Exclusions([PIECES[11]]), indices=indices)
+    assert report["draft_only"] == [0, 1]
+    assert report["answer_quarantine"] == list(range(10))
+    assert report["quarantine"] == list(range(2, 10))
+    assert report["invalid"] == [9]
+    assert report["issue_counts"]["protected_text"] == 1
+    assert report["usable"]["all"]["d3_windows"] == 6
+    assert report["usable"]["all"]["d3_masked_anchors"] == 6
+    assert report["usable"]["all"]["d3_labels"] == 18
+    assert report["usable"]["sampled"]["rows"] == 1
+    with pytest.raises(ValueError, match="distinct"):
+        audit(tmp_path, rows[:2], decode, Exclusions([]), indices=[5, 5])

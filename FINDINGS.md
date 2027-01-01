@@ -6,6 +6,12 @@ and the local backup outside this repository.
 
 ## Summary index
 
+2027-01-01. [Glimmer supervision v2](results/local-qualification/glimmer-supervision.md)
+restored all 3,000 development slots. Use the new audits for architecture
+work. Of 1,770,853 depth-three starts, 45.37% use thinking mode. Keep
+232 capped reasoning traces out of answer evaluation. Actual domain
+weights still differ from the planned caps.
+
 2027-01-01. [Glimmer architecture](results/local-qualification/glimmer-architecture.md)
 screened 3K Unsloth TRAIN prompts. Retained 2,682. Late layers lost
 the most from short history. No scratch variant qualified for scaling.

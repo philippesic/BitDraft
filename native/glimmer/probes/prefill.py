@@ -9,7 +9,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from bitdraft.io import canonical_json, sha256_file
-from tools.glimmer_capture import CONTEXT, ENV, TAPS, bank_lines
+from tools.glimmer_bank import train_lines
+from tools.glimmer_capture import CONTEXT, ENV, TAPS
 from tools.glimmer_parity import TARGET, TARGET_PIN
 from tools.glimmer_review import check_pin, require
 
@@ -38,7 +39,7 @@ def run(panel: Path, binary: Path, output: Path, context: int) -> None:
             if case["warmup"]:
                 continue
             k = case["key"]
-            row = json.loads(bank_lines()[int(k)])
+            row = json.loads(train_lines(False)[int(k)])
             require(
                 row["id"] == case["id"] and row["role"] == "train" and row.get("sampling") is None,
                 "panel row",

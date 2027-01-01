@@ -7,7 +7,6 @@ import shutil
 import subprocess
 import tempfile
 from concurrent.futures import Future, ThreadPoolExecutor
-from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -27,11 +26,11 @@ from bitdraft.glimmer.data.template import GlimmerTemplateRenderer, NativeGlimme
 from bitdraft.glimmer.data.writer import prepare_glimmer_item
 from bitdraft.io import canonical_json, sha256_bytes, sha256_file
 
+from .glimmer_bank import MANIFEST as BANK_PIN
+from .glimmer_bank import TRAIN_COUNT, check_indices, train_lines
 from .glimmer_parity import BINARY, TARGET, TARGET_PIN
-from .glimmer_review import ROOT, check_pin, require
+from .glimmer_review import check_pin, require
 
-BANK = ROOT / "qualified"
-BANK_PIN = "350516683877203d5bd8dd922eb5b1b3036f18ba48bd86bea17c59eefcde3489"
 TAPS = [2, 14, 26, 38, 50]
 WIDTH = 6656
 CONTEXT = 18432
@@ -56,18 +55,6 @@ ENV = {
     "OMP_NUM_THREADS": "1",
 }
 Row = dict[str, Any]
-
-
-@lru_cache(maxsize=1)
-def bank_lines() -> tuple[bytes, ...]:
-    check_pin(BANK / "manifest.json", BANK_PIN)
-    manifest = json.loads((BANK / "manifest.json").read_bytes())
-    name = "screen-3000.jsonl"
-    data = (BANK / name).read_bytes()
-    require(sha256_bytes(data) == manifest["files"][name], "TRAIN screen pin")
-    rows = tuple(data.splitlines())
-    require(len(rows) == 3000, "TRAIN screen length")
-    return rows
 
 
 def validate(row: Row, source: Row) -> None:
@@ -147,8 +134,8 @@ def read_row(path: Path, digest: str) -> tuple[tuple[int, ...], int, Tensor, str
     require(sha256_bytes(data) == digest, "capture digest")
     row = json.loads(data)
     i = row.get("stage", 0) * 1000 + row["order"]
-    require(type(i) is int and 0 <= i < 3000, "row order")
-    validate(row, json.loads(bank_lines()[i]))
+    require(type(i) is int and 0 <= i < TRAIN_COUNT, "row order")
+    validate(row, json.loads(train_lines(i >= 3000)[i]))
     return unpack(path, row, digest)
 
 
@@ -249,8 +236,13 @@ def seal(
 
 
 def generate(root: Path, binary: Path, start: int, end: int) -> None:
-    require(0 <= start < end <= 3000, "bank range")
-    lines = bank_lines()
+    require(0 <= start < end <= TRAIN_COUNT, "bank range")
+    generate_indices(root, binary, list(range(start, end)))
+
+
+def generate_indices(root: Path, binary: Path, indices: list[int]) -> None:
+    check_indices(indices)
+    lines = train_lines(max(indices) >= 3000)
     check_pin(TARGET, TARGET_PIN)
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     provenance = dict(
@@ -261,7 +253,7 @@ def generate(root: Path, binary: Path, start: int, end: int) -> None:
     with (
         (root / "native.log").open("ab") as log,
         NativeGlimmerTokenizer(
-            BINARY, TARGET, root / f"tokenize-{start}.log", GlimmerTemplateRenderer()
+            BINARY, TARGET, root / f"tokenize-{indices[0]}.log", GlimmerTemplateRenderer()
         ) as tokenizer,
         subprocess.Popen(
             [str(binary), str(TARGET), str(CONTEXT), "screen"],
@@ -278,7 +270,7 @@ def generate(root: Path, binary: Path, start: int, end: int) -> None:
         print(ready, flush=True)
         pending: Future[None] | None = None
         total = 0
-        for i in range(start, end):
+        for i in indices:
             dest = root / f"{i:06d}"
             source = json.loads(lines[i])
             require(

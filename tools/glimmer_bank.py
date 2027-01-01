@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 from collections import Counter, defaultdict
+from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
 
@@ -32,6 +33,35 @@ TOKEN_ROWS = "168f626cca2ad2519cb49f524024ea5df3aa4bd1fab8950ca2265d00205231d2"
 LEDGER = "f347bf106aa49e0c2dced39186490f803464064db69cda56fe9335445a6f6487"
 SOURCES = "aab466473f437db960a68e05c00ac7cf53d7ab354dbc9b71880efcdcffeb060f"
 Cell = tuple[str, bool, bool]
+QUALIFIED = ROOT / "qualified"
+MANIFEST = "350516683877203d5bd8dd922eb5b1b3036f18ba48bd86bea17c59eefcde3489"
+TRAIN_COUNT = 100000
+TRAIN_PIN = "49cd1326fc80587a7cf205cd50aa5541b24bbe726af980c9fe099f86b48e9ebd"
+
+
+def check_indices(indices: list[int]) -> None:
+    require(
+        bool(indices)
+        and all(type(i) is int and 0 <= i < TRAIN_COUNT for i in indices)
+        and len(set(indices)) == len(indices),
+        "expected distinct qualified TRAIN indices",
+    )
+
+
+@lru_cache(maxsize=2)
+def train_lines(full: bool) -> tuple[bytes, ...]:
+    check_pin(QUALIFIED / "manifest.json", MANIFEST)
+    manifest = json.loads((QUALIFIED / "manifest.json").read_bytes())
+    name = "train.jsonl" if full else "screen-3000.jsonl"
+    data = (QUALIFIED / name).read_bytes()
+    require(
+        manifest["train_input"] == TRAIN and manifest["files"]["train.jsonl"] == TRAIN_PIN,
+        "TRAIN origin",
+    )
+    require(sha256_bytes(data) == manifest["files"][name], "TRAIN file pin")
+    rows = tuple(data.splitlines())
+    require(len(rows) == (TRAIN_COUNT if full else 3000), "TRAIN file length")
+    return rows
 
 
 class Candidate(NamedTuple):

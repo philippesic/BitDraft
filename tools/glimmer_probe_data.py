@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 
 import torch
@@ -22,7 +23,10 @@ from bitdraft.io import (
     string,
 )
 
-BANK = Path("artifacts/glimmer/bank-v2/qualified/screen-3000.jsonl")
+from .glimmer_answers import SCHEMA
+from .glimmer_bank import MANIFEST, TRAIN_PIN, check_indices, train_lines
+from .glimmer_tokens import TRAIN
+
 PIN = "93ce055d835b7b26553afd793a95738a8b7b99d0fb0f529af2a746082d7af4f2"
 HISTORY = 32
 DEPTH = 3
@@ -45,8 +49,9 @@ def anchor_range(family: str, prompt: int, length: int, windows: int) -> range:
     return range(start, start + take)
 
 
-def families(rows: list[Record]) -> list[str]:
+def families(rows: Iterable[Record]) -> list[str]:
     parent: dict[str, str] = {}
+    keys: list[str] = []
     seen: set[str] = set()
     identities: dict[str, tuple[str, bool]] = {}
 
@@ -56,6 +61,7 @@ def families(rows: list[Record]) -> list[str]:
         return name
 
     for row in rows:
+        keys.append(string(row["id"]))
         if row["role"] != "train" or row["ancestry"] != "verified":
             raise ValueError("only verified TRAIN prompts")
         names = admit_same_purpose_identities(
@@ -65,7 +71,12 @@ def families(rows: list[Record]) -> list[str]:
         key = min(roots)
         for root in roots:
             parent[root] = key
-    return [leader(string(row["id"])) for row in rows]
+    return [leader(key) for key in keys]
+
+
+@cache
+def train_families() -> tuple[str, ...]:
+    return tuple(families(record(parse_json(line.decode())) for line in train_lines(True)))
 
 
 @dataclass(frozen=True)
@@ -78,19 +89,56 @@ class Example:
     pin: str
 
 
-def admitted(root: Path, count: int, audit: Record) -> dict[int, str]:
+def selection(count: int, audit: Record) -> list[int]:
+    if audit["schema"] == "glimmer-train-answers-v1":
+        if audit["screen_sha256"] != PIN or not 1 <= count <= 3000:
+            raise ValueError("unexpected legacy screen")
+        return list(range(count))
     if (
-        audit["schema"] != "glimmer-train-answers-v1"
-        or audit["screen_sha256"] != PIN
-        or audit.get("feature_checks") is not True
+        audit["schema"] != SCHEMA
+        or audit.get("train_sha256") != TRAIN_PIN
+        or audit.get("pool_sha256") != TRAIN
+        or audit.get("manifest") != MANIFEST
+    ):
+        raise ValueError("unexpected training bank")
+    indices = [integer(i) for i in sequence(audit["train_indices"])]
+    check_indices(indices)
+    quarantined = [integer(i) for i in sequence(audit["quarantine"])]
+    draft_only = [integer(i) for i in sequence(audit["draft_only"])]
+    if (
+        len(indices) != count
+        or not set(draft_only).issubset(range(count))
+        or len(set(quarantined + draft_only)) != len(quarantined) + len(draft_only)
+        or sorted(quarantined + draft_only) != audit["answer_quarantine"]
+        or sha256_bytes(canonical_json([indices, quarantined, draft_only]))
+        != audit["selection_sha256"]
+    ):
+        raise ValueError("changed training selection")
+    return indices
+
+
+def screen_rows(count: int, audit: Record) -> tuple[dict[int, Record], dict[int, str]]:
+    indices = selection(count, audit)
+    legacy = audit["schema"] == "glimmer-train-answers-v1"
+    lines = train_lines(not legacy)
+    rows = {i: record(parse_json(lines[i].decode())) for i in indices}
+    if legacy:
+        groups = families(record(parse_json(line.decode())) for line in lines)
+    else:
+        groups = list(train_families())
+    return rows, {i: groups[i] for i in indices}
+
+
+def admitted(root: Path, count: int, audit: Record) -> dict[int, str]:
+    indices = selection(count, audit)
+    if (
+        audit.get("feature_checks") is not True
         or audit["expected"] != count
         or audit["complete"] is not True
         or sequence(audit["invalid"])
     ):
         raise ValueError("require complete matching answer audit without invalid captures")
-    seals = {
-        f"{i:06d}": (root / f"{i:06d}" / "row.sha256").read_text().strip() for i in range(count)
-    }
+    seals = {f"{i:06d}": (root / f"{i:06d}" / "row.sha256").read_text().strip() for i in indices}
     quarantine = {integer(i) for i in sequence(audit["quarantine"])}
     if (
         sha256_bytes(canonical_json(seals)) != audit["sealed_rows_sha256"]
@@ -98,25 +146,19 @@ def admitted(root: Path, count: int, audit: Record) -> dict[int, str]:
         or audit["retained"] != count - len(quarantine)
     ):
         raise ValueError("answer inventory changed since audit")
-    return {i: seals[f"{i:06d}"] for i in range(count) if i not in quarantine}
+    return {i: seals[f"{i:06d}"] for j, i in enumerate(indices) if j not in quarantine}
 
 
 def captures(root: Path, count: int, audit: Record) -> Iterator[Example]:
     from tools.glimmer_capture import read_row
 
-    data = BANK.read_bytes()
-    if sha256_bytes(data) != PIN:
-        raise ValueError("unexpected screen digest")
-    rows = [record(parse_json(line)) for line in data.decode().splitlines()]
-    if not 1 <= count <= len(rows):
-        raise ValueError("invalid capture count")
-    groups = families(rows)
     accepted = admitted(root, count, audit)
-    for index, row in enumerate(rows[:count]):
-        if index not in accepted or row.get("sampling") is not None:
+    rows, groups = screen_rows(count, audit)
+    for index, pin in accepted.items():
+        row = rows[index]
+        if row.get("sampling") is not None:
             continue
         path = root / f"{index:06d}" / "row.json"
-        pin = accepted[index]
         tokens, p, raw, key, _ = read_row(path, pin)
         if (
             key != row["id"]

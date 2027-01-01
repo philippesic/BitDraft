@@ -23,14 +23,20 @@ from bitdraft.io import (
     sha256_file,
 )
 
-from .glimmer_bank import identity_set
+from .glimmer_bank import (
+    MANIFEST,
+    QUALIFIED,
+    TRAIN_COUNT,
+    TRAIN_PIN,
+    check_indices,
+    identity_set,
+    train_lines,
+)
 from .glimmer_parity import TARGET_PIN
-from .glimmer_review import AUDIT, REPORT, ROOT, WRAPPERS, Row, check_pin, require
-from .glimmer_tokens import BANK, TOKENIZER, backend
+from .glimmer_review import AUDIT, REPORT, WRAPPERS, Row, check_pin, require
+from .glimmer_tokens import BANK, TOKENIZER, TRAIN, backend
 
-QUALIFIED = ROOT / "qualified"
-MANIFEST = "350516683877203d5bd8dd922eb5b1b3036f18ba48bd86bea17c59eefcde3489"
-SCREEN = "screen-3000.jsonl"
+SCHEMA = "glimmer-train-answers-v2"
 Decode = Callable[[list[int]], str]
 
 
@@ -83,19 +89,18 @@ class Exclusions:
         )
 
 
-def qualified(count: int) -> tuple[list[Row], Row]:
-    require(1 <= count <= 3000, "count must be in 1..3000")
+def qualified(indices: list[int]) -> tuple[list[Row], Row]:
+    check_indices(indices)
     manifest = QUALIFIED / "manifest.json"
     check_pin(manifest, MANIFEST)
     files: Row = json.loads(manifest.read_bytes())["files"]
-    data = (QUALIFIED / SCREEN).read_bytes()
-    require(sha256_bytes(data) == files[SCREEN], "screen pin mismatch")
+    data = train_lines(max(indices) >= 3000)
     path = QUALIFIED / "train-protection.json"
     check_pin(path, files[path.name])
     blocked = protection.protected_names(path)
-    rows = [json.loads(line) for line in data.splitlines()[:count]]
-    require(len(rows) == count, "short screen")
-    for row in rows:
+    rows = [json.loads(data[i]) for i in indices]
+    for i, row in zip(indices, rows, strict=True):
+        require(row["stage"] * 1000 + row["order"] == i, "wrong TRAIN position")
         require(row["role"] == "train" and blocked.isdisjoint(identity_set(row)), "excluded source")
     return rows, files
 
@@ -369,6 +374,7 @@ def audit(
     exclude: Exclusions,
     *,
     verify_features: bool = False,
+    indices: list[int] | None = None,
 ) -> Row:
     runtime = ""
     max_error = 0.0
@@ -383,10 +389,14 @@ def audit(
     missing: list[int] = []
     invalid: list[int] = []
     quarantine: list[int] = []
+    draft_only: list[int] = []
     metrics: dict[int, Counter[str]] = {}
     pins: dict[str, str] = {}
-    for i, source in enumerate(rows):
-        folder = root / f"{i:06d}"
+    if indices is None:
+        indices = list(range(len(rows)))
+    check_indices(indices)
+    for i, (source, index) in enumerate(zip(rows, indices, strict=True)):
+        folder = root / f"{index:06d}"
         if not folder.exists() and not folder.is_symlink():
             missing.append(i)
             continue
@@ -412,7 +422,7 @@ def audit(
                         "tap_integrity",
                     )
                     max_error = max(max_error, meta["rel_l2"])
-                    if i < 8:
+                    if index < 8:
                         bf = folder / f"{layer}.bf16"
                         check(
                             bf.stat().st_size == n * WIDTH * 2 and sha256_file(bf) == meta["bf16"],
@@ -424,6 +434,18 @@ def audit(
             bad, flags, counts = inspect_answer(row, source, ids, exclude, seen)
             if len(ids) < 4:
                 bad.append("no_d3_window")
+            if (
+                bad == ["no_final_answer"]
+                and row["stop_type"] == "limit"
+                and (row["sampling"] is None or "next_id" in row)
+                and counts["reasoning_segments"] == 1
+                and row["text"].startswith(" to=self<|message|>")
+                and "<|eom|>" not in row["text"]
+                and any(c.isalnum() for c in row["text"].partition("<|message|>")[2])
+            ):
+                draft_only.append(i)
+                flags.extend(bad)
+                bad = []
             metrics[i] = measure(source, row, diff, counts)
         except (OSError, ValueError, KeyError, TypeError, RecursionError) as exc:
             invalid.append(i)
@@ -433,11 +455,16 @@ def audit(
             quarantine.append(i)
         if bad or flags:
             issues.append(dict(index=i, quarantine=bad, flags=flags))
-    kept = {i: m for i, m in metrics.items() if i not in quarantine}
+    rejected = set(quarantine)
+    kept = {i: m for i, m in metrics.items() if i not in rejected}
     last = max((*metrics, *invalid), default=-1)
     holes = [i for i in missing if i < last]
     return dict(
-        schema="glimmer-train-answers-v1",
+        schema=SCHEMA,
+        train_indices=indices,
+        selection_sha256=sha256_bytes(canonical_json([indices, quarantine, draft_only])),
+        draft_only=draft_only,
+        answer_quarantine=sorted(quarantine + draft_only),
         feature_checks=verify_features,
         runtime_digest=runtime,
         max_tap_error=max_error,
@@ -473,12 +500,18 @@ def main() -> int:
     parser.add_argument("root", type=Path)
     parser.add_argument("out", type=Path, help="new JSON report")
     parser.add_argument("--count", type=int, default=3000, help="expected bank prefix")
+    parser.add_argument("--indices", type=Path, help="ordered zero-based qualified TRAIN indices")
     parser.add_argument("--allow-partial", action="store_true", help="allow an unfinished suffix")
     args = parser.parse_args()
     require(
         args.root.is_dir() and not args.out.exists(), "expected input directory and fresh output"
     )
-    rows, files = qualified(args.count)
+    require(1 <= args.count <= TRAIN_COUNT, "invalid TRAIN count")
+    indices = list(range(args.count))
+    if args.indices:
+        indices = [integer(v) for v in sequence(parse_json(args.indices.read_text()))]
+        require(len(indices) == args.count, "selection length")
+    rows, files = qualified(indices)
     _, tokenizer = backend()
     exclude = Exclusions(protected_texts(files))
     report = audit(
@@ -487,20 +520,33 @@ def main() -> int:
         lambda ids: tokenizer.decode(ids, skip_special_tokens=False),
         exclude,
         verify_features=True,
+        indices=indices,
     )
     report.update(
         manifest=MANIFEST,
-        screen_sha256=files[SCREEN],
+        train_sha256=TRAIN_PIN,
+        pool_sha256=TRAIN,
         tokenizer_sha256=TOKENIZER,
         exclusion_report=REPORT,
         protected_text_count=len(exclude.exact),
         protected_text_check="normalized exact >=32 characters or 24 consecutive words",
     )
+    report["draft_only_count"] = len(report["draft_only"])
     with args.out.open("xb") as f:
         f.write(canonical_json(report))
     print(
         json.dumps(
-            {k: report[k] for k in ("expected", "sealed", "retained", "complete", "issue_counts")}
+            {
+                k: report[k]
+                for k in (
+                    "expected",
+                    "sealed",
+                    "retained",
+                    "draft_only_count",
+                    "complete",
+                    "issue_counts",
+                )
+            }
         )
     )
     return int(

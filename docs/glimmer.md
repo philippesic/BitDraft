@@ -33,20 +33,27 @@ the retained consistent libraries and qualified tokenizer. Set the module's
 LIB path for another matching build and verify target-only parity again.
 The overnight build is `capture-v2`. The runtime builder names this executable
 `helpers/glimmer_capture`. Keep the older `capture`, `rows` and `fit1` out of training.
-Choose a fresh directory for each output. Each capture range is half-open
-and indexes the first 3,000 TRAIN prompts in file order.
+Use the [current supervision selection](../results/local-qualification/glimmer-supervision.md)
+for new work. The 128, 256, 1,000 and 3,000 row audits select ordered
+subsets of the same 3K. Keep old audits only for replay. Physical
+directories use zero-based indices into the pinned 100K TRAIN file.
+Capture ranges are half-open. Never recapture or overwrite an existing row.
 
 ```sh
 py=.venv/bin/python
 out=artifacts/glimmer/night
-OMP_NUM_THREADS=2 "$py" -m tools.glimmer_capture "$out/dev" "$out/capture-v2" 0 128
+data="$out/supervision-v2"
 PYTHONPATH=artifacts/recovery/official-run/deps "$py" -m tools.glimmer_answers \
-    "$out/dev" "$out/audit-128.json" --count 128
+    "$out/dev" "$out/recheck-128.json" --count 128 --indices "$data/indices-128.json"
 ```
 
 The [audit](../tools/glimmer_answers.py) exits nonzero for quarantine
 or invalid data. Read the report. Resolve integrity failures and exclude
-quarantined rows before fitting. Keep sampled continuations distinct from
+quarantined rows before fitting. Report positions index `train_indices`.
+A clean reasoning-only segment stopped at its cap can supply draft labels.
+Keep `draft_only` out of answer evaluation along with all other entries
+in `answer_quarantine`. Use only anchors with three observed future tokens.
+Keep sampled continuations distinct from
 greedy labels. The capture stores the final lookahead separately and
 excludes EOG from generated IDs. Five INT8 tap streams have independent
 scales fitted only on each prompt. The first eight rows also retain BF16.
@@ -57,12 +64,14 @@ Verify the expected row hash independently before the single-row fit.
 "$py" -m tools.glimmer_fit "$out/fit2" "$out/dev/000001/row.json" "$digest"
 "$py" -Bu native/glimmer/probes/panel.py real02 --export "$out/fit2/fit.gguf"
 "$py" -m tools.glimmer_probe "$out/dev" "$out/probe.json" --rows 128 \
-    --audit "$out/audit-128.json" --epochs 6 --seeds 13 37
-"$py" -m tools.glimmer_history "$out/dev" "$out/audit-128.json" 128 "$out/history.json"
+    --audit "$data/audit-128.json" --epochs 6 --seeds 13 37
+"$py" -m tools.glimmer_history "$out/dev" "$data/audit-128.json" 128 "$out/history.json"
 ```
 
 The two-update frozen-sign fit checks resume, export and reload. The
-HTTP panel checks live greedy IDs, text and stops. The architecture probe
+HTTP panel checks live greedy IDs, text and stops. V2 resolves family
+aliases across all qualified TRAIN rows before selecting any subset.
+V1 retains its original 3K fold assignments for replay. The architecture probe
 defaults to a TRAIN-only classifier over a fit-only shortlist. Pass
 `--full-head` for the actual 202,048-row output table expanded to BF16
 and a fixed random projection of the input embeddings. The history diagnostic
@@ -86,8 +95,10 @@ and [width measurements](../results/local-qualification/glimmer-width.md).
 
 Use the [prompt audit record](../results/local-qualification/glimmer-bank.md)
 for the exact manifest, coverage limits and sample sizes. The 500K pool is
-candidate material. Use the nested TRAIN screens to compare fits on the same
-prompts. Independent evaluation needs disjoint families. Never score generalization
+candidate material. Use `bank-v2/supervision-v2.json` for capture status
+by pool ordinal. Keep the same audited indices across fits. The original
+prompt prefixes predate gap filling. Independent evaluation needs disjoint
+families. Never score generalization
 on these screens. Keep the original calibration records excluded. The new reserve
 is TRAIN-only and mutually excluded from fitting.
 

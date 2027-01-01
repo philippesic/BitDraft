@@ -1,3 +1,4 @@
+from collections import Counter
 from dataclasses import replace
 from itertools import product
 from pathlib import Path
@@ -6,6 +7,8 @@ import pytest
 import torch
 
 from bitdraft.io import Record, canonical_json, integer, number, record, sha256_bytes
+from tools.glimmer_answers import SCHEMA
+from tools.glimmer_bank import MANIFEST, TRAIN_PIN
 from tools.glimmer_history import lattice_path
 from tools.glimmer_probe import ARMS, Predictor, fit, metrics, summarize
 from tools.glimmer_probe_data import (
@@ -18,6 +21,59 @@ from tools.glimmer_probe_data import (
     families,
     prepare,
 )
+from tools.glimmer_supervision import inventory, states, window_mix
+from tools.glimmer_tokens import TRAIN
+
+
+def test_sparse_training_selection_is_bound_to_slots(tmp_path: Path) -> None:
+    indices = [3001, 5, 99999]
+    seals = {f"{i:06d}": f"{i:064x}" for i in indices}
+    for name, pin in seals.items():
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "row.sha256").write_text(pin)
+    report: Record = dict(
+        schema=SCHEMA,
+        manifest=MANIFEST,
+        train_sha256=TRAIN_PIN,
+        pool_sha256=TRAIN,
+        feature_checks=True,
+        expected=3,
+        complete=True,
+        invalid=[],
+        retained=2,
+        quarantine=[0],
+        answer_quarantine=[0, 1],
+        draft_only=[1],
+        train_indices=indices,
+        selection_sha256=sha256_bytes(canonical_json([indices, [0], [1]])),
+        sealed_rows_sha256=sha256_bytes(canonical_json(seals)),
+    )
+    assert admitted(tmp_path, 3, report) == {5: seals["000005"], 99999: seals["099999"]}
+    assert states(report) == {3001: "Q", 5: "D", 99999: "E"}
+    changes: list[Record] = [
+        {"train_indices": [5, 3001, 99999]},
+        {"train_indices": [5, 5, 99999]},
+        {"train_indices": [3001, 5, 100000]},
+        {"pool_sha256": "0" * 64},
+        {"answer_quarantine": [0]},
+        {"draft_only": []},
+    ]
+    for change in changes:
+        with pytest.raises(ValueError):
+            admitted(tmp_path, 3, {**report, **change})
+    with pytest.raises(ValueError, match="selected excluded"):
+        inventory([b'{"id":"x"}'], [b'["x","excluded"]'], {1: ("x", "D")})
+    with pytest.raises(ValueError, match="ID drift"):
+        inventory([b'{"id":"y"}'], [b'["x","original"]'], {})
+
+
+def test_full_window_weights_require_every_training_stratum() -> None:
+    usable = {k: dict(d3_windows=n) for k, n in [("all", 30), ("code", 10), ("tools", 20)]}
+    mix = window_mix(Counter(code=100, tools=100), usable)
+    assert mix["code"]["multiplier_for_uniform_windows"] == 1.5
+    assert mix["tools"]["multiplier_for_uniform_windows"] == 0.75
+    with pytest.raises(ValueError, match="missing supervision"):
+        window_mix(Counter(code=100, tools=100, writing=50), usable)
 
 
 def test_frozen_diagnostic_matches_training_window() -> None:
@@ -85,6 +141,13 @@ def test_greedy_probe_audit_and_family_boundaries(tmp_path: Path) -> None:
     ]
     first, second, third = families(rows)
     assert first == second != third
+    assert families(iter(rows)) == [first, second, third]
+    linked = [
+        {**rows[0], "aliases": ["repository:a"]},
+        {**rows[1], "aliases": ["repository:b"]},
+        {**rows[2], "aliases": ["repository:a", "repository:b"]},
+    ]
+    assert len(set(families(iter(linked)))) == 1
     with pytest.raises(ValueError, match="heldout"):
         families([{**rows[0], "id": "heldout24"}])
 

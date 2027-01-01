@@ -113,10 +113,16 @@ until 11 AM Pacific.
 2027-01-01. [Architecture results](../results/local-qualification/glimmer-architecture.md)
 and [placement](../results/local-qualification/glimmer-placement.md).
 Local Unsloth capture, resume, export and greedy controls ran. All 3K
-rows in `artifacts/glimmer/night/dev` passed integrity checks. Use
-`audit-3000.json` to reject 318 quarantined rows. The original flat
+rows in `artifacts/glimmer/night/dev` passed integrity checks. The first
+audit quarantined 318 rows for answer quality. The original flat
 prefill `night/rows` failed and remains diagnostic only. Five overnight
 Colab G4 requests failed precondition. No cloud training or GCP spend.
+
+2027-01-01. Philip approved using clean reasoning stopped at the cap
+for draft supervision only, regenerating development gaps and applying
+the rule across the 500K pool. [Supervision v2](../results/local-qualification/glimmer-supervision.md)
+recovered 229 traces and filled all 89 slots from 165 new TRAIN captures.
+Use `night/supervision-v2/audit-3000.json` with the ordered selection.
 
 Keep original Dev as a control. Also use `night/aux1/Q4_0/dev.gguf`
 with Q8_0 selector tables and Q4_0 convolution projections. Keep Q4_0
@@ -135,7 +141,6 @@ for additional headroom. Keep the 128 MiB minimum free VRAM guard.
 - Resolve the Q8_0 long request divergence before any Q8 serving claims.
   Start with the first 158 matching IDs in `serving/q8long` and isolate
   serial vs multi-token verification at that boundary.
-- Before training, cover the missing structured/greedy/thinking group
-  from eligible TRAIN families, check remaining answer quality and
-  reconcile realized domain and thinking weights. Preserve all protected
-  splits and existing assets. Independent evaluation remains necessary.
+- Before production, check answer quality, review structured and tool
+  format coverage and choose weights from realized training windows.
+  Preserve protected splits and assets. Independent evaluation remains necessary.
