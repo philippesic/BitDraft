@@ -5,6 +5,20 @@ release and commands remain available. Qwen4 development is paused. The goal is
 a smaller drafter at or above matched DFlash 2 complete-request throughput.
 Neither the architecture nor a production training bank has been selected.
 
+## Target and training status
+
+2026-12-31. Use [Unsloth Muse-Glimmer-1.5-30B-NVFP4.gguf](https://huggingface.co/unsloth/Muse-Glimmer-1.5-30B-GGUF/blob/3fd47b689ebdc2e160b537717cae869a85e1811a/Muse-Glimmer-1.5-30B-NVFP4.gguf)
+for development and training supervision. The local file lives under
+`artifacts/recovery/local-nvfp4/models`. Its SHA-256 is
+`5d663ba8062efe86452504283ce17ade96e9696582b7a2e82a712dfb21308a24`.
+The [serving probe](../native/glimmer/README.md#filled-contexts-on-the-rtx-5080)
+has run this target. The training pipeline still needs an end-to-end test
+with this GGUF, its shared tables and a fixed capture schedule. The
+existing `glimmer writer` uses Meta safetensors and the packed training
+reader expects synthetic reference captures. Preserve their separate
+provenance. Benchmark drafters across targets later, checking each
+against its own target-only output.
+
 ## From a fresh checkout
 
 Run these from the repo root on Linux. The synthetic checks require no GPU,

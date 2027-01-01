@@ -12,7 +12,10 @@ Qwen3.5-4B as fallback. Overnight restoration, optimization and feature
 preparation stopped at 06:03 Pacific. Philip subsequently directed integration
 of the entire development stack into main. Reserve GCP for production.
 No bulk generation, production training, publication or cleanup authorized.
-Use NVFP4 for supervision. IQ3 is development only.
+2026-12-31. Philip chose the [pinned Unsloth NVFP4 GGUF](../docs/glimmer.md#target-and-training-status)
+for both development and training supervision. Compare multiple drafters
+on a couple of target variants at benchmark time. The second target is open.
+IQ3 remains development only.
 2026-12-31. Philip authorized a short local serving screen with an optional
 Colab G4 comparison and a one-hour soft budget.
 2026-12-31. Philip authorized enabling the Colab API in the bitdraft
@@ -23,9 +26,10 @@ Colab. Keep the pinned historical CLI scripts for replay only.
 
 ## Done when
 
-Source, native patches, tests and reproducible development commands live in
-Git. A fresh checkout runs CPU data and QAT smoke tests. Separately, a full
-screen needs approved data, model equivalence and matched live benchmarks.
+An approved Unsloth sample passes generation, feature capture, packed
+training, resume, export and live verification. Architecture comparisons
+use the same data and report complete-request throughput, file size and
+incremental memory alongside the target-only and DFlash 2 controls.
 
 ## State
 
@@ -47,9 +51,9 @@ block scales and tensor scales after repacking and undoing Q/K RoPE
 permutation. All 156 MLP input scales matched. The official input table
 is W4A16 NVFP4. Across all 202,048 rows, the Q8_0 table's relative L2
 error after dequantization was 0.379% median, 0.555% p99, 0.933% max
-and 0.338% for mask ID 201818. Keep official supervision. The local
-serving proxy still needs paired acceptance and throughput checks on
-the intended runtime, especially across activation and KV formats.
+and 0.338% for mask ID 201818. The Meta captures remain reference
+diagnostics. Cross-target transfer needs paired acceptance and throughput
+checks with each target's own generation settings.
 
 2026-12-31. [Filled-context screen](../results/local-qualification/glimmer-1231.md#filled-contexts-on-the-rtx-5080)
 finished locally. Start B1 at depth three with Q4_0 KV on GPU. Target
@@ -63,7 +67,8 @@ The high-RAM variant was rejected. No active sessions or CU spent.
 ran both drafters with the same GPU target at B1, 2,048 context and depth 3.
 Use the [placement settings](../native/glimmer/README.md#rtx-5080-at-2048-context)
 for local development. Different amounts of CPU work affect the ranking.
-The Q8-embedding GGUF is separate from the official NVFP4 supervision path.
+The Q8-embedding GGUF is the selected teacher. Existing Meta captures
+have a separate identity.
 
 2026-12-31. [Development guide](../docs/glimmer.md) and [workflow catalog](../glimmer/README.md)
 cover the maintained package, pinned historical scripts and native profiles.
@@ -81,8 +86,8 @@ unused Spot G4 quota slot. Credits and persistent training storage unverified.
 
 ## Next
 
-Resolve exclusions and agentic coverage before bulk generation. Compare the
-five-input and 26/38/50 three-input designs after retraining, controlling final
-FFN precision. Keep raw grouped INT8 captures with BF16 controls. Confirm
-greedy target equivalence on the intended runtime. Test batch 1 first, then
-batch 2 by workload, using the same prefill and actual execution widths.
+Design candidates against the measured latency and memory budgets. No
+architecture is selected. Before ranking trained variants, qualify a small
+Unsloth development sample through the full loop. Keep all five raw taps in
+grouped INT8 with BF16 controls. Resolve exclusions and agentic coverage
+before bulk generation. Test batch 1 first, then batch 2 by workload.
