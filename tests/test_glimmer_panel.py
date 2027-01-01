@@ -9,6 +9,23 @@ from bitdraft.io import read_json, record, write_json
 from bitdraft.runtime.server import launch_server, port_number
 
 
+def test_glimmer_export_placement(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1]))
+    serving = importlib.import_module("native.glimmer.probes.serving")
+    file = tmp_path / "dev.gguf"
+    spec = "-32-q4_0-gpu"
+    control = serving.command("custom" + spec, tmp_path, None, 1234, file)
+    rules = control[control.index("-otd") + 1].split(",")
+    assert len(rules) == 4 and "selector" in rules[0]
+    for i, arm in enumerate(("gpu_fc", "gpu_down", "gpu_attn"), 1):
+        with pytest.raises(ValueError):
+            serving.command(arm + spec, tmp_path, None, 1234)
+        args = serving.command(arm + spec, tmp_path, None, 1234, file)
+        expected = control.copy()
+        expected[expected.index("-otd") + 1] = ",".join(rules[:i] + rules[i + 1 :])
+        assert args == expected
+
+
 def test_panel_http_and_replay(
     tmp_path: Path, fake_llama_server: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

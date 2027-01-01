@@ -151,6 +151,10 @@ Case names encode placement recipe, context in Ki tokens (8, 16, 32),
 target K and V type (`q4_0`, `q8_0`, `f16`) and GPU or CPU attention
 (`gpu` or `cpu`). Use `--answer 512` for the longer code request. The
 audit compares prompt, tokens, text and stops against the matching target.
+With `--export FILE.gguf`, the `custom` case uses the hybrid placement.
+Substitute `gpu_fc`, `gpu_attn` or `gpu_down` for `custom` to move just the
+fusion matrix, first three attention blocks or last down matrix onto the
+GPU. Confirm CUDA model bytes in the log before interpreting any delta.
 Inspect retrieval and dispatch counters separately. The bench compares
 each verifier row with its serial logits outside the timed region.
 

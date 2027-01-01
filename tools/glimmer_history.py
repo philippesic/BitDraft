@@ -80,9 +80,12 @@ def run(
     device: str,
     output: Path,
     variant: Path | None = None,
+    layer_sweep: bool = False,
 ) -> None:
     if output.exists() or not 0 < windows <= 64:
         raise ValueError("fresh output and 1–64 windows required")
+    if layer_sweep and variant is not None:
+        raise ValueError("layer sweep requires the pinned Dev control")
     accepted = admitted(root, n, read_json(audit))
     draft = DEV
     digest = DEV_SHA
@@ -93,6 +96,19 @@ def run(
         draft = variant / "dev.gguf"
         digest = report["sha256"]
     model = load_hybrid(draft, digest, shared_tables(TARGET), TARGET_SHA).eval().to(device)
+    layers = tuple(range(model.geometry.layers))
+    profiles: dict[str, tuple[int, tuple[int, ...]]] = {}
+    if layer_sweep:
+        for limit in (16, 128, 512, 1024):
+            profiles[f"past{limit}_sink0"] = (limit, ())
+        for layer in layers:
+            profiles[f"only{layer}_past16"] = (16, (layer,))
+            profiles[f"only{layer}_past128"] = (128, (layer,))
+            profiles[f"bound{layer}_past16"] = (16, tuple(i for i in layers if i != layer))
+        profiles["first2_past128"] = (128, layers[:2])
+        profiles["last2_past128"] = (128, layers[-2:])
+        profiles["all_native"] = (16, layers)
+        print("profiles", profiles, model.geometry.swa_pattern, model.geometry.window, flush=True)
     print("loaded", flush=True)
     reports = []
     for i, pin in accepted.items():
@@ -131,7 +147,7 @@ def run(
             hidden = model.group_hidden(
                 encoded, tokens, anchors, 4, fused=True, history=length, sinks=sinks
             )
-            if variant is not None:
+            if variant is not None or layer_sweep:
                 results.update(selector(model, hidden, ids, truth, False))
                 break
             scores = selector(model, hidden, ids, truth, length is None)
@@ -139,10 +155,17 @@ def run(
                 results.update(scores)
             else:
                 results[f"past{length}_sink{sinks}"] = scores["walk"]
-        if i < 8 and variant is None:
+        for name, (limit, native) in profiles.items():
+            hidden = model.group_hidden(
+                encoded, tokens, anchors, 4, fused=True, history=limit, full_history_layers=native
+            )
+            results[name] = selector(model, hidden, ids, truth, False)["walk"]
+        if layer_sweep and results["all_native"] != results["walk"]:
+            raise ValueError("native layer masks changed predictions")
+        if i < 8 and variant is None and not layer_sweep:
             hidden = model.group_hidden(fuse(bf16(folder, raw)), tokens, anchors, 4, fused=True)
             results["bf16"] = selector(model, hidden, ids, truth, False)["walk"]
-        if variant is None:
+        if variant is None and not layer_sweep:
             raw[:, : WIDTH * 2] = 0
             hidden = model.group_hidden(fuse(raw), tokens, anchors, 4, fused=True)
             results["late"] = selector(model, hidden, ids, truth, False)["walk"]
@@ -168,6 +191,7 @@ def run(
             draft=digest,
             target=TARGET_SHA,
             audit=sha256_file(audit),
+            profiles=profiles,
             reports=reports,
         ),
     )
@@ -183,5 +207,15 @@ if __name__ == "__main__":
     parser.add_argument("--windows", type=int, default=24)
     parser.add_argument("--device", choices=["cpu", "cuda"], default="cuda")
     parser.add_argument("--variant", type=Path)
+    parser.add_argument("--layer-sweep", action="store_true")
     args = parser.parse_args()
-    run(args.root, args.audit, args.n, args.windows, args.device, args.output, args.variant)
+    run(
+        args.root,
+        args.audit,
+        args.n,
+        args.windows,
+        args.device,
+        args.output,
+        args.variant,
+        args.layer_sweep,
+    )

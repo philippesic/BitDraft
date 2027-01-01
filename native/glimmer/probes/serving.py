@@ -17,6 +17,12 @@ p = importlib.import_module("panel")
 live = p.live
 live.pilot = R.parent / "glimmer-pilot/dc_b1_sk8/0"
 live.target = R / "local-nvfp4/models/Muse-Glimmer-1.5-30B-NVFP4.gguf"
+CPU_OVERRIDES = {
+    "gpu_fc": r"^fc\.weight=CPU",
+    "gpu_down": r"^blk\.4\.ffn_down\.weight=CPU",
+    "gpu_attn": r"^blk\.[0-2]\.attn_(q|k|v|output)\.weight=CPU",
+}
+EXPORT_ARMS = ("custom", *CPU_OVERRIDES)
 
 
 def compare(folder: Path, keys: Iterable[str] = ("warm", "code", "lookup")) -> None:
@@ -74,7 +80,7 @@ def command(
 ) -> list[str]:
     arm, length, cache, placement = spec.split("-")
     if (
-        (arm not in ("target", "matched", "down") and not (arm == "custom" and export))
+        (arm not in ("target", "matched", "down") and not (arm in EXPORT_ARMS and export))
         or cache not in ("q4_0", "q8_0", "f16")
         or length not in ("8", "16", "32")
         or placement not in ("cpu", "gpu")
@@ -99,13 +105,13 @@ def command(
     if arm == "matched":
         args[args.index("-md") + 1] = str(R / "raw-head/v1/matched-Q4_K.gguf")
         args[args.index("-ngld") + 1] = "2"
-    if arm in ("down", "custom"):
+    if arm == "down" or arm in EXPORT_ARMS:
         args[args.index("-md") + 1] = str(
-            export if arm == "custom" else R / "compact-down/w1a8-down-Q4_K.gguf"
+            R / "compact-down/w1a8-down-Q4_K.gguf" if arm == "down" else export
         )
-        args[args.index("-otd") + 1] += (
-            r",^fc\.weight=CPU,^blk\.4\.ffn_down\.weight=CPU,^blk\.[0-2]\.attn_(q|k|v|output)\.weight=CPU"
-        )
+        for name, override in CPU_OVERRIDES.items():
+            if arm != name:
+                args[args.index("-otd") + 1] += "," + override
     if placement == "cpu":
         args.append("--no-kv-offload")
     return list(args)
@@ -198,8 +204,10 @@ if __name__ == "__main__":
     root = Path("artifacts/glimmer/serving") / opts.run
     if opts.audit:
         for setting in opts.cases:
-            if Path(setting).name != setting or not setting.startswith(
-                ("matched-", "down-", "custom-")
+            if (
+                Path(setting).name != setting
+                or setting.partition("-")[0] not in ("matched", "down", *EXPORT_ARMS)
+                or "-" not in setting
             ):
                 parser.error("audit requires draft cases")
             compare(root / setting)

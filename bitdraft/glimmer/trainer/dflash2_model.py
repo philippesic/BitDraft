@@ -776,6 +776,7 @@ class DFlash2Control(nn.Module):
         *,
         history: int | None = None,
         sinks: int = 0,
+        full_history_layers: tuple[int, ...] = (),
     ) -> Tensor:
         cfg = self.geometry
         if (
@@ -802,6 +803,13 @@ class DFlash2Control(nn.Module):
             values if fused else self.fusion.forward(values), self.encoder_norm, cfg.epsilon
         )
         visible = context_positions[None, None, :] < starts[:, None, None]
+        causal = visible
+        if full_history_layers and (
+            history is None
+            or any(type(i) is not int or not 0 <= i < cfg.layers for i in full_history_layers)
+            or len(set(full_history_layers)) != len(full_history_layers)
+        ):
+            raise ValueError("invalid full history layers")
         if history is not None:
             if type(history) is not int or history < 0 or type(sinks) is not int or sinks < 0:
                 raise ValueError("invalid diagnostic history")
@@ -810,9 +818,8 @@ class DFlash2Control(nn.Module):
             )
         elif sinks:
             raise ValueError("sinks require bounded history")
-        local = visible & (
-            (positions[:, :, None] - context_positions[None, None, :]).abs() < cfg.window
-        )
+        window = (positions[:, :, None] - context_positions[None, None, :]).abs() < cfg.window
+        local = visible & window
         slot_local = (offsets[:, None] - offsets[None, :]).abs() < cfg.window
         ctx_rope = _rope_tables(context_positions, cfg.head_dim, cfg.theta)
         blk_rope = _rope_tables(positions.reshape(-1), cfg.head_dim, cfg.theta)
@@ -824,6 +831,7 @@ class DFlash2Control(nn.Module):
             local_rope = (ctx_rope[0][ctx_start:], ctx_rope[1][ctx_start:])
             local_mask = local[:, :, ctx_start:]
         else:
+            ctx_start = 0
             local_encoded = encoded
             local_positions = context_positions
             local_rope = ctx_rope
@@ -832,6 +840,11 @@ class DFlash2Control(nn.Module):
         for index, module in enumerate(self.blocks):
             block = cast(DFlash2Layer, module)
             use_swa = cfg.swa_pattern[index]
+            allowed = local_mask if use_swa else visible
+            if index in full_history_layers:
+                allowed = causal
+                if use_swa:
+                    allowed = (causal & window)[:, :, ctx_start:]
             state = block.group(
                 state,
                 block.context(
@@ -841,7 +854,7 @@ class DFlash2Control(nn.Module):
                     local_rope if use_swa else ctx_rope,
                 ),
                 positions,
-                local_mask if use_swa else visible,
+                allowed,
                 slot_local if use_swa else None,
                 update,
                 blk_rope,

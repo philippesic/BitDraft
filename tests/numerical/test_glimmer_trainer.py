@@ -150,3 +150,39 @@ def test_glimmer_history_visibility(tmp_path: Path) -> None:
     for n, k in [(-1, 0), (1, -1), (None, 1)]:
         with pytest.raises(ValueError):
             run(x, n, k)
+
+    def mixed(data: torch.Tensor, layers: tuple[int, ...]) -> torch.Tensor:
+        return model.group_hidden(
+            data, cap.tokens, anchors, slots=4, history=2, full_history_layers=layers
+        )
+
+    assert torch.equal(mixed(x, (0, 1)), run(x, None))
+    assert torch.equal(mixed(x, ()), run(x, 2))
+    assert not torch.equal(mixed(x, (0,)), mixed(x, (1,)))
+    for layer in (0, 1):
+        assert torch.equal(mixed(x, (layer,))[0], mixed(y, (layer,))[0])
+        assert not torch.equal(mixed(x, (layer,)), mixed(x, ()))
+    for layers in ((0, 0), (-1,), (2,)):
+        with pytest.raises(ValueError, match="invalid full history layers"):
+            mixed(x, layers)
+
+
+@torch.no_grad()
+def test_glimmer_history_respects_native_window(tmp_path: Path) -> None:
+    geometry = DFlash2Geometry.tiny_synthetic(window=4)
+    tiny = make_tiny_dflash2_inputs(tmp_path, geometry=geometry, seed=214)
+    model = load_dflash2_control(tiny.source, tiny.baseline, tiny.target_tables)
+    cap, _, _ = tiny.corpus.sample(0)
+    x = cap.features.clone()
+    x[:4] = 0
+
+    def run(data: torch.Tensor, layers: tuple[int, ...]) -> torch.Tensor:
+        return model.group_hidden(
+            data, cap.tokens, (7,), slots=4, history=1, full_history_layers=layers
+        )
+
+    for layers in ((0,), (1,), (0, 1)):
+        assert torch.equal(run(cap.features, layers), run(x, layers))
+    native = model.group_hidden(cap.features, cap.tokens, (7,), slots=4)
+    assert torch.equal(native, run(x, (0, 1)))
+    assert not torch.equal(native, run(x, ()))

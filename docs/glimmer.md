@@ -26,15 +26,17 @@ Use watched jobs for GPU work. Build the helper against the nvfp4-kv
 [profile](../native/glimmer/README.md). The local development commands use
 the retained consistent libraries and qualified tokenizer. Set the module's
 LIB path for another matching build and verify target-only parity again.
+The overnight build is `capture-v2`. The runtime builder names this executable
+`helpers/glimmer_capture`. Keep the older `capture`, `rows` and `fit1` out of training.
 Choose a fresh directory for each output. Each capture range is half-open
 and indexes the first 3,000 TRAIN prompts in file order.
 
 ```sh
 py=.venv/bin/python
 out=artifacts/glimmer/night
-OMP_NUM_THREADS=2 "$py" -m tools.glimmer_capture "$out/dev" "$out/capture" 0 128
+OMP_NUM_THREADS=2 "$py" -m tools.glimmer_capture "$out/dev" "$out/capture-v2" 0 128
 PYTHONPATH=artifacts/recovery/official-run/deps "$py" -m tools.glimmer_answers \
-    "$out/dev" "$out/answers-128.json" --count 128
+    "$out/dev" "$out/audit-128.json" --count 128
 ```
 
 The [audit](../tools/glimmer_answers.py) exits nonzero for quarantine
@@ -47,11 +49,11 @@ Raw FP32 files are temporary until the packed row has passed readback.
 Verify the expected row hash independently before the single-row fit.
 
 ```sh
-"$py" -m tools.glimmer_fit "$out/fit1" "$out/dev/000001/row.json" "$digest"
-"$py" -Bu native/glimmer/probes/panel.py real02 --export "$out/fit1/fit.gguf"
+"$py" -m tools.glimmer_fit "$out/fit2" "$out/dev/000001/row.json" "$digest"
+"$py" -Bu native/glimmer/probes/panel.py real02 --export "$out/fit2/fit.gguf"
 "$py" -m tools.glimmer_probe "$out/dev" "$out/probe.json" --rows 128 \
-    --audit "$out/answers-128.json" --epochs 6 --seeds 13 37
-"$py" -m tools.glimmer_history "$out/dev" "$out/answers-128.json" 128 "$out/history.json"
+    --audit "$out/audit-128.json" --epochs 6 --seeds 13 37
+"$py" -m tools.glimmer_history "$out/dev" "$out/audit-128.json" 128 "$out/history.json"
 ```
 
 The two-update frozen-sign fit checks resume, export and reload. The
@@ -60,6 +62,10 @@ defaults to a TRAIN-only classifier over a fit-only shortlist. Pass
 `--full-head` for the actual 202,048-row output table expanded to BF16
 and a fixed random projection of the input embeddings. The history diagnostic
 masks past state access in frozen BitDraft Dev and keeps slot attention.
+Use `--windows 32 --layer-sweep` to cap history by layer within the native
+window. Use `python -m tools.glimmer_aux DIR` to make three smaller GGUFs.
+Compare one against the frozen control using `--variant DIR/Q4_0` with the
+same windows, or pass `--export DIR/Q4_0/dev.gguf` to the HTTP panel.
 Neither offline measurement establishes live throughput or generalization.
 See the [literature review](../results/local-qualification/glimmer-architectures.md)
 and [width measurements](../results/local-qualification/glimmer-width.md).
